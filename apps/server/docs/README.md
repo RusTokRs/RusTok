@@ -1,5 +1,19 @@
 # Documentation: `apps/server`
 
+## Concurrent runtime shutdown ownership
+
+The runtime owns a dedicated async shutdown-drain lock, separate from the
+bounded bootstrap-publication barrier. Repeated or concurrent shutdown calls
+publish the same terminal stop signal and serialize the complete ordered drain.
+A second caller cannot take the module dispatcher or event forwarder while
+another caller is still joining upstream producers, even if the bootstrap
+barrier expires. Cancellation releases the drain lock; existing task guards
+retain their abort-on-drop behavior and a subsequent drain can take remaining
+registered handles. This is process-local ordering, not a crash guarantee.
+
+A regression holds the bootstrap lock and an accepted installer job across
+concurrent shutdown attempts. The test and compilation remain unrun.
+
 ## Host startup preflight and cancellation
 
 The executable resolves and validates its configured binding and port before

@@ -324,6 +324,18 @@ impl ServerBootstrapInitializationLock {
     }
 }
 
+/// Owns the complete ordered shutdown drain, independently of the bounded
+/// startup-publication barrier. Concurrent shutdown callers must not take
+/// downstream handles while another caller still owns upstream producers.
+#[derive(Clone, Default)]
+struct RuntimeShutdownDrainLock(std::sync::Arc<tokio::sync::Mutex<()>>);
+
+impl RuntimeShutdownDrainLock {
+    fn ensure(ctx: &ServerRuntimeContext) -> Self {
+        ctx.shared_get_or_insert_with(Self::default)
+    }
+}
+
 pub struct ModuleWorkSchedulerHandle {
     instance_id: u64,
     _handle: JoinHandle<()>,
@@ -1014,18 +1026,31 @@ pub(crate) async fn drain_installer_job_tasks(ctx: &ServerRuntimeContext) {
 
 /// Stops all runtime workers that were registered during server bootstrap.
 pub async fn shutdown_runtime_workers(runtime_ctx: &ServerRuntimeContext) {
+    shutdown_runtime_workers_with_startup_barrier(runtime_ctx, Duration::from_secs(5)).await;
+}
+
+async fn shutdown_runtime_workers_with_startup_barrier(
+    runtime_ctx: &ServerRuntimeContext,
+    startup_barrier_timeout: Duration,
+) {
     // Publish shutdown even when startup has not created a stop handle yet.
     // A concurrent initializer must not start workers after the drain.
     let stop = StopHandle::ensure(runtime_ctx);
     tracing::info!("Stopping background workers");
     stop.stop().await;
 
+    // Do not use the bootstrap mutex as a shutdown ownership fence: it has
+    // a bounded acquisition timeout and may legitimately be unavailable.
+    // The current drain retains exclusive ownership across all stages.
+    let drain = RuntimeShutdownDrainLock::ensure(runtime_ctx);
+    let _drain_guard = drain.0.lock().await;
+
     // A single deadline bounds the startup-publication barrier. Every worker
     // starter has its own stop/admission fence; if a pre-publication operation
     // stalls, shutdown must still reach the worker drains instead of waiting
     // indefinitely on the outer bootstrap mutex.
     let timeout_duration = Duration::from_secs(5);
-    let startup_deadline = tokio::time::Instant::now() + timeout_duration;
+    let startup_deadline = tokio::time::Instant::now() + startup_barrier_timeout;
 
     let bootstrap_initialization = ServerBootstrapInitializationLock::ensure(runtime_ctx);
     let _bootstrap_guard = match tokio::time::timeout_at(
@@ -3304,6 +3329,70 @@ mod tests {
             .expect("shutdown task joins");
 
         assert!(!ctx.shared_contains::<OutboxRelayWorkerHandle>());
+        assert!(!ctx.shared_contains::<ModuleEventDispatcherHandle>());
+    }
+
+    #[tokio::test]
+    async fn concurrent_shutdown_preserves_producer_drain_order_after_bootstrap_timeout() {
+        use crate::services::module_event_dispatcher::ModuleEventDispatcherHandle;
+
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        ctx.shared_insert(ModuleEventDispatcherHandle::for_test());
+        let bootstrap = ServerBootstrapInitializationLock::ensure(&ctx);
+        let bootstrap_guard = bootstrap.lock().await;
+
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        assert!(super::spawn_installer_job_task(&ctx, async move {
+            release_rx.await.expect("complete accepted producer work");
+        }));
+        let registry = ctx
+            .shared_get::<Arc<super::InstallerJobTaskRegistry>>()
+            .expect("installer task registry is published");
+
+        let first_ctx = ctx.clone();
+        let barrier_timeout = Duration::from_millis(10);
+        let first = tokio::spawn(async move {
+            super::shutdown_runtime_workers_with_startup_barrier(&first_ctx, barrier_timeout)
+                .await;
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if registry.state.lock().expect("installer registry lock").closed {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("first shutdown must reach producer drain despite held bootstrap lock");
+
+        let mut second = Box::pin(super::shutdown_runtime_workers_with_startup_barrier(
+            &ctx,
+            barrier_timeout,
+        ));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(250), second.as_mut())
+                .await
+                .is_err(),
+            "second shutdown must wait for the first drain, not bypass its producer stage"
+        );
+        assert!(
+            ctx.shared_contains::<ModuleEventDispatcherHandle>(),
+            "dispatcher must remain registered while accepted installer work is pending"
+        );
+
+        release_tx.send(()).expect("release producer");
+        tokio::time::timeout(Duration::from_secs(3), first)
+            .await
+            .expect("first shutdown finishes")
+            .expect("first shutdown task joins");
+        drop(bootstrap_guard);
+        tokio::time::timeout(Duration::from_secs(3), second)
+            .await
+            .expect("second shutdown finishes after the first");
         assert!(!ctx.shared_contains::<ModuleEventDispatcherHandle>());
     }
 
