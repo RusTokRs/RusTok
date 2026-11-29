@@ -754,3 +754,17 @@ replacement and loss of broker deduplication history remain possible.
 No claim of exactly-once delivery or cancellation of a remote effect is made.
 Regression sources are authored, including expired deadline, wrong event ID,
 lost claim and fanout restart; compilation and live-broker evidence are pending.
+
+## Dispatch child-lock admission and complete intent readback (source only)
+
+Under PostgreSQL the relay reserves the event row, then the attempt/checkpoint
+write-compatible relation modes and existing open-attempt/checkpoint rows with
+NOWAIT, followed by the clock read relation fence. A conflicting child lock
+aborts admission or transition rather than waiting with the event locked.
+SQLite retains the zero-row writer reservation. Before committing a new
+intent, the relay verifies the complete event snapshot and pinned checkpoint
+again after attempt insertion; a cross-trigger rewrite aborts the transaction
+before transport I/O. No SQL locks are held over external publication. This
+covers the claim-owned transition path, not arbitrary external locks or
+broker-native fencing. Regressions cover SQLite cross-trigger rollback and
+PostgreSQL child-table contention; compilation/runtime evidence is pending.

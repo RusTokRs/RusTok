@@ -699,6 +699,58 @@ async fn postgres_late_owner_and_consumer_admission_reject_table_contention() ->
 }
 
 #[tokio::test]
+async fn postgres_dispatch_admission_refuses_child_table_contention() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else { return Ok(()) };
+    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+
+    let schema = db.query_one_raw(Statement::from_string(
+        DatabaseBackend::Postgres, "SELECT current_schema() AS schema_name",
+    )).await?.expect("schema").try_get::<String>("", "schema_name")?;
+    assert!(schema.starts_with("rustok_outbox_test_"));
+    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))?;
+    let mut options = ConnectOptions::new(database_url);
+    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    let second = Database::connect(options).await?;
+    second.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#)).await?;
+
+    let target = Arc::new(MockTransport::default());
+    let relay = OutboxRelay::new(second.clone(), target.clone());
+    for sql in [
+        "LOCK TABLE outbox_dispatch_attempts IN SHARE MODE",
+        "LOCK TABLE outbox_delivery_checkpoints IN SHARE MODE",
+    ] {
+        let event = seed_event(&db).await?;
+        let blocker = db.begin().await?;
+        blocker.execute_unprepared(sql).await?;
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            relay.process_pending_once(Some(1)),
+        ).await;
+        blocker.rollback().await?;
+        assert!(result.expect("dispatch admission must not wait on child table locks").is_err(), "{sql}");
+        assert!(target.delivered().await.is_empty());
+        let row = entity::Entity::find_by_id(event.id).one(&db).await?.expect("event");
+        assert_eq!(row.status, SysEventStatus::Pending);
+        assert_eq!(row.retry_count, 0);
+        assert!(row.claimed_by.is_some());
+        for table in ["outbox_dispatch_attempts", "outbox_delivery_checkpoints"] {
+            let count = db.query_one_raw(Statement::from_string(
+                DatabaseBackend::Postgres, format!("SELECT COUNT(*) AS count FROM {table}"),
+            )).await?.expect("history count").try_get::<i64>("", "count")?;
+            assert_eq!(count, 0, "{table}");
+        }
+    }
+
+    let fresh = seed_event(&db).await?;
+    assert_eq!(relay.process_pending_once(Some(1)).await?, 1);
+    assert_eq!(target.delivered().await, vec![fresh.id]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn concurrent_consumer_ack_retries_without_waiting_for_the_source_row() -> TestResult<()> {
     let _guard = test_lock().lock().await;
     let Some(db) = setup_db().await? else {

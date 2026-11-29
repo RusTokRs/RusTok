@@ -893,7 +893,7 @@ impl OutboxRelay {
     }
 
 
-    // Event row -> attempt row. Never hold either lock across transport I/O.
+    // Event row -> open attempt -> checkpoint. Never hold these locks across transport I/O.
     async fn lock_current_claim(&self, txn: &DatabaseTransaction, model: &entity::Model) -> Result<()> {
         if model.claimed_by.is_none() || model.claimed_at.is_none() {
             return Err(Error::External("outbox dispatch has no claim".into()));
@@ -918,6 +918,22 @@ impl OutboxRelay {
         };
         if current.as_ref() != Some(model) {
             return Err(Error::External(format!("outbox event {} claim snapshot changed", model.id)));
+        }
+        if txn.get_database_backend() == DatabaseBackend::Postgres {
+            // A direct SQL writer can already own a child row or maintenance
+            // fence. Refuse contention instead of waiting with the event locked.
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_dispatch_attempts, outbox_delivery_checkpoints IN ROW EXCLUSIVE MODE NOWAIT",
+            ).await?;
+            let _ = attempts::Entity::find()
+                .filter(attempts::Column::EventId.eq(model.id))
+                .filter(attempts::Column::State.eq(attempts::OPEN))
+                .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+                .one(txn).await?;
+            let _ = checkpoints::Entity::find_by_id(model.id)
+                .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+                .one(txn).await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT").await?;
         }
         Ok(())
     }
@@ -1052,6 +1068,8 @@ impl OutboxRelay {
             txn.rollback().await?;
             return Ok(AttemptAdmission::RouteConflict);
         }
+        let expected_checkpoint = checkpoints::Entity::find_by_id(model.id).one(&txn).await?
+            .ok_or_else(|| Error::External("missing outbox checkpoint after route admission".into()))?;
         let id = Uuid::new_v4();
         let token = model.claimed_by.clone().ok_or_else(|| Error::External("missing outbox claim token".into()))?;
         let affected = attempts::Entity::insert(attempts::ActiveModel {
@@ -1071,6 +1089,13 @@ impl OutboxRelay {
             || saved.finished_at.is_some() || saved.state != attempts::OPEN
         {
             return Err(Error::External("outbox dispatch intent was altered during admission".into()));
+        }
+        // An intent insert can fire triggers that alter its parent or route.
+        // Admit transport I/O only after the entire write set is verified.
+        Self::verify_event_state(&txn, model).await?;
+        let checkpoint = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
+        if checkpoint.as_ref() != Some(&expected_checkpoint) {
+            return Err(Error::External("outbox checkpoint changed during dispatch intent admission".into()));
         }
         txn.commit().await?;
         Ok(AttemptAdmission::Ready(id))
@@ -1459,6 +1484,30 @@ mod tests {
             assert!(checkpoints::Entity::find_by_id(id).one(&db).await.unwrap().is_none());
             assert_eq!(attempts::Entity::find().filter(attempts::Column::EventId.eq(id)).count(&db).await.unwrap(), 0);
         }
+    }
+
+    #[tokio::test]
+    async fn dispatch_intent_cannot_admit_a_rewritten_checkpoint() {
+        let db = database().await;
+        let envelope = EventEnvelope::new(
+            Uuid::new_v4(), None,
+            rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() },
+        );
+        let id = envelope.id;
+        crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER rewrite_admission_checkpoint AFTER INSERT ON outbox_dispatch_attempts
+             BEGIN UPDATE outbox_delivery_checkpoints SET local_required = 1 WHERE event_id = NEW.event_id; END",
+        ).await.unwrap();
+        let transport = Arc::new(CountUnexpectedPublish::default());
+        let relay = OutboxRelay::new(db.clone(), transport.clone());
+        assert!(relay.process_pending_once(None).await.is_err());
+        assert_eq!(transport.0.load(Ordering::Relaxed), 0);
+        let event = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        assert_eq!(event.status, SysEventStatus::Pending);
+        assert_eq!(event.retry_count, 0);
+        assert!(checkpoints::Entity::find_by_id(id).one(&db).await.unwrap().is_none());
+        assert_eq!(attempts::Entity::find().filter(attempts::Column::EventId.eq(id)).count(&db).await.unwrap(), 0);
     }
 
     #[tokio::test]
