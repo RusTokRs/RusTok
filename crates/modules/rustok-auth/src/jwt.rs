@@ -240,13 +240,13 @@ pub fn decode_access_token(config: &AuthConfig, token: &str) -> Result<Claims> {
         return Err(AuthError::InvalidAccessToken);
     }
     tracing::debug!("Decoding access token");
-    let claims = decode_for_purpose::<Claims>(config, token, JwtPurpose::Access)
+    let (claims, checked_at) = decode_for_purpose::<Claims>(config, token, JwtPurpose::Access)
         .map_err(|_| AuthError::InvalidAccessToken)?;
 
     if claims.sub.is_nil()
         || claims.tenant_id.is_nil()
         || !valid_access_subject(&claims)
-        || !valid_token_times(claims.iat, claims.exp)
+        || !valid_token_times(claims.iat, claims.exp, checked_at)
     {
         return Err(AuthError::InvalidAccessToken);
     }
@@ -309,13 +309,13 @@ pub fn decode_password_reset_token(
         return Err(AuthError::InvalidResetToken);
     }
     tracing::debug!("Decoding password reset token");
-    let claims =
+    let (claims, checked_at) =
         decode_for_purpose::<PasswordResetClaims>(config, token, JwtPurpose::PasswordReset)
             .map_err(|_| AuthError::InvalidResetToken)?;
 
     if claims.tenant_id.is_nil()
         || claims.sub.trim().is_empty()
-        || !valid_token_times(claims.iat, claims.exp)
+        || !valid_token_times(claims.iat, claims.exp, checked_at)
         || claims.purpose != PASSWORD_RESET_PURPOSE
     {
         return Err(AuthError::InvalidResetToken);
@@ -360,13 +360,13 @@ pub fn decode_email_verification_token(
         return Err(AuthError::InvalidVerificationToken);
     }
     tracing::debug!("Decoding email verification token");
-    let claims =
+    let (claims, checked_at) =
         decode_for_purpose::<EmailVerificationClaims>(config, token, JwtPurpose::EmailVerification)
             .map_err(|_| AuthError::InvalidVerificationToken)?;
 
     if claims.tenant_id.is_nil()
         || claims.sub.trim().is_empty()
-        || !valid_token_times(claims.iat, claims.exp)
+        || !valid_token_times(claims.iat, claims.exp, checked_at)
         || claims.purpose != EMAIL_VERIFICATION_PURPOSE
     {
         return Err(AuthError::InvalidVerificationToken);
@@ -416,12 +416,12 @@ pub fn decode_invite_token(config: &AuthConfig, token: &str) -> Result<InviteCla
         return Err(AuthError::InvalidInviteToken);
     }
     tracing::debug!("Decoding invite token");
-    let claims = decode_for_purpose::<InviteClaims>(config, token, JwtPurpose::Invite)
+    let (claims, checked_at) = decode_for_purpose::<InviteClaims>(config, token, JwtPurpose::Invite)
         .map_err(|_| AuthError::InvalidInviteToken)?;
 
     if claims.tenant_id.is_nil()
         || claims.sub.trim().is_empty()
-        || !valid_token_times(claims.iat, claims.exp)
+        || !valid_token_times(claims.iat, claims.exp, checked_at)
         || claims.purpose != INVITE_PURPOSE
         || claims.jti.is_nil()
     {
@@ -544,16 +544,17 @@ fn decode_for_purpose<T: DeserializeOwned>(
     config: &AuthConfig,
     token: &str,
     purpose: JwtPurpose,
-) -> Result<T> {
+) -> Result<(T, chrono::DateTime<Utc>)> {
     let header = auth_jwt_header(token)?;
-    config.with_jwt_operation(|prepared| {
+    let before = config.credential_now()?;
+    let (claims, cutoff) = config.with_jwt_operation(|prepared| {
         let selected = prepared.for_purpose(purpose);
         if header.typ != purpose.typ() || header.alg != Algorithm::RS256 {
             return Err(AuthError::InvalidAccessToken);
         }
         let kid = header.kid.as_str();
         let (key, cutoff) = selected
-            .select(kid, Utc::now().timestamp())
+            .select(kid, before.timestamp())
             .ok_or(AuthError::InvalidAccessToken)?;
         let validation = strict_jwt_validation(config);
         let claims = decode::<T>(token, key, &validation)
@@ -562,20 +563,25 @@ fn decode_for_purpose<T: DeserializeOwned>(
         if cutoff.is_some_and(|until| Utc::now().timestamp() >= until) {
             return Err(AuthError::InvalidAccessToken);
         }
-        Ok(claims)
-    })
+        Ok((claims, cutoff))
+    })?;
+    let checked_at = config.credential_now()?;
+    if checked_at < before || cutoff.is_some_and(|until| checked_at.timestamp() >= until) {
+        return Err(AuthError::InvalidAccessToken);
+    }
+    Ok((claims, checked_at))
 }
 
 // ─── Validation ──────────────────────────────────────────────────────
 
-fn valid_token_times(iat: usize, exp: usize) -> bool {
+fn valid_token_times(iat: usize, exp: usize, checked_at: chrono::DateTime<Utc>) -> bool {
     let (Ok(iat), Ok(exp)) = (i64::try_from(iat), i64::try_from(exp)) else {
         return false;
     };
     let Some(expiration) = chrono::DateTime::<Utc>::from_timestamp(exp, 0) else {
         return false;
     };
-    let now = Utc::now().timestamp();
+    let now = checked_at.timestamp();
     iat > 0 && iat <= now && iat < expiration.timestamp() && now < expiration.timestamp()
 }
 
@@ -1288,13 +1294,22 @@ mod tests {
     #[test]
     fn jwt_time_claims_reject_unsigned_overflow_and_unrepresentable_dates() {
         if let Ok(max_signed) = usize::try_from(i64::MAX) {
-            assert!(!valid_token_times(1, max_signed));
-            assert!(!valid_token_times(max_signed, max_signed));
+            assert!(!valid_token_times(1, max_signed, Utc::now()));
+            assert!(!valid_token_times(max_signed, max_signed, Utc::now()));
             if let Some(overflow) = max_signed.checked_add(1) {
-                assert!(!valid_token_times(1, overflow));
-                assert!(!valid_token_times(overflow, overflow));
+                assert!(!valid_token_times(1, overflow, Utc::now()));
+                assert!(!valid_token_times(overflow, overflow, Utc::now()));
             }
         }
+    }
+
+    #[test]
+    fn verification_times_use_the_checked_observation_and_exclusive_expiry() {
+        let at = |seconds| chrono::DateTime::<Utc>::from_timestamp(seconds, 0).unwrap();
+        assert!(!valid_token_times(100, 200, at(99)));
+        assert!(valid_token_times(100, 200, at(100)));
+        assert!(valid_token_times(100, 200, at(199)));
+        assert!(!valid_token_times(100, 200, at(200)));
     }
 
     #[test]

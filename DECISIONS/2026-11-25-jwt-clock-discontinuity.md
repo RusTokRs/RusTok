@@ -55,6 +55,12 @@ incident. Do not use a clock fault as a reason to remove outstanding grants.
 
 The live runtime serializes credential-admission clock samples and latches any
 observed backward wall step, even within the lease's one-second tolerance.
+The managed crypto gate samples this high-water mark before and after
+each signing or verification operation, including failed verification.
+All four JWT decoders corroborate before and after verification and use
+the post-verification credential sample for claim lifetime and retirement.
+Fixed configurations retain wall-clock admission without a managed lease.
+Source regressions are authored, not executed.
 OAuth token exchange uses the shared gate at initial admission, after async
 reads, before one-shot mutations and commit, and at response creation. Refresh
 recovery and replay classification use the same samples. Access extraction

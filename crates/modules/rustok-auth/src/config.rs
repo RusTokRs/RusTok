@@ -370,7 +370,19 @@ impl AuthConfig {
             JwtKeySource::Fixed(keys) => operation(keys.prepared(self.secret())?),
             JwtKeySource::Live(current) => {
                 let guard = current.read().map_err(|_| keyring_runtime_error())?;
-                let authorized = || guard.permits_crypto_at(now());
+                let authorized = || {
+                    let sample = if guard.lease_required {
+                        // Direct decoders must observe the same high-water
+                        // mark as higher-level credential admission.
+                        let Some(sample) = guard.clock.credential_sample(&now) else {
+                            return false;
+                        };
+                        sample
+                    } else {
+                        now()
+                    };
+                    guard.permits_crypto_at(sample)
+                };
                 if !authorized() {
                     return Err(keyring_runtime_error());
                 }
@@ -997,6 +1009,48 @@ mod tests {
         publisher.revoke_lease();
         assert!(!readiness.is_ready());
         assert!(config.with_jwt_operation(|_| Ok(())).is_err());
+    }
+
+    #[test]
+    fn managed_crypto_latches_rollback_before_and_after_operation() {
+        use std::cell::Cell;
+
+        let fixture = JwtKeyringFixture::generate().unwrap();
+        let (config, publisher) = rsa_config(secret(), &fixture).into_cluster_jwt(1).unwrap();
+        let authority = Arc::new(ClockGuard::new());
+        let start = ClockSample::now();
+        let lease = LeaseDeadline::new(start, Duration::from_secs(60), authority).unwrap();
+        assert!(publisher.install_lease(1, lease).unwrap());
+
+        let later = start.checked_add(Duration::from_millis(500)).unwrap();
+        let earlier = start.checked_add(Duration::from_millis(400)).unwrap();
+        let clock = Cell::new(later);
+        let calls = Cell::new(0);
+        let result = config.with_jwt_operation_at(
+            || clock.get(),
+            |_| {
+                calls.set(calls.get() + 1);
+                clock.set(earlier);
+                Ok(123_u32)
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(calls.get(), 1);
+        assert!(!publisher.lease_readiness().unwrap().is_ready());
+
+        let recovered = start.checked_add(Duration::from_secs(1)).unwrap();
+        assert!(
+            config
+                .with_jwt_operation_at(
+                    || recovered,
+                    |_| {
+                        calls.set(calls.get() + 1);
+                        Ok(())
+                    },
+                )
+                .is_err()
+        );
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]

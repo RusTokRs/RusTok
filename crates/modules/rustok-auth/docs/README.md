@@ -718,7 +718,11 @@ credentials dated after the current clock fail closed. Existing access rows
 retain their stored expiry; validation still takes the earlier signed/durable
 deadline. The live Auth runtime serializes credential wall-clock observations and
 latches any observed backward step, even inside the JWT lease's divergence
-tolerance. OAuth token admission, refresh replay classification, locked rotation,
+tolerance. Managed signing and verification themselves sample the same
+high-water mark before and after crypto, including failed verification.
+All four JWT decoders use the checked post-verification UTC observation for
+the exclusive claim expiry and historical verifier retirement checks, rather
+than an independent unchecked wall-clock reading. Source regressions are unrun. OAuth token admission, refresh replay classification, locked rotation,
 recovery and pre-commit/response checks use that clock; access extraction samples
 before signature validation and after asynchronous policy reads. The gate also
 rechecks the managed lease and emergency/shutdown fences. Fixed embedders retain
