@@ -764,8 +764,15 @@ attempt bookkeeping corroborates DB time without requiring a signing lease.
 Future session creation or rotation evidence cannot authorize refresh or
 trigger a time-based replay revoke. New session timestamps share the checked
 host timeline. Direct access signing returns its exact NumericDate deadline,
-bounded by the persisted session expiry and absolute cap. Both response
-lifetimes are measured after commit, and a closed local gate or elapsed
+bounded by the persisted session expiry and absolute cap. New direct sessions
+also persist the earlier of the configured sliding TTL and the absolute cap,
+rather than storing a deadline that cannot be used. REST session lists and
+login history, and the GraphQL/native lifecycle session projection, report
+that same effective expiry, including for existing rows with a longer stored
+sliding deadline. Existing history and retention rules are unchanged; no
+legacy data rewrite is required for credential admission or presentation.
+Source regressions for the persisted cap and effective expiry are authored,
+not executed. Both response lifetimes are measured after commit, and a closed local gate or elapsed
 deadline suppresses publication. Other recovery mutations still require coverage.
 
 Auth retention is now owned by `rustok_auth::retention`. Both the daily sweep

@@ -939,11 +939,11 @@ async fn list_sessions(
     let data = rows
         .into_iter()
         .map(|item| SessionItem {
+            expires_at: item.effective_expires_at(),
             id: item.id,
             ip_address: item.ip_address,
             user_agent: item.user_agent,
             last_used_at: item.last_used_at.map(|value| value.into()),
-            expires_at: item.expires_at.into(),
             created_at: item.created_at.into(),
             current: item.id == current.session_id,
         })
@@ -1059,11 +1059,11 @@ async fn login_history(
     let data = rows
         .into_iter()
         .map(|item| SessionItem {
+            expires_at: item.effective_expires_at(),
             id: item.id,
             ip_address: item.ip_address,
             user_agent: item.user_agent,
             last_used_at: item.last_used_at.map(|value| value.into()),
-            expires_at: item.expires_at.into(),
             created_at: item.created_at.into(),
             current: item.id == current.session_id,
         })

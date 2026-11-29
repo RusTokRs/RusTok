@@ -29,6 +29,14 @@ impl Model {
             .unwrap_or(original_cap)
     }
 
+    /// Effective expiry shared by credential checks and session projections.
+    /// The stored sliding expiry alone is not an authority deadline.
+    pub fn effective_expires_at(&self) -> DateTime<Utc> {
+        self.expires_at
+            .with_timezone(&Utc)
+            .min(self.absolute_deadline())
+    }
+
     pub fn is_active(&self) -> bool {
         self.is_active_at(Utc::now())
     }
@@ -36,8 +44,7 @@ impl Model {
     pub fn is_active_at(&self, now: DateTime<Utc>) -> bool {
         self.revoked_at.is_none()
             && self.created_at.with_timezone(&Utc) <= now
-            && self.expires_at > now
-            && self.absolute_deadline() > now
+            && self.effective_expires_at() > now
     }
 }
 
@@ -121,6 +128,28 @@ mod tests {
         let record = session(created_at);
         assert!(!record.is_active());
         assert_eq!(record.absolute_deadline(), DateTime::<Utc>::MIN_UTC);
+    }
+
+    #[test]
+    fn effective_expiry_uses_the_earliest_of_sliding_and_absolute_deadlines() {
+        let now = Utc::now();
+        let created = now - Duration::days(1);
+        let cap = created + Duration::days(SESSION_ABSOLUTE_LIFETIME_DAYS);
+        let mut record = session(created);
+        let sliding = now + Duration::days(2);
+        record.expires_at = sliding.into();
+        assert_eq!(record.effective_expires_at(), sliding);
+
+        record.expires_at = (cap + Duration::days(10)).into();
+        assert_eq!(record.effective_expires_at(), cap);
+        record.absolute_expires_at = Some((cap + Duration::days(1)).into());
+        assert_eq!(record.effective_expires_at(), cap);
+
+        let shortened = now + Duration::hours(1);
+        record.absolute_expires_at = Some(shortened.into());
+        assert_eq!(record.effective_expires_at(), shortened);
+        assert!(record.is_active_at(shortened - Duration::milliseconds(1)));
+        assert!(!record.is_active_at(shortened));
     }
 
     #[test]

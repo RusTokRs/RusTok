@@ -875,7 +875,11 @@ This is a pre-commit lifetime snapshot, not a guarantee against later commit
 or network latency. Source regressions authored, unrun.
 The absolute 90-day lineage cap
 is not extended when a session is rotated, and unrepresentable persisted
-timestamps fail closed rather than panicking.
+timestamps fail closed rather than panicking. Initial issuance persists
+the earlier sliding or absolute deadline. REST session lists and login
+history and the GraphQL/native lifecycle session projection report the
+effective deadline through the shared session model, including for legacy
+rows with a later stored sliding expiry. Source regressions are unrun.
 
 When `settings.rustok.features.email_verification` is enabled, an unverified
 user cannot use a previously issued direct or delegated access token. The

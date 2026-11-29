@@ -216,13 +216,13 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
             sessions
                 .into_iter()
                 .map(|session| AuthSessionRecord {
+                    expires_at: session.effective_expires_at(),
                     id: session.id,
                     ip_address: session.ip_address,
                     user_agent: session.user_agent,
                     last_used_at: session
                         .last_used_at
                         .map(|value| value.with_timezone(&chrono::Utc)),
-                    expires_at: session.expires_at.with_timezone(&chrono::Utc),
                     created_at: session.created_at.with_timezone(&chrono::Utc),
                 })
                 .collect()

@@ -1300,10 +1300,7 @@ impl AuthLifecycleService {
 
         let session_id = session.id;
         let expires_at = if recovery_rotation.is_some() {
-            session
-                .expires_at
-                .with_timezone(&Utc)
-                .min(absolute_deadline)
+            session.effective_expires_at()
         } else {
             let expires_at =
                 Self::session_expiration(now, config.refresh_expiration)?.min(absolute_deadline);
@@ -1333,10 +1330,7 @@ impl AuthLifecycleService {
                 .update(&txn)
                 .await
                 .map_err(AuthLifecycleError::from)?;
-            persisted
-                .expires_at
-                .with_timezone(&Utc)
-                .min(persisted.absolute_deadline())
+            persisted.effective_expires_at()
         };
 
         // A recovered refresh credential is idempotent session state, not a
@@ -1950,7 +1944,12 @@ impl AuthLifecycleService {
         let now = Self::credential_now(db, config).await?;
         let refresh_token = generate_refresh_token().map_err(AuthLifecycleError::from)?;
         let token_hash = hash_refresh_token(&refresh_token);
-        let expires_at = Self::session_expiration(now, config.refresh_expiration)?;
+        let absolute_deadline = Self::session_expiration(
+            now,
+            (sessions::SESSION_ABSOLUTE_LIFETIME_DAYS as u64) * 86_400,
+        )?;
+        let expires_at =
+            Self::session_expiration(now, config.refresh_expiration)?.min(absolute_deadline);
         Self::remaining_refresh_lifetime(expires_at, now)?;
         let mut model = sessions::ActiveModel::new(
             tenant_id, user.id, token_hash, expires_at, ip_address, user_agent,
@@ -1959,22 +1958,13 @@ impl AuthLifecycleService {
         // not the database default or a second unchecked wall sample.
         model.created_at = Set(now.into());
         model.updated_at = Set(now.into());
-        model.absolute_expires_at = Set(Some(
-            Self::session_expiration(
-                now,
-                (sessions::SESSION_ABSOLUTE_LIFETIME_DAYS as u64) * 86_400,
-            )?
-            .into(),
-        ));
+        model.absolute_expires_at = Set(Some(absolute_deadline.into()));
         let session = model.insert(db).await.map_err(AuthLifecycleError::from)?;
 
         let effective_role = Self::resolve_effective_role(db, tenant_id, user.id).await?;
         let effective_permissions =
             Self::resolve_effective_permission_strings(db, tenant_id, user.id).await?;
-        let refresh_deadline = session
-            .expires_at
-            .with_timezone(&Utc)
-            .min(session.absolute_deadline());
+        let refresh_deadline = session.effective_expires_at();
         Self::remaining_refresh_lifetime(
             refresh_deadline,
             Self::credential_now(db, config).await?,
@@ -2574,6 +2564,12 @@ mod tests {
             .await
             .expect("read session")
             .expect("session should exist");
+
+        assert_eq!(
+            session.expires_at.with_timezone(&Utc),
+            session.absolute_deadline(),
+            "new rows must not persist sliding expiry beyond the absolute cap"
+        );
 
         // Simulate a lineage approaching its absolute deadline; rotation
         // must return only the remaining lifetime, not a fresh 90 days.
