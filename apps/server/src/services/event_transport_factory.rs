@@ -212,11 +212,11 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     // process on the same ports and split lifecycle ownership. Register it only
                     // after the rest of event-runtime construction succeeds.
                     iggy_transport_handle = Some(Arc::clone(&iggy_transport));
-                    let transport: Arc<dyn EventTransport> = iggy_transport;
-                    let route = format!("server-iggy-fanout-v1:{}", iggy_config.outbox_route_fingerprint());
+                    let route = format!("server-iggy-fanout-v2:{}", iggy_transport.admitted_route_fingerprint());
+                    let transport: Arc<dyn EventTransport> = iggy_transport.clone();
                     let checkpoint_enabled = iggy_config.mode == rustok_iggy::config::IggyMode::External;
                     let (transport, listener_bus) =
-                        transport_with_local_delivery_policy(transport, channel_capacity, checkpoint_enabled);
+                        transport_with_local_delivery_policy(transport, channel_capacity, checkpoint_enabled, Some(iggy_transport));
                     (transport, listener_bus, Some(iggy_config.mode), route)
                 }
             };
@@ -622,17 +622,18 @@ fn transport_with_local_delivery(
     primary: Arc<dyn EventTransport>,
     channel_capacity: usize,
 ) -> (Arc<dyn EventTransport>, EventBus) {
-    transport_with_local_delivery_policy(primary, channel_capacity, false)
+    transport_with_local_delivery_policy(primary, channel_capacity, false, None)
 }
 
 fn transport_with_local_delivery_policy(
     primary: Arc<dyn EventTransport>,
     channel_capacity: usize,
     checkpoint_enabled: bool,
+    broker_identity: Option<Arc<IggyTransport>>,
 ) -> (Arc<dyn EventTransport>, EventBus) {
     let local = MemoryTransport::with_capacity(channel_capacity);
     let listener_bus = local.event_bus();
-    let transport = LocalDeliveryFanoutTransport { primary, local, checkpoint_enabled };
+    let transport = LocalDeliveryFanoutTransport { primary, local, checkpoint_enabled, broker_identity };
     (Arc::new(transport), listener_bus)
 }
 
@@ -696,6 +697,7 @@ struct LocalDeliveryFanoutTransport {
     primary: Arc<dyn EventTransport>,
     local: MemoryTransport,
     checkpoint_enabled: bool,
+    broker_identity: Option<Arc<IggyTransport>>,
 }
 
 #[async_trait]
@@ -706,6 +708,9 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         // Without that evidence the original event identity can redeliver.
         let local_bus = self.local.event_bus();
         local_bus.ensure_local_listeners_running()?;
+        if let Some(broker) = &self.broker_identity {
+            broker.verify_admitted_route().await?;
+        }
         rustok_outbox::publish_primary_with_checkpoint(envelope.id, true, self.checkpoint_enabled, self.primary.publish(envelope.clone())).await?;
         let event_id = envelope.id;
         let event_type = envelope.event.event_type();
@@ -740,6 +745,9 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         }
         // Pin the local delivery obligation and retain confirmed primary
         // acceptance before attempting the process-local projection.
+        if let Some(broker) = &self.broker_identity {
+            broker.verify_admitted_route().await?;
+        }
         rustok_outbox::publish_primary_with_checkpoint(envelope.id(), deliver_locally, self.checkpoint_enabled, self.primary.publish_contract(envelope.clone())).await?;
         if deliver_locally {
             let event_id = envelope.id();
@@ -1095,7 +1103,7 @@ mod tests {
         let primary = MemoryTransport::with_capacity(8);
         let mut primary_receiver = primary.subscribe();
         let primary: Arc<dyn EventTransport> = Arc::new(primary);
-        let (transport, listener_bus) = transport_with_local_delivery_policy(primary.clone(), 8, true);
+        let (transport, listener_bus) = transport_with_local_delivery_policy(primary.clone(), 8, true, None);
         let handled = Arc::new(Mutex::new(vec![]));
         let fail = Arc::new(AtomicBool::new(true));
         let running = listen_root(listener_bus, handled.clone(), fail);
@@ -1121,7 +1129,7 @@ mod tests {
         // guarded event-state graph by rewriting next_attempt_at.
         tokio::time::sleep(Duration::from_millis(10)).await;
 
-        let (transport, listener_bus) = transport_with_local_delivery_policy(primary, 8, true);
+        let (transport, listener_bus) = transport_with_local_delivery_policy(primary, 8, true, None);
         let running = listen_root(listener_bus, handled.clone(), Arc::new(AtomicBool::new(false)));
         let restarted = OutboxRelay::new(db.clone(), transport)
             .with_config(config)

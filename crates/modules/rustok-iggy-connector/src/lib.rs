@@ -410,6 +410,12 @@ pub trait IggyConnector: Send + Sync + 'static {
         ))
     }
 
+    /// Re-observe the admitted topic incarnations. The returned canonical
+    /// evidence excludes mutable offsets and message counts.
+    async fn verify_topology_identity(&self) -> Result<String, ConnectorError> {
+        Err(ConnectorError::Config("broker topology identity is unavailable".into()))
+    }
+
     /// Graceful shutdown
     async fn shutdown(&self) -> Result<(), ConnectorError>;
 }
@@ -813,6 +819,27 @@ impl From<tokio::time::error::Elapsed> for ConnectorError {
 // ExternalConnector - connects to external Iggy server
 // ============================================================================
 
+/// Observed topic and partition incarnations, not a cluster UUID or proof
+/// that the broker retained its deduplication history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct TopicIncarnation {
+    id: u32,
+    created_at: u64,
+    partitions: Vec<(u32, u64)>,
+}
+
+impl TopicIncarnation {
+    fn new(id: u32, created_at: u64, mut partitions: Vec<(u32, u64)>, expected: u32) -> Result<Self, ConnectorError> {
+        partitions.sort_unstable();
+        if expected == 0 || partitions.len() != expected as usize
+            || partitions.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        {
+            return Err(ConnectorError::Topology("Iggy observed partition set differs from configured topology".into()));
+        }
+        Ok(Self { id, created_at, partitions })
+    }
+}
+
 /// External connector - connects to an external Iggy server via TCP.
 #[derive(Debug)]
 pub struct ExternalConnector {
@@ -823,6 +850,7 @@ pub struct ExternalConnector {
     topic_name: Arc<RwLock<String>>,
     partitions: Arc<RwLock<u32>>,
     replication_factor: Arc<RwLock<u8>>,
+    admitted_topics: Arc<RwLock<BTreeMap<(String, String), TopicIncarnation>>>,
     connected: Arc<RwLock<bool>>,
 }
 
@@ -843,8 +871,36 @@ impl ExternalConnector {
             topic_name: Arc::new(RwLock::new("domain".to_string())),
             partitions: Arc::new(RwLock::new(8)),
             replication_factor: Arc::new(RwLock::new(1)),
+            admitted_topics: Arc::new(RwLock::new(BTreeMap::new())),
             connected: Arc::new(RwLock::new(false)),
         }
+    }
+
+    #[cfg(feature = "iggy")]
+    async fn observe_topic(client: &IggyClient, stream: &str, topic: &str, partitions: u32) -> Result<TopicIncarnation, ConnectorError> {
+        use iggy::prelude::{Identifier, TopicClient};
+        let stream_id: Identifier = stream.to_owned().try_into()
+            .map_err(|error: IggyError| ConnectorError::Topology(error.to_string()))?;
+        let topic_id: Identifier = topic.to_owned().try_into()
+            .map_err(|error: IggyError| ConnectorError::Topology(error.to_string()))?;
+        let observed = client.get_topic(&stream_id, &topic_id).await
+            .map_err(|error| ConnectorError::Topology(error.to_string()))?
+            .ok_or_else(|| ConnectorError::Topology("admitted Iggy topic is missing".into()))?;
+        if observed.partitions_count != partitions {
+            return Err(ConnectorError::Topology("Iggy observed partition count differs from configured topology".into()));
+        }
+        TopicIncarnation::new(observed.id, observed.created_at.into(),
+            observed.partitions.into_iter().map(|partition| (partition.id, partition.created_at.into())).collect(), partitions)
+    }
+
+    #[cfg(feature = "iggy")]
+    async fn verify_topic(&self, client: &IggyClient, stream: &str, topic: &str, partitions: u32) -> Result<(), ConnectorError> {
+        let expected = self.admitted_topics.read().await.get(&(stream.to_owned(), topic.to_owned()))
+            .cloned().ok_or_else(|| ConnectorError::Topology("Iggy topic was not admitted at startup".into()))?;
+        if Self::observe_topic(client, stream, topic, partitions).await? != expected {
+            return Err(ConnectorError::Topology("Iggy topic incarnation changed; reconcile broker before publication".into()));
+        }
+        Ok(())
     }
 
     #[cfg(any(feature = "iggy", test))]
@@ -990,6 +1046,8 @@ impl IggyConnector for ExternalConnector {
             let client_guard = self.client.read().await;
             let client: &IggyClient = client_guard.as_ref().ok_or(ConnectorError::NotConnected)?;
 
+            self.verify_topic(client, &request.stream, &request.topic, partitions).await?;
+
             // Explicit direct sending: successful admission to a background
             // queue is not a successful broker publication. The broker's
             // configured topic durability determines the server ACK strength.
@@ -1002,8 +1060,8 @@ impl IggyConnector for ExternalConnector {
                         ConnectorError::Publish("invalid connector partition number".to_owned())
                     })?,
                 ))
-                .create_stream_if_not_exists()
-                .create_topic_if_not_exists(partitions, Default::default(), Default::default())
+                .do_not_create_stream_if_not_exists()
+                .do_not_create_topic_if_not_exists()
                 .build();
 
             producer.init().await
@@ -1017,6 +1075,8 @@ impl IggyConnector for ExternalConnector {
             // An empty confirmation list can be a valid duplicate reply.
             // Never fabricate a broker offset or physical durability proof.
             // Producer setup can await network work after relay admission.
+            // Re-observe the exact admitted topic before the final lease check.
+            self.verify_topic(client, &request.stream, &request.topic, partitions).await?;
             // Revalidate immediately before the last controllable send.
             rustok_core::events::check_event_dispatch(&request.event_id).await
                 .map_err(|error| ConnectorError::Publish(error.to_string()))?;
@@ -1126,7 +1186,21 @@ impl IggyConnector for ExternalConnector {
             let client_guard = self.client.read().await;
             let client: &IggyClient = client_guard.as_ref().ok_or(ConnectorError::NotConnected)?;
             let _ = replication_factor;
+            if partitions != *self.partitions.read().await {
+                return Err(ConnectorError::Topology("Iggy topology partition count differs from connector configuration".into()));
+            }
+            let mut admitted = self.admitted_topics.write().await;
+            let mut observed = BTreeMap::new();
             for topic in topics {
+                let key = (stream.to_owned(), (*topic).to_owned());
+                if let Some(expected) = admitted.get(&key) {
+                    let actual = Self::observe_topic(client, stream, topic, partitions).await?;
+                    if &actual != expected {
+                        return Err(ConnectorError::Topology("Iggy topic incarnation changed; restart requires reconciliation".into()));
+                    }
+                    observed.insert(key, actual);
+                    continue;
+                }
                 let producer = client
                     .producer(stream, topic)
                     .map_err(|error: IggyError| ConnectorError::Topology(error.to_string()))?
@@ -1137,7 +1211,9 @@ impl IggyConnector for ExternalConnector {
                     .init()
                     .await
                     .map_err(|error: IggyError| ConnectorError::Topology(error.to_string()))?;
+                observed.insert(key, Self::observe_topic(client, stream, topic, partitions).await?);
             }
+            admitted.extend(observed);
             return Ok(());
         }
 
@@ -1148,6 +1224,29 @@ impl IggyConnector for ExternalConnector {
                 "broker topology management requires the `iggy` feature".to_string(),
             ))
         }
+    }
+
+    async fn verify_topology_identity(&self) -> Result<String, ConnectorError> {
+        #[cfg(feature = "iggy")]
+        {
+            let client_guard = self.client.read().await;
+            let client = client_guard.as_ref().ok_or(ConnectorError::NotConnected)?;
+            let admitted = self.admitted_topics.read().await.clone();
+            if admitted.is_empty() {
+                return Err(ConnectorError::Topology("Iggy topology has not been admitted".into()));
+            }
+            let partitions = *self.partitions.read().await;
+            for ((stream, topic), expected) in &admitted {
+                if &Self::observe_topic(client, stream, topic, partitions).await? != expected {
+                    return Err(ConnectorError::Topology("Iggy topic incarnation changed; reconcile broker before delivery".into()));
+                }
+            }
+            let evidence: Vec<_> = admitted.iter().collect();
+            return serde_json::to_string(&evidence)
+                .map_err(|error| ConnectorError::Topology(error.to_string()));
+        }
+        #[cfg(not(feature = "iggy"))]
+        Err(ConnectorError::Config("broker topology identity requires the iggy feature".into()))
     }
 
     async fn shutdown(&self) -> Result<(), ConnectorError> {
@@ -1632,6 +1731,10 @@ impl IggyConnector for BundledConnector {
             .await
     }
 
+    async fn verify_topology_identity(&self) -> Result<String, ConnectorError> {
+        self.external.verify_topology_identity().await
+    }
+
     async fn shutdown(&self) -> Result<(), ConnectorError> {
         let remote_result = self.external.shutdown().await;
         let shutdown_timeout_ms = self
@@ -1749,6 +1852,16 @@ mod tests {
         };
         let token_debug = format!("{token:?}");
         assert!(!token_debug.contains("consumer-id-secret"));
+    }
+
+    #[test]
+    fn topic_incarnation_is_order_independent_but_detects_recreation_and_resize() {
+        let original = TopicIncarnation::new(1, 100, vec![(1, 101), (0, 100)], 2).unwrap();
+        assert_eq!(original, TopicIncarnation::new(1, 100, vec![(0, 100), (1, 101)], 2).unwrap());
+        assert_ne!(original, TopicIncarnation::new(1, 200, vec![(0, 100), (1, 101)], 2).unwrap());
+        assert_ne!(original, TopicIncarnation::new(1, 100, vec![(0, 100), (1, 201)], 2).unwrap());
+        assert!(TopicIncarnation::new(1, 100, vec![(0, 100)], 2).is_err());
+        assert!(TopicIncarnation::new(1, 100, vec![(0, 100), (0, 101)], 2).is_err());
     }
 
     #[test]

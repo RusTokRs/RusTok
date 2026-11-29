@@ -223,3 +223,28 @@ scenarios remain maintainer-run and were not executed in this slice.
 - [Iggy transport plan](../../rustok-iggy/docs/implementation-plan.md)
 - [Poison observer runbook](../../rustok-social-graph/docs/index-poison-receipt-observer.md)
 - [Iggy integration reference](../../../../docs/references/iggy/README.md)
+
+## Observed broker topic incarnation (source only)
+
+Connector startup admits the actual topic ID, creation time and sorted
+partition ID/creation-time set, checks the configured partition count against
+broker metadata and rejects duplicate partition IDs. Publication requires an
+admitted topic, verifies its observed incarnation before and after producer
+initialization, and disables implicit stream/topic creation on the send path.
+Explicit startup topology provisioning remains supported; it cannot rebind an
+already admitted topic in the same connector. Bundled delegates to external.
+IggyTransport binds its route fingerprint to the configuration and observed
+incarnations; embedded and standalone Outbox use distinct version-2 route
+keys. Embedded fanout verifies the admitted topology even when primary
+publication is skipped on a committed checkpoint. Drain/reconcile all
+previously bound version-1 events before upgrading; route mismatch is
+quarantined, not silently rewritten or resolved by ordinary DLQ replay.
+Broker credentials, message counts and offsets are not part of the fingerprint.
+
+Metadata is an observed incarnation, not a cryptographic cluster identity,
+broker-issued fencing token or evidence of retained deduplication state.
+Metadata-preserving restore, history eviction, broker changes after the
+last check, routing-algorithm changes and SDK reconnect races remain outside
+this guarantee. The dedicated deterministic DLQ publisher has its separate
+existing routing contract and is not covered by the new send checks. Source
+regressions authored; compile and live Iggy tests pending.
