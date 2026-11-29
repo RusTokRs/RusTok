@@ -776,3 +776,29 @@ continuity remain operational requirements. Stop/drain writers for migration;
 privileged DDL, prior pruned IDs and restored snapshots are not fenced.
 SQLite/PostgreSQL regression sources are authored; compilation and runtime
 verification remain pending.
+
+## Last-effect dispatch admission (source only)
+
+A relay task installs an event-ID-scoped admission fence through the neutral
+`rustok_core::events` transport boundary. Before the target is invoked, and
+again after Iggy producer setup immediately before direct send, the fence
+checks the exact pending source snapshot, live SQL lease and open attempt.
+The server fanout also checks before entering each required local delivery
+leg, including a leg reached after skipping a confirmed primary. A shared
+monotonic deadline bounds the awaited transport and every admission check;
+SQL locks are released before invoking external or local delivery. The event
+row is reserved without synthetic row updates; PostgreSQL reserves its write
+relation mode and row NOWAIT, SQLite reserves the writer with a zero-row UPDATE.
+A refusal before target entry closes the exact intent as not_started when
+still owned; after target entry failures remain uncertain. The event UUID
+and existing primary-confirmation semantics do not change.
+
+The fence is task-local, does not propagate into spawned work, and does not
+change direct non-relay caller behavior. Adapters must await their effect,
+not detach publication. This is a last-controllable-boundary check, not a
+broker-issued fencing token: a pause after the check, SDK internal retries,
+already transmitted messages, asynchronous handler execution, broker
+replacement and loss of broker deduplication history remain possible.
+No claim of exactly-once delivery or cancellation of a remote effect is made.
+Regression sources are authored, including expired deadline, wrong event ID,
+lost claim and fanout restart; compilation and live-broker evidence are pending.

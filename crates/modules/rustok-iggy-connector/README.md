@@ -72,3 +72,14 @@ unconfirmed and may redeliver the same identity. A successful transport
 reply followed by SQL failure or process death may also redeliver; the
 existing fenced SQL acknowledgement and consumer idempotency still apply.
 No transaction spans the database and the broker.
+
+## Outbox last-effect admission (source only)
+
+The connector checks the active caller-owned dispatch fence after producer
+initialization, immediately before awaiting the direct send, using the same
+canonical event UUID. Bundled mode delegates to that same connector. A
+refusal does not start that send; direct non-relay callers remain compatible.
+No SQL lock spans network I/O. This is not broker-native fencing: SDK
+internal retries, a pause after the check, already sent requests and broker
+identity/deduplication continuity remain outside the guarantee. Source only;
+compilation and live-broker verification are pending.

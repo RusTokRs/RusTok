@@ -709,6 +709,7 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         rustok_outbox::publish_primary_with_checkpoint(envelope.id, true, self.checkpoint_enabled, self.primary.publish(envelope.clone())).await?;
         let event_id = envelope.id;
         let event_type = envelope.event.event_type();
+        rustok_core::events::check_event_dispatch(&event_id.to_string()).await?;
         if let Err(error) = local_bus.publish_root_envelope_and_wait(envelope).await {
             EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
             rustok_telemetry::metrics::record_event_error(event_type, "local_delivery");
@@ -743,6 +744,7 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         if deliver_locally {
             let event_id = envelope.id();
             let event_type = envelope.event_type().to_owned();
+            rustok_core::events::check_event_dispatch(&event_id.to_string()).await?;
             if let Err(error) = local_bus.publish_contract_envelope(envelope).await {
                 EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
                 rustok_telemetry::metrics::record_event_error(
@@ -1086,7 +1088,7 @@ mod tests {
     #[tokio::test]
     async fn durable_fanout_retries_local_projection_without_republishing_confirmed_primary() {
         use rustok_outbox::{OutboxTransport, SysEventsMigration, entity};
-        use sea_orm::{ColumnTrait, Database, EntityTrait, QueryFilter, Set};
+        use sea_orm::{Database, EntityTrait};
         use sea_orm_migration::{MigrationTrait, SchemaManager};
         let db = Database::connect("sqlite::memory:").await.unwrap();
         SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
@@ -1100,7 +1102,13 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         let envelope = EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
         OutboxTransport::new(db.clone()).publish(envelope.clone()).await.unwrap();
+        let config = RelayConfig {
+            backoff_base: Duration::from_millis(1),
+            backoff_max: Duration::from_millis(1),
+            ..Default::default()
+        };
         let relay = OutboxRelay::new(db.clone(), transport)
+            .with_config(config.clone())
             .with_delivery_route("server-external-test-v1");
         assert_eq!(relay.process_pending_once(None).await.unwrap(), 1);
         assert_eq!(primary_receiver.try_recv().unwrap().id, envelope.id);
@@ -1109,13 +1117,14 @@ mod tests {
         assert_eq!(pending.retry_count, 1);
         running.stop().await.unwrap();
         drop(relay);
-        entity::Entity::update_many().filter(entity::Column::Id.eq(envelope.id))
-            .set(entity::ActiveModel { next_attempt_at: Set(None), ..Default::default() })
-            .exec(&db).await.unwrap();
+        // Respect the persisted retry deadline instead of bypassing the
+        // guarded event-state graph by rewriting next_attempt_at.
+        tokio::time::sleep(Duration::from_millis(10)).await;
 
         let (transport, listener_bus) = transport_with_local_delivery_policy(primary, 8, true);
         let running = listen_root(listener_bus, handled.clone(), Arc::new(AtomicBool::new(false)));
         let restarted = OutboxRelay::new(db.clone(), transport)
+            .with_config(config)
             .with_delivery_route("server-external-test-v1");
         assert_eq!(restarted.process_pending_once(None).await.unwrap(), 1);
         let delivered = entity::Entity::find_by_id(envelope.id).one(&db).await.unwrap().unwrap();

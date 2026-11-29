@@ -61,3 +61,13 @@ and [root-delivery decision](../../../DECISIONS/2026-11-18-acknowledged-root-eve
 SQL-only transaction retry admission is owned by `resilience::retry`:
 classify driver PostgreSQL SQLSTATE, explicitly roll back, and bound retries.
 Do not use generic RetryPolicy for authorization transactions or unknown commits.
+
+## Event dispatch admission boundary
+
+`events::EventDispatchFence`, `with_event_dispatch_fence` and
+`check_event_dispatch` carry a caller-owned admission check through an awaited
+transport future without a dependency on Outbox. An active fence can refuse
+a mismatched event or exhausted authority. It must release database locks
+before returning; the check is not a remote broker token. Direct callers
+without a fence retain the existing behavior. Do not spawn/detach an effect
+from a scoped transport; task-local authority does not follow spawned work.

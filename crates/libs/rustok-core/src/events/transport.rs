@@ -1,10 +1,40 @@
 use async_trait::async_trait;
 use sea_orm::DatabaseTransaction;
-use std::any::Any;
+use std::{any::Any, future::Future, sync::Arc};
 use uuid::Uuid;
 
 use crate::{Error, Result};
 use rustok_events::{ContractEventEnvelope, EventEnvelope};
+
+/// A caller-owned, task-scoped admission check at the last controllable
+/// boundary before an event effect. Implementations must release database
+/// locks before returning; this is not a remote broker fencing token.
+#[async_trait]
+pub trait EventDispatchFence: Send + Sync {
+    async fn check(&self, event_id: &str) -> Result<()>;
+}
+
+tokio::task_local! {
+    static EVENT_DISPATCH_FENCE: Arc<dyn EventDispatchFence>;
+}
+
+/// Scope the fence to the awaited transport future. Do not spawn or detach
+/// delivery work: a different task does not inherit the admission authority.
+pub async fn with_event_dispatch_fence<F: Future>(
+    fence: Arc<dyn EventDispatchFence>,
+    future: F,
+) -> F::Output {
+    EVENT_DISPATCH_FENCE.scope(fence, future).await
+}
+
+/// Revalidate an active dispatch before an irreversible effect. Standalone
+/// non-relay callers retain their existing transport contract.
+pub async fn check_event_dispatch(event_id: &str) -> Result<()> {
+    if let Ok(fence) = EVENT_DISPATCH_FENCE.try_with(Arc::clone) {
+        fence.check(event_id).await?;
+    }
+    Ok(())
+}
 
 /// Appends an event using the caller's transaction. The writer leaves commit and
 /// rollback to the caller and returns an error when it cannot persist the event.

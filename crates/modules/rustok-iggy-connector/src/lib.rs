@@ -1016,6 +1016,10 @@ impl IggyConnector for ExternalConnector {
 
             // An empty confirmation list can be a valid duplicate reply.
             // Never fabricate a broker offset or physical durability proof.
+            // Producer setup can await network work after relay admission.
+            // Revalidate immediately before the last controllable send.
+            rustok_core::events::check_event_dispatch(&request.event_id).await
+                .map_err(|error| ConnectorError::Publish(error.to_string()))?;
             producer.send(vec![message]).await
                 .map_err(|e: IggyError| ConnectorError::Publish(e.to_string()))?;
 

@@ -11,7 +11,7 @@ use sea_orm::{
 use serde_json::from_value;
 use uuid::Uuid;
 
-use rustok_core::events::EventTransport;
+use rustok_core::events::{EventDispatchFence, EventTransport, with_event_dispatch_fence};
 use rustok_core::{Error, Result};
 use rustok_events::{ContractEventEnvelope, EventEnvelope};
 
@@ -305,6 +305,30 @@ struct DeliveryScope {
     relay: OutboxRelay,
     model: entity::Model,
     attempt_id: Uuid,
+    deadline: Instant,
+}
+
+impl DeliveryScope {
+    fn ensure_effect_budget(&self) -> Result<()> {
+        if Instant::now() >= self.deadline {
+            return Err(Error::External("outbox dispatch effect deadline expired".into()));
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl EventDispatchFence for DeliveryScope {
+    async fn check(&self, event_id: &str) -> Result<()> {
+        if Uuid::parse_str(event_id).ok() != Some(self.model.id) {
+            return Err(Error::Validation("outbox effect event does not match dispatch scope".into()));
+        }
+        self.ensure_effect_budget()?;
+        let txn = self.relay.db.begin().await?;
+        self.relay.lock_delivery_scope(&txn, self).await?;
+        txn.commit().await?;
+        self.ensure_effect_budget()
+    }
 }
 
 tokio::task_local! {
@@ -332,7 +356,10 @@ where
     if scope.model.id != event_id {
         return Err(Error::Validation("outbox fanout event does not match dispatch scope".into()));
     }
-    if scope.relay.prepare_primary(&scope, local_required, checkpoint_enabled).await? {
+    scope.ensure_effect_budget()?;
+    let skip = scope.relay.prepare_primary(&scope, local_required, checkpoint_enabled).await?;
+    scope.ensure_effect_budget()?;
+    if skip {
         return Ok(());
     }
     publish.await?;
@@ -743,14 +770,20 @@ impl OutboxRelay {
             self.release_unpublished_claim(model, Some(attempt_id)).await?;
             return Err(Error::External(format!("outbox event {event_id} dispatch lease budget exhausted after intent")));
         }
-        let scope = DeliveryScope { relay: self.clone(), model: model.clone(), attempt_id };
+        let deadline = (Instant::now() + publish_timeout)
+            .min(started + self.config.claim_ttl - Duration::from_millis(1));
+        let scope = DeliveryScope { relay: self.clone(), model: model.clone(), attempt_id, deadline };
+        let fence = Arc::new(scope.clone());
+        let mut target_started = false;
         let publish_result = DELIVERY_SCOPE.scope(scope, async {
-            tokio::time::timeout(publish_timeout, async {
+            tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), with_event_dispatch_fence(fence.clone(), async {
+                fence.check(&event_id.to_string()).await?;
+                target_started = true;
                 match envelope {
                     RelayEnvelope::Root(envelope) => self.target.publish(envelope).await,
                     RelayEnvelope::Contract(envelope) => self.target.publish_contract(envelope).await,
                 }
-            }).await
+            })).await
         }).await;
         let publish_result = match publish_result {
             Ok(result) => result,
@@ -759,6 +792,14 @@ impl OutboxRelay {
                 publish_timeout.as_millis()
             ))),
         };
+        if !target_started {
+            // The target future was never entered. The open intent is
+            // proven not_started, even if the preflight itself timed out.
+            self.release_unpublished_claim(model, Some(attempt_id)).await?;
+            return Err(publish_result.err().unwrap_or_else(|| Error::External(
+                "outbox dispatch target was not invoked".into(),
+            )));
+        }
         let elapsed_ms = started.elapsed().as_millis() as u64;
 
         match publish_result {
@@ -857,17 +898,28 @@ impl OutboxRelay {
         if model.claimed_by.is_none() || model.claimed_at.is_none() {
             return Err(Error::External("outbox dispatch has no claim".into()));
         }
-        let result = entity::Entity::update_many()
-            .filter(entity::Column::Id.eq(model.id))
+        let query = entity::Entity::find_by_id(model.id)
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
             .filter(entity::Column::ClaimedBy.eq(model.claimed_by.clone()))
-            .filter(entity::Column::ClaimedAt.eq(model.claimed_at))
-            // No mutation of the claim itself; acquire the event writer lock.
-            .set(entity::ActiveModel { retry_count: Set(model.retry_count), ..Default::default() })
-            .filter(entity::Column::RetryCount.eq(model.retry_count))
-            .exec(txn).await?;
-        self.ensure_claim_owned(model.id, result.rows_affected)?;
-        Self::verify_event_state(txn, model).await
+            .filter(entity::Column::ClaimedAt.eq(model.claimed_at));
+        let current = match txn.get_database_backend() {
+            DatabaseBackend::Postgres => {
+                // The same helper admits subsequent event mutations. Reserve
+                // their relation mode before the row lock, failing on DDL.
+                txn.execute_unprepared("LOCK TABLE sys_events IN ROW EXCLUSIVE MODE NOWAIT").await?;
+                query.lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+                    .one(txn).await?
+            }
+            DatabaseBackend::Sqlite => {
+                txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+                query.one(txn).await?
+            }
+            _ => return Err(Error::Validation("unsupported outbox dispatch backend".into())),
+        };
+        if current.as_ref() != Some(model) {
+            return Err(Error::External(format!("outbox event {} claim snapshot changed", model.id)));
+        }
+        Ok(())
     }
 
     fn claim_token(model: &entity::Model) -> Result<&str> {
@@ -1751,7 +1803,7 @@ mod tests {
         let claimed = relay.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
         let renewed = relay.refresh_claim(&claimed).await.unwrap();
         let AttemptAdmission::Ready(attempt_id) = relay.begin_dispatch_attempt(&renewed).await.unwrap() else { panic!("intent"); };
-        let scope = DeliveryScope { relay: relay.clone(), model: renewed.clone(), attempt_id };
+        let scope = DeliveryScope { relay: relay.clone(), model: renewed.clone(), attempt_id, deadline: Instant::now() + Duration::from_secs(30) };
         DELIVERY_SCOPE.scope(scope, async {
             publish_primary_with_checkpoint(event_id, true, true, async { Ok(()) }).await.unwrap();
         }).await;
@@ -1777,7 +1829,7 @@ mod tests {
         let changed = restarted.clone().with_delivery_route("local-only-v1");
         assert!(matches!(changed.begin_dispatch_attempt(&renewed).await.unwrap(), AttemptAdmission::RouteConflict));
         let AttemptAdmission::Ready(attempt_id) = restarted.begin_dispatch_attempt(&renewed).await.unwrap() else { panic!("intent"); };
-        let scope = DeliveryScope { relay: restarted.clone(), model: renewed.clone(), attempt_id };
+        let scope = DeliveryScope { relay: restarted.clone(), model: renewed.clone(), attempt_id, deadline: Instant::now() + Duration::from_secs(30) };
         DELIVERY_SCOPE.scope(scope, async {
             assert!(publish_primary_with_checkpoint(event_id, false, true, async { Ok(()) }).await.is_err());
             assert!(publish_primary_with_checkpoint(event_id, true, false, async { Ok(()) }).await.is_err());
@@ -1893,6 +1945,47 @@ mod tests {
         assert_eq!(row.status, SysEventStatus::Pending);
         assert!(row.claimed_by.is_none());
         assert_eq!(attempts::Entity::find_by_id(attempt).one(&db).await.unwrap().unwrap().state, attempts::NOT_STARTED);
+    }
+
+    #[tokio::test]
+    async fn last_effect_admission_rejects_expired_budget_and_lost_claim() {
+        let db = database().await;
+        let envelope = EventEnvelope::new(
+            Uuid::new_v4(), None,
+            rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() },
+        );
+        let id = envelope.id;
+        crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
+        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish));
+        let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
+        let claimed = relay.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
+        let renewed = relay.refresh_claim(&claimed).await.unwrap();
+        let AttemptAdmission::Ready(attempt_id) = relay.begin_dispatch_attempt(&renewed).await.unwrap() else { panic!("intent"); };
+        let live = DeliveryScope {
+            relay: relay.clone(), model: renewed.clone(), attempt_id,
+            deadline: Instant::now() + Duration::from_secs(30),
+        };
+        let expired = DeliveryScope { deadline: Instant::now(), ..live.clone() };
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        DELIVERY_SCOPE.scope(expired.clone(), async {
+            assert!(publish_primary_with_checkpoint(id, true, true, async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }).await.is_err());
+        }).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        with_event_dispatch_fence(Arc::new(expired), async {
+            assert!(rustok_core::events::check_event_dispatch(&id.to_string()).await.is_err());
+        }).await;
+        with_event_dispatch_fence(Arc::new(live.clone()), async {
+            assert!(rustok_core::events::check_event_dispatch(&Uuid::new_v4().to_string()).await.is_err());
+            rustok_core::events::check_event_dispatch(&id.to_string()).await.unwrap();
+            relay.release_unpublished_claim(&renewed, Some(attempt_id)).await.unwrap();
+            assert!(rustok_core::events::check_event_dispatch(&id.to_string()).await.is_err());
+        }).await;
+        // No scope outside relay; direct transport compatibility is preserved.
+        rustok_core::events::check_event_dispatch(&id.to_string()).await.unwrap();
+        assert_eq!(attempts::Entity::find_by_id(attempt_id).one(&db).await.unwrap().unwrap().state, attempts::NOT_STARTED);
     }
 
     #[tokio::test]
