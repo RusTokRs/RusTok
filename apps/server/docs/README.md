@@ -1,5 +1,22 @@
 # Documentation: `apps/server`
 
+## Host startup preflight and cancellation
+
+The executable resolves and validates its configured binding and port before
+opening databases, applying migrations or admitting JWT generations. Actual
+socket binding still happens after runtime bootstrap. YAML parse failures
+report the configuration path and available line/column, without displaying
+parser text that could quote secret values.
+
+The shutdown signal also interrupts pending JWT document preparation and the
+initial lease renewal before the HTTP runtime is published. Dropping the
+unpublished supervisor revokes local authority; a durable grant already
+committed retains its conservative lease horizon. Migrations continue to use
+the existing finish-before-exit rule.
+
+The focused configuration redaction regression is unrun; compilation and
+runtime verification remain with the maintainer.
+
 ## Production and platform settings validation hardening (2026-11-28)
 
 Production database validation now requires an explicit URL-authority host; a

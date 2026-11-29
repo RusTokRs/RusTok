@@ -151,6 +151,8 @@ pub async fn run() -> Result<()> {
     };
 
     let mut config = config;
+    // Reject invalid endpoint configuration before any persistent startup work.
+    let (binding, port) = resolve_server_endpoint(&config.server)?;
     apply_auth_environment_overrides(&mut config)?;
     apply_database_environment_overrides(&mut config.database)?;
     let database_url = read_optional_env("DATABASE_URL")?;
@@ -165,7 +167,11 @@ pub async fn run() -> Result<()> {
     // applying migrations, so a bad issuer/secret cannot mutate persistent state.
     let rustok_settings = RustokSettings::from_settings(&Some(config.settings.clone()))
         .map_err(|error| Error::BadRequest(format!("Invalid rustok settings: {error}")))?;
-    let prepared = prepare_jwt_bootstrap(&config, production).await?;
+    let prepared = tokio::select! {
+        biased;
+        _ = &mut shutdown_signal => return Ok(()),
+        result = prepare_jwt_bootstrap(&config, production) => result?,
+    };
     let PreparedJwtBootstrap {
         generation,
         auth_config,
@@ -264,12 +270,16 @@ pub async fn run() -> Result<()> {
         publisher,
         fence,
     };
-    if !supervisor
-        .fence
-        .renew(&supervisor.publisher)
-        .await
-        .map_err(crate::auth::auth_err)?
-    {
+    // No request can use this publisher yet. Cancellation drops the supervisor,
+    // revoking local authority; a committed grant retains its durable horizon.
+    let granted = tokio::select! {
+        biased;
+        _ = &mut shutdown_signal => return Ok(()),
+        result = supervisor.fence.renew(&supervisor.publisher) => {
+            result.map_err(crate::auth::auth_err)?
+        }
+    };
+    if !granted {
         return Err(Error::Message("JWT cluster lease denied at startup".into()));
     }
     tracing::info!(generation, "JWT keyring runtime initialized");
@@ -307,7 +317,6 @@ pub async fn run() -> Result<()> {
             )
             .await?;
 
-            let (binding, port) = resolve_server_endpoint(&config.server)?;
             let listener = tokio::net::TcpListener::bind((binding.as_str(), port)).await?;
             let address = listener.local_addr()?;
             tracing::info!(%address, "RusTok Axum host listening");
@@ -1116,10 +1125,20 @@ async fn load_config() -> Result<HostConfig> {
             path.display()
         ))
     })?;
-    serde_yaml::from_str(&raw).map_err(|error| {
+    parse_host_config(&raw, &path)
+}
+
+fn parse_host_config(raw: &str, path: &Path) -> Result<HostConfig> {
+    serde_yaml::from_str(raw).map_err(|error| {
+        // Serde diagnostics can quote malformed scalar values, including secrets.
+        // Preserve only the source location, never the raw parser message.
+        let location = error.location().map_or_else(String::new, |location| {
+            format!(" (line {}, column {})", location.line(), location.column())
+        });
         Error::Message(format!(
-            "failed to parse configuration file at '{}': {error}",
-            path.display()
+            "failed to parse configuration file at '{}'{}",
+            path.display(),
+            location
         ))
     })
 }
@@ -1995,6 +2014,28 @@ mod tests {
             serde_yaml::from_str::<HostConfig>(source)
                 .unwrap_or_else(|error| panic!("{name} host config is invalid: {error}"));
         }
+    }
+
+    #[test]
+    fn host_config_parse_failure_does_not_disclose_malformed_secret_values() {
+        let raw = r#"
+server:
+  binding: 127.0.0.1
+  port: 5150
+database:
+  uri: 'sqlite::memory:'
+auth:
+  jwt:
+    secret: test-secret
+    expiration: sensitive-value-in-wrong-field
+"#;
+        let error = super::parse_host_config(raw, std::path::Path::new("production.yaml"))
+            .expect_err("invalid expiration must fail")
+            .to_string();
+        assert!(error.contains("production.yaml"));
+        assert!(error.contains("line"));
+        assert!(!error.contains("sensitive-value-in-wrong-field"));
+        assert!(!error.contains("test-secret"));
     }
 
     #[test]
