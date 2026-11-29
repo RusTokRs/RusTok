@@ -268,6 +268,10 @@ impl OutboxConsumer {
                 // registry contention rather than inverting owner locks.
                 txn.execute_unprepared("LOCK TABLE sys_event_consumers IN SHARE MODE NOWAIT")
                     .await?;
+                // Row-level NOWAIT does not cover the implicit table lock.
+                // Do not wait behind a table writer while holding owner locks.
+                txn.execute_unprepared("LOCK TABLE sys_events IN ROW SHARE MODE NOWAIT")
+                    .await?;
             }
             DatabaseBackend::Sqlite => {
                 txn.execute_unprepared(
@@ -324,6 +328,14 @@ impl OutboxConsumer {
             ));
         }
 
+        if backend == DatabaseBackend::Postgres {
+            // Reserve the write-compatible table mode before the lookup so
+            // neither the read nor its subsequent INSERT can wait on a table
+            // maintenance fence. Ordinary ACK writers remain compatible.
+            txn.execute_unprepared(
+                "LOCK TABLE sys_event_consumer_receipts IN ROW EXCLUSIVE MODE NOWAIT",
+            ).await?;
+        }
         let lookup = || receipt::Entity::find()
             .filter(receipt::Column::OutboxEventId.eq(outbox_event_id))
             .filter(receipt::Column::ConsumerKey.eq(consumer_key));
@@ -335,6 +347,10 @@ impl OutboxConsumer {
                 ));
             }
             return Ok(false);
+        }
+        if backend == DatabaseBackend::Postgres {
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
         }
         let acknowledged_at = crate::database_now(txn).await?;
         let affected = receipt::Entity::insert(receipt::ActiveModel {

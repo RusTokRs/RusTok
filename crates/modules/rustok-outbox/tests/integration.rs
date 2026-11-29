@@ -624,6 +624,81 @@ async fn assert_dispatch_attempt_history(db: &DatabaseConnection) -> TestResult<
 }
 
 #[tokio::test]
+async fn postgres_late_owner_and_consumer_admission_reject_table_contention() -> TestResult<()> {
+    use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else { return Ok(()) };
+    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+
+    let schema = db.query_one_raw(Statement::from_string(
+        DatabaseBackend::Postgres, "SELECT current_schema() AS schema_name",
+    )).await?.expect("schema").try_get::<String>("", "schema_name")?;
+    assert!(schema.starts_with("rustok_outbox_test_"));
+    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))?;
+    let mut options = ConnectOptions::new(database_url);
+    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    let second = Database::connect(options).await?;
+    second.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#)).await?;
+
+    let event = seed_event(&db).await?;
+    let consumer = OutboxConsumer::new(db.clone());
+    let key = "consumer.table-fence";
+    consumer.register_required_event_types(key, &[event.event_type.clone()]).await?;
+    let lease = match idempotency::admit(
+        &db, OwnerOperationScope::Tenant(Uuid::new_v4()),
+        "owner", "table-fence", "write", &serde_json::json!({"request": true}),
+    ).await.unwrap() {
+        Admission::Run(lease) => lease,
+        _ => panic!("fresh receipt"),
+    };
+
+    for sql in [
+        "LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE",
+        "LOCK TABLE sys_event_consumer_receipts IN SHARE MODE",
+        "LOCK TABLE outbox_temporal_clock IN ACCESS EXCLUSIVE MODE",
+    ] {
+        let blocker = db.begin().await?;
+        blocker.execute_unprepared(sql).await?;
+        let txn = second.begin().await?;
+        let denied = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            OutboxConsumer::reserve_effect_in_transaction(&txn, key, event.id, &event.event_type),
+        ).await;
+        blocker.rollback().await?;
+        assert!(denied.expect("late consumer ACK must not wait on a table fence").is_err(), "{sql}");
+        txn.rollback().await?;
+    }
+
+    for sql in [
+        "LOCK TABLE owner_operation_receipts IN SHARE MODE",
+        "LOCK TABLE outbox_temporal_clock IN ACCESS EXCLUSIVE MODE",
+    ] {
+        let blocker = db.begin().await?;
+        blocker.execute_unprepared(sql).await?;
+        let txn = second.begin().await?;
+        let denied = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            idempotency::lock_current(&txn, lease),
+        ).await;
+        blocker.rollback().await?;
+        assert!(denied.expect("late owner receipt must not wait on a table fence").is_err(), "{sql}");
+        txn.rollback().await?;
+    }
+
+    let txn = second.begin().await?;
+    idempotency::lock_current(&txn, lease).await.unwrap();
+    assert!(OutboxConsumer::reserve_effect_in_transaction(&txn, key, event.id, &event.event_type).await?);
+    idempotency::complete(&txn, lease, &serde_json::json!({"ok": true})).await.unwrap();
+    txn.commit().await?;
+    let duplicate = second.begin().await?;
+    assert!(!OutboxConsumer::reserve_effect_in_transaction(&duplicate, key, event.id, &event.event_type).await?);
+    duplicate.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn concurrent_consumer_ack_retries_without_waiting_for_the_source_row() -> TestResult<()> {
     let _guard = test_lock().lock().await;
     let Some(db) = setup_db().await? else {

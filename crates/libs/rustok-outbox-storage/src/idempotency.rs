@@ -277,8 +277,15 @@ async fn lock_receipt(
     // Do not UPDATE a receipt merely to lock it: even a no-op UPDATE can
     // invoke triggers and mutate the supposedly authoritative snapshot.
     let row = match txn.get_database_backend() {
-        DbBackend::Postgres => query.lock_with_behavior(LockType::Update, LockBehavior::Nowait)
-            .one(txn).await.map_err(database_error)?,
+        DbBackend::Postgres => {
+            // SELECT FOR UPDATE NOWAIT only fences row contention. Reserve
+            // the table mode needed by subsequent receipt writes as well.
+            txn.execute_unprepared(
+                "LOCK TABLE owner_operation_receipts IN ROW EXCLUSIVE MODE NOWAIT",
+            ).await.map_err(database_error)?;
+            query.lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+                .one(txn).await.map_err(database_error)?
+        }
         DbBackend::Sqlite => {
             // A zero-row write reserves the SQLite writer without firing
             // row-level triggers. Read the receipt only after that fence.
@@ -293,6 +300,10 @@ async fn lock_receipt(
         || row.response_json.is_some() || row.error_json.is_some() || row.completed_at.is_some()
     {
         return Err(lease_lost());
+    }
+    if txn.get_database_backend() == DbBackend::Postgres {
+        txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+            .await.map_err(database_error)?;
     }
     let now = crate::database_now(txn).await.map_err(database_error)?.fixed_offset();
     Ok(Some((row, now)))

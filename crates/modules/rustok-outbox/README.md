@@ -713,3 +713,18 @@ continuity remain operational requirements. Stop/drain writers for migration;
 privileged DDL, prior pruned IDs and restored snapshots are not fenced.
 SQLite/PostgreSQL regression sources are authored; compilation and runtime
 verification remain pending.
+
+## Late owner and consumer table-lock admission (source only)
+
+PostgreSQL row `NOWAIT` does not make implicit relation-lock acquisition
+nonblocking. Transaction-bound consumer ACK now reserves the registry SHARE,
+source ROW SHARE and consumer receipt ROW EXCLUSIVE table modes with NOWAIT,
+then reserves clock ACCESS SHARE before a new receipt's time sample. Owner
+receipt acquisition reserves its table in ROW EXCLUSIVE mode with NOWAIT
+before locking the exact lease row and reserves clock ACCESS SHARE before
+sampling. These modes do not serialize ordinary independent receipt writers.
+A conflicting maintenance/table lock is an admission error: roll back the
+whole owner transaction and retry. This does not fence arbitrary external
+locks, pool waits or owner-domain SQL. SQLite keeps its existing writer
+reservation. PostgreSQL regression source covers conflicting table locks,
+rollback and successful combined ACK/owner completion; runtime checks pending.
