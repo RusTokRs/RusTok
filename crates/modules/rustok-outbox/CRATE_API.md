@@ -20,6 +20,11 @@
 - `pub enum ContractEventWriteOnceError { Conflict, Unavailable }`
 - `pub struct OutboxRelay`, `pub struct RelayConfig`, `pub struct RelayMetricsSnapshot`
 - `pub struct OutboxTransport`
+- `pub struct OutboxConsumer`
+- `OutboxConsumer::register_required_event_types(...)` / `retire_if_drained(...)`
+- `OutboxConsumer::acknowledge_contract_envelope_in_transaction(...)` and
+  `acknowledge_payload_in_transaction(...)` verify source UUID, tenant, event type,
+  and the complete canonical payload inside the owner's transaction
 - `pub trait TransactionalEventWriter`
 - `pub struct SysEventsMigration`
 - `pub struct OutboxRetention`, `pub struct OutboxRetentionConfig`, `pub struct OutboxPruneReport`
