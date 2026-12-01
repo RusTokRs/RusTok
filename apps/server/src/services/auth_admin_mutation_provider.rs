@@ -417,7 +417,7 @@ impl ServerAuthAdminMutationProvider {
                 ));
             }
         }
-        self.ensure_user_admin_credential_deadline(tx, deadline)
+        self.ensure_admin_settlement(tx, context, deadline)
             .await?;
         Ok(LockedOAuthAdminAuthority {
             target,
@@ -454,7 +454,7 @@ impl ServerAuthAdminMutationProvider {
         required: &Permission,
         deadline: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), AuthAdminMutationError> {
-        self.ensure_user_admin_credential_deadline(tx, Some(deadline)).await?;
+        self.ensure_admin_settlement(tx, context, Some(deadline)).await?;
         if !has_effective_permission(&self.request_permissions(context)?, required) {
             return Err(AuthAdminMutationError::Unauthorized);
         }
@@ -485,7 +485,7 @@ impl ServerAuthAdminMutationProvider {
             .await
             .map_err(map_service_error)?;
         let record = build_oauth_app_record(&tx, context, result.app).await?;
-        self.ensure_user_admin_credential_deadline(&tx, authority.deadline)
+        self.ensure_admin_settlement(&tx, context, authority.deadline)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
         Ok(OAuthAppSecretResult {
@@ -881,7 +881,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         .await
         .map_err(map_service_error)?;
         let app = build_oauth_app_record(&tx, context, result.app).await?;
-        self.ensure_user_admin_credential_deadline(&tx, authority.deadline)
+        self.ensure_admin_settlement(&tx, context, authority.deadline)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
         Ok(OAuthAppSecretResult {
@@ -923,7 +923,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         .await
         .map_err(map_service_error)?;
         let record = build_oauth_app_record(&tx, context, app).await?;
-        self.ensure_user_admin_credential_deadline(&tx, authority.deadline)
+        self.ensure_admin_settlement(&tx, context, authority.deadline)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
         Ok(record)
@@ -970,7 +970,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
             .await
             .map_err(map_service_error)?;
         let record = build_oauth_app_record(&tx, context, revoked).await?;
-        self.ensure_user_admin_credential_deadline(&tx, authority.deadline)
+        self.ensure_admin_settlement(&tx, context, authority.deadline)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
         Ok(record)
@@ -994,7 +994,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         OAuthAppService::grant_locked_user_consent(&tx, &authority.target()?, actor, scopes)
             .await
             .map_err(map_service_error)?;
-        self.ensure_user_admin_credential_deadline(&tx, authority.deadline)
+        self.ensure_admin_settlement(&tx, context, authority.deadline)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
         Ok(())
@@ -1038,7 +1038,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
                     return Err(map_service_error(error));
                 }
             }
-            self.ensure_user_admin_credential_deadline(&tx, authority.deadline)
+            self.ensure_admin_settlement(&tx, context, authority.deadline)
                 .await?;
             // Never replay a commit error: transport loss can hide a successful
             // commit. The rollback-only retry helper is unreachable here.

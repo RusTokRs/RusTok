@@ -1,5 +1,22 @@
 # Documentation: `apps/server`
 
+## Auth admin transaction settlement and request lifetime
+
+User/invite and OAuth admin transaction checkpoints now require the exact
+still-valid admitted credential evidence before and after the existing
+transaction-local clock/signing-authority check. A successful locked
+permission decision does not revive a request invalidated during later
+writes, receipt reads or event publication. The check uses the original
+context and task-local state, does not acquire earlier-ranked locks or
+open a second connection, and precedes commit, including idempotent invite
+settlement. Existing operator authority checks use the same helper.
+A failed settlement leaves the transaction uncommitted; existing typed
+pre-commit retries and no-retry-on-commit-error contracts are unchanged.
+This is the last application-side admission checkpoint, not an atomic
+fence against local invalidation after commit is submitted. The regression
+injects terminal scope invalidation during a successful transactional event
+callback and requires rollback of the invite ledger update. Sources unrun.
+
 ## Request-owned lifetime for captured RBAC authority
 
 The task-local admission wrapper now owns a non-cloneable RAII scope guard.

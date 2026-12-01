@@ -358,3 +358,16 @@ transport cleanup, not between polls. Captures cannot extend the owner
 lifetime. No implicit task-local inheritance, streaming-body authority,
 transaction rollback or durable-job authorization is introduced. Source
 regressions are unrun.
+
+## Auth admin transaction settlement (2026-12-01)
+
+User/invite and OAuth admin writes require original credential binding and
+terminal task-local validity before and after the final transaction-local
+clock/signing observation, including idempotent invite settlement. Operator
+settlement uses the same helper. No extra SQL locks, independent checkout,
+or retry of uncertain commits is introduced. Existing durable owner locks
+remain the transaction authority. A failure before commit leaves writes
+uncommitted, including the transactional event. This is a last application
+checkpoint, not atomic synchronization with invalidation after COMMIT is
+submitted. Regression injects invalidation from a successful event callback;
+source is unrun.

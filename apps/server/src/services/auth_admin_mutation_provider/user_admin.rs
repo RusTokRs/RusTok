@@ -582,6 +582,24 @@ impl ServerAuthAdminMutationProvider {
         Ok(())
     }
 
+    /// Settlement reuses the already locked authority and the original
+    /// request ceiling. A deadline alone is insufficient: the scope can
+    /// become terminally invalid while waiting on writes or outbox I/O.
+    /// No earlier-ranked locks or new pool checkout are allowed here.
+    pub(super) async fn ensure_admin_settlement(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        context: &AuthAdminMutationContext,
+        deadline: Option<DateTime<Utc>>,
+    ) -> Result<(), AuthAdminMutationError> {
+        credential_for_admin(context)?;
+        self.ensure_user_admin_credential_deadline(tx, deadline).await?;
+        // The clock/signer observation itself awaited the database. Check
+        // the exact admitted credential again after that last await.
+        credential_for_admin(context)?;
+        Ok(())
+    }
+
     /// Lock the active tenant and any delegated app first, then all existing users
     /// before module and role state. Request evidence
     /// remains a ceiling; the independently resolved live actor must also
@@ -738,7 +756,7 @@ impl ServerAuthAdminMutationProvider {
             RbacService::get_user_role_authoritative(tx, &context.tenant_id, &context.actor_id)
                 .await
                 .map_err(super::internal_admin_error)?;
-        self.ensure_user_admin_credential_deadline(tx, credential_deadline)
+        self.ensure_admin_settlement(tx, context, credential_deadline)
             .await?;
         Ok((target, role, permissions, credential_deadline))
     }
@@ -1038,7 +1056,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 DomainEvent::UserAccountRegistered { user_id: user.id },
             )
             .await?;
-            self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             tx.commit().await.map_err(super::internal_admin_error)?;
             return Ok(ServerAuthAdminMutationProvider::user_record(
@@ -1489,7 +1507,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 ));
             }
 
-            self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             tx.commit().await.map_err(super::internal_admin_error)?;
             if let Some(durable_generation) = durable_generation {
@@ -1611,7 +1629,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     "durable user deletion invalidation is unavailable".to_string(),
                 ));
             }
-            self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             // Commit errors are never retried, including a lost commit response.
             tx.commit().await.map_err(super::internal_admin_error)?;
@@ -1743,7 +1761,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .await
             .map_err(super::super_admin_guard::persistence_error)?;
 
-            self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             // Start the signed lifetime after account and delegation checks.
             let now = rustok_auth::application_clock::verified_now(&tx)
@@ -1807,7 +1825,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // Do not publish an invitation signed by a key that became unusable
             // while the ledger and outbox writes were waiting.
             invite_expiration_from_token(&self.auth_config, &token)?;
-            self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             tx.commit().await.map_err(super::internal_admin_error)?;
 
@@ -1916,7 +1934,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 ));
             }
 
-            self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
 
             // Do not disclose whether the invite exists to an actor whose
@@ -1928,7 +1946,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // revocation prevents acceptance, and an accepted invite cannot
             // emit a subsequent revocation event.
             if invite.revoked_at.is_some() {
-                self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
+                self.ensure_admin_settlement(&tx, context, credential_deadline)
                     .await?;
                 tx.commit().await.map_err(super::internal_admin_error)?;
                 return Ok(invite_record(invite));
@@ -1982,7 +2000,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 },
             )
             .await?;
-            self.ensure_user_admin_credential_deadline(&tx, credential_deadline)
+            self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             tx.commit().await.map_err(super::internal_admin_error)?;
 
@@ -2552,7 +2570,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn invite_revocation_rolls_back_when_runtime_event_transport_fails() {
+    async fn invite_revocation_rolls_back_on_event_failure_or_late_scope_invalidation() {
         use crate::models::{auth_invite_consumptions, auth_invites, tenants, users};
         use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
         use crate::services::server_runtime_context::ServerRuntimeContext;
@@ -2569,7 +2587,7 @@ mod tests {
         };
         use uuid::Uuid;
 
-        struct FailingTransport(AtomicUsize, AtomicBool);
+        struct FailingTransport(AtomicUsize, AtomicBool, AtomicBool);
 
         #[async_trait::async_trait]
         impl EventTransport for FailingTransport {
@@ -2587,6 +2605,9 @@ mod tests {
                 _event: EventEnvelope,
             ) -> rustok_core::Result<()> {
                 self.0.fetch_add(1, Ordering::SeqCst);
+                if self.2.load(Ordering::SeqCst) {
+                    crate::services::rbac_request_scope::invalidate_current_rbac_request_scope_for_all();
+                }
                 if self.1.load(Ordering::SeqCst) {
                     Err(rustok_core::Error::Validation(
                         "injected outbox failure".to_string(),
@@ -2636,7 +2657,7 @@ mod tests {
         .await
         .expect("invite");
         let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
-        let failing = Arc::new(FailingTransport(AtomicUsize::new(0), AtomicBool::new(true)));
+        let failing = Arc::new(FailingTransport(AtomicUsize::new(0), AtomicBool::new(true), AtomicBool::new(false)));
         runtime.shared_insert(failing.clone() as Arc<dyn EventTransport>);
         let provider = super::ServerAuthAdminMutationProvider::new(
             &runtime,
@@ -2694,10 +2715,24 @@ mod tests {
             .expect("invite retained");
         assert!(persisted.revoked_at.is_none());
 
-        // A successful retry emits one event; idempotent retries do not.
+        // A transactional event write can succeed while the request
+        // authority becomes invalid. Its successful result must not
+        // authorize settlement of the pending ledger update.
+        failing.1.store(false, Ordering::SeqCst);
+        failing.2.store(true, Ordering::SeqCst);
+        let invalidated = with_rbac_request_scope(Some(scope()), async {
+            provider.revoke_user_invite(&context, invite_id).await
+        }).await;
+        assert!(matches!(invalidated, Err(AuthAdminMutationError::Unauthorized)));
+        assert_eq!(failing.0.load(Ordering::SeqCst), 2);
+        let persisted = auth_invites::Entity::find_by_id(invite_id)
+            .one(&db).await.unwrap().unwrap();
+        assert!(persisted.revoked_at.is_none());
+
+        // A fresh admitted retry emits one event; idempotent retries do not.
         // The ledger has no issuer or target-role binding and can still
         // be revoked by a current administrator.
-        failing.1.store(false, Ordering::SeqCst);
+        failing.2.store(false, Ordering::SeqCst);
         let revoked = with_rbac_request_scope(Some(scope()), async {
             provider.revoke_user_invite(&context, invite_id).await
         })
@@ -2710,7 +2745,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(retry.revoked_at, revoked.revoked_at);
-        assert_eq!(failing.0.load(Ordering::SeqCst), 2);
+        assert_eq!(failing.0.load(Ordering::SeqCst), 3);
 
         // A committed acceptance receipt is terminal under the same fence.
         let consumed_invite = auth_invites::ActiveModel {
@@ -2751,7 +2786,7 @@ mod tests {
         })
         .await;
         assert!(matches!(result, Err(AuthAdminMutationError::Conflict(_))));
-        assert_eq!(failing.0.load(Ordering::SeqCst), 2);
+        assert_eq!(failing.0.load(Ordering::SeqCst), 3);
 
         // Losing the account fence also denies a previously idempotent retry.
         users::ActiveModel {
@@ -2767,7 +2802,7 @@ mod tests {
         })
         .await;
         assert!(matches!(denied, Err(AuthAdminMutationError::Forbidden(_))));
-        assert_eq!(failing.0.load(Ordering::SeqCst), 2);
+        assert_eq!(failing.0.load(Ordering::SeqCst), 3);
     }
 
     #[test]
