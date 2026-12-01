@@ -38,10 +38,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_event_identity_authority(manager).await?;
         create_outbox_replay_generation_integrity(manager).await?;
         create_outbox_dlq_replay_audit(manager).await?;
+        create_outbox_delete_lock_fence(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_delete_lock_fence(manager).await?;
         drop_outbox_dlq_replay_audit(manager).await?;
         drop_outbox_replay_generation_integrity(manager).await?;
         drop_outbox_event_identity_authority(manager).await?;
@@ -57,6 +59,77 @@ impl MigrationTrait for SysEventsMigration {
         drop_sys_event_consumer_tables(manager).await?;
         drop_owner_operation_receipts_table(manager).await?;
         drop_sys_events_schema(manager).await
+    }
+}
+
+// PostgreSQL executes BEFORE triggers of the same kind in name order.
+// Admit late relation/row locks before any existing eligibility guard or FK
+// cascade reads them. Direct DELETE already holds the parent row, so never
+// wait for the earlier policy or registry authority in this path.
+const POSTGRES_DELETE_LOCK_FENCE: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_delete_locks() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox event deletion requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('LOCK TABLE %I.outbox_event_retention_policy IN ROW SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT id FROM %I.outbox_event_retention_policy WHERE id = 1 FOR SHARE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('LOCK TABLE %I.sys_event_consumers IN SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('LOCK TABLE %I.outbox_dispatch_attempts, %I.outbox_delivery_checkpoints, %I.sys_event_consumer_receipts IN ROW EXCLUSIVE MODE NOWAIT', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA, TG_TABLE_SCHEMA);
+    EXECUTE format('LOCK TABLE %I.outbox_event_identities, %I.outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT 1 FROM %I.outbox_dispatch_attempts WHERE event_id = $1 FOR UPDATE NOWAIT', TG_TABLE_SCHEMA) USING OLD.id;
+    EXECUTE format('SELECT 1 FROM %I.outbox_delivery_checkpoints WHERE event_id = $1 FOR UPDATE NOWAIT', TG_TABLE_SCHEMA) USING OLD.id;
+    EXECUTE format('SELECT 1 FROM %I.sys_event_consumer_receipts WHERE outbox_event_id = $1 FOR UPDATE NOWAIT', TG_TABLE_SCHEMA) USING OLD.id;
+    RETURN OLD;
+END $body$;
+"#;
+
+/// Install an additive direct-delete fence without replacing existing state,
+/// retention or identity guards. SQLite already serializes database writers.
+pub async fn create_outbox_delete_lock_fence(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let db = manager.get_connection();
+    match db.get_database_backend() {
+        DbBackend::Postgres => {
+            let txn = db.begin().await?;
+            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared(POSTGRES_DELETE_LOCK_FENCE).await?;
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_00_delete_lock_fence ON sys_events").await?;
+            txn.execute_unprepared("CREATE TRIGGER outbox_00_delete_lock_fence BEFORE DELETE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_delete_locks()").await?;
+            txn.commit().await
+        }
+        DbBackend::Sqlite => Ok(()),
+        _ => Err(DbErr::Migration("unsupported outbox delete lock fence backend".into())),
+    }
+}
+
+pub async fn drop_outbox_delete_lock_fence(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let db = manager.get_connection();
+    match db.get_database_backend() {
+        DbBackend::Postgres => {
+            let txn = db.begin().await?;
+            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_00_delete_lock_fence ON sys_events").await?;
+            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_delete_locks()").await?;
+            txn.commit().await
+        }
+        DbBackend::Sqlite => Ok(()),
+        _ => Err(DbErr::Migration("unsupported outbox delete lock fence backend".into())),
+    }
+}
+
+#[derive(DeriveMigrationName)]
+pub struct OutboxDeleteLockFenceMigration;
+
+#[async_trait::async_trait]
+impl MigrationTrait for OutboxDeleteLockFenceMigration {
+    fn use_transaction(&self) -> Option<bool> { Some(true) }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create_outbox_delete_lock_fence(manager).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_delete_lock_fence(manager).await
     }
 }
 

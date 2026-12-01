@@ -285,3 +285,19 @@ whole owner transaction and retry. This does not fence arbitrary external
 locks, pool waits or owner-domain SQL. SQLite keeps its existing writer
 reservation. PostgreSQL regression source covers conflicting table locks,
 rollback and successful combined ACK/owner completion; runtime checks pending.
+
+### Direct event deletion lock fence (source only)
+
+Forward platform migration `m20261201_000217_fence_outbox_delete_locks`
+and standalone owner migration install an additive PostgreSQL BEFORE DELETE
+trigger ahead of the existing retention, identity and history guards. Direct
+SQL already holds the parent row, so the trigger admits the policy relation
+and row, registry, cascade write relations and identity/clock read relations
+with NOWAIT, then prelocks only that event's FK children with FOR UPDATE
+NOWAIT. A conflict aborts the DELETE; all existing eligibility guards remain
+in force. The runtime keeps its batch preflight. SQLite writer serialization
+is unchanged. This fences late locks, not the initial direct DELETE parent
+relation/row acquisition or arbitrary external triggers. Drain writers for
+installation; rollback removes only the additive fence. PostgreSQL regression
+sources cover incremental reinstallation, direct child and relation contention,
+and successful retry; execution evidence remains pending.

@@ -91,6 +91,7 @@ mod composition {
     mod m20261128_000213_reserve_outbox_event_identities;
     mod m20261201_000214_fence_outbox_replay_generation;
     mod m20261201_000215_create_outbox_dlq_replay_audit;
+    mod m20261201_000217_fence_outbox_delete_locks;
 
     #[cfg(test)]
     mod contract_tests;
@@ -568,6 +569,7 @@ mod composition {
             m20261128_000213_reserve_outbox_event_identities::Migration,
             m20261201_000214_fence_outbox_replay_generation::Migration,
             m20261201_000215_create_outbox_dlq_replay_audit::Migration,
+            m20261201_000217_fence_outbox_delete_locks::Migration,
         ));
         all
     }

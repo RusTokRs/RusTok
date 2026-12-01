@@ -409,6 +409,12 @@ async fn postgres_retention_skips_locked_delivered_and_failed_events() -> TestRe
     for event in [&delivered[0], &failed[0]] {
         consumer.acknowledge_existing(key, event.id).await?;
     }
+    // The incremental installer must restore the fence on an already
+    // populated schema, and reinstallation must remain idempotent.
+    let manager = SchemaManager::new(&db);
+    rustok_outbox::migration::drop_outbox_delete_lock_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_delete_lock_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_delete_lock_fence(&manager).await?;
     for (table, parent_column) in [
         ("outbox_dispatch_attempts", "event_id"),
         ("outbox_delivery_checkpoints", "event_id"),
@@ -422,8 +428,16 @@ async fn postgres_retention_skips_locked_delivered_and_failed_events() -> TestRe
         )).await?;
         assert!(!rows.is_empty(), "{table}");
         let denied = tokio::time::timeout(std::time::Duration::from_secs(2), retention.prune_once()).await;
+        let direct = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            second.execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres, "DELETE FROM sys_events WHERE id = $1",
+                [delivered[0].id.into()],
+            )),
+        ).await;
         locker.rollback().await?;
         assert!(denied.expect("retention must not wait on locked cascade rows").is_err(), "{table}");
+        assert!(direct.expect("direct DELETE must not wait on locked cascade rows").is_err(), "{table}");
         for event in [&delivered[0], &failed[0]] {
             assert_eq!(entity::Entity::find_by_id(event.id).one(&second).await?.as_ref(), Some(event));
         }
@@ -436,8 +450,37 @@ async fn postgres_retention_skips_locked_delivered_and_failed_events() -> TestRe
         assert!(denied.expect("retention must not wait on cascade relation write admission").is_err(), "{table}");
         assert!(entity::Entity::find_by_id(delivered[0].id).one(&second).await?.is_some());
     }
+    // Direct DELETE can already own the source row while the earlier
+    // retention policy relation or a later history relation is fenced.
+    for sql in [
+        "LOCK TABLE outbox_event_retention_policy IN ACCESS EXCLUSIVE MODE",
+        "LOCK TABLE sys_event_consumers IN ACCESS EXCLUSIVE MODE",
+        "LOCK TABLE outbox_dispatch_attempts IN SHARE MODE",
+        "LOCK TABLE outbox_delivery_checkpoints IN SHARE MODE",
+        "LOCK TABLE sys_event_consumer_receipts IN SHARE MODE",
+        "LOCK TABLE outbox_event_identities IN ACCESS EXCLUSIVE MODE",
+        "LOCK TABLE outbox_temporal_clock IN ACCESS EXCLUSIVE MODE",
+    ] {
+        let locker = db.begin().await?;
+        locker.execute_unprepared(sql).await?;
+        let denied = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            second.execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres, "DELETE FROM sys_events WHERE id = $1",
+                [delivered[0].id.into()],
+            )),
+        ).await;
+        locker.rollback().await?;
+        assert!(denied.expect("direct DELETE must not wait on a late relation").is_err(), "{sql}");
+        assert_eq!(entity::Entity::find_by_id(delivered[0].id).one(&second).await?.as_ref(), Some(&delivered[0]));
+    }
+    let removed = second.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres, "DELETE FROM sys_events WHERE id = $1",
+        [delivered[0].id.into()],
+    )).await?;
+    assert_eq!(removed.rows_affected(), 1);
     let report = retention.prune_once().await?;
-    assert_eq!((report.pruned, report.pruned_failed), (1, 1));
+    assert_eq!((report.pruned, report.pruned_failed), (0, 1));
     for event in [&delivered[0], &failed[0]] {
         assert!(entity::Entity::find_by_id(event.id).one(&second).await?.is_none());
     }
