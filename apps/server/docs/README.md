@@ -279,15 +279,22 @@ including HTTP/1 upgrades. The first-request deadline covers protocol
 detection and the first complete request; Hyper's HTTP/1 header timer also
 covers subsequent requests. Transport shutdown stops accepting, closes the
 listener, requests graceful shutdown on existing connections and waits for
-the configured drain budget. At expiry it aborts remaining transport tasks
-and joins them within a separate two-second grace; deadline expiry is an
-error rather than clean shutdown. GraphQL and build-stream upgrades retain
+one configured drain budget shared by connections and Hyper executor tasks.
+The serving future continuously reaps both task sets, including when no new
+stream is submitted. An unexpected task panic or cancellation stops
+transport admission and triggers the same ordered drain; ordinary peer
+protocol/IO errors remain connection-local. After connections finish,
+executor admission closes atomically and residual tasks receive the
+remaining grace. Only expiry forces abort, followed by a separate
+two-second bounded join. The first transport failure is preserved even if
+cleanup also fails; task failure or deadline expiry is not clean shutdown. GraphQL and build-stream upgrades retain
 their separate WebSocket shutdown contract. See the [transport ADR](../../../DECISIONS/2026-12-01-managed-http-transport.md)
 and [configuration reference](../../../docs/operations/configuration-reference.md#2-server--network-configuration).
 HTTP/2 extended CONNECT negotiation matches Axum's transport setting; the
 application's existing route methods and authorization are unchanged.
-Network regression sources cover graceful HTTP/1 completion and forced HTTP/2
-stream cancellation as well as socket admission and incomplete first requests.
+Network regression sources cover graceful HTTP/1 completion, HTTP/1 and
+HTTP/2 task panic, forced HTTP/2 stream cancellation, residual executor
+completion/timeout, socket admission and incomplete first requests.
 This is not an absolute process-exit deadline, a per-HTTP/2-stream header
 timer, or a durable mutation cancellation guarantee. Tests are unrun.
 

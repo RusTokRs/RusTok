@@ -1,7 +1,7 @@
 //! Host-owned HTTP transport; routing and request policy remain in Axum.
 
 use std::{
-    future::Future,
+    future::{Future, poll_fn},
     io,
     net::SocketAddr,
     pin::Pin,
@@ -91,7 +91,46 @@ impl AsyncWrite for AcceptedIo {
     }
 }
 
-type StreamTasks = Mutex<Option<JoinSet<()>>>;
+/// The serving future is the sole join consumer. Hyper can add tasks from
+/// connection futures without owning the registry or its join lifecycle.
+struct StreamTasks {
+    tasks: Mutex<Option<JoinSet<()>>>,
+    changed: Notify,
+}
+
+impl StreamTasks {
+    fn new() -> Self {
+        Self {
+            tasks: Mutex::new(Some(JoinSet::new())),
+            changed: Notify::new(),
+        }
+    }
+
+    /// Wait for a completion even if the registry is currently empty. A new
+    /// spawn stores a notification permit; polling a nonempty JoinSet
+    /// registers the serving task's waker for task completion.
+    async fn next_finished(&self) -> std::result::Result<(), JoinError> {
+        loop {
+            let result = poll_fn(|cx| {
+                let mut guard = self.tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                match guard.as_mut() {
+                    Some(tasks) => tasks.poll_join_next(cx),
+                    None => Poll::Ready(None),
+                }
+            }).await;
+            if let Some(result) = result {
+                return result;
+            }
+            // Only called before close_and_take, by the serving future.
+            self.changed.notified().await;
+        }
+    }
+
+    fn close_and_take(&self) -> JoinSet<()> {
+        self.tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take().unwrap_or_default()
+    }
+}
 
 // Hyper can spawn HTTP/2 stream futures via its executor. Keep those tasks
 // owned too; a weak reference prevents a task from keeping the registry alive.
@@ -104,26 +143,144 @@ where
 {
     fn execute(&self, future: F) {
         let Some(registry) = self.0.upgrade() else { return };
-        let mut guard = registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = registry.tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(tasks) = guard.as_mut() else { return };
-        while let Some(result) = tasks.try_join_next() {
-            observe_task(result);
-        }
         tasks.spawn(async move { let _ = future.await; });
+        drop(guard);
+        registry.changed.notify_one();
     }
 }
 
-fn observe_task(result: std::result::Result<(), JoinError>) {
-    if let Err(error) = result
-        && !error.is_cancelled()
-    {
-        tracing::error!(failure_code = "http_transport_task_failed", panicked = error.is_panic(), "HTTP transport task failed");
+#[derive(Default)]
+struct TransportFailures {
+    first: Option<&'static str>,
+}
+
+impl TransportFailures {
+    fn record(&mut self, message: &'static str) {
+        if self.first.is_none() {
+            self.first = Some(message);
+        }
+    }
+
+    fn observe_task(
+        &mut self,
+        failure_message: &'static str,
+        result: std::result::Result<(), JoinError>,
+        cancellation_expected: bool,
+    ) {
+        if let Err(error) = result
+            && !(cancellation_expected && error.is_cancelled())
+        {
+            tracing::error!(
+                failure_code = "http_transport_task_failed",
+                task_failure = failure_message,
+                panicked = error.is_panic(),
+                cancelled = error.is_cancelled(),
+                "HTTP transport task failed"
+            );
+            self.record(failure_message);
+        }
+    }
+
+    fn result(self) -> Result<()> {
+        match self.first {
+            Some(message) => Err(Error::Message(message.into())),
+            None => Ok(()),
+        }
     }
 }
 
-async fn join_tasks(tasks: &mut JoinSet<()>) {
-    while let Some(result) = tasks.join_next().await {
-        observe_task(result);
+const CONNECTION_TASK_FAILURE: &str = "HTTP connection task failed";
+const STREAM_TASK_FAILURE: &str = "HTTP/2 executor task failed";
+
+async fn join_tasks(
+    connections: &mut JoinSet<()>,
+    streams: &mut JoinSet<()>,
+    failures: &mut TransportFailures,
+    cancellation_expected: bool,
+) {
+    while !connections.is_empty() || !streams.is_empty() {
+        tokio::select! {
+            result = connections.join_next(), if !connections.is_empty() => {
+                if let Some(result) = result {
+                    failures.observe_task(CONNECTION_TASK_FAILURE, result, cancellation_expected);
+                }
+            }
+            result = streams.join_next(), if !streams.is_empty() => {
+                if let Some(result) = result {
+                    failures.observe_task(STREAM_TASK_FAILURE, result, cancellation_expected);
+                }
+            }
+        }
+    }
+}
+
+/// Keep observing executor completions while connections may still submit
+/// tasks. Closing executor admission earlier could discard accepted HTTP/2
+/// work; closing it later would race the final task snapshot.
+async fn drain_connections(
+    connections: &mut JoinSet<()>,
+    registry: &StreamTasks,
+    failures: &mut TransportFailures,
+) {
+    while !connections.is_empty() {
+        tokio::select! {
+            biased;
+            result = connections.join_next() => {
+                if let Some(result) = result {
+                    failures.observe_task(CONNECTION_TASK_FAILURE, result, false);
+                }
+            }
+            result = registry.next_finished() => {
+                failures.observe_task(STREAM_TASK_FAILURE, result, false);
+            }
+        }
+    }
+}
+
+async fn drain_transport(
+    connections: &mut JoinSet<()>,
+    registry: &StreamTasks,
+    failures: &mut TransportFailures,
+    grace: Duration,
+) {
+    let deadline = Instant::now() + grace;
+    let connection_timeout = tokio::time::timeout_at(
+        deadline,
+        drain_connections(connections, registry, failures),
+    ).await.is_err();
+    if connection_timeout {
+        tracing::error!(failure_code = "http_connection_drain_timeout", pending = connections.len(), "HTTP connection drain expired; aborting remaining tasks");
+        failures.record("HTTP connection drain deadline expired");
+        connections.abort_all();
+    }
+
+    let mut streams = registry.close_and_take();
+    if !connection_timeout {
+        // A connection join does not establish that its executor tasks have
+        // completed. Give those tasks the remaining shared grace, not an
+        // immediate abort or a new full timeout.
+        if tokio::time::timeout_at(
+            deadline,
+            join_tasks(connections, &mut streams, failures, false),
+        ).await.is_ok() {
+            return;
+        }
+        tracing::error!(failure_code = "http_stream_drain_timeout", pending = streams.len(), "HTTP executor task drain expired; aborting remaining tasks");
+        failures.record("HTTP stream drain deadline expired");
+    }
+
+    // Abort both groups before joining either: task cleanup can depend on
+    // resources held by another task. All forced paths have already failed.
+    connections.abort_all();
+    streams.abort_all();
+    if tokio::time::timeout(
+        ABORT_JOIN_GRACE,
+        join_tasks(connections, &mut streams, failures, true),
+    ).await.is_err() {
+        tracing::error!(failure_code = "http_transport_abort_join_timeout", "HTTP tasks did not finish within abort-join grace");
+        failures.record("HTTP transport abort-join deadline expired");
     }
 }
 
@@ -194,15 +351,27 @@ pub(super) async fn serve(
     policy: TransportPolicy,
 ) -> Result<()> {
     let permits = Arc::new(Semaphore::new(policy.max_connections));
-    let registry = Arc::new(Mutex::new(Some(JoinSet::new())));
+    let registry = Arc::new(StreamTasks::new());
     let executor = ScopedExecutor(Arc::downgrade(&registry));
     let mut connections = JoinSet::new();
+    let mut failures = TransportFailures::default();
     loop {
         tokio::select! {
             biased;
             _ = shutdown.wait() => break,
             result = connections.join_next(), if !connections.is_empty() => {
-                if let Some(result) = result { observe_task(result); }
+                if let Some(result) = result {
+                    failures.observe_task(CONNECTION_TASK_FAILURE, result, false);
+                    if failures.first.is_some() {
+                        break;
+                    }
+                }
+            }
+            result = registry.next_finished() => {
+                failures.observe_task(STREAM_TASK_FAILURE, result, false);
+                if failures.first.is_some() {
+                    break;
+                }
             }
             accepted = accept(&listener, Arc::clone(&permits)) => {
                 match accepted {
@@ -222,28 +391,12 @@ pub(super) async fn serve(
             }
         }
     }
+    // A task failure is also a terminal stop: fence upgrades and signal
+    // existing connections before draining them.
     drop(listener);
-    let forced = tokio::time::timeout(policy.shutdown_grace, join_tasks(&mut connections)).await.is_err();
-    if forced {
-        tracing::error!(failure_code = "http_connection_drain_timeout", pending = connections.len(), "HTTP connection drain expired; aborting remaining tasks");
-        connections.abort_all();
-    }
-
-    // All connection futures have finished or received abort. Close executor
-    // admission atomically before taking the remaining stream tasks.
-    let mut streams = registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().unwrap_or_default();
-    streams.abort_all();
-    let joined = tokio::time::timeout(ABORT_JOIN_GRACE, async {
-        tokio::join!(join_tasks(&mut connections), join_tasks(&mut streams));
-    }).await;
-    if joined.is_err() {
-        tracing::error!(failure_code = "http_transport_abort_join_timeout", "HTTP tasks did not finish within abort-join grace");
-        return Err(Error::Message("HTTP transport abort-join deadline expired".into()));
-    }
-    if forced {
-        return Err(Error::Message("HTTP connection drain deadline expired".into()));
-    }
-    Ok(())
+    shutdown.begin().await;
+    drain_transport(&mut connections, &registry, &mut failures, policy.shutdown_grace).await;
+    failures.result()
 }
 
 #[cfg(test)]
@@ -267,6 +420,136 @@ mod tests {
         }
         assert_eq!(parse_limit("LIMIT", None, 15, 120).unwrap(), 15);
         assert_eq!(parse_limit("LIMIT", Some("120"), 15, 120).unwrap(), 120);
+    }
+
+    #[tokio::test]
+    async fn executor_completion_is_observed_without_another_spawn() {
+        let registry = Arc::new(StreamTasks::new());
+        let executor = ScopedExecutor(Arc::downgrade(&registry));
+        let mut completion = Box::pin(registry.next_finished());
+        assert!(tokio::time::timeout(Duration::from_millis(10), completion.as_mut()).await.is_err());
+        executor.execute(async { panic!("test executor task failure"); });
+        let result = tokio::time::timeout(Duration::from_secs(1), completion)
+            .await.expect("executor completion wakes the owner");
+        let mut failures = TransportFailures::default();
+        failures.observe_task(STREAM_TASK_FAILURE, result, false);
+        assert!(failures.result().unwrap_err().to_string().contains(STREAM_TASK_FAILURE));
+        assert!(registry.close_and_take().is_empty());
+    }
+
+    #[tokio::test]
+    async fn residual_executor_work_is_drained_instead_of_immediately_aborted() {
+        let registry = Arc::new(StreamTasks::new());
+        let executor = ScopedExecutor(Arc::downgrade(&registry));
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
+        executor.execute(async move {
+            entered_tx.send(()).expect("executor task started");
+            release_rx.await.expect("release executor work");
+            finished_tx.send(()).expect("executor task completed");
+        });
+        entered_rx.await.expect("executor work is pending");
+        let mut connections = JoinSet::new();
+        let mut failures = TransportFailures::default();
+        let mut drain = Box::pin(drain_transport(
+            &mut connections,
+            &registry,
+            &mut failures,
+            Duration::from_secs(2),
+        ));
+        assert!(tokio::time::timeout(Duration::from_millis(10), drain.as_mut()).await.is_err());
+        release_tx.send(()).expect("executor work must still be owned");
+        drain.await;
+        finished_rx.await.expect("executor work completed normally");
+        failures.result().expect("residual work drained cleanly");
+    }
+
+    #[tokio::test]
+    async fn residual_executor_timeout_is_not_clean_shutdown() {
+        let registry = Arc::new(StreamTasks::new());
+        let executor = ScopedExecutor(Arc::downgrade(&registry));
+        executor.execute(std::future::pending::<()>());
+        let mut connections = JoinSet::new();
+        let mut failures = TransportFailures::default();
+        drain_transport(&mut connections, &registry, &mut failures, Duration::from_millis(10)).await;
+        assert!(failures.result().unwrap_err().to_string().contains("stream drain deadline"));
+    }
+
+    #[tokio::test]
+    async fn cleanup_timeout_does_not_replace_first_transport_failure() {
+        let registry = Arc::new(StreamTasks::new());
+        let executor = ScopedExecutor(Arc::downgrade(&registry));
+        executor.execute(std::future::pending::<()>());
+        let mut connections = JoinSet::new();
+        let mut failures = TransportFailures::default();
+        failures.record(CONNECTION_TASK_FAILURE);
+        drain_transport(&mut connections, &registry, &mut failures, Duration::from_millis(10)).await;
+        assert!(failures.result().unwrap_err().to_string().contains(CONNECTION_TASK_FAILURE));
+    }
+
+    async fn panic_handler() -> &'static str {
+        panic!("test HTTP handler panic");
+    }
+
+    #[tokio::test]
+    async fn http1_task_panic_stops_admission_and_fails_transport() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = shutdown();
+        let task = tokio::spawn(serve(
+            listener,
+            Router::new().route("/", get(panic_handler)),
+            stop.clone(),
+            TransportPolicy {
+                max_connections: 1,
+                header_timeout: Duration::from_secs(2),
+                shutdown_grace: Duration::from_secs(2),
+            },
+        ));
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        let error = tokio::time::timeout(Duration::from_secs(5), task)
+            .await.expect("transport stops without an OS signal")
+            .expect("transport owner joins").unwrap_err();
+        assert!(error.to_string().contains(CONNECTION_TASK_FAILURE));
+        assert!(stop.is_stopping());
+    }
+
+    #[tokio::test]
+    async fn http2_task_panic_stops_admission_without_another_stream() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = shutdown();
+        let task = tokio::spawn(serve(
+            listener,
+            Router::new().route("/", get(panic_handler)),
+            stop.clone(),
+            TransportPolicy {
+                max_connections: 1,
+                header_timeout: Duration::from_secs(2),
+                shutdown_grace: Duration::from_secs(2),
+            },
+        ));
+        let client = TcpStream::connect(address).await.unwrap();
+        let (mut sender, connection) = hyper::client::conn::http2::handshake(
+            hyper_util::rt::TokioExecutor::new(),
+            TokioIo::new(client),
+        ).await.unwrap();
+        let driver = tokio::spawn(connection);
+        let request = hyper::Request::builder()
+            .uri("http://localhost/")
+            .body(Body::empty()).unwrap();
+        let request_task = tokio::spawn(async move { sender.send_request(request).await });
+        let error = tokio::time::timeout(Duration::from_secs(5), task)
+            .await.expect("executor failure stops transport without another stream")
+            .expect("transport owner joins").unwrap_err();
+        assert!(error.to_string().contains(STREAM_TASK_FAILURE));
+        assert!(stop.is_stopping());
+        request_task.abort();
+        let _ = request_task.await;
+        driver.abort();
+        let _ = driver.await;
     }
 
     #[tokio::test]
