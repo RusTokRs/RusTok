@@ -207,7 +207,12 @@ for admission checks that span multiple relation reads. This is an optimistic
 change detector, not an acquisition of the role/user mutation locks or an
 authorization decision. Missing/invalid epochs fail closed; membership and
 role-grant ABA remain visible. Artifact grants and module policy are separate
-authority domains.
+authority domains. Final human credential admission and asynchronous scope
+revalidation also require the original effective permissions to be covered
+by persisted grants in the same statement as the revision observation.
+Equal revisions after restore do not prove grant coverage. OAuth/module
+narrowing is preserved; no newly granted permission enters the old scope.
+This is not a database-incarnation identity or an effect-time fence.
 
 ### Standalone role writer ordering
 

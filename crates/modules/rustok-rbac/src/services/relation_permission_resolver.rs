@@ -152,6 +152,15 @@ impl<C: ConnectionTrait> ConnectionRelationPermissionStore<'_, C> {
         permissions: &[Permission],
         revision: &StaticActorAuthorityRevision,
     ) -> Result<bool, sea_orm::DbErr> {
+        let (current, grants) = self.read_typed_grants_and_revision(tenant_id, user_id).await?;
+        Ok(current.as_ref() == Some(revision) && grants == permissions)
+    }
+
+    async fn read_typed_grants_and_revision(
+        &self,
+        tenant_id: &uuid::Uuid,
+        user_id: &uuid::Uuid,
+    ) -> Result<(Option<StaticActorAuthorityRevision>, Vec<Permission>), sea_orm::DbErr> {
         // Both branches use one statement snapshot. Tag and union them
         // instead of repeating the entire grant set for every role.
         let sql = format!(
@@ -176,8 +185,7 @@ impl<C: ConnectionTrait> ConnectionRelationPermissionStore<'_, C> {
             }
         }
         let current = decode_static_actor_authority_revision(&revision_rows)?;
-        Ok(current.as_ref() == Some(revision)
-            && normalize_permissions(grants) == permissions)
+        Ok((current, normalize_permissions(grants)))
     }
 }
 
@@ -330,6 +338,29 @@ impl crate::PermissionResolver for SeaOrmRelationPermissionStore {
         )
         .await
     }
+}
+
+/// Validate an already-admitted human permission ceiling and its original
+/// membership/role revision in one owner statement. Module and OAuth filtering
+/// may narrow the admitted set, so require effective coverage, not equality.
+/// Never expand the admitted set; this is an observation, not a revocation fence.
+pub async fn static_actor_authority_covers_on<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: &uuid::Uuid,
+    user_id: &uuid::Uuid,
+    admitted: &[Permission],
+    revision: &StaticActorAuthorityRevision,
+) -> Result<bool, sea_orm::DbErr> {
+    if tenant_id.is_nil() || user_id.is_nil() {
+        return Ok(false);
+    }
+    let (current, grants) = ConnectionRelationPermissionStore { db }
+        .read_typed_grants_and_revision(tenant_id, user_id)
+        .await?;
+    Ok(current.as_ref() == Some(revision)
+        && admitted.iter().all(|permission| {
+            crate::has_effective_permission_in_set(&grants, permission)
+        }))
 }
 
 /// Evaluate current persisted grants through the canonical tenant policy engine,
@@ -896,6 +927,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn static_scope_coverage_requires_current_grants_even_at_equal_revision() {
+        use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE users (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, rbac_membership_revision BIGINT NOT NULL);
+             CREATE TABLE roles (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, grant_revision BIGINT NOT NULL);
+             CREATE TABLE permissions (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, resource TEXT NOT NULL, action TEXT NOT NULL);
+             CREATE TABLE user_roles (user_id TEXT NOT NULL, role_id TEXT NOT NULL);
+             CREATE TABLE role_permissions (role_id TEXT NOT NULL, permission_id TEXT NOT NULL)",
+        ).await.unwrap();
+        let tenant = uuid::Uuid::new_v4();
+        let user = uuid::Uuid::new_v4();
+        let role = uuid::Uuid::new_v4();
+        let permission = uuid::Uuid::new_v4();
+        for (sql, values) in [
+            ("INSERT INTO users VALUES (?1, ?2, 7)", vec![user.into(), tenant.into()]),
+            ("INSERT INTO roles VALUES (?1, ?2, 9)", vec![role.into(), tenant.into()]),
+            ("INSERT INTO permissions VALUES (?1, ?2, 'users', 'manage')", vec![permission.into(), tenant.into()]),
+            ("INSERT INTO user_roles VALUES (?1, ?2)", vec![user.into(), role.into()]),
+            ("INSERT INTO role_permissions VALUES (?1, ?2)", vec![role.into(), permission.into()]),
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, sql, values))
+                .await.unwrap();
+        }
+        let revision = crate::read_static_actor_authority_revision_on(&db, tenant, user).await.unwrap();
+        let admitted = [Permission::USERS_READ];
+        let covers = || super::static_actor_authority_covers_on(&db, &tenant, &user, &admitted, &revision);
+        // A delegated scope can be narrower than the persisted manage grant.
+        assert!(covers().await.unwrap());
+        assert!(!super::static_actor_authority_covers_on(
+            &db, &uuid::Uuid::new_v4(), &user, &[], &revision,
+        ).await.unwrap());
+        // Trigger-free fixture models restored content with reused revisions.
+        db.execute_unprepared("UPDATE permissions SET action = 'update'").await.unwrap();
+        assert_eq!(crate::read_static_actor_authority_revision_on(&db, tenant, user).await.unwrap(), revision);
+        assert!(!covers().await.unwrap());
+        db.execute_unprepared("UPDATE permissions SET action = 'read'").await.unwrap();
+        assert!(covers().await.unwrap());
+        assert!(!super::static_actor_authority_covers_on(
+            &db, &tenant, &user, &[Permission::USERS_MANAGE], &revision,
+        ).await.unwrap());
+        db.execute_unprepared("UPDATE roles SET grant_revision = 10").await.unwrap();
+        assert!(!covers().await.unwrap());
+        db.execute_unprepared("DROP TABLE role_permissions").await.unwrap();
+        assert!(covers().await.is_err());
+    }
+
+    #[tokio::test]
     #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_cached_grant_equivalence_observes_raw_writes_and_cascades() {
         use sea_orm::{ConnectionTrait, Database, DbBackend, TransactionTrait};
@@ -937,6 +1016,9 @@ mod tests {
             &tx, tenant, user,
         ).await.unwrap();
         assert!(store.cached_grants_match(&tenant, &user, &expected, Some(&revision)).await.unwrap());
+        assert!(super::static_actor_authority_covers_on(
+            &tx, &tenant, &user, &expected, &revision,
+        ).await.unwrap());
         tx.execute_unprepared(&format!("UPDATE permissions SET action = '*' WHERE id = '{permission}'"))
             .await.unwrap();
         assert!(store.cached_grants_match(&tenant, &user, &expected, Some(&revision)).await.unwrap());
@@ -955,6 +1037,9 @@ mod tests {
             revision,
         );
         assert!(!store.cached_grants_match(&tenant, &user, &expected, Some(&revision)).await.unwrap());
+        assert!(!super::static_actor_authority_covers_on(
+            &tx, &tenant, &user, &expected, &revision,
+        ).await.unwrap());
         assert!(store.cached_grants_match(&tenant, &user, &[], Some(&revision)).await.unwrap());
         tx.execute_unprepared(&format!(
             "INSERT INTO permissions VALUES ('{permission}', '{tenant}', 'modules', 'manage');

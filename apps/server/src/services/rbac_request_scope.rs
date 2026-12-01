@@ -479,12 +479,12 @@ pub(crate) async fn ensure_scope_authority(
     // credential check above. Authenticated humans need both observations.
     if let Some(expected) = state.scope.static_revision.as_ref() {
         let current = match db {
-            Some(db) => rustok_rbac::read_static_actor_authority_revision_on(
-                db, *tenant_id, *actor_id,
-            ).await.ok(),
-            None => None,
+            Some(db) => rustok_rbac::static_actor_authority_covers_on(
+                db, tenant_id, actor_id, &state.scope.permissions, expected.as_ref(),
+            ).await.is_ok_and(|covers| covers),
+            None => false,
         };
-        if current.as_ref() != Some(expected.as_ref()) {
+        if !current {
             state.valid.store(false, Ordering::Release);
         }
     } else if state.scope.credential.as_ref().is_some_and(|credential| {

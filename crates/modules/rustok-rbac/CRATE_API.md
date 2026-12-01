@@ -20,6 +20,10 @@
   - `PermissionCacheResolutionError<E>` distinguishes store failure from exhausted
     cache-generation validation. Cached resolution returns this typed error;
     runtime adapters must map it without creating an authorization decision.
+  - `static_actor_authority_covers_on`: observe the original membership/role
+    revision and effective coverage of an admitted human permission ceiling in
+    one statement. Missing subject, changed revision or uncovered grants deny;
+    observation errors propagate. No scope expansion or transaction fence.
   - `evaluate_all_permissions`, `evaluate_any_permission`, `evaluate_single_permission`
   - `authorize_all_permissions`, `authorize_any_permission`, `authorize_permission`
   - `check_all_permissions`, `check_any_permission`, `check_permission`

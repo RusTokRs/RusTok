@@ -1121,9 +1121,10 @@ async fn revalidate_admitted_authority(
         {
             return Err(changed);
         }
-        let current_revision =
-            read_static_authority_revision(db, tenant_id, original_user.id).await?;
-        if static_revision != Some(&current_revision) {
+        let revision = static_revision.ok_or(changed)?;
+        if !rustok_rbac::static_actor_authority_covers_on(
+            db, &tenant_id, &original_user.id, permissions, revision,
+        ).await.map_err(|_| database_error)? {
             return Err(changed);
         }
         current_policy

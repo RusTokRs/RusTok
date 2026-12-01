@@ -1,5 +1,18 @@
 # Implementation plan for `rustok-rbac`
 
+## Coherent human snapshot coverage (verification pending; 2026-12-01)
+
+Final HTTP/WS human admission and async scope checks now require both the
+original static revision and effective coverage of the admitted grant ceiling
+from one typed owner observation. Reuse the cache's grant/revision snapshot
+query, preserve module/OAuth narrowing, reject missing subjects and storage
+errors, and never widen the scope. Regression sources model equal revisions
+with different persisted grants on SQLite and PostgreSQL, wildcard narrowing,
+revision drift, unavailable storage and host admission/scope denial. Equal
+restored authority, independent database incarnation identity, synchronous
+gates and commit-time effect fencing remain separate. Compile and execution
+evidence pending.
+
 ## Reused-generation notification coverage (verification pending; 2026-12-01)
 
 The host no longer treats a matching scalar generation and predecessor as

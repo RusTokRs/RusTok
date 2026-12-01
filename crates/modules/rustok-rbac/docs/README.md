@@ -432,11 +432,17 @@ and in-flight transaction authority remain separate boundaries. Source tests unr
 ## Durable static request revision checks
 
 The host retains the owner membership and role grant revision from admission.
-Scope-aware service checks and GraphQL root admission compare it through the
-single-statement owner reader. Raw relation changes and ABA cannot pass a
-subsequent matching check merely because no notification arrived. WebSocket
-revalidation also binds the revision. This adds a read, not a transaction
-fence. Synchronous consumers retain their separate contract.
+Final human credential admission and scope-aware service/GraphQL checks
+require both the original revision and effective coverage of the admitted
+permissions from one owner statement, reusing the typed grant/revision
+reader. Raw relation changes and ordinary ABA cannot pass a subsequent
+matching check merely because no notification arrived; restored equal
+counters cannot hide missing admitted grants. Module and OAuth restriction
+may narrow the set, so coverage is not exact set equality. A changed or
+unavailable observation invalidates the scope rather than refreshing it.
+WebSocket revalidation also binds the revision. This adds a read, not a
+transaction fence or independent restore witness; equivalent restored
+authority and synchronous consumers remain separate boundaries.
 Source regressions are unrun.
 
 Matching authenticated scopes also check live tenant/account, recovery

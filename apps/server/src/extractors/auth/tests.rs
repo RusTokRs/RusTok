@@ -1697,6 +1697,49 @@ async fn final_authority_check_rejects_membership_aba_and_revoked_session() {
 
 #[tokio::test]
 #[serial_test::serial]
+async fn equal_static_revision_does_not_authorize_uncovered_snapshot_grants() {
+    use crate::services::rbac_request_scope::{
+        RbacRequestScope, ensure_scope_authority, with_rbac_request_scope,
+    };
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let runtime = test_auth_runtime(db.clone());
+    let tenant = tenants::ActiveModel::new("Restored grants", &format!("tenant-{}", Uuid::new_v4()))
+        .insert(&db).await.unwrap();
+    let (user, session_id) = insert_user_with_session(&db, tenant.id, UserStatus::Active).await;
+    rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(
+        &db, tenant.id, user.id, UserRole::Customer,
+    ).await.unwrap();
+    let config = runtime.require_auth_config().unwrap();
+    let token = encode_access_token(config, user.id, tenant.id, UserRole::Customer, session_id).unwrap();
+    let claims = crate::auth::decode_access_token(config, &token).unwrap();
+    let mut admitted = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
+        .await.unwrap();
+    let genuine = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
+    with_rbac_request_scope(Some(genuine), async {
+        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_ok());
+    }).await;
+
+    // Model a retained pre-restore snapshot whose revisions have been reused.
+    // The current relation graph never grants this permission to the customer.
+    assert!(!rustok_rbac::has_effective_permission_in_set(
+        &admitted.permissions, &Permission::SETTINGS_MANAGE,
+    ));
+    admitted.permissions.push(Permission::SETTINGS_MANAGE);
+    let revision = admitted.static_authority_revision.as_ref().unwrap();
+    assert!(super::revalidate_admitted_authority(
+        &runtime, tenant.id, &claims, &token, &admitted.user, &admitted.permissions,
+        &admitted.inferred_role, AuthPrincipalKind::DirectUser, None,
+        admitted.access_token_expires_at, Utc::now(), Some(revision.as_ref()),
+    ).await.is_err());
+    let scope = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
+    with_rbac_request_scope(Some(scope), async {
+        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_err());
+        assert!(RbacService::get_user_permissions(&db, &tenant.id, &user.id).await.is_err());
+    }).await;
+}
+
+#[tokio::test]
+#[serial_test::serial]
 async fn admitted_direct_scope_rejects_revoked_session_without_rbac_notification() {
     use crate::services::rbac_request_scope::{
         RbacRequestScope, ensure_scope_authority, with_rbac_request_scope,

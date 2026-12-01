@@ -116,3 +116,15 @@ closed. Callers must retain the transaction through the effect. Raw user
 status DML bypassing the owner, privileged database maintenance, and complete
 cross-owner lock ordering are not covered by this change. PostgreSQL
 regression source authored; compilation and execution remain pending.
+
+## Human request snapshot coverage after restore (2026-12-01)
+
+Revision equality alone cannot establish that the restored relation graph
+still covers a human request's admitted permissions. Final HTTP/WS admission
+and scope-aware asynchronous checks observe revision and typed grants in one
+RBAC owner statement. Require effective coverage of each admitted permission
+rather than exact grant equality: module and OAuth filtering can narrow the
+original set. A changed revision, missing subject, missing coverage or read
+failure denies; the scope is not widened. No new schema or transport changes.
+This does not identify a database incarnation, detect every equivalent-content
+restore, or fence subsequent effects. Regression sources are unrun.
