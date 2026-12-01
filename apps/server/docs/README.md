@@ -1320,6 +1320,11 @@ and verifies the complete expected persisted row before commit. Suppressed
 or changed settlement aborts rather than returning normal false/success.
 SQLite fault-injection regressions authored, unrun. PostgreSQL contention and
 mounted verification remain pending.
+Exact session revocation writes and full-row settlement now also cover both
+logout paths and historical refresh replay; logout verifies after the outbox
+write, and replay preserves the locked row except for the revocation markers
+and predecessor digest removal. A mismatch aborts the owner transaction.
+SQLite fault-injection regression sources are unrun.
 
 Direct-session rotation records the outgoing hash and its rotation time in
 `session_refresh_history` atomically with replacement. Replay of any recorded

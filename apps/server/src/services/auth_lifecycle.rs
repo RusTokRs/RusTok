@@ -1788,11 +1788,8 @@ impl AuthLifecycleService {
             user_id = %session.user_id,
             "refresh token reuse detected; revoking session lineage"
         );
-        let mut active: sessions::ActiveModel = session.into();
-        active.revoked_at = Set(Some(now.into()));
-        active.updated_at = Set(now.into());
-        active.previous_token_hash = Set(None);
-        active.update(txn).await.map_err(AuthLifecycleError::from)?;
+        let expected = Self::write_exact_session_revocation(txn, session, now, true).await?;
+        Self::verify_exact_session_revocation(txn, &expected).await?;
         Ok(None)
     }
 
@@ -2263,10 +2260,7 @@ impl AuthLifecycleService {
         let tenant_id = session.tenant_id;
         let user_id = session.user_id;
         let now = Utc::now();
-        let mut active: sessions::ActiveModel = session.into();
-        active.revoked_at = Set(Some(now.into()));
-        active.updated_at = Set(now.into());
-        active.update(tx).await?;
+        let expected = Self::write_exact_session_revocation(tx, session, now, false).await?;
         Self::publish_user_event_in_tx(
             ctx,
             tx,
@@ -2274,7 +2268,62 @@ impl AuthLifecycleService {
             user_id,
             DomainEvent::UserLoggedOut { user_id },
         )
-        .await
+        .await?;
+        // Event persistence may itself invoke database triggers. Verify the
+        // exact terminal session only after all transactional side effects.
+        Self::verify_exact_session_revocation(tx, &expected).await
+    }
+
+    /// The caller already owns the exact user/session fences. Preserve the
+    /// locked row as the expected settlement, except for the explicit
+    /// revocation fields (and the replay-only predecessor removal).
+    async fn write_exact_session_revocation(
+        tx: &DatabaseTransaction,
+        mut expected: sessions::Model,
+        now: chrono::DateTime<Utc>,
+        clear_predecessor: bool,
+    ) -> Result<sessions::Model, AuthLifecycleError> {
+        let revoked_at = recovery_persisted_timestamp(tx, now)?;
+        let mut query = sessions::Entity::update_many()
+            .col_expr(sessions::Column::RevokedAt, Expr::value(now))
+            .col_expr(sessions::Column::UpdatedAt, Expr::value(now))
+            .filter(sessions::Column::Id.eq(expected.id))
+            .filter(sessions::Column::TenantId.eq(expected.tenant_id))
+            .filter(sessions::Column::UserId.eq(expected.user_id))
+            .filter(sessions::Column::RevokedAt.is_null());
+        if clear_predecessor {
+            query = query.col_expr(
+                sessions::Column::PreviousTokenHash,
+                Expr::value(Option::<String>::None),
+            );
+            expected.previous_token_hash = None;
+        }
+        let result = query.exec(tx).await?;
+        if result.rows_affected != 1 {
+            return Err(AuthLifecycleError::Internal(Error::Message(
+                "exact session revocation did not affect one row".into(),
+            )));
+        }
+        expected.revoked_at = Some(revoked_at);
+        expected.updated_at = revoked_at;
+        Ok(expected)
+    }
+
+    async fn verify_exact_session_revocation(
+        tx: &DatabaseTransaction,
+        expected: &sessions::Model,
+    ) -> Result<(), AuthLifecycleError> {
+        let persisted = sessions::Entity::find_by_id(expected.id)
+            .filter(sessions::Column::TenantId.eq(expected.tenant_id))
+            .filter(sessions::Column::UserId.eq(expected.user_id))
+            .one(tx)
+            .await?;
+        if persisted.as_ref() != Some(expected) {
+            return Err(AuthLifecycleError::Internal(Error::Message(
+                "exact session revocation did not settle".into(),
+            )));
+        }
+        Ok(())
     }
 
     /// List active sessions for a user, newest first (max `limit`).
@@ -2452,30 +2501,9 @@ impl AuthLifecycleService {
                 .filter(sessions::Column::RevokedAt.is_null())
                 .one(&tx)
                 .await?;
-            if let Some(mut expected) = target {
-                let revoked_at = recovery_persisted_timestamp(&tx, now)?;
-                expected.revoked_at = Some(revoked_at);
-                expected.updated_at = revoked_at;
-                let result = sessions::Entity::update_many()
-                    .col_expr(sessions::Column::RevokedAt, Expr::value(now))
-                    .col_expr(sessions::Column::UpdatedAt, Expr::value(now))
-                    .filter(sessions::Column::TenantId.eq(tenant_id))
-                    .filter(sessions::Column::UserId.eq(user_id))
-                    .filter(sessions::Column::Id.eq(target_id))
-                    .filter(sessions::Column::RevokedAt.is_null())
-                    .exec(&tx)
-                    .await?;
-                // A trigger can suppress the UPDATE or change/delete its row.
-                let persisted = sessions::Entity::find_by_id(target_id)
-                    .filter(sessions::Column::TenantId.eq(tenant_id))
-                    .filter(sessions::Column::UserId.eq(user_id))
-                    .one(&tx)
-                    .await?;
-                if result.rows_affected != 1 || persisted.as_ref() != Some(&expected) {
-                    return Err(AuthLifecycleError::Internal(Error::Message(
-                        "single session revocation did not settle".into(),
-                    )));
-                }
+            if let Some(target) = target {
+                let expected = Self::write_exact_session_revocation(&tx, target, now, false).await?;
+                Self::verify_exact_session_revocation(&tx, &expected).await?;
                 1
             } else {
                 0
@@ -5153,44 +5181,41 @@ mod tests {
         )
         .await;
 
-        db.execute_unprepared(
-            "CREATE TRIGGER fail_refresh_reuse_revocation
-             BEFORE UPDATE ON sessions
-             WHEN NEW.revoked_at IS NOT NULL
-             BEGIN
-                 SELECT RAISE(ABORT, 'simulated refresh-reuse revocation failure');
-             END;",
-        )
-        .await
-        .expect("install revocation failure trigger");
         let config = test_auth_config("refresh-reuse-failure-secret", 600, 3600);
-
+        for trigger in [
+            "CREATE TRIGGER fail_refresh_reuse_revocation BEFORE UPDATE ON sessions
+             WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
+             BEGIN SELECT RAISE(ABORT, 'simulated refresh-reuse revocation failure'); END;",
+            "CREATE TRIGGER fail_refresh_reuse_revocation BEFORE UPDATE ON sessions
+             WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
+             BEGIN SELECT RAISE(IGNORE); END;",
+            "CREATE TRIGGER fail_refresh_reuse_revocation AFTER UPDATE ON sessions
+             WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
+             BEGIN UPDATE sessions SET user_agent = 'unexpected mutation'
+                   WHERE id = NEW.id; END;",
+        ] {
+            db.execute_unprepared(trigger).await.expect("install fault");
+            let result = AuthLifecycleService::refresh_with_config_db(
+                &db, &config, tenant.id, previous_token, false, None, None,
+            )
+            .await;
+            assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
+            db.execute_unprepared("DROP TRIGGER fail_refresh_reuse_revocation")
+                .await.expect("remove fault");
+            let stored = sessions::Entity::find_by_id(session.id)
+                .one(&db).await.expect("read session").expect("session");
+            assert_eq!(stored, session, "failed replay revocation must roll back");
+        }
         let result = AuthLifecycleService::refresh_with_config_db(
-            &db,
-            &config,
-            tenant.id,
-            previous_token,
-            false,
-            None,
-            None,
+            &db, &config, tenant.id, previous_token, false, None, None,
         )
         .await;
-
-        assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
-        db.execute_unprepared("DROP TRIGGER fail_refresh_reuse_revocation")
-            .await
-            .expect("remove revocation failure trigger");
+        assert!(matches!(result, Err(AuthLifecycleError::InvalidRefreshToken)));
         let stored = sessions::Entity::find_by_id(session.id)
-            .one(&db)
-            .await
-            .expect("read session after failed revocation")
-            .expect("session remains present");
-        assert!(stored.is_active());
-        assert_eq!(stored.token_hash, hash_refresh_token(current_token));
-        assert_eq!(
-            stored.previous_token_hash,
-            Some(hash_refresh_token(previous_token))
-        );
+            .one(&db).await.unwrap().unwrap();
+        assert!(stored.revoked_at.is_some());
+        assert!(stored.previous_token_hash.is_none());
+        assert_eq!(stored.token_hash, session.token_hash);
     }
 
     #[tokio::test]
@@ -6517,6 +6542,69 @@ mod tests {
                 .expect("read repeat")
                 .expect("session"),
             revoked,
+        );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn logout_rolls_back_if_event_write_changes_revoked_session() {
+        use rustok_outbox::entity as sys_events;
+
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Logout settlement", "logout-settlement")
+            .insert(&db).await.unwrap();
+        let user = users::ActiveModel::new(tenant.id, "logout-settlement@example.com", "hash")
+            .insert(&db).await.unwrap();
+        let token = "logout-settlement-token";
+        let session = sessions::ActiveModel::new(
+            tenant.id, user.id, hash_refresh_token(token),
+            Utc::now() + Duration::hours(1), None, None,
+        ).insert(&db).await.unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        let count_before = sys_events::Entity::find()
+            .filter(sys_events::Column::TenantId.eq(tenant.id))
+            .count(&db).await.unwrap();
+
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER logout_settlement_fault AFTER INSERT ON sys_events
+             BEGIN UPDATE sessions SET user_agent = 'unexpected mutation'
+             WHERE token_hash = '{}'; END;",
+            hash_refresh_token(token),
+        )).await.unwrap();
+
+        // Both admitted ID logout and token logout share the event boundary.
+        for by_token in [false, true] {
+            let result = if by_token {
+                AuthLifecycleService::logout_by_refresh_token_runtime(
+                    &ctx, tenant.id, token, None,
+                ).await
+            } else {
+                AuthLifecycleService::logout_db(&ctx, tenant.id, user.id, session.id).await
+            };
+            assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
+            assert_eq!(
+                sessions::Entity::find_by_id(session.id).one(&db).await.unwrap(),
+                Some(session.clone()),
+            );
+            assert_eq!(
+                sys_events::Entity::find()
+                    .filter(sys_events::Column::TenantId.eq(tenant.id))
+                    .count(&db).await.unwrap(),
+                count_before,
+            );
+        }
+        db.execute_unprepared("DROP TRIGGER logout_settlement_fault").await.unwrap();
+        AuthLifecycleService::logout_by_refresh_token_runtime(
+            &ctx, tenant.id, token, None,
+        ).await.expect("logout after fault remediation");
+        let revoked = sessions::Entity::find_by_id(session.id).one(&db).await.unwrap().unwrap();
+        assert!(revoked.revoked_at.is_some());
+        assert_eq!(revoked.user_agent, session.user_agent);
+        assert_eq!(
+            sys_events::Entity::find()
+                .filter(sys_events::Column::TenantId.eq(tenant.id))
+                .count(&db).await.unwrap(),
+            count_before + 1,
         );
     }
 
