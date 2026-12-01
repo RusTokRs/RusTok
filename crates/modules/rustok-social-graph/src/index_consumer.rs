@@ -212,12 +212,13 @@ impl SocialGraphIndexProjector {
         if envelope.event_type() != SOCIAL_GRAPH_INDEX_EVENT_TYPE {
             return Ok(());
         }
-        OutboxConsumer::acknowledge_contract_envelope_in_transaction(
+        OutboxConsumer::acknowledge_contract_envelope_if_present_in_transaction(
             transaction,
             SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
             envelope,
         )
         .await
+        .map(|_| ())
         .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))
     }
 
@@ -231,7 +232,7 @@ impl SocialGraphIndexProjector {
         if event_type != SOCIAL_GRAPH_INDEX_EVENT_TYPE {
             return Ok(());
         }
-        OutboxConsumer::acknowledge_payload_in_transaction(
+        OutboxConsumer::acknowledge_payload_if_present_in_transaction(
             transaction,
             SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
             event_id,
@@ -240,6 +241,7 @@ impl SocialGraphIndexProjector {
             payload,
         )
         .await
+        .map(|_| ())
         .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))
     }
 
@@ -797,6 +799,27 @@ mod tests {
             scalar_i64(&db, "SELECT COUNT(*) AS value FROM sys_event_consumer_receipts").await,
             2,
             "each exact source event has one terminal retention receipt"
+        );
+    }
+
+    #[tokio::test]
+    async fn already_pruned_outbox_source_does_not_block_projection() {
+        let (db, projector, tenant_id) = projector_fixture(true).await;
+        let envelope = relation_event(tenant_id, Uuid::from_u128(89), true, 1);
+
+        assert!(matches!(
+            projector.apply_envelope(&envelope).await,
+            Ok(SocialGraphIndexProcessOutcome::Projected(_))
+        ));
+        assert_eq!(
+            scalar_i64(&db, "SELECT COUNT(*) AS value FROM sys_event_consumer_receipts").await,
+            0,
+            "a pruned source has no receipt row to create"
+        );
+        assert_eq!(
+            scalar_i64(&db, "SELECT COUNT(*) AS value FROM index_inbox").await,
+            1,
+            "the durable owner effect may complete after source retention already elapsed"
         );
     }
 

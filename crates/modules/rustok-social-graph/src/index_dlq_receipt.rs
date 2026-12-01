@@ -401,7 +401,7 @@ impl SocialGraphIndexDlqReceiptStore {
 
             // A decoded poison result is terminal only after both the owner DLQ
             // receipt and the exact source retention ACK are durable together.
-            OutboxConsumer::acknowledge_contract_envelope_in_transaction(
+            OutboxConsumer::acknowledge_contract_envelope_if_present_in_transaction(
                 &transaction,
                 consumer_key,
                 envelope,
