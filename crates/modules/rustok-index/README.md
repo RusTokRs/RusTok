@@ -47,6 +47,9 @@ revisions, add Inventory SQL to Index/host code or infer historical delivery fro
 
 - Source modules register generic schemas, mutations, links, and bounded replay
   sources without exposing their tables to Index.
+- `PostgresMutationStore::apply_in_transaction` lets an owner compose an Index
+  projection with its own durable receipt/Outbox acknowledgement transaction; the
+  caller retains commit and rollback ownership.
 - `rustok-distribution` assembles the selected source registrations into the
   immutable schema and replay-source catalogs.
 - `apps/server` composes the guarded query, replay, and drift-diagnosis runtimes
