@@ -59,8 +59,14 @@ consent-presence check alone could not distinguish an old epoch from a new grant
    Newly issued service and delegated access rows store the exact signed
    whole-second JWT expiry. The Auth signer applies the absolute family cap
    before signing and returns the signed expiry with the precise issuance
-   sample. The response TTL is calculated after asynchronous usage telemetry.
-   Existing rows keep their earlier-of-signed-and-durable validation fence.
+   sample. New exchanges record monotone app usage under the existing app
+   fence in the credential transaction, using a savepoint for best-effort
+   telemetry. A confirmed telemetry rollback may continue; an uncertain
+   savepoint outcome or mismatched app snapshot aborts issuance. Recovery
+   does not record another exchange. After confirmed commit, calculate the
+   response TTL and recheck the local crypto/clock gate without awaiting
+   usage or another database operation. Existing rows keep their
+   earlier-of-signed-and-durable validation fence.
 10. The duplicate-rotation grace applies only to a consumed refresh row whose
     last-use and revocation timestamps match, with a valid creation/expiry
     interval and nonnegative elapsed time strictly below 30 seconds. An

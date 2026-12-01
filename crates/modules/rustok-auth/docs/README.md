@@ -803,8 +803,13 @@ compute remaining durable access lifetime after commit instead of advertising
 the original TTL. The Auth signer returns the precise issuance sample and
 exact signed whole-second expiry; both service and delegated access rows store
 that expiry, with the original refresh-family deadline applied before signing.
-Responses derive remaining whole seconds after usage telemetry, and prepared
-credentials dated after the current clock fail closed. Existing access rows
+New exchanges record monotone app usage inside the credential transaction,
+not in an awaited post-commit write. The app owner isolates ordinary usage
+statement failures in a savepoint; a confirmed rollback preserves issuance,
+but an uncertain savepoint result or changed app snapshot aborts settlement.
+Recovery does not record another exchange. Responses derive remaining whole
+seconds after commit, and prepared credentials dated after the current clock
+fail closed. Usage rollback/monotonicity regression sources are unrun. Existing access rows
 retain their stored expiry; validation still takes the earlier signed/durable
 deadline. The live Auth runtime serializes credential wall-clock observations and
 latches any observed backward step, even inside the JWT lease's divergence

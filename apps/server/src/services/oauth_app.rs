@@ -714,6 +714,59 @@ impl OAuthAppService {
         Ok(())
     }
 
+    /// Best-effort usage bookkeeping for a successful new token exchange.
+    /// The caller already holds the app row mutation fence. A statement
+    /// failure is isolated by a savepoint; an uncertain savepoint outcome
+    /// or unexpected app mutation must abort the outer credential transaction.
+    pub(crate) async fn record_exchange_usage(
+        tx: &DatabaseTransaction,
+        app: &oauth_apps::Model,
+        used_at: chrono::DateTime<chrono::FixedOffset>,
+    ) -> Result<()> {
+        // Never move the runtime-owned timestamp backwards.
+        if app.last_used_at.is_some_and(|previous| previous >= used_at) {
+            return Ok(());
+        }
+        let usage = tx.begin().await.map_err(|_| Error::InternalServerError)?;
+        let updated = async {
+            if usage.get_database_backend() == DbBackend::Postgres {
+                // The caller already holds owner locks. Do not wait on a
+                // late relation-mode upgrade for nonessential telemetry.
+                usage
+                    .execute_unprepared("LOCK TABLE oauth_apps IN ROW EXCLUSIVE MODE NOWAIT")
+                    .await?;
+            }
+            OAuthApps::update_many()
+                .col_expr(oauth_apps::Column::LastUsedAt, Expr::value(Some(used_at)))
+                .filter(oauth_apps::Column::Id.eq(app.id))
+                .filter(oauth_apps::Column::TenantId.eq(app.tenant_id))
+                .exec(&usage)
+                .await
+        }
+        .await;
+        let updated = match updated {
+            Ok(updated) => updated,
+            Err(_) => {
+                usage.rollback().await.map_err(|_| Error::InternalServerError)?;
+                tracing::warn!(app_id = %app.id, tenant_id = %app.tenant_id, "OAuth exchange usage update rolled back");
+                return Ok(());
+            }
+        };
+        let mut expected = app.clone();
+        expected.last_used_at = Some(used_at);
+        let stored = OAuthApps::find_by_id(app.id)
+            .filter(oauth_apps::Column::TenantId.eq(app.tenant_id))
+            .one(&usage)
+            .await;
+        if updated.rows_affected != 1 || !matches!(stored, Ok(Some(row)) if row == expected) {
+            usage.rollback().await.map_err(|_| Error::InternalServerError)?;
+            return Err(Error::InternalServerError);
+        }
+        // Releasing the savepoint does not publish the telemetry; the
+        // parent transaction still owns every credential and usage effect.
+        usage.commit().await.map_err(|_| Error::InternalServerError)
+    }
+
     /// Atomically admit and store one authorization code under the same
     /// tenant -> app -> user lock order used by credential issuance.
     ///

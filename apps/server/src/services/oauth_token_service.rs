@@ -194,7 +194,9 @@ impl OAuthTokenService {
                 let scopes = validate_requested_scopes(&current_app, request.scope.as_deref())?;
                 verify_application_clock(&tx, &clock).await?;
                 let prepared = prepare_service_access_token(&current_app, auth_config, &scopes)?;
-                validate_prepared_deadlines(&prepared, clock()?, None)?;
+                let now = clock()?;
+                validate_prepared_deadlines(&prepared, now, None)?;
+                record_exchange_usage(&tx, &current_app, now).await?;
                 persist_prepared_tokens(&tx, &prepared).await?;
                 let now = verify_application_clock(&tx, &clock).await?;
                 validate_prepared_deadlines(&prepared, now, None)?;
@@ -333,13 +335,9 @@ impl OAuthTokenService {
             }
         };
 
-        if let Err(error) = OAuthAppService::touch_last_used_scoped(db, app.tenant_id, app.id).await
-        {
-            tracing::warn!(app_id = %app.id, tenant_id = %app.tenant_id, error = %error, "Failed to update OAuth app usage timestamp");
-        }
-
-        // Usage telemetry is asynchronous: calculate the lifetime only
-        // after it finishes, not from the pre-telemetry response.
+        // No asynchronous telemetry or database work after a confirmed
+        // one-shot commit. Recheck the local gate, signature and lifetime
+        // immediately before returning the credentials.
         check_application_clock()?;
         prepared.ensure_publishable_signature(auth_config)?;
         prepared.into_response(&scopes, clock()?)
@@ -1741,6 +1739,17 @@ async fn prepare_user_tokens(
     })
 }
 
+async fn record_exchange_usage(
+    tx: &sea_orm::DatabaseTransaction,
+    app: &oauth_apps::Model,
+    now: chrono::DateTime<Utc>,
+) -> Result<(), OAuthTokenProtocolError> {
+    let used_at = oauth_persisted_timestamp(tx.get_database_backend(), now.into())?;
+    OAuthAppService::record_exchange_usage(tx, app, used_at)
+        .await
+        .map_err(|_| OAuthTokenProtocolError::server_error("OAuth usage settlement unavailable"))
+}
+
 async fn commit_authorization_code_exchange(
     db: &DatabaseConnection,
     authenticated_app: &oauth_apps::Model,
@@ -1847,6 +1856,7 @@ async fn commit_authorization_code_exchange(
             "Authorization code is invalid, expired, or already used",
         ));
     }
+    record_exchange_usage(&tx, &current_app, now).await?;
     persist_prepared_tokens(&tx, prepared).await?;
     verify_consumed_authorization_code(&tx, code, now).await?;
     let now = verify_application_clock(&tx, clock).await?;
@@ -2129,6 +2139,7 @@ async fn commit_refresh_rotation(
         ));
     }
 
+    record_exchange_usage(&tx, &current_app, now).await?;
     persist_prepared_tokens(&tx, prepared).await?;
     // A successful CAS is not evidence that the final predecessor row
     // retained the rotation markers after both replacement inserts.
@@ -4595,6 +4606,17 @@ mod tests {
                 .is_none()
         );
 
+        assert!(
+            oauth_apps::Entity::find_by_id(app_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .last_used_at
+                .is_none(),
+            "a failed rotation cannot publish usage telemetry"
+        );
+
         // All statements can succeed while a later write silently changes
         // a credential. Fault injection must roll back the entire rotation.
         for mutation in [
@@ -4635,6 +4657,12 @@ mod tests {
                 .expect("remove settlement mutation");
         }
 
+        db.execute_unprepared(
+            "CREATE TRIGGER fail_exchange_usage BEFORE UPDATE OF last_used_at ON oauth_apps
+             BEGIN SELECT RAISE(FAIL, 'injected usage write failure'); END;",
+        )
+        .await
+        .expect("inject usage write failure");
         commit_refresh_rotation(
             &db,
             &client,
@@ -4645,7 +4673,19 @@ mod tests {
             &test_clock,
         )
         .await
-        .expect("first rotation");
+        .expect("first rotation survives a rolled-back usage write");
+        db.execute_unprepared("DROP TRIGGER fail_exchange_usage")
+            .await
+            .expect("remove usage write failure");
+        assert!(
+            oauth_apps::Entity::find_by_id(app_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .last_used_at
+                .is_none()
+        );
 
         // The replacement remains individually unexpired, but its original
         // family may cross the absolute deadline while issuance is in flight.
@@ -4928,6 +4968,30 @@ mod tests {
         )
         .await
         .expect("rotate successor");
+        let used_app = oauth_apps::Entity::find_by_id(app_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let used_at = used_app.last_used_at.expect("rotation records usage");
+        let tx = db.begin().await.expect("usage transaction");
+        super::OAuthAppService::record_exchange_usage(
+            &tx,
+            &used_app,
+            used_at - chrono::Duration::seconds(1),
+        )
+        .await
+        .expect("older usage is a no-op");
+        tx.commit().await.expect("commit usage no-op");
+        assert_eq!(
+            oauth_apps::Entity::find_by_id(app_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .last_used_at,
+            Some(used_at)
+        );
         let error = commit_refresh_rotation(
             &db,
             &client,
