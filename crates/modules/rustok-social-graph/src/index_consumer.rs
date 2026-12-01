@@ -11,7 +11,8 @@ use rustok_index::{
     PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRegistrationError,
     SchemaRegistry, SchemaRegistryError,
 };
-use sea_orm::DatabaseConnection;
+use rustok_outbox::OutboxConsumer;
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -29,6 +30,8 @@ use crate::index_dlq_receipt::{
 pub const SOCIAL_GRAPH_INDEX_TOPIC: &str = "domain";
 /// Dedicated durable cursor identity for the Social Graph relation projection.
 pub const SOCIAL_GRAPH_INDEX_CONSUMER_GROUP: &str = "rustok-social-graph-index";
+/// Canonical source event type whose retention is protected by this consumer.
+pub const SOCIAL_GRAPH_INDEX_EVENT_TYPE: &str = "social_graph.relation.state_changed";
 /// Stable Index inbox source identity for relation-event deliveries.
 pub const SOCIAL_GRAPH_INDEX_SOURCE: &str = "social_graph.relation.state_changed.v1";
 /// Stable bounded outcome code used when a durable DLQ receipt is recovered on redelivery.
@@ -55,6 +58,8 @@ pub enum SocialGraphIndexConsumerError {
     SchemaPersistence(#[from] SchemaRegistrationError),
     #[error(transparent)]
     Storage(#[from] MutationStorageError),
+    #[error("Social Graph Index Outbox retention operation failed")]
+    Outbox(String),
 }
 
 impl SocialGraphIndexConsumerError {
@@ -69,13 +74,14 @@ impl SocialGraphIndexConsumerError {
             Self::Registry(_) => "social_graph.index.registry_invalid",
             Self::SchemaPersistence(_) => "social_graph.index.schema_persistence_failed",
             Self::Storage(_) => "social_graph.index.mutation_persistence_failed",
+            Self::Outbox(_) => "social_graph.index.outbox_retention_ack_failed",
         }
     }
 
     /// Only transient transport/storage ownership failures are retried in-process.
     pub fn is_retryable(&self) -> bool {
         match self {
-            Self::Transport(_) | Self::DlqPublishInProgress => true,
+            Self::Transport(_) | Self::DlqPublishInProgress | Self::Outbox(_) => true,
             Self::DlqReceipt(error) => error.is_retryable(),
             Self::Envelope(_) | Self::Projection(_) | Self::Registry(_) => false,
             Self::SchemaPersistence(error) => {
@@ -123,6 +129,7 @@ pub fn social_graph_index_delivery_from_envelope(
 
 /// Transport-neutral durable projector used by live and replay-oriented consumers.
 pub struct SocialGraphIndexProjector {
+    db: DatabaseConnection,
     schema: IndexSchema,
     schema_store: PostgresSchemaRegistrationStore,
     store: PostgresMutationStore,
@@ -135,6 +142,7 @@ impl SocialGraphIndexProjector {
         let mut registry = SchemaRegistry::new();
         registry.register(schema.clone())?;
         Ok(Self {
+            db: db.clone(),
             schema,
             schema_store: PostgresSchemaRegistrationStore::new(db.clone()),
             store: PostgresMutationStore::new(db),
@@ -158,8 +166,146 @@ impl SocialGraphIndexProjector {
         self.schema_store
             .register(envelope.tenant_id(), &self.schema)
             .await?;
-        let outcome = self.store.apply(&self.registry, &delivery).await?;
+        let transaction = self
+            .db
+            .begin()
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+        let outcome = match self
+            .store
+            .apply_in_transaction(&transaction, &self.registry, &delivery)
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                transaction
+                    .rollback()
+                    .await
+                    .map_err(|rollback_error| {
+                        SocialGraphIndexConsumerError::Outbox(rollback_error.to_string())
+                    })?;
+                return Err(error.into());
+            }
+        };
+        if let Err(error) =
+            Self::acknowledge_outbox_envelope_in_transaction(&transaction, envelope).await
+        {
+            transaction
+                .rollback()
+                .await
+                .map_err(|rollback_error| {
+                    SocialGraphIndexConsumerError::Outbox(rollback_error.to_string())
+                })?;
+            return Err(error);
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
         Ok(SocialGraphIndexProcessOutcome::Projected(outcome))
+    }
+
+    async fn acknowledge_outbox_envelope_in_transaction(
+        transaction: &DatabaseTransaction,
+        envelope: &ContractEventEnvelope,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        if envelope.event_type() != SOCIAL_GRAPH_INDEX_EVENT_TYPE {
+            return Ok(());
+        }
+        OutboxConsumer::acknowledge_contract_envelope_in_transaction(
+            transaction,
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+            envelope,
+        )
+        .await
+        .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))
+    }
+
+    async fn acknowledge_outbox_payload_in_transaction(
+        transaction: &DatabaseTransaction,
+        event_id: Uuid,
+        event_type: &str,
+        payload: &serde_json::Value,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        if event_type != SOCIAL_GRAPH_INDEX_EVENT_TYPE {
+            return Ok(());
+        }
+        OutboxConsumer::acknowledge_payload_in_transaction(
+            transaction,
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+            event_id,
+            event_type,
+            payload,
+        )
+        .await
+        .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))
+    }
+
+    async fn acknowledge_outbox_event(
+        &self,
+        envelope: &ContractEventEnvelope,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        if envelope.event_type() != SOCIAL_GRAPH_INDEX_EVENT_TYPE {
+            return Ok(());
+        }
+        let transaction = self
+            .db
+            .begin()
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+        if let Err(error) =
+            Self::acknowledge_outbox_envelope_in_transaction(&transaction, envelope).await
+        {
+            transaction
+                .rollback()
+                .await
+                .map_err(|rollback_error| {
+                    SocialGraphIndexConsumerError::Outbox(rollback_error.to_string())
+                })?;
+            return Err(error);
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+        Ok(())
+    }
+
+    async fn acknowledge_outbox_payload(
+        &self,
+        event_id: Uuid,
+        event_type: &str,
+        payload: &serde_json::Value,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        if event_type != SOCIAL_GRAPH_INDEX_EVENT_TYPE {
+            return Ok(());
+        }
+        let transaction = self
+            .db
+            .begin()
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+        if let Err(error) = Self::acknowledge_outbox_payload_in_transaction(
+            &transaction,
+            event_id,
+            event_type,
+            payload,
+        )
+        .await
+        {
+            transaction
+                .rollback()
+                .await
+                .map_err(|rollback_error| {
+                    SocialGraphIndexConsumerError::Outbox(rollback_error.to_string())
+                })?;
+            return Err(error);
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+        Ok(())
     }
 }
 
@@ -182,6 +328,14 @@ impl SocialGraphIndexConsumer {
         transport: Arc<IggyTransport>,
         db: DatabaseConnection,
     ) -> Result<Self, SocialGraphIndexConsumerError> {
+        let event_types = [SOCIAL_GRAPH_INDEX_EVENT_TYPE.to_string()];
+        OutboxConsumer::new(db.clone())
+            .register_required_event_types(
+                SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                &event_types,
+            )
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
         let group = transport
             .open_persistent_contract_consumer_group(
                 SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
@@ -263,6 +417,11 @@ impl SocialGraphIndexConsumer {
         &self,
         consumed: &ConsumedContractEvent,
     ) -> Result<(), SocialGraphIndexConsumerError> {
+        // The owner result is already durable. Ensure the exact source payload has
+        // its Outbox retention receipt before committing the broker cursor.
+        self.projector
+            .acknowledge_outbox_event(&consumed.envelope)
+            .await?;
         self.group
             .acknowledge(consumed)
             .await
@@ -291,6 +450,13 @@ impl SocialGraphIndexConsumer {
         &self,
         consumed: &ConsumedContractDecodeFailure,
     ) -> Result<(), SocialGraphIndexConsumerError> {
+        // Only schema-validation failures retain a candidate envelope. Its
+        // exact payload is checked against sys_events before releasing retention.
+        if let Some((event_id, event_type, payload)) = consumed.candidate_envelope_identity() {
+            self.projector
+                .acknowledge_outbox_payload(event_id, event_type, payload)
+                .await?;
+        }
         self.group
             .acknowledge_decode_failure(consumed)
             .await
@@ -373,7 +539,12 @@ impl SocialGraphIndexConsumer {
             return Err(SocialGraphIndexConsumerError::Transport(error.to_string()));
         }
         self.dlq_receipts
-            .mark_published(&identity, self.dlq_publisher_id)
+            .mark_published_and_acknowledge_outbox(
+                &identity,
+                self.dlq_publisher_id,
+                &consumed.envelope,
+                SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+            )
             .await?;
         Ok(SocialGraphIndexDlqPublishOutcome::Published)
     }
@@ -444,8 +615,9 @@ mod tests {
     use rustok_core::MigrationSource;
     use rustok_events::{ContractEventEnvelope, DomainEvent, SocialGraphRelationEvent};
     use rustok_index::{IndexModule, IndexMutation};
-    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
-    use sea_orm_migration::SchemaManager;
+    use rustok_outbox::{OutboxConsumer, OutboxTransport, SysEventsMigration};
+    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
     use uuid::Uuid;
 
     use super::*;
@@ -471,7 +643,9 @@ mod tests {
         .unwrap()
     }
 
-    async fn projector_fixture() -> (DatabaseConnection, SocialGraphIndexProjector, Uuid) {
+    async fn projector_fixture(
+        register_consumer: bool,
+    ) -> (DatabaseConnection, SocialGraphIndexProjector, Uuid) {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared("PRAGMA foreign_keys = ON")
             .await
@@ -484,11 +658,30 @@ mod tests {
             .await
             .unwrap();
         let manager = SchemaManager::new(&db);
+        SysEventsMigration.up(&manager).await.unwrap();
         for migration in IndexModule.migrations() {
             migration.up(&manager).await.unwrap();
         }
+        if register_consumer {
+            OutboxConsumer::new(db.clone())
+                .register_required_event_types(
+                    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                    &[SOCIAL_GRAPH_INDEX_EVENT_TYPE.to_string()],
+                )
+                .await
+                .unwrap();
+        }
         let projector = SocialGraphIndexProjector::new(db.clone()).unwrap();
         (db, projector, tenant_id)
+    }
+
+    async fn publish_outbox_event(db: &DatabaseConnection, envelope: &ContractEventEnvelope) {
+        let transaction = db.begin().await.unwrap();
+        OutboxTransport::new(db.clone())
+            .write_contract_to_outbox(&transaction, envelope.clone())
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
     }
 
     async fn scalar_i64(db: &DatabaseConnection, sql: &str) -> i64 {
@@ -558,9 +751,10 @@ mod tests {
 
     #[tokio::test]
     async fn projector_persists_schema_before_result_first_mutation_apply() {
-        let (db, projector, tenant_id) = projector_fixture().await;
+        let (db, projector, tenant_id) = projector_fixture(true).await;
         let relation_id = Uuid::from_u128(2);
         let first = relation_event(tenant_id, relation_id, true, 1);
+        publish_outbox_event(&db, &first).await;
         assert_eq!(
             projector.apply_envelope(&first).await.unwrap(),
             SocialGraphIndexProcessOutcome::Projected(MutationApplyOutcome::Applied {
@@ -574,6 +768,7 @@ mod tests {
             })
         );
         let second = relation_event(tenant_id, relation_id, false, 2);
+        publish_outbox_event(&db, &second).await;
         assert_eq!(
             projector.apply_envelope(&second).await.unwrap(),
             SocialGraphIndexProcessOutcome::Projected(MutationApplyOutcome::Applied {
@@ -591,6 +786,35 @@ mod tests {
             )
             .await,
             1
+        );
+        assert_eq!(
+            scalar_i64(&db, "SELECT COUNT(*) AS value FROM sys_event_consumer_receipts").await,
+            2,
+            "each exact source event has one terminal retention receipt"
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_outbox_ack_authority_rolls_back_index_effect() {
+        let (db, projector, tenant_id) = projector_fixture(false).await;
+        let envelope = relation_event(tenant_id, Uuid::from_u128(90), true, 1);
+        publish_outbox_event(&db, &envelope).await;
+
+        assert!(
+            matches!(
+                projector.apply_envelope(&envelope).await,
+                Err(SocialGraphIndexConsumerError::Outbox(_))
+            ),
+            "projection must fail closed if the Outbox consumer is not registered"
+        );
+        assert_eq!(
+            scalar_i64(&db, "SELECT COUNT(*) AS value FROM index_inbox").await,
+            0,
+            "Index inbox and projection must roll back with a failed source ACK"
+        );
+        assert_eq!(
+            scalar_i64(&db, "SELECT COUNT(*) AS value FROM index_entities").await,
+            0
         );
     }
 }

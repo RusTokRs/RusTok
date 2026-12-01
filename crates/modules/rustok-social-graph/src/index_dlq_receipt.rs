@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use rustok_events::ContractEventEnvelope;
+use rustok_outbox::OutboxConsumer;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
     TransactionTrait, Value as SqlValue,
@@ -350,33 +352,87 @@ impl SocialGraphIndexDlqReceiptStore {
         Ok(())
     }
 
-    pub async fn mark_published(
+    pub(crate) async fn mark_published_and_acknowledge_outbox(
         &self,
         identity: &SocialGraphIndexDlqIdentity,
         publisher_id: Uuid,
+        envelope: &ContractEventEnvelope,
+        consumer_key: &str,
     ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        if envelope.id() != identity.event_id || envelope.tenant_id() != identity.tenant_id {
+            return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
+        }
         let backend = self.db.get_database_backend();
         ensure_supported_backend(backend)?;
-        let mut values = vec![uuid_value(publisher_id, backend)];
-        values.extend(receipt_key_values(identity, backend));
-        let updated = self
-            .db
-            .execute_raw(Statement::from_sql_and_values(
-                backend,
-                mark_published_sql(backend),
-                values,
-            ))
+        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let result = async {
+            let mut values = vec![uuid_value(publisher_id, backend)];
+            values.extend(receipt_key_values(identity, backend));
+            let updated = transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    backend,
+                    mark_published_sql(backend),
+                    values,
+                ))
+                .await
+                .map_err(storage_error)?;
+            if updated.rows_affected() != 1 {
+                let row = transaction
+                    .query_one_raw(Statement::from_sql_and_values(
+                        backend,
+                        select_receipt_sql(backend, true),
+                        receipt_key_values(identity, backend),
+                    ))
+                    .await
+                    .map_err(storage_error)?
+                    .ok_or(SocialGraphIndexDlqReceiptError::ClaimLost)?;
+                let current = decode_and_validate_receipt(&row, identity, backend)?;
+                if !matches!(
+                    current.state,
+                    SocialGraphIndexDlqReceiptState::Published
+                        | SocialGraphIndexDlqReceiptState::Acknowledged
+                ) {
+                    return Err(SocialGraphIndexDlqReceiptError::ClaimLost);
+                }
+            }
+
+            // A decoded poison result is terminal only after both the owner DLQ
+            // receipt and the exact source retention ACK are durable together.
+            OutboxConsumer::acknowledge_contract_envelope_in_transaction(
+                &transaction,
+                consumer_key,
+                envelope,
+            )
             .await
             .map_err(storage_error)?;
-        if updated.rows_affected() == 1 {
-            return Ok(());
-        }
-        match self.find(identity).await?.map(|receipt| receipt.state) {
-            Some(
+
+            let row = transaction
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend,
+                    select_receipt_sql(backend, false),
+                    receipt_key_values(identity, backend),
+                ))
+                .await
+                .map_err(storage_error)?
+                .ok_or(SocialGraphIndexDlqReceiptError::ClaimLost)?;
+            let current = decode_and_validate_receipt(&row, identity, backend)?;
+            if !matches!(
+                current.state,
                 SocialGraphIndexDlqReceiptState::Published
-                | SocialGraphIndexDlqReceiptState::Acknowledged,
-            ) => Ok(()),
-            _ => Err(SocialGraphIndexDlqReceiptError::ClaimLost),
+                    | SocialGraphIndexDlqReceiptState::Acknowledged
+            ) {
+                return Err(SocialGraphIndexDlqReceiptError::ClaimLost);
+            }
+            Ok(())
+        }
+        .await;
+
+        match result {
+            Ok(()) => transaction.commit().await.map_err(storage_error),
+            Err(error) => {
+                transaction.rollback().await.map_err(storage_error)?;
+                Err(error)
+            }
         }
     }
 
@@ -629,7 +685,10 @@ fn lease_expires_expression(backend: DbBackend, parameter: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::Database;
+    use rustok_events::{ContractEventEnvelope, SocialGraphRelationEvent};
+    use rustok_outbox::{OutboxConsumer, OutboxTransport, SysEventsMigration};
+    use sea_orm::{Database, TransactionTrait};
+    use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
 
     use super::*;
 
@@ -647,8 +706,12 @@ mod tests {
         .unwrap()
     }
 
-    async fn sqlite_store() -> SocialGraphIndexDlqReceiptStore {
+    async fn sqlite_store() -> (DatabaseConnection, SocialGraphIndexDlqReceiptStore) {
         let db = Database::connect("sqlite::memory:").await.unwrap();
+        SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         db.execute_unprepared(
             "CREATE TABLE social_graph_index_dlq_receipts (\
                 tenant_id TEXT NOT NULL,\
@@ -673,7 +736,42 @@ mod tests {
         )
         .await
         .unwrap();
-        SocialGraphIndexDlqReceiptStore::new(db)
+        (db.clone(), SocialGraphIndexDlqReceiptStore::new(db))
+    }
+
+    fn relation_envelope() -> ContractEventEnvelope {
+        ContractEventEnvelope::new(
+            Uuid::from_u128(1),
+            None,
+            SocialGraphRelationEvent::RelationStateChanged {
+                relation_id: Uuid::from_u128(2),
+                source_user_id: Uuid::from_u128(3),
+                target_user_id: Uuid::from_u128(4),
+                relation_kind: "follow".to_string(),
+                active: true,
+                revision: 1,
+            },
+        )
+        .unwrap()
+    }
+
+    async fn publish_source(db: &DatabaseConnection, envelope: &ContractEventEnvelope) {
+        let transaction = db.begin().await.unwrap();
+        OutboxTransport::new(db.clone())
+            .write_contract_to_outbox(&transaction, envelope.clone())
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
+    }
+
+    async fn register_consumer(db: &DatabaseConnection, event_type: &str) {
+        OutboxConsumer::new(db.clone())
+            .register_required_event_types(
+                "rustok-social-graph-index",
+                &[event_type.to_string()],
+            )
+            .await
+            .unwrap();
     }
 
     #[test]
@@ -719,8 +817,11 @@ mod tests {
 
     #[tokio::test]
     async fn receipt_claim_publish_and_acknowledge_are_idempotent() {
-        let store = sqlite_store().await;
-        let identity = identity(Uuid::new_v4(), Uuid::new_v4(), vec![1, 2, 3]);
+        let (db, store) = sqlite_store().await;
+        let envelope = relation_envelope();
+        publish_source(&db, &envelope).await;
+        register_consumer(&db, envelope.event_type()).await;
+        let identity = identity(envelope.tenant_id(), envelope.id(), vec![1, 2, 3]);
         let first_publisher = Uuid::new_v4();
         let second_publisher = Uuid::new_v4();
         assert_eq!(
@@ -750,9 +851,25 @@ mod tests {
             SocialGraphIndexDlqPublishClaim::Busy
         );
         store
-            .mark_published(&identity, first_publisher)
+            .mark_published_and_acknowledge_outbox(
+                &identity,
+                first_publisher,
+                &envelope,
+                "rustok-social-graph-index",
+            )
             .await
             .unwrap();
+        let ack_count = db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS count FROM sys_event_consumer_receipts",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<i64>("", "count")
+            .unwrap();
+        assert_eq!(ack_count, 1);
         assert_eq!(
             store
                 .reserve_and_claim(
@@ -783,8 +900,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn published_receipt_and_outbox_ack_roll_back_together() {
+        let (db, store) = sqlite_store().await;
+        let envelope = relation_envelope();
+        publish_source(&db, &envelope).await;
+        let identity = identity(envelope.tenant_id(), envelope.id(), vec![4, 5, 6]);
+        let publisher = Uuid::new_v4();
+        store
+            .reserve_and_claim(
+                &identity,
+                "social_graph.index.envelope_invalid",
+                1,
+                publisher,
+                Duration::from_secs(30),
+            )
+            .await
+            .unwrap();
+
+        assert!(
+            store
+                .mark_published_and_acknowledge_outbox(
+                    &identity,
+                    publisher,
+                    &envelope,
+                    "rustok-social-graph-index",
+                )
+                .await
+                .is_err(),
+            "missing consumer registration must abort terminal settlement"
+        );
+        assert_eq!(
+            store.find(&identity).await.unwrap().unwrap().state,
+            SocialGraphIndexDlqReceiptState::Publishing,
+            "the receipt update must roll back with a rejected Outbox ACK"
+        );
+
+        register_consumer(&db, envelope.event_type()).await;
+        store
+            .mark_published_and_acknowledge_outbox(
+                &identity,
+                publisher,
+                &envelope,
+                "rustok-social-graph-index",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store.find(&identity).await.unwrap().unwrap().state,
+            SocialGraphIndexDlqReceiptState::Published
+        );
+        let ack_count = db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS count FROM sys_event_consumer_receipts",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<i64>("", "count")
+            .unwrap();
+        assert_eq!(ack_count, 1);
+    }
+
+    #[tokio::test]
     async fn receipt_rejects_same_key_with_different_source_bytes() {
-        let store = sqlite_store().await;
+        let (_, store) = sqlite_store().await;
         let tenant_id = Uuid::new_v4();
         let event_id = Uuid::new_v4();
         let original = identity(tenant_id, event_id, vec![1, 2, 3]);

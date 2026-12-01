@@ -180,36 +180,8 @@ impl PostgresMutationStore {
         registry: &SchemaRegistry,
         delivery: &MutationDelivery,
     ) -> Result<MutationApplyOutcome, MutationStorageError> {
-        registry.validate_mutation(delivery.mutation())?;
-        let payload_bytes = serde_json::to_vec(delivery.mutation())
-            .map_err(|error| MutationStorageError::Serialization(error.to_string()))?;
-        let payload_hash = hex::encode(Sha256::digest(payload_bytes));
-        let record_fingerprint = revision_fingerprint(delivery.mutation())?;
-
         let transaction = self.db.begin().await.map_err(storage_error)?;
-        let result = async {
-            if let Some(fence) = &self.fence {
-                // Hold the job row through the write; a reclaimer cannot change its generation
-                // while this mutation commits. Recheck elapsed lease time before commit as well.
-                fence.assert_active(&transaction, delivery).await?;
-            }
-            let outcome = self
-                .apply_in_transaction(
-                    &transaction,
-                    registry,
-                    delivery,
-                    &payload_hash,
-                    &record_fingerprint,
-                )
-                .await?;
-            if let Some(fence) = &self.fence {
-                fence.assert_active(&transaction, delivery).await?;
-            }
-            Ok(outcome)
-        }
-        .await;
-
-        match result {
+        match self.apply_in_transaction(&transaction, registry, delivery).await {
             Ok(outcome) => {
                 transaction.commit().await.map_err(storage_error)?;
                 Ok(outcome)
@@ -221,7 +193,45 @@ impl PostgresMutationStore {
         }
     }
 
-    async fn apply_in_transaction(
+    /// Applies a mutation and its durable inbox receipt inside a caller-owned
+    /// transaction without committing it.
+    ///
+    /// Owners may use this boundary to atomically commit their terminal receipt
+    /// and an exact Outbox consumer acknowledgement with the Index projection.
+    /// The caller owns commit/rollback; any returned error must roll back the
+    /// whole transaction. Job mutation fences are checked before and after the
+    /// mutation exactly as they are in Self::apply.
+    pub async fn apply_in_transaction(
+        &self,
+        transaction: &DatabaseTransaction,
+        registry: &SchemaRegistry,
+        delivery: &MutationDelivery,
+    ) -> Result<MutationApplyOutcome, MutationStorageError> {
+        registry.validate_mutation(delivery.mutation())?;
+        let payload_bytes = serde_json::to_vec(delivery.mutation())
+            .map_err(|error| MutationStorageError::Serialization(error.to_string()))?;
+        let payload_hash = hex::encode(Sha256::digest(payload_bytes));
+        let record_fingerprint = revision_fingerprint(delivery.mutation())?;
+
+        if let Some(fence) = &self.fence {
+            fence.assert_active(transaction, delivery).await?;
+        }
+        let outcome = self
+            .apply_mutation_in_transaction(
+                transaction,
+                registry,
+                delivery,
+                &payload_hash,
+                &record_fingerprint,
+            )
+            .await?;
+        if let Some(fence) = &self.fence {
+            fence.assert_active(transaction, delivery).await?;
+        }
+        Ok(outcome)
+    }
+
+    async fn apply_mutation_in_transaction(
         &self,
         transaction: &DatabaseTransaction,
         registry: &SchemaRegistry,
