@@ -140,6 +140,13 @@ The host's existing bounded forced-abort fallback remains; independent
 publisher cancellation is not guaranteed by dispatcher abort. Source regressions unrun.
 
 
+Broadcast dispatch remains best-effort. The Core dispatcher releases admitted
+broadcast slots through a shared RAII guard, even on predicate/handler panic
+or pre-poll cancellation. A child panic is retained across dispatches and
+propagated through the dispatcher join after admitted peers have drained;
+host shutdown therefore records it as incomplete. This does not promise
+delivery of unread broadcast messages or durable replay. Regressions unrun.
+
 ## Event forwarder reliability
 
 The in-process event forwarder is a bridge into the durable outbox. It retries

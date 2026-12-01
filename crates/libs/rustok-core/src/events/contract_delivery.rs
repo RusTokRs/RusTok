@@ -43,13 +43,7 @@ async fn handle_root_handler(
     envelope: EventEnvelope,
     config: &DispatcherConfig,
 ) -> Result<()> {
-    let event_type = envelope.event.event_type();
-    let handler_name = handler.name();
-    let result = EventDispatcher::handle_with_retry(handler, envelope, config).await;
-    if result.is_err() {
-        rustok_telemetry::metrics::record_event_error(event_type, handler_name);
-    }
-    result
+    EventDispatcher::handle_with_retry(handler, envelope, config).await
 }
 
 impl ContractListenerSet {

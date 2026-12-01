@@ -160,6 +160,11 @@ delivery guards remain held. The caller still owns direct delivery; forced dispa
 does not guarantee cancellation of independent publishers. Regression sources unrun.
 This avoids a handler-to-bus ownership cycle. The generic `EventBus.publish_envelope` broadcast
 API remains best-effort; only the Outbox relay's root path uses the acknowledged registry method.
+Admitted broadcast envelopes hold one RAII backpressure slot shared with concurrent handlers;
+pre-poll cancellation and unwind release it, without releasing a preempting primary owner's slot.
+The dispatcher retains child panic evidence and rethrows the original unwind after draining peers
+and direct deliveries. Exhausted root-handler retries are counted once at the common retry boundary;
+ordinary broadcast handler errors remain best-effort, not durable acknowledgement failures.
 The Outbox root path dispatches through the module registry, not arbitrary broadcast
 subscribers; this is not a remote broker cursor acknowledgement. Core owns no Inventory switch or domain publisher. Outbox
 owns durable retry/DLQ; remote transport consumers still own persistent receive/cursor ACK. The
