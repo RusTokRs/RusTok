@@ -1243,9 +1243,16 @@ misleading `invalid_client` / HTTP 401 responses.
 All `/api/oauth/*` and `/api/auth/*` responses, including consent HTML,
 authorization redirects, invite acceptance, userinfo, and early failures,
 carry `Cache-Control: no-store` and `Pragma: no-cache` at the outer HTTP
-edge. The same policy covers `POST /api/graphql` because that endpoint can
-return credentials and private identity data; playground and schema GETs
-retain their independent policy. Cookie-session refresh and logout require
+edge. The same policy covers `POST /api/graphql` and the entire reserved
+`/api/fn` route family, including early failures, because both transports can
+return credentials and private identity data. Playground and schema GETs
+retain their independent policy unless they emit a cookie. Any composed host
+response carrying Set-Cookie also receives no-store/no-cache, including
+rotation and deletion on SSR document routes; existing cookie fields are
+preserved. Cookie-free responses outside these credential surfaces retain
+their own cache policy. This is an HTTP response cache guard, not a change to
+authorization, SSR admission or internal application caching.
+Cookie-session refresh and logout require
 exactly one `x-rustok-session-request: 1` field; repeated or conflicting
 fields are rejected before session mutation.
 

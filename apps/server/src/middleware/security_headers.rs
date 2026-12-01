@@ -147,9 +147,11 @@ pub async fn security_headers(mut request: Request, next: Next) -> Response {
     );
     // Operational responses are time-sensitive and may vary by credentials.
     // Set this at the outer edge, including rate-limit/auth/timeout failures.
-    if credential_response {
+    if credential_response || headers.contains_key(header::SET_COOKIE) {
         // Enforce the policy even when tenant/auth/rate-limit/timeout or
         // invite acceptance middleware returns without entering a controller.
+        // Set-Cookie is not itself a cache prohibition: also protect session
+        // rotation and deletion on document and other non-credential routes.
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         headers.insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
     } else if super::metrics_auth::is_observability_auth_path(&path)
@@ -268,15 +270,19 @@ fn is_richtext_frame_surface(path: &str) -> bool {
 }
 
 /// Auth and OAuth routes can return credentials or private identity data.
-/// The shared GraphQL POST endpoint can execute the same credential
-/// mutations; playground and schema GET responses are not credential bodies.
+/// The native server-function family and shared GraphQL POST endpoint can
+/// execute the same credential mutations and return private data. Playground
+/// and schema GET responses are not credential bodies.
 fn is_credential_response_path(path: &str, method: &axum::http::Method) -> bool {
-    ["/api/auth", "/api/oauth"].iter().any(|&root| {
-        path == root
-            || path
-                .strip_prefix(root)
-                .is_some_and(|suffix| suffix.starts_with('/'))
-    }) || (path == "/api/graphql" && *method == axum::http::Method::POST)
+    ["/api/auth", "/api/oauth", "/api/fn"]
+        .iter()
+        .any(|&root| {
+            path == root
+                || path
+                    .strip_prefix(root)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+        })
+        || (path == "/api/graphql" && *method == axum::http::Method::POST)
 }
 
 fn richtext_cache_control(path: &str) -> Option<&'static str> {
@@ -653,6 +659,12 @@ mod tests {
             (Method::GET, "/api/oauth/authorize", true),
             (Method::POST, "/api/oauth/token", true),
             (Method::POST, "/api/graphql", true),
+            (Method::POST, "/api/fn/auth/login", true),
+            (Method::POST, "/api/fn/index/retry-job", true),
+            (Method::GET, "/api/fn", true),
+            (Method::GET, "/api/fn/", true),
+            (Method::GET, "/api/fn-other", false),
+            (Method::POST, "/api/fns/test", false),
             (Method::GET, "/api/graphql", false),
             (Method::GET, "/api/graphql/schema.graphql", false),
             (Method::GET, "/api/authors", false),
@@ -691,6 +703,68 @@ mod tests {
                 "{path}",
             );
         }
+    }
+
+    #[tokio::test]
+    async fn cookie_responses_are_never_cacheable_on_other_routes() {
+        use axum::{http::header, response::IntoResponse};
+
+        let app = Router::new()
+            .route(
+                "/document",
+                get(|| async {
+                    let mut response = "document".into_response();
+                    let headers = response.headers_mut();
+                    headers.append(
+                        header::SET_COOKIE,
+                        axum::http::HeaderValue::from_static("session=fixture; Path=/; HttpOnly"),
+                    );
+                    headers.append(
+                        header::SET_COOKIE,
+                        axum::http::HeaderValue::from_static("old=; Path=/; Max-Age=0"),
+                    );
+                    headers.append(
+                        header::CACHE_CONTROL,
+                        axum::http::HeaderValue::from_static("public, max-age=60"),
+                    );
+                    headers.append(
+                        header::CACHE_CONTROL,
+                        axum::http::HeaderValue::from_static("immutable"),
+                    );
+                    response
+                }),
+            )
+            .route(
+                "/asset",
+                get(|| async {
+                    ([(header::CACHE_CONTROL, "public, max-age=60")], "asset")
+                }),
+            )
+            .layer(middleware::from_fn(security_headers));
+
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri("/document").body(Body::empty()).unwrap())
+            .await
+            .expect("document response");
+        let headers = response.headers();
+        assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
+        assert_eq!(headers.get_all(header::CACHE_CONTROL).iter().count(), 1);
+        assert_eq!(headers.get(header::PRAGMA).unwrap(), "no-cache");
+        let cookies: Vec<_> = headers.get_all(header::SET_COOKIE).iter().collect();
+        assert_eq!(cookies.len(), 2);
+        assert_eq!(cookies[0], "session=fixture; Path=/; HttpOnly");
+        assert_eq!(cookies[1], "old=; Path=/; Max-Age=0");
+
+        let asset = app
+            .oneshot(Request::builder().uri("/asset").body(Body::empty()).unwrap())
+            .await
+            .expect("asset response");
+        assert_eq!(
+            asset.headers().get(header::CACHE_CONTROL).unwrap(),
+            "public, max-age=60"
+        );
+        assert!(!asset.headers().contains_key(header::PRAGMA));
     }
 
     #[tokio::test]
