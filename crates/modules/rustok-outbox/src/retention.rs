@@ -1,5 +1,5 @@
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait, sea_query::{Expr, LockBehavior, LockType},
 };
 
@@ -478,12 +478,12 @@ fn retention_age_epoch(column: entity::Column) -> Result<&'static str> {
 
 fn retention_age_predicate(
     backend: DatabaseBackend, column: entity::Column, cutoff: chrono::DateTime<chrono::Utc>,
-) -> Result<Expr> {
+) -> Result<Condition> {
     if backend == DatabaseBackend::Sqlite {
-        Ok(Expr::cust_with_values(format!("{} <= ?", retention_age_epoch(column)?),
-            [sea_orm::Value::from(cutoff.timestamp_millis())]))
+        Ok(Condition::all().add(Expr::cust_with_values(format!("{} <= ?", retention_age_epoch(column)?),
+            [sea_orm::Value::from(cutoff.timestamp_millis())])))
     } else {
-        Ok(column.lte(cutoff))
+        Ok(Condition::all().add(column.lte(cutoff)))
     }
 }
 
@@ -786,7 +786,7 @@ mod tests {
 
     #[tokio::test]
     async fn sqlite_retention_age_uses_the_instant_not_timestamp_text() {
-        use sea_orm::{ColumnTrait, QueryFilter};
+        use sea_orm::QueryFilter;
         let db = test_db().await;
         let id = insert_event(&db, SysEventStatus::Dispatched).await;
         let row = crate::entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();

@@ -408,11 +408,11 @@ fn validate_consumer_key(consumer_key: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::OutboxConsumer;
+    use super::{OutboxConsumer, receipt, sys_event};
     use crate::OutboxTransport;
     use rustok_core::events::EventTransport;
     use rustok_events::{DomainEvent, EventEnvelope};
-    use sea_orm::{ConnectionTrait, Database, TransactionTrait};
+    use sea_orm::{ConnectionTrait, Database, EntityTrait, TransactionTrait};
     use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
     use uuid::Uuid;
 
