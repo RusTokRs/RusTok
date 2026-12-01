@@ -406,7 +406,7 @@ export function SearchStorefrontPage(
             ) : null}
             {results.items.map((item) => (
               <article
-                key={item.id}
+                key={`${item.sourceModule}:${item.entityType}:${item.id}:${item.locale ?? ''}`}
                 className='rounded-[1.125rem] border border-zinc-200 p-4 dark:border-zinc-800'
               >
                 <div className='text-xs uppercase text-zinc-500'>

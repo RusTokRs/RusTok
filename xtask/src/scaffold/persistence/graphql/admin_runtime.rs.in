@@ -1,7 +1,8 @@
 use async_graphql::{Context, FieldError, Result};
-use rustok_api::{AuthContext, RequestContext, TenantContext, graphql::{
-    GraphQLError, extract_graphql_context, require_module_enabled,
-}};
+use rustok_api::{
+    AuthContext, RequestContext, TenantContext,
+    graphql::{GraphQLError, extract_graphql_context, require_module_enabled},
+};
 use rustok_core::SecurityContext;
 
 use crate::{__ENTITY__Service, RecordError, admin_record_revision, admin_record_security};

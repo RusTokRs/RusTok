@@ -1,9 +1,14 @@
 use leptos::prelude::*;
 use leptos_ui_routing::{use_route_locale, use_route_query_value};
 use rustok_ui_core::UiRouteContext;
-use rustok_ui_leptos::{Button, Input};
+use rustok_ui_leptos::{Button, Size, input_classes};
 
-use crate::{core, i18n::t, model::{Route, View}, transport};
+use crate::{
+    core,
+    i18n::t,
+    model::{Route, View},
+    transport,
+};
 
 #[component]
 pub fn __MODULE_STEM__View() -> impl IntoView {
@@ -15,7 +20,10 @@ pub fn __MODULE_STEM__View() -> impl IntoView {
     let page = use_route_query_value("page");
     let after = use_route_query_value("after");
     let route = Memo::new(move |_| core::route(id.get(), q.get(), page.get(), after.get()));
-    let data = Resource::new(move || (route.get(), locale.get()), |(route, locale)| transport::load(route, locale));
+    let data = Resource::new(
+        move || (route.get(), locale.get()),
+        |(route, locale)| transport::load(route, locale),
+    );
     let copy = move |key, fallback| t(locale.get().as_deref(), key, fallback);
 
     view! {
@@ -25,7 +33,9 @@ pub fn __MODULE_STEM__View() -> impl IntoView {
             <form method="get" action=move || base.get_value() class="flex flex-wrap items-end gap-3">
                 <label class="flex flex-col gap-1">
                     {move || copy("search-label", "Search records")}
-                    <Input r#type="search" name="q" default_value=q.get_untracked().unwrap_or_default() />
+                    // Use the HTML value attribute so the query is visible without hydration.
+                    <input type="search" name="q" value=move || q.get().unwrap_or_default()
+                        class=input_classes(Size::Md, false, None) />
                 </label>
                 <Button r#type="submit">{move || copy("search-submit", "Search")}</Button>
             </form>

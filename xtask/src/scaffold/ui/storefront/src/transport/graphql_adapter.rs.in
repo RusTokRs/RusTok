@@ -4,7 +4,10 @@ use rustok_graphql::{GraphqlRequest, execute_with_metadata, graphql_url};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::{core::PAGE_SIZE, model::{Route, View}};
+use crate::{
+    core::PAGE_SIZE,
+    model::{Route, View},
+};
 
 const LIST: &str = include_str!("../../../contracts/graphql/storefront_records.graphql");
 const DETAIL: &str = include_str!("../../../contracts/graphql/storefront_record.graphql");
@@ -12,19 +15,50 @@ const DETAIL: &str = include_str!("../../../contracts/graphql/storefront_record.
 pub(super) async fn load(route: Route, locale: Option<String>) -> Result<View, String> {
     match route {
         Route::Missing => Ok(View::Record(None)),
-        Route::Detail(id) => request(DETAIL, "storefront__MODULE_STEM__Record", json!({ "id": id, "locale": locale }), locale)
-            .await.map(View::Record),
-        Route::Browse { after } => request(LIST, "storefront__MODULE_STEM__Records", json!({ "first": PAGE_SIZE, "after": after, "locale": locale }), locale)
-            .await.map(View::List),
-        Route::Search { term, page } => request(LIST, "storefront__MODULE_STEM__Records", json!({ "first": PAGE_SIZE, "search": term, "page": page, "locale": locale }), locale)
-            .await.map(View::List),
+        Route::Detail(id) => request(
+            DETAIL,
+            "storefront__MODULE_STEM__Record",
+            json!({ "id": id, "locale": locale }),
+            locale,
+        )
+        .await
+        .map(View::Record),
+        Route::Browse { after } => request(
+            LIST,
+            "storefront__MODULE_STEM__Records",
+            json!({ "first": PAGE_SIZE, "after": after, "locale": locale }),
+            locale,
+        )
+        .await
+        .map(View::List),
+        Route::Search { term, page } => request(
+            LIST,
+            "storefront__MODULE_STEM__Records",
+            json!({ "first": PAGE_SIZE, "search": term, "page": page, "locale": locale }),
+            locale,
+        )
+        .await
+        .map(View::List),
     }
 }
 
-async fn request<T: DeserializeOwned>(query: &str, field: &str, variables: Value, locale: Option<String>) -> Result<T, String> {
+async fn request<T: DeserializeOwned>(
+    query: &str,
+    field: &str,
+    variables: Value,
+    locale: Option<String>,
+) -> Result<T, String> {
     let mut response: BTreeMap<String, Value> = execute_with_metadata(
-        &graphql_url(), GraphqlRequest::new(query, Some(variables)), None, None, locale,
-    ).await.map_err(|error| error.to_string())?;
-    let value = response.remove(field).ok_or_else(|| format!("Missing public GraphQL response field {field}"))?;
+        &graphql_url(),
+        GraphqlRequest::new(query, Some(variables)),
+        None,
+        None,
+        locale,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    let value = response
+        .remove(field)
+        .ok_or_else(|| format!("Missing public GraphQL response field {field}"))?;
     serde_json::from_value(value).map_err(|error| error.to_string())
 }

@@ -10,9 +10,9 @@ workspace = true
 
 [features]
 default = []
-csr = ["leptos/csr"]
-hydrate = ["leptos/hydrate", "leptos-ui-routing/hydrate"]
-ssr = ["leptos/ssr", "leptos-ui-routing/ssr", "dep:leptos_axum", "dep:__CRATE__", "dep:rustok-api", "dep:rustok-search"]
+csr = ["leptos/csr", "rustok-ui-leptos/csr"]
+hydrate = ["leptos/hydrate", "leptos-ui-routing/hydrate", "rustok-ui-leptos/hydrate"]
+ssr = ["leptos/ssr", "leptos-ui-routing/ssr", "rustok-ui-leptos/ssr", "dep:leptos_axum", "dep:__CRATE__", "dep:rustok-api", "dep:rustok-search"]
 
 [dependencies]
 __CRATE__ = { path = "..", default-features = false, features = ["storefront"], optional = true }

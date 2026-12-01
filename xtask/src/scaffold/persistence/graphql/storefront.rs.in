@@ -1,5 +1,8 @@
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
-use rustok_api::{PortError, PortErrorKind, RequestContext, TenantContext, graphql::{GraphQLError, resolve_graphql_locale}};
+use rustok_api::{
+    PortError, PortErrorKind, RequestContext, TenantContext,
+    graphql::{GraphQLError, resolve_graphql_locale},
+};
 use rustok_search::StorefrontSearchTransport;
 use uuid::Uuid;
 
@@ -23,30 +26,55 @@ impl StorefrontQuery {
         locale: Option<String>,
     ) -> Result<StorefrontPage> {
         let request = trusted_request(ctx, locale.as_deref())?;
-        if search.as_deref().is_some_and(|term| !term.trim().is_empty()) {
+        if search
+            .as_deref()
+            .is_some_and(|term| !term.trim().is_empty())
+        {
             rustok_search::graphql::enforce_public_search_rate_limit(ctx).await?;
         }
         let runtime = ctx.data::<__MODULE_STEM__GraphqlData>()?;
-        runtime.public_records
-            .list(ctx.data::<TenantContext>()?, &request, first, after, search.as_deref(), page, StorefrontSearchTransport::Graphql)
-            .await.map(Into::into).map_err(public_error)
+        runtime
+            .public_records
+            .list(
+                ctx.data::<TenantContext>()?,
+                &request,
+                first,
+                after,
+                search.as_deref(),
+                page,
+                StorefrontSearchTransport::Graphql,
+            )
+            .await
+            .map(Into::into)
+            .map_err(public_error)
     }
 
     #[graphql(name = "storefront__MODULE_STEM__Record")]
-    async fn record(&self, ctx: &Context<'_>, id: Uuid, locale: Option<String>) -> Result<Option<StorefrontRecord>> {
+    async fn record(
+        &self,
+        ctx: &Context<'_>,
+        id: Uuid,
+        locale: Option<String>,
+    ) -> Result<Option<StorefrontRecord>> {
         let request = trusted_request(ctx, locale.as_deref())?;
         let runtime = ctx.data::<__MODULE_STEM__GraphqlData>()?;
-        runtime.public_records.get(ctx.data::<TenantContext>()?, &request, id)
-            .await.map(|row| row.map(Into::into)).map_err(public_error)
+        runtime
+            .public_records
+            .get(ctx.data::<TenantContext>()?, &request, id)
+            .await
+            .map(|row| row.map(Into::into))
+            .map_err(public_error)
     }
 }
 
 fn trusted_request(ctx: &Context<'_>, locale: Option<&str>) -> Result<RequestContext> {
-    let mut request = ctx.data_opt::<RequestContext>().cloned().ok_or_else(|| {
-        FieldError::permission_denied("Trusted public request context required")
-    })?;
+    let mut request = ctx
+        .data_opt::<RequestContext>()
+        .cloned()
+        .ok_or_else(|| FieldError::permission_denied("Trusted public request context required"))?;
     request.locale = crate::domain::locale(&resolve_graphql_locale(ctx, locale))
-        .map_err(|error| FieldError::bad_user_input(&error.to_string()))?.into_inner();
+        .map_err(|error| FieldError::bad_user_input(&error.to_string()))?
+        .into_inner();
     Ok(request)
 }
 
@@ -85,6 +113,9 @@ struct StorefrontRecord {
 
 impl From<PublicRecord> for StorefrontRecord {
     fn from(record: PublicRecord) -> Self {
-        Self { id: record.id, title: record.title }
+        Self {
+            id: record.id,
+            title: record.title,
+        }
     }
 }

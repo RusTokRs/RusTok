@@ -389,6 +389,11 @@ documents and projects the Leptos message keys into the Next catalogs.
 
 The scaffold matrix now builds the persisted storefront with the admin package
 and includes the public GraphQL scenario in the PostgreSQL publication test.
+The generated dual workspace passed native layout and manifest validation,
+Leptos SSR package tests, Next type checking, and the PostgreSQL publication and
+public Search scenario. The PostgreSQL case exercises the generated operation
+documents with a fixture Channel port that allows one channel and denies the
+others. Full browser sessions through both deployed hosts remain separate.
 
 The persisted profile can now publish the authenticated admin GraphQL
 contribution with `--admin-resource <Variant>`. The generator checks the

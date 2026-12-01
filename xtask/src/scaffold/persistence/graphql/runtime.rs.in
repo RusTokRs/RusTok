@@ -12,9 +12,9 @@ pub struct __MODULE_STEM__GraphqlData {
 pub fn attach_schema_data(
     inputs: &GraphqlRuntimeInputs,
 ) -> Result<__MODULE_STEM__GraphqlData, String> {
-    let settings = inputs.shared_get::<SharedStaticModuleSettingsReader>().ok_or_else(|| {
-        "__SLUG__ GraphQL requires the host module settings reader".to_owned()
-    })?;
+    let settings = inputs
+        .shared_get::<SharedStaticModuleSettingsReader>()
+        .ok_or_else(|| "__SLUG__ GraphQL requires the host module settings reader".to_owned())?;
     Ok(__MODULE_STEM__GraphqlData {
         // __GRAPHQL_ADMIN_SETTINGS_INIT__
         public_records: PublicRecordReader::from_runtime(inputs.host(), settings.clone()),
