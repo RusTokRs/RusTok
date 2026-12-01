@@ -815,6 +815,8 @@ mod tests {
     #[tokio::test]
     async fn invalid_ack_time_blocks_retention_and_retirement() {
         let db = test_db().await;
+        rustok_outbox_storage::migration::drop_outbox_ack_time_integrity(&SchemaManager::new(&db))
+            .await.unwrap();
         let event_id = insert_event(&db, SysEventStatus::Dispatched).await;
         let consumer = crate::OutboxConsumer::new(db.clone());
         for (key, timestamp) in [

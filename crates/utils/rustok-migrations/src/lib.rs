@@ -104,6 +104,7 @@ mod composition {
     mod m20261201_000229_create_outbox_admission_waiters;
     mod m20261201_000230_fence_outbox_admission_waiters;
     mod m20261201_000231_fence_outbox_live_claims;
+    mod m20261201_000232_fence_outbox_ack_time;
 
     #[cfg(test)]
     mod contract_tests;
@@ -640,6 +641,9 @@ mod composition {
         ));
         all.push(Box::new(
             m20261201_000231_fence_outbox_live_claims::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000232_fence_outbox_ack_time::Migration,
         ));
         all
     }

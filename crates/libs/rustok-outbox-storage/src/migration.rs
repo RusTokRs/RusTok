@@ -51,10 +51,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_admission_waiters(manager).await?;
         create_outbox_admission_waiter_integrity(manager).await?;
         create_outbox_live_claim_integrity(manager).await?;
+        create_outbox_ack_time_integrity(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_ack_time_integrity(manager).await?;
         drop_outbox_live_claim_integrity(manager).await?;
         drop_outbox_admission_waiter_integrity(manager).await?;
         drop_outbox_admission_waiters(manager).await?;
@@ -5339,4 +5341,171 @@ pub async fn create_outbox_live_claim_integrity(manager: &SchemaManager<'_>) -> 
 
 pub async fn drop_outbox_live_claim_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     set_outbox_live_claim_integrity(manager, false).await
+}
+
+
+// Additive guards: the existing receipt identity and immutability rules remain
+// installed. Historical corruption requires offline reconciliation, not a
+// manufactured acknowledgement timestamp.
+const POSTGRES_ACK_TIME_GUARD: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_ack_time() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    valid_ack boolean;
+    invalid_ack boolean;
+    now_at timestamptz;
+BEGIN
+    IF TG_TABLE_NAME = 'sys_event_consumer_receipts' THEN
+        -- The earlier relation fence reserves registry and source modes.
+        EXECUTE format('SELECT true FROM %I.sys_events WHERE id = $1 AND event_type = $2 AND created_at <= $3 FOR UPDATE NOWAIT', TG_TABLE_SCHEMA)
+            INTO valid_ack USING NEW.outbox_event_id, NEW.event_type, NEW.acknowledged_at;
+        now_at := clock_timestamp();
+        IF valid_ack IS DISTINCT FROM true OR NEW.acknowledged_at IS NULL OR NEW.acknowledged_at > now_at THEN
+            RAISE EXCEPTION 'invalid outbox acknowledgement time' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox acknowledgement removal requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    now_at := clock_timestamp();
+    IF TG_TABLE_NAME = 'sys_events' THEN
+        EXECUTE format('SELECT EXISTS (
+            SELECT 1 FROM %I.sys_event_consumers c WHERE c.event_type = $2
+            AND NOT EXISTS (SELECT 1 FROM %I.sys_event_consumer_receipts r
+                WHERE r.outbox_event_id = $1 AND r.consumer_key = c.consumer_key
+                AND r.event_type = c.event_type AND r.acknowledged_at BETWEEN $3 AND $4)
+        )', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA)
+            INTO invalid_ack USING OLD.id, OLD.event_type, OLD.created_at, now_at;
+    ELSIF TG_TABLE_NAME = 'sys_event_consumers' THEN
+        EXECUTE format('SELECT EXISTS (
+            SELECT 1 FROM %I.sys_events e WHERE e.event_type = $1
+            AND NOT EXISTS (SELECT 1 FROM %I.sys_event_consumer_receipts r
+                WHERE r.outbox_event_id = e.id AND r.consumer_key = $2
+                AND r.event_type = e.event_type AND r.acknowledged_at BETWEEN e.created_at AND $3)
+        )', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA)
+            INTO invalid_ack USING OLD.event_type, OLD.consumer_key, now_at;
+    ELSE
+        RAISE EXCEPTION 'unsupported outbox acknowledgement guard' USING ERRCODE = '23514';
+    END IF;
+    IF invalid_ack IS DISTINCT FROM false THEN
+        RAISE EXCEPTION 'outbox requires temporally valid consumer acknowledgements' USING ERRCODE = '23514';
+    END IF;
+    RETURN OLD;
+END $body$;
+"#;
+
+const SQLITE_ACK_TIME_GUARDS: &str = r#"
+CREATE TRIGGER outbox_ack_time_insert BEFORE INSERT ON sys_event_consumer_receipts
+WHEN NOT EXISTS (
+    SELECT 1 FROM sys_event_consumer_receipts r
+    WHERE r.outbox_event_id = NEW.outbox_event_id AND r.consumer_key = NEW.consumer_key
+      AND r.event_type = NEW.event_type
+)
+AND NOT EXISTS (
+    SELECT 1 FROM sys_events e WHERE e.id = NEW.outbox_event_id AND e.event_type = NEW.event_type
+      AND julianday(NEW.acknowledged_at) BETWEEN julianday(e.created_at) AND julianday('now')
+)
+BEGIN SELECT RAISE(ABORT, 'invalid outbox acknowledgement time'); END;
+
+CREATE TRIGGER outbox_ack_time_event_delete BEFORE DELETE ON sys_events
+WHEN EXISTS (
+    SELECT 1 FROM sys_event_consumers c WHERE c.event_type = OLD.event_type
+      AND NOT EXISTS (
+        SELECT 1 FROM sys_event_consumer_receipts r
+        WHERE r.outbox_event_id = OLD.id AND r.consumer_key = c.consumer_key
+          AND r.event_type = c.event_type
+          AND julianday(r.acknowledged_at) BETWEEN julianday(OLD.created_at) AND julianday('now')
+      )
+)
+BEGIN SELECT RAISE(ABORT, 'outbox requires temporally valid consumer acknowledgements'); END;
+
+CREATE TRIGGER outbox_ack_time_registry_delete BEFORE DELETE ON sys_event_consumers
+WHEN EXISTS (
+    SELECT 1 FROM sys_events e WHERE e.event_type = OLD.event_type
+      AND NOT EXISTS (
+        SELECT 1 FROM sys_event_consumer_receipts r
+        WHERE r.outbox_event_id = e.id AND r.consumer_key = OLD.consumer_key
+          AND r.event_type = e.event_type
+          AND julianday(r.acknowledged_at) BETWEEN julianday(e.created_at) AND julianday('now')
+      )
+)
+BEGIN SELECT RAISE(ABORT, 'outbox requires temporally valid consumer acknowledgements'); END;
+"#;
+
+const ACK_TIME_TRIGGERS: &[(&str, &str, &str)] = &[
+    ("sys_event_consumer_receipts", "outbox_ack_time_insert", "INSERT"),
+    ("sys_events", "outbox_ack_time_event_delete", "DELETE"),
+    ("sys_event_consumers", "outbox_ack_time_registry_delete", "DELETE"),
+];
+
+async fn set_outbox_ack_time_integrity(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let backend = txn.get_database_backend();
+    let invalid_sql = match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared(
+                "LOCK TABLE sys_event_consumers, sys_events, sys_event_consumer_receipts IN ACCESS EXCLUSIVE MODE NOWAIT",
+            ).await?;
+            "SELECT COUNT(*) AS invalid FROM sys_event_consumer_receipts r
+             LEFT JOIN sys_events e ON e.id = r.outbox_event_id
+             WHERE e.id IS NULL OR e.event_type <> r.event_type
+                OR (r.acknowledged_at BETWEEN e.created_at AND clock_timestamp()) IS NOT TRUE"
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared(
+                "UPDATE sys_event_consumers SET consumer_key = consumer_key WHERE 1 = 0",
+            ).await?;
+            "SELECT COUNT(*) AS invalid FROM sys_event_consumer_receipts r
+             LEFT JOIN sys_events e ON e.id = r.outbox_event_id
+             WHERE e.id IS NULL OR e.event_type <> r.event_type
+                OR COALESCE(julianday(r.acknowledged_at) BETWEEN julianday(e.created_at) AND julianday('now'), 0) = 0"
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox ACK time backend".into())),
+    };
+    if install {
+        let row = txn.query_one_raw(Statement::from_string(backend, invalid_sql))
+            .await?.ok_or_else(|| DbErr::Migration("outbox ACK time validation unavailable".into()))?;
+        if row.try_get::<i64>("", "invalid")? != 0 {
+            return Err(DbErr::Migration(
+                "invalid historical outbox acknowledgement timestamps; offline reconciliation required".into(),
+            ));
+        }
+    }
+    for (table, name, _) in ACK_TIME_TRIGGERS {
+        let sql = if backend == DbBackend::Postgres {
+            format!("DROP TRIGGER IF EXISTS {name} ON {table}")
+        } else {
+            format!("DROP TRIGGER IF EXISTS {name}")
+        };
+        txn.execute_unprepared(&sql).await?;
+    }
+    match backend {
+        DbBackend::Postgres if install => {
+            txn.execute_unprepared(POSTGRES_ACK_TIME_GUARD).await?;
+            for (table, name, operation) in ACK_TIME_TRIGGERS {
+                txn.execute_unprepared(&format!(
+                    "CREATE TRIGGER {name} BEFORE {operation} ON {table} FOR EACH ROW EXECUTE FUNCTION outbox_guard_ack_time()"
+                )).await?;
+            }
+        }
+        DbBackend::Postgres => {
+            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_ack_time()").await?;
+        }
+        DbBackend::Sqlite if install => {
+            txn.execute_unprepared(SQLITE_ACK_TIME_GUARDS).await?;
+        }
+        _ => {}
+    }
+    txn.commit().await
+}
+
+pub async fn create_outbox_ack_time_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_ack_time_integrity(manager, true).await
+}
+
+pub async fn drop_outbox_ack_time_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_ack_time_integrity(manager, false).await
 }

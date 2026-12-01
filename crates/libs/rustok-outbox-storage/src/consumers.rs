@@ -25,7 +25,7 @@ pub fn receipt_time_predicate(
         )
     } else {
         (
-            "sys_event_consumer_receipts.acknowledged_at >= sys_events.created_at AND sys_event_consumer_receipts.acknowledged_at <= ?",
+            "sys_event_consumer_receipts.acknowledged_at >= sys_events.created_at AND sys_event_consumer_receipts.acknowledged_at <= $1",
             now.into(),
         )
     }
@@ -592,6 +592,9 @@ mod tests {
         let event =
             EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
         OutboxTransport::new(db.clone()).publish(event.clone()).await.unwrap();
+        // Simulate legacy history with the additive guard removed.
+        crate::migration::drop_outbox_ack_time_integrity(&SchemaManager::new(&db))
+            .await.unwrap();
         for (key, timestamp) in [
             ("consumer.past", "2000-01-01T00:00:00+00:00"),
             ("consumer.future", "2099-01-01T00:00:00+00:00"),
@@ -611,6 +614,30 @@ mod tests {
             assert!(error.to_string().contains("outside source lifetime"));
             txn.rollback().await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn sql_ack_time_guard_rejects_invalid_inserts_and_legacy_history() {
+        let db = test_db().await;
+        let consumer = OutboxConsumer::new(db.clone());
+        let tenant_id = Uuid::new_v4();
+        let event =
+            EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        OutboxTransport::new(db.clone()).publish(event.clone()).await.unwrap();
+        let key = "consumer.sql-time";
+        consumer.register_required_event_types(key, &[event.event_type.clone()]).await.unwrap();
+        let insert = |timestamp: &str| format!(
+            "INSERT INTO sys_event_consumer_receipts
+             (outbox_event_id, consumer_key, event_type, acknowledged_at)
+             SELECT id, '{key}', event_type, '{timestamp}' FROM sys_events"
+        );
+        for timestamp in ["2000-01-01T00:00:00+00:00", "2099-01-01T00:00:00+00:00", "invalid"] {
+            assert!(db.execute_unprepared(&insert(timestamp)).await.is_err());
+        }
+        let manager = SchemaManager::new(&db);
+        crate::migration::drop_outbox_ack_time_integrity(&manager).await.unwrap();
+        db.execute_unprepared(&insert("2000-01-01T00:00:00+00:00")).await.unwrap();
+        assert!(crate::migration::create_outbox_ack_time_integrity(&manager).await.is_err());
     }
 
     #[tokio::test]
