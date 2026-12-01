@@ -50,10 +50,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_primary_attempt_integrity(manager).await?;
         create_outbox_admission_waiters(manager).await?;
         create_outbox_admission_waiter_integrity(manager).await?;
+        create_outbox_live_claim_integrity(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_live_claim_integrity(manager).await?;
         drop_outbox_admission_waiter_integrity(manager).await?;
         drop_outbox_admission_waiters(manager).await?;
         drop_outbox_primary_attempt_integrity(manager).await?;
@@ -5233,4 +5235,108 @@ pub async fn drop_outbox_admission_waiter_integrity(manager: &SchemaManager<'_>)
     };
     for sql in statements { db.execute_unprepared(sql).await?; }
     Ok(())
+}
+
+
+// A live exact dispatch intent is not a renewable pre-publication claim.
+// Older interrupted evidence must not prevent a successor's refresh.
+const POSTGRES_LIVE_CLAIM_GUARD: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_live_claim() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    ttl_ms bigint;
+    floor_ms bigint;
+    now_at timestamptz;
+    exact_open boolean;
+BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox claim admission requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    -- Direct DML already owns the event row; never wait for the earlier
+    -- policy row. Reserve late read relations before other state guards.
+    EXECUTE format('LOCK TABLE %I.outbox_execution_policy IN ROW EXCLUSIVE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT claim_ttl_ms FROM %I.outbox_execution_policy WHERE id = 1 FOR UPDATE NOWAIT', TG_TABLE_SCHEMA) INTO ttl_ms;
+    EXECUTE format('LOCK TABLE %I.outbox_dispatch_attempts, %I.outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT high_water_ms FROM %I.outbox_temporal_clock WHERE id = 1', TG_TABLE_SCHEMA) INTO floor_ms;
+    now_at := clock_timestamp();
+    IF ttl_ms IS NULL OR floor_ms IS NULL
+       OR floor(extract(epoch FROM now_at) * 1000) < floor_ms
+       OR NOT isfinite(NEW.claimed_at) OR NEW.claimed_at > now_at THEN
+        RAISE EXCEPTION 'outbox claim timestamp exceeds temporal authority' USING ERRCODE = '23514';
+    END IF;
+    IF OLD.claimed_by IS NOT NULL AND OLD.claimed_at IS NOT NULL THEN
+        IF NOT isfinite(OLD.claimed_at) THEN
+            RAISE EXCEPTION 'invalid existing outbox claim timestamp' USING ERRCODE = '23514';
+        END IF;
+        IF OLD.claimed_at > now_at - ttl_ms * interval '1 millisecond' THEN
+            EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.outbox_dispatch_attempts WHERE event_id = $1 AND state = ''open'' AND claim_token = $2)', TG_TABLE_SCHEMA)
+                INTO exact_open USING OLD.id, OLD.claimed_by;
+            IF exact_open THEN
+                RAISE EXCEPTION 'outbox live dispatch intent cannot rotate its claim' USING ERRCODE = '23514';
+            END IF;
+        END IF;
+    END IF;
+    RETURN NEW;
+END $body$;
+"#;
+
+const SQLITE_LIVE_CLAIM_GUARD: &str = r#"
+CREATE TRIGGER outbox_live_claim_guard BEFORE UPDATE ON sys_events
+WHEN NEW.claimed_by IS NOT NULL AND NEW.claimed_at IS NOT NULL
+ AND (NEW.claimed_by IS NOT OLD.claimed_by OR NEW.claimed_at IS NOT OLD.claimed_at)
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (
+        SELECT 1 FROM outbox_execution_policy p CROSS JOIN outbox_temporal_clock c
+        WHERE p.id = 1 AND p.claim_ttl_ms IS NOT NULL AND c.id = 1
+          AND c.high_water_ms <= CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+          AND typeof(NEW.claimed_at) = 'text' AND julianday(NEW.claimed_at) IS NOT NULL
+          AND julianday(NEW.claimed_at) <= julianday('now')
+    ) THEN RAISE(ABORT, 'outbox claim timestamp exceeds temporal authority') END;
+    SELECT CASE WHEN OLD.claimed_by IS NOT NULL AND OLD.claimed_at IS NOT NULL
+        AND (julianday(OLD.claimed_at) IS NULL OR EXISTS (
+            SELECT 1 FROM outbox_dispatch_attempts a CROSS JOIN outbox_execution_policy p
+            WHERE a.event_id = OLD.id AND a.state = 'open' AND a.claim_token = OLD.claimed_by
+              AND p.id = 1
+              AND CAST(ROUND((julianday(OLD.claimed_at) - 2440587.5) * 86400000) AS INTEGER)
+                  > CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) - p.claim_ttl_ms
+        )) THEN RAISE(ABORT, 'outbox live dispatch intent cannot rotate its claim') END;
+END;
+"#;
+
+/// Additive guard, installed after draining old relays. No historical
+/// attempts or claims are rewritten and no broker outcome is inferred.
+async fn set_outbox_live_claim_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    match txn.get_database_backend() {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE outbox_execution_policy IN ROW SHARE MODE NOWAIT").await?;
+            txn.query_one_raw(Statement::from_string(DbBackend::Postgres, "SELECT id FROM outbox_execution_policy WHERE id = 1 FOR UPDATE NOWAIT")).await?
+                .ok_or_else(|| DbErr::Migration("outbox execution policy missing".into()))?;
+            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared("LOCK TABLE outbox_dispatch_attempts, outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT").await?;
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_00_live_claim_guard ON sys_events").await?;
+            if install {
+                txn.execute_unprepared(POSTGRES_LIVE_CLAIM_GUARD).await?;
+                txn.execute_unprepared("CREATE TRIGGER outbox_00_live_claim_guard BEFORE UPDATE ON sys_events FOR EACH ROW WHEN (NEW.claimed_by IS NOT NULL AND NEW.claimed_at IS NOT NULL AND (NEW.claimed_by IS DISTINCT FROM OLD.claimed_by OR NEW.claimed_at IS DISTINCT FROM OLD.claimed_at)) EXECUTE FUNCTION outbox_guard_live_claim()").await?;
+            } else {
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_live_claim()").await?;
+            }
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = max_in_flight WHERE 1 = 0").await?;
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_live_claim_guard").await?;
+            if install {
+                txn.execute_unprepared(SQLITE_LIVE_CLAIM_GUARD).await?;
+            }
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox live claim backend".into())),
+    }
+    txn.commit().await
+}
+
+pub async fn create_outbox_live_claim_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_live_claim_integrity(manager, true).await
+}
+
+pub async fn drop_outbox_live_claim_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_live_claim_integrity(manager, false).await
 }

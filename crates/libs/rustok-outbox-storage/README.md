@@ -1015,3 +1015,23 @@ do not participate in cooperative FIFO; restrict direct DML operationally.
 Stop/drain workers before migration and deploy together. SQLite source
 regressions cover invalid insert/update/REPLACE and multirow bound
 rollback; PostgreSQL concurrency and compilation remain unverified.
+
+### Live intent claim fencing (2026-12-01; source only)
+
+Append-only migration `m20261201_000231_fence_outbox_live_claims`
+rejects a claim rotation while the old token has an exact open dispatch
+intent and its lease is still live. Pre-intent refresh, reclaim after
+expiry, and refresh of a successor whose unresolved intent belongs to an
+older token remain valid. Changed non-null claims also require SQL time
+at or above the durable temporal floor and a nonfuture timestamp.
+PostgreSQL requires READ COMMITTED and reserves the policy row and
+late read relations NOWAIT before the state/claim guards; SQLite uses
+parsed epoch milliseconds under its writer reservation. This guards
+structural transitions, not authentication of arbitrary SQL writers,
+and does not prove that an expired external effect has stopped.
+Settlement/retry/replay rules and cooperative FIFO scope are unchanged.
+Stop/drain workers before migration; standalone schema installs the
+same guard. PostgreSQL and SQLite regression sources cover premature
+rotation, valid reclaim, successor refresh, unproven acceptance and
+interrupted settlement. Existing broker recovery fixture now waits for
+actual expiry. Compilation and execution pending.

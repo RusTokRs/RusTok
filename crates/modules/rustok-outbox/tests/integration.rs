@@ -1577,6 +1577,67 @@ async fn postgres_checkpoint_outcome_preserves_accepted_interval() -> TestResult
     assert_checkpoint_outcome_integrity(&db).await
 }
 
+
+async fn assert_live_claim_integrity(db: &DatabaseConnection) -> TestResult<()> {
+    RelayConfig {
+        claim_ttl: std::time::Duration::from_secs(2),
+        publish_timeout: std::time::Duration::from_millis(200),
+        ..Default::default()
+    }.verify_execution_admission(db).await?;
+    let event = seed_event(db).await?;
+    let stamp = match db.get_database_backend() {
+        DatabaseBackend::Postgres => "clock_timestamp()",
+        DatabaseBackend::Sqlite => "strftime('%Y-%m-%d %H:%M:%f+00:00','now')",
+        _ => unreachable!(),
+    };
+    let claim = |token: &str| format!(
+        "UPDATE sys_events SET claimed_by = '{token}', claimed_at = {stamp} WHERE id = '{}'", event.id
+    );
+    db.execute_unprepared(&claim("initial-worker")).await?;
+    db.execute_unprepared(&claim("original-worker")).await?;
+    db.execute_unprepared("INSERT INTO outbox_delivery_checkpoints (event_id, route_key) SELECT id, 'live-claim-route' FROM sys_events").await?;
+    db.execute_unprepared("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT id, id, claimed_by, claimed_at, 'open' FROM sys_events").await?;
+    let before = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
+    let error = db.execute_unprepared(&claim("premature-successor")).await.expect_err("cannot detach live intent");
+    assert!(error.to_string().contains("live dispatch intent cannot rotate"), "{error}");
+    assert_eq!(entity::Entity::find_by_id(event.id).one(db).await?, Some(before));
+
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    db.execute_unprepared(&claim("reclaimed-worker")).await?;
+    // Older unresolved evidence does not belong to the successor.
+    db.execute_unprepared(&claim("refreshed-successor")).await?;
+    let row = db.query_one_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT claim_token, state FROM outbox_dispatch_attempts")).await?.expect("attempt");
+    assert_eq!(row.try_get::<String>("", "claim_token")?, "original-worker");
+    assert_eq!(row.try_get::<String>("", "state")?, "open");
+    assert!(db.execute_unprepared(&format!(
+        "UPDATE sys_events SET status = 'dispatched', dispatched_at = {stamp}, claimed_by = NULL, claimed_at = NULL WHERE id = '{}'", event.id
+    )).await.is_err());
+    let txn = db.begin().await?;
+    txn.execute_unprepared(&format!(
+        "UPDATE sys_events SET status = 'failed', retry_count = retry_count + 1, last_error = 'interrupted', claimed_by = NULL, claimed_at = NULL WHERE id = '{}'", event.id
+    )).await?;
+    txn.execute_unprepared(&format!(
+        "UPDATE outbox_dispatch_attempts SET state = 'uncertain', finished_at = {stamp} WHERE state = 'open'"
+    )).await?;
+    txn.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_live_intent_claim_rotation_requires_expiry() -> TestResult<()> {
+    let db = setup_sqlite_db().await?;
+    assert_live_claim_integrity(&db).await
+}
+
+#[tokio::test]
+async fn postgres_live_intent_claim_rotation_requires_expiry() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else { return Ok(()); };
+    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()); }
+    assert_live_claim_integrity(&db).await
+}
+
 #[tokio::test]
 async fn postgres_reclaimed_attempt_requires_broker_only_checkpoint() -> TestResult<()> {
     let _guard = test_lock().lock().await;
@@ -1586,9 +1647,11 @@ async fn postgres_reclaimed_attempt_requires_broker_only_checkpoint() -> TestRes
     if db.get_database_backend() != DatabaseBackend::Postgres {
         return Ok(());
     }
-    RelayConfig::default()
-        .verify_execution_admission(&db)
-        .await?;
+    RelayConfig {
+        claim_ttl: std::time::Duration::from_secs(2),
+        publish_timeout: std::time::Duration::from_millis(200),
+        ..Default::default()
+    }.verify_execution_admission(&db).await?;
     let event = seed_event(&db).await?;
     let attempt = Uuid::new_v4();
     db.execute_unprepared(&format!(
@@ -1610,11 +1673,8 @@ async fn postgres_reclaimed_attempt_requires_broker_only_checkpoint() -> TestRes
         "UPDATE sys_events SET status = 'dispatched', dispatched_at = clock_timestamp(), claimed_by = NULL, claimed_at = NULL WHERE id = '{}'",
         event.id
     );
-    // Without a checkpoint, even a claimed event cannot confirm the old token.
-    let txn = db.begin().await?;
-    txn.execute_unprepared(&claim).await?;
-    assert!(txn.execute_unprepared(&dispatch).await.is_err());
-    txn.rollback().await?;
+    // A live original intent cannot be detached, even before confirmation.
+    assert!(db.execute_unprepared(&claim).await.is_err());
     // Record a primary confirmation under the original intent.
     db.execute_unprepared(&format!(
         "UPDATE outbox_delivery_checkpoints SET local_required = false WHERE event_id = '{}'",
@@ -1624,6 +1684,8 @@ async fn postgres_reclaimed_attempt_requires_broker_only_checkpoint() -> TestRes
     db.execute_unprepared(&format!(
         "UPDATE outbox_delivery_checkpoints SET primary_confirmed_at = clock_timestamp() WHERE event_id = '{}'", event.id,
     )).await?;
+    assert!(db.execute_unprepared(&claim).await.is_err());
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
     db.execute_unprepared(&claim).await?;
     let txn = db.begin().await?;
     assert_eq!(txn.execute_unprepared(&dispatch).await?.rows_affected(), 1);
