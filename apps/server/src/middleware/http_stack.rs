@@ -6,7 +6,10 @@ use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use tower::ServiceBuilder;
-use tower::limit::GlobalConcurrencyLimitLayer;
+use http_body::{Body as HttpBody, Frame, SizeHint};
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tower_http::compression::CompressionLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
@@ -20,7 +23,7 @@ pub const DEFAULT_HTTP_UPLOAD_TIMEOUT_SECONDS: u64 = 300;
 pub const DEFAULT_HTTP_CONCURRENCY_LIMIT: usize = 512;
 
 // Keep operator-provided values within ranges that are safe for Tokio deadlines
-// and Tower's semaphore-backed concurrency limiter.
+// and the router-owned semaphore-backed concurrency limiter.
 const MAX_HTTP_REQUEST_TIMEOUT_SECONDS: u64 = 600;
 const MAX_HTTP_UPLOAD_TIMEOUT_SECONDS: u64 = 3_600;
 const MAX_HTTP_CONCURRENCY_LIMIT: usize = 16_384;
@@ -316,6 +319,59 @@ async fn enforce_request_timeout(
     }
 }
 
+/// Acquire inside the adaptive timeout and retain the permit until the
+/// response body reaches EOF, errors or is dropped. Header readiness alone
+/// does not finish a streaming response.
+async fn limit_http_concurrency(
+    State(semaphore): State<Arc<Semaphore>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Ok(permit) = semaphore.acquire_owned().await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let response = next.run(request).await;
+    if response.body().is_end_stream() {
+        return response;
+    }
+    response.map(|inner| {
+        axum::body::Body::new(PermitBody {
+            inner,
+            permit: Some(permit),
+        })
+    })
+}
+
+struct PermitBody {
+    inner: axum::body::Body,
+    permit: Option<OwnedSemaphorePermit>,
+}
+
+impl HttpBody for PermitBody {
+    type Data = bytes::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        let this = self.get_mut();
+        let frame = Pin::new(&mut this.inner).poll_frame(cx);
+        if matches!(&frame, Poll::Ready(None | Some(Err(_)))) || this.inner.is_end_stream() {
+            drop(this.permit.take());
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
+    }
+}
+
 fn timeout_response() -> Response {
     rustok_web::HttpError::gateway_timeout("timeout", "Request timed out").into_response()
 }
@@ -516,7 +572,7 @@ fn unmatched_metrics_path(path: &str) -> &'static str {
 /// 5. `record_http_metrics` (populates `HTTP_REQUESTS_TOTAL` and `HTTP_REQUEST_DURATION_SECONDS` with cardinality guards)
 /// 6. `CorsLayer` (explicit restricted origin preflight handling, credentials enabled, comprehensive headers)
 /// 7. `scoped_adaptive_timeout` (router-local request budget with extended timeout for upload mutations)
-/// 8. `GlobalConcurrencyLimitLayer` (one shared in-flight budget across routes)
+/// 8. `limit_http_concurrency` (one shared budget through response body completion)
 /// 9. `CompressionLayer` (transparent response compression)
 pub fn apply_http_edge_stack(
     router: axum::Router,
@@ -577,9 +633,12 @@ fn apply_http_edge_stack_with_concurrency_limit(
         .layer(from_fn(record_http_metrics))
         .layer(cors_layer)
         .layer(from_fn_with_state(timeouts, scoped_adaptive_timeout))
-        // Router::layer applies the layer to multiple route services.
-        // Share one semaphore instead of allocating a separate quota for each.
-        .layer(GlobalConcurrencyLimitLayer::new(concurrency_limit))
+        // Capture one semaphore for all route services. Admission occurs
+        // inside the adaptive timeout, not in an unbounded readiness queue.
+        .layer(from_fn_with_state(
+            Arc::new(Semaphore::new(concurrency_limit)),
+            limit_http_concurrency,
+        ))
         .layer(compression_layer);
 
     // Route layers run after routing and can capture `MatchedPath` for the
@@ -831,6 +890,43 @@ mod tests {
                 .status(),
             StatusCode::OK,
         );
+    }
+
+    #[tokio::test]
+    async fn streaming_response_retains_permit_until_body_is_dropped() {
+        let router = Router::new()
+            .route(
+                "/stream",
+                get(|| async {
+                    Body::from_stream(futures_util::stream::pending::<
+                        Result<bytes::Bytes, std::io::Error>,
+                    >())
+                }),
+            )
+            .route("/next", get(|| async { "next" }));
+        let app = apply_http_edge_stack_with_concurrency_limit(router, false, None, 1, 1);
+        let request = |path| Request::builder().uri(path).body(Body::empty()).unwrap();
+        let stream = app.clone().oneshot(request("/stream")).await.unwrap();
+        assert_eq!(stream.status(), StatusCode::OK);
+
+        let blocked = tokio::time::timeout(
+            Duration::from_secs(3),
+            app.clone().oneshot(request("/next")),
+        )
+        .await
+        .expect("admission wait uses the request timeout")
+        .unwrap();
+        assert_eq!(blocked.status(), StatusCode::GATEWAY_TIMEOUT);
+
+        drop(stream);
+        let next = tokio::time::timeout(
+            Duration::from_secs(1),
+            app.oneshot(request("/next")),
+        )
+        .await
+        .expect("dropping stream releases permit")
+        .unwrap();
+        assert_eq!(&to_bytes(next.into_body(), 16).await.unwrap()[..], b"next");
     }
 
     #[tokio::test]
@@ -1169,7 +1265,7 @@ mod tests {
     }
 
     #[test]
-    fn http_concurrency_limit_is_bounded_before_constructing_tower_semaphore() {
+    fn http_concurrency_limit_is_bounded_before_constructing_semaphore() {
         assert_eq!(parse_http_concurrency_limit(Some("1")), 1);
         assert_eq!(parse_http_concurrency_limit(Some(" 16 ")), 16);
         assert_eq!(

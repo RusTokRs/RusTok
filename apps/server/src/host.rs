@@ -334,30 +334,59 @@ pub async fn run() -> Result<()> {
         };
 
         let http_shutdown = crate::services::stop_handle::HttpShutdown::ensure(&runtime_ctx);
-        let serve = async {
+        let signal = http_shutdown.clone();
+        let serve = async move {
             axum::serve(
                 listener,
                 router.into_make_service_with_connect_info::<SocketAddr>(),
             )
-            .with_graceful_shutdown(async move {
-                shutdown_signal.await;
-                http_shutdown.begin().await;
-            })
+            .with_graceful_shutdown(async move { signal.wait().await })
             .await
             .map_err(Error::Io)
         };
-        // The supervisor covers bootstrap and serving. Dropping it revokes
-        // local JWT authority; the DB deadline still conservatively drains.
-        tokio::select! {
-            result = serve => result,
-            result = &mut supervisor => result,
-        }
+        serve_with_supervisor(&http_shutdown, serve, shutdown_signal, &mut supervisor).await
     })
     .await;
     if result.is_ok() {
         tracing::info!("RusTok Axum host shut down cleanly");
     }
     result
+}
+
+/// Keep ownership of the Axum drain even if JWT supervision terminates.
+/// Dropping the serve future alone does not join Axum's connection tasks.
+async fn serve_with_supervisor(
+    http_shutdown: &crate::services::stop_handle::HttpShutdown,
+    serve: impl std::future::Future<Output = Result<()>>,
+    shutdown_signal: impl std::future::Future<Output = ()>,
+    supervisor: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+    tokio::pin!(serve, shutdown_signal, supervisor);
+    let supervisor_result = tokio::select! {
+        biased;
+        result = &mut supervisor => Some(result),
+        _ = &mut shutdown_signal => None,
+        result = &mut serve => return result,
+    };
+    http_shutdown.begin().await;
+    let supervisor_result = match supervisor_result {
+        Some(result) => result,
+        None => tokio::select! {
+            biased;
+            result = &mut supervisor => result,
+            result = &mut serve => return result,
+        },
+    };
+    // JWT supervision has ended. Still let HTTP drain, without replacing
+    // the original supervision failure.
+    let drained = serve.await;
+    if supervisor_result.is_err() && drained.is_err() {
+        tracing::warn!(
+            failure_code = "host_http_drain_failed",
+            "HTTP drain failed after JWT supervision terminated"
+        );
+    }
+    supervisor_result.and(drained)
 }
 
 // Once initialization can spawn work, every ordinary result path must drain
@@ -1301,6 +1330,45 @@ mod tests {
             }
         );
         assert!(!rendered.contains("sensitive-root-value"));
+    }
+
+    #[tokio::test]
+    async fn supervisor_failure_signals_and_awaits_http_drain() {
+        use crate::services::stop_handle::{HttpShutdown, StopHandle};
+
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            Default::default(),
+        );
+        let shutdown = HttpShutdown::ensure(&ctx);
+        let signal = shutdown.clone();
+        let workers = StopHandle::ensure(&ctx);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let serve = async move {
+            signal.wait().await;
+            started_tx.send(()).expect("drain started");
+            release_rx.await.expect("drain released");
+            Err(crate::error::Error::Message("secondary drain error".into()))
+        };
+        let runner = tokio::spawn(async move {
+            super::serve_with_supervisor(
+                &shutdown,
+                serve,
+                std::future::pending(),
+                async { Err(crate::error::Error::Message("supervisor failure".into())) },
+            )
+            .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(1), started_rx)
+            .await
+            .expect("supervisor failure signals transport")
+            .expect("drain started");
+        assert!(!runner.is_finished());
+        assert!(!workers.is_stopping());
+        release_tx.send(()).expect("release drain");
+        let error = runner.await.expect("join").expect_err("original failure");
+        assert!(error.to_string().contains("supervisor failure"));
     }
 
     #[tokio::test]

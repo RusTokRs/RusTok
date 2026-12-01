@@ -1,5 +1,20 @@
 # Documentation: `apps/server`
 
+## HTTP drain ownership and streaming backpressure
+
+Fatal JWT supervision now signals the same HTTP shutdown path and awaits
+Axum's connection drain before worker teardown; a secondary drain failure
+does not replace the original supervisor error. The OS signal and supervisor
+remain independently polled during normal serving and graceful drain.
+The router-wide semaphore is acquired inside the request deadline and
+retained through response body completion, error or drop, including streaming
+responses. Body frames, trailers and size hints remain unchanged; this is
+a response-production quota, not a guarantee of TCP flush or a socket cap.
+WebSocket upgrades continue to use their separate lifecycle reservations.
+A hard TCP drain deadline still requires ownership of connection tasks;
+dropping Axum's serve future does not provide it. Focused regressions are
+unrun; the already locked http-body package is reused without version changes.
+
 ## HTTP and GraphQL WebSocket shutdown
 
 Axum graceful shutdown publishes a separate runtime-local HTTP shutdown
@@ -830,7 +845,7 @@ selection, request authorization, tenant/locale policy and rate-limit matching.
 The unmatched-route fallback and embedded-admin URI-rewrite diagnostics also
 use the same bounded path family rather than logging raw URL segments.
 
-HTTP edge settings are bounded before reaching Tokio and Tower:
+HTTP edge settings are bounded before reaching Tokio:
 `RUSTOK_HTTP_REQUEST_TIMEOUT_SECONDS` defaults to 30 seconds and is capped at
 600; `RUSTOK_HTTP_UPLOAD_TIMEOUT_SECONDS` defaults to 300 seconds and is capped
 at 3,600; `RUSTOK_HTTP_CONCURRENCY_LIMIT` defaults to 512 and is capped at
@@ -840,6 +855,8 @@ when the HTTP router is composed; constructing another router cannot modify
 an existing router's budgets. The standalone timeout middleware retains its
 separate compatibility defaults. The concurrency quota uses a single semaphore shared
 by all route services in one composed HTTP router, not a quota per endpoint.
+The permit spans response body production, including streamed frames, rather
+than ending at response headers; queued admission consumes the request budget.
 Only POST `multipart/form-data` requests to `/api/media` or `/api/media/`
 and PUT requests matching the exact registry artifact route grammar receive
 the extended upload timeout budget; repeated separators and unregistered
