@@ -1740,6 +1740,73 @@ async fn equal_static_revision_does_not_authorize_uncovered_snapshot_grants() {
 
 #[tokio::test]
 #[serial_test::serial]
+async fn rest_current_user_retains_original_admission_and_rejects_revocation() {
+    use axum::{extract::FromRequestParts, http::{Request, StatusCode, header::AUTHORIZATION}};
+    use rustok_api::context::{AuthContext, AuthContextExtension, AuthPrincipalContext, AuthPrincipalContextExtension};
+    use crate::middleware::auth_context::AdmittedHttpRbacScope;
+    use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
+    use super::{HttpUserAdmission, OptionalCurrentUser};
+
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let runtime = test_auth_runtime(db.clone());
+    let tenant = tenants::ActiveModel::new("REST snapshot", &format!("tenant-{}", Uuid::new_v4()))
+        .insert(&db).await.unwrap();
+    let (user, session_id) = insert_user_with_session(&db, tenant.id, UserStatus::Active).await;
+    rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(
+        &db, tenant.id, user.id, UserRole::Manager,
+    ).await.unwrap();
+    let token = encode_access_token(
+        runtime.require_auth_config().unwrap(), user.id, tenant.id, UserRole::Manager, session_id,
+    ).unwrap();
+    let admitted = resolve_current_user_from_access_token(&runtime, tenant.id, &token).await.unwrap();
+    let scope = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
+    let (mut parts, _) = Request::builder().header(AUTHORIZATION, format!("Bearer {token}"))
+        .body(()).unwrap().into_parts();
+    // Global operator admission is deliberately tenantless; the signed
+    // tenant still belongs to the original authenticated user and scope.
+    parts.extensions.insert(HttpUserAdmission::authenticated(&parts, admitted.clone()).unwrap());
+    parts.extensions.insert(AdmittedHttpRbacScope(scope.clone()));
+    parts.extensions.insert(AuthContextExtension(AuthContext {
+        user_id: user.id, session_id, tenant_id: tenant.id,
+        permissions: admitted.permissions.clone(), client_id: admitted.client_id,
+        scopes: admitted.scopes.clone(), grant_type: admitted.grant_type.clone(),
+    }));
+    parts.extensions.insert(AuthPrincipalContextExtension(AuthPrincipalContext::new(admitted.principal_kind)));
+
+    assert_eq!(resolve_current_user(&mut parts, &runtime).await.unwrap_err().0,
+        StatusCode::SERVICE_UNAVAILABLE);
+    with_rbac_request_scope(Some(scope.clone()), async {
+        let original = resolve_current_user(&mut parts, &runtime).await.unwrap();
+        assert_eq!(RbacRequestScope::authenticated(&original, original.access_token_expires_at), scope);
+        let header = parts.headers.remove(AUTHORIZATION).unwrap();
+        assert!(OptionalCurrentUser::from_request_parts(&mut parts, &runtime).await.is_err());
+        parts.headers.insert(AUTHORIZATION, "Bearer different".parse().unwrap());
+        assert_eq!(resolve_current_user(&mut parts, &runtime).await.unwrap_err().0, StatusCode::UNAUTHORIZED);
+        parts.headers.insert(AUTHORIZATION, header);
+        sessions::ActiveModel {
+            id: Set(session_id),
+            revoked_at: Set(Some(Utc::now().into())),
+            ..Default::default()
+        }.update(&db).await.unwrap();
+        assert!(resolve_current_user(&mut parts, &runtime).await.is_err());
+        assert!(crate::services::rbac_request_scope::permissions_for(&tenant.id, &user.id).is_none());
+    }).await;
+}
+
+#[tokio::test]
+async fn anonymous_middleware_admission_cannot_be_replaced_by_later_credentials() {
+    use axum::http::{Request, StatusCode, header::AUTHORIZATION};
+    let runtime = ServerAuthRuntime::without_auth(ServerRuntimeContext::new(
+        DatabaseConnection::default(), RustokSettings::default(),
+    ));
+    let (mut parts, _) = Request::builder().header(AUTHORIZATION, "Bearer injected")
+        .body(()).unwrap().into_parts();
+    parts.extensions.insert(super::HttpUserAdmission::Anonymous);
+    assert_eq!(resolve_current_user(&mut parts, &runtime).await.unwrap_err().0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+#[serial_test::serial]
 async fn admitted_direct_scope_rejects_revoked_session_without_rbac_notification() {
     use crate::services::rbac_request_scope::{
         RbacRequestScope, ensure_scope_authority, with_rbac_request_scope,

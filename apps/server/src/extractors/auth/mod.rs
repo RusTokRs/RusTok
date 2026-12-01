@@ -30,7 +30,7 @@ use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeCo
 const AUTHORIZATION_CODE_GRANT_TYPE: &str = "authorization_code";
 const CLIENT_CREDENTIALS_GRANT_TYPE: &str = "client_credentials";
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct CurrentUser {
     pub user: users::Model,
     pub session_id: uuid::Uuid,
@@ -65,6 +65,34 @@ impl CurrentUser {
                 self.permissions.iter().copied(),
             ),
         }
+    }
+}
+
+/// A request-local admission is not a cache or a new credential. Only the
+/// host middleware publishes it, after its route-specific principal checks.
+#[derive(Clone)]
+pub(crate) enum HttpUserAdmission {
+    Anonymous,
+    Authenticated {
+        user: std::sync::Arc<CurrentUser>,
+        authorization_digest: [u8; 32],
+        tenant_context_id: Option<uuid::Uuid>,
+    },
+}
+
+fn authorization_digest(parts: &Parts) -> Option<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    parts.headers.get(axum::http::header::AUTHORIZATION)
+        .map(|value| Sha256::digest(value.as_bytes()).into())
+}
+
+impl HttpUserAdmission {
+    pub(crate) fn authenticated(parts: &Parts, user: CurrentUser) -> Option<Self> {
+        Some(Self::Authenticated {
+            user: std::sync::Arc::new(user),
+            authorization_digest: authorization_digest(parts)?,
+            tenant_context_id: parts.tenant_context().map(|tenant| tenant.id),
+        })
     }
 }
 
@@ -550,6 +578,16 @@ where
     }
     let auth_runtime = ServerAuthRuntime::from_ref(state);
 
+    if let Some(admission) = parts.extensions.get::<HttpUserAdmission>().cloned() {
+        return resolve_admitted_http_user(parts, state, &auth_runtime, admission).await;
+    }
+    // A partially lost middleware publication must not fall through to a
+    // fresh credential resolution. Standalone extractors retain their old
+    // contract when no host admission marker was ever installed.
+    if parts.extensions.get::<crate::middleware::auth_context::AdmittedHttpRbacScope>().is_some() {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "Request authority is temporarily unavailable"));
+    }
+
     let tenant_id = parts
         .tenant_context()
         .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Tenant context missing"))?
@@ -561,6 +599,66 @@ where
             .map_err(|_| (StatusCode::UNAUTHORIZED, "Missing or invalid token"))?;
 
     resolve_current_user_from_access_token(&auth_runtime, tenant_id, bearer.token()).await
+}
+
+async fn resolve_admitted_http_user<S>(
+    parts: &mut Parts,
+    state: &S,
+    auth_runtime: &ServerAuthRuntime,
+    admission: HttpUserAdmission,
+) -> Result<CurrentUser, (StatusCode, &'static str)>
+where
+    S: Send + Sync,
+{
+    use crate::middleware::auth_context::AdmittedHttpRbacScope;
+    use crate::services::rbac_request_scope::{
+        RbacRequestScope, ensure_http_graphql_scope_binding, ensure_scope_authority,
+    };
+    use rustok_api::context::{AuthContextExtension, AuthPrincipalContextExtension};
+
+    let unavailable = (StatusCode::SERVICE_UNAVAILABLE, "Request authority is temporarily unavailable");
+    let HttpUserAdmission::Authenticated { user, authorization_digest: digest, tenant_context_id } = admission else {
+        return Err((StatusCode::UNAUTHORIZED, "Authentication required"));
+    };
+    if authorization_digest(parts) != Some(digest) {
+        return Err((StatusCode::UNAUTHORIZED, "Request credentials changed"));
+    }
+    if parts.tenant_context().map(|tenant| tenant.id) != tenant_context_id
+        || tenant_context_id.is_some_and(|id| id != user.user.tenant_id)
+    {
+        return Err((StatusCode::FORBIDDEN, "Request tenant changed"));
+    }
+    let scope = parts.extensions.get::<AdmittedHttpRbacScope>().ok_or(unavailable)?.0.clone();
+    let auth = parts.extensions.get::<AuthContextExtension>().ok_or(unavailable)?.0.clone();
+    let principal = parts.extensions.get::<AuthPrincipalContextExtension>().ok_or(unavailable)?.0.kind;
+    if scope != RbacRequestScope::authenticated(&user, user.access_token_expires_at)
+        || principal != user.principal_kind
+    {
+        return Err(unavailable);
+    }
+    ensure_http_graphql_scope_binding(&scope, &auth, principal).map_err(|_| unavailable)?;
+
+    // Preserve the fresh extractor's clock and signing-authority checks
+    // without replacing the originally admitted user/grant snapshot.
+    let TypedHeader(Authorization(bearer)) =
+        TypedHeader::<Authorization<Bearer>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| (StatusCode::UNAUTHORIZED, "Missing or invalid token"))?;
+    let config = auth_runtime.auth_config().ok_or(unavailable)?;
+    let db = auth_runtime.runtime_ctx().db();
+    rustok_auth::application_clock::admit_now(db).await.map_err(|_| unavailable)?;
+    let verify_signer = || {
+        config.credential_now().map_err(|_| unavailable)?;
+        decode_access_token(config, bearer.token())
+            .map(|_| ())
+            .map_err(|_| (StatusCode::UNAUTHORIZED, "Invalid token signature"))
+    };
+    verify_signer()?;
+    ensure_scope_authority(Some(db), &scope.tenant_id, &scope.actor_id)
+        .await.map_err(|_| unavailable)?;
+    verify_signer()?;
+    ensure_http_graphql_scope_binding(&scope, &auth, principal).map_err(|_| unavailable)?;
+    Ok((*user).clone())
 }
 
 pub async fn resolve_current_user_from_access_token(
@@ -1278,11 +1376,15 @@ where
     type Rejection = (StatusCode, &'static str);
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        if parts
-            .headers
-            .get(axum::http::header::AUTHORIZATION)
-            .is_none()
-        {
+        if !parts.headers.contains_key(axum::http::header::AUTHORIZATION) {
+            // Removing a credential after admission is not an anonymous
+            // request. A partial admission must also fail closed.
+            if matches!(parts.extensions.get::<HttpUserAdmission>(),
+                Some(HttpUserAdmission::Authenticated { .. }))
+                || parts.extensions.get::<crate::middleware::auth_context::AdmittedHttpRbacScope>().is_some()
+            {
+                return Err((StatusCode::UNAUTHORIZED, "Request credentials changed"));
+            }
             return Ok(Self(None));
         }
 

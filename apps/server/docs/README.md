@@ -1,5 +1,22 @@
 # Documentation: `apps/server`
 
+## REST CurrentUser original admission
+
+The ordinary optional auth middleware publishes a private request-local
+user admission alongside its existing AuthContext, principal and RBAC
+marker. CurrentUser and OptionalCurrentUser reuse that original snapshot
+rather than load a replacement grant/user view. They bind the authorization
+header digest, tenant context (including intentionally tenantless operator
+admission), exact RBAC marker and current task-local validity. At extraction
+they recheck database clock, local signing authority and existing durable
+credential/static/module authority, without expanding the original ceiling.
+Removed or substituted credentials, a lost marker, and revoked authority fail
+closed; ordinary anonymous admission cannot be upgraded by later headers.
+Independent standalone extractors without middleware markers and protocol-owned
+OAuth/MCP endpoints retain their prior contract. User profile fields remain
+the admitted snapshot, not an always-current profile read. The check is an
+observation, not a transaction fence. Focused regression sources are unrun.
+
 ## HTTP GraphQL original admission binding
 
 The optional auth middleware publishes an internal marker containing the

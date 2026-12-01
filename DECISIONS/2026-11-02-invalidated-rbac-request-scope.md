@@ -310,3 +310,16 @@ complete middleware evidence fail closed, and anonymous execution masks an
 outer scope. Standalone authenticated HTTP GraphQL composition requires the
 canonical auth middleware. Existing WS revalidation and durable root
 checks remain unchanged. Source regressions are unrun.
+
+## REST CurrentUser original admission (2026-12-01)
+
+Ordinary HTTP middleware publishes the admitted user snapshot and the
+original authorization header digest/tenant context alongside AuthContext,
+principal and RBAC evidence. REST extractors bind these to the original
+valid task-local state, recheck signing/clock and durable scope authority,
+and return the original user rather than refresh its grants. Missing or
+substituted evidence fails closed. Anonymous admission cannot be upgraded
+inside the request. Independent standalone extraction without middleware
+markers and protocol-owned endpoints retain their earlier contract. This
+is not a transaction fence; profile fields are admission-time data.
+Source regressions are unrun.
