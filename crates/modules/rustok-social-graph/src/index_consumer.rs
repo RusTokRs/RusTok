@@ -936,6 +936,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn startup_backfill_reconciles_terminal_dlq_receipts_before_retention() {
+        let (db, _projector, tenant_id) = projector_fixture(true).await;
+        let envelope = relation_event(tenant_id, Uuid::from_u128(892), true, 1);
+        publish_outbox_event(&db, &envelope).await;
+        db.execute_unprepared(
+            "CREATE TABLE social_graph_index_dlq_receipts (tenant_id TEXT NOT NULL, event_id TEXT NOT NULL, consumer_group TEXT NOT NULL, state TEXT NOT NULL)",
+        )
+        .await
+        .unwrap();
+        db.execute_unprepared(&format!(
+            "INSERT INTO social_graph_index_dlq_receipts (tenant_id, event_id, consumer_group, state) VALUES ('{}', '{}', '{}', 'published')",
+            tenant_id,
+            envelope.id(),
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP
+        ))
+        .await
+        .unwrap();
+
+        let inserted = backfill_terminal_dlq_outbox_acknowledgements(
+            &SocialGraphIndexDlqReceiptStore::new(db.clone()),
+            &OutboxConsumer::new(db.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(inserted, 1);
+        assert_eq!(
+            scalar_i64(
+                &db,
+                &format!(
+                    "SELECT COUNT(*) AS value FROM sys_event_consumer_receipts WHERE consumer_key = '{}' AND outbox_event_id = '{}'",
+                    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                    envelope.id()
+                )
+            )
+            .await,
+            1,
+            "a published owner DLQ receipt must backfill its Outbox retention ACK"
+        );
+    }
+
+    #[tokio::test]
     async fn missing_outbox_ack_authority_rolls_back_index_effect() {
         let (db, projector, tenant_id) = projector_fixture(false).await;
         let envelope = relation_event(tenant_id, Uuid::from_u128(90), true, 1);
