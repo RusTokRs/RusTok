@@ -572,10 +572,16 @@ under the durable retention policy and consumer registry fences, using PostgreSQ
 share the selection/delete protocol, retain the initial SQL-clock horizon, and
 recheck SQL time and eligibility after event-row admission. Busy rows are left
 for a later sweep; a short batch does not prove the eligible queue is empty.
-This prevents waiting for a busy event row while holding the earlier shared
-fences; it does not bound DDL or arbitrary external locks. A PostgreSQL
-multi-connection regression covers locked oldest rows in both histories;
-compilation and runtime verification remain pending.
+Before candidate selection PostgreSQL reserves the registry SHARE, parent and
+cascade ROW EXCLUSIVE, and identity/clock ACCESS SHARE relation modes with
+NOWAIT under the retention policy fence. After locking the bounded parent
+batch, it prelocks the exact attempts, checkpoints and consumer receipts with
+FOR UPDATE NOWAIT in a fresh READ COMMITTED snapshot. A busy child or relation
+aborts the current event-delete transaction before any cascade; the caller
+can retry. Busy parent rows are still skipped. This does not bound independent
+clock/policy admission, arbitrary external triggers or privileged maintenance.
+PostgreSQL regression source covers locked oldest rows, child rows and relation
+write admission; compilation and runtime verification remain pending.
 
 ## Permanent event identity authority (source only)
 

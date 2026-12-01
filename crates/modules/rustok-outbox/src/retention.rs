@@ -232,11 +232,19 @@ impl OutboxRetention {
             txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
                 .await?;
         }
-        // Policy -> consumer registry -> event rows.
+        // Policy -> consumer registry -> event and cascade relations -> rows.
         self.lock_event_retention_policy(&txn).await?;
         if self.db.get_database_backend() == DatabaseBackend::Postgres {
-            txn.execute_unprepared("LOCK TABLE sys_event_consumers IN SHARE MODE")
+            txn.execute_unprepared("LOCK TABLE sys_event_consumers IN SHARE MODE NOWAIT")
                 .await?;
+            // Reserve the modes required by DELETE and its FK cascades
+            // before locking candidates. SKIP LOCKED only applies to rows.
+            txn.execute_unprepared(
+                "LOCK TABLE sys_events, outbox_dispatch_attempts, outbox_delivery_checkpoints, sys_event_consumer_receipts IN ROW EXCLUSIVE MODE NOWAIT",
+            ).await?;
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_event_identities, outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT",
+            ).await?;
         } else if self.db.get_database_backend() == DatabaseBackend::Sqlite {
             txn.execute_unprepared("UPDATE sys_events SET claimed_at = claimed_at WHERE 1 = 0")
                 .await?;
@@ -285,6 +293,9 @@ impl OutboxRetention {
             return Ok((0, false));
         }
 
+        if txn.get_database_backend() == DatabaseBackend::Postgres {
+            Self::lock_cascade_rows(&txn, &candidate_ids).await?;
+        }
         // Recheck SQL time and all eligibility predicates after row admission.
         let cutoff = cutoff.min(rustok_outbox_storage::database_now(&txn).await?
             .checked_sub_signed(window)
@@ -301,6 +312,30 @@ impl OutboxRetention {
             .exec(&txn).await?.rows_affected;
         txn.commit().await?;
         Ok((deleted, batch_exhausted))
+    }
+
+    // The parent rows are locked, so canonical child insertion cannot race
+    // this fresh READ COMMITTED scan. Prelock every existing FK child without
+    // waiting; a contended child aborts the event batch before any deletion.
+    async fn lock_cascade_rows(txn: &DatabaseTransaction, ids: &[uuid::Uuid]) -> Result<()> {
+        let placeholders = (1..=ids.len())
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>().join(", ");
+        for (table, parent_column) in [
+            ("outbox_dispatch_attempts", "event_id"),
+            ("outbox_delivery_checkpoints", "event_id"),
+            ("sys_event_consumer_receipts", "outbox_event_id"),
+        ] {
+            // Aggregate outside the locking subquery to avoid returning an
+            // unbounded history to the worker. Values remain bound UUIDs.
+            let sql = format!(
+                "SELECT COUNT(*) FROM (SELECT 1 FROM {table} WHERE {parent_column} IN ({placeholders}) FOR UPDATE NOWAIT) AS locked_rows"
+            );
+            txn.query_one_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres, sql, ids.iter().copied().map(sea_orm::Value::from),
+            )).await?;
+        }
+        Ok(())
     }
 
     /// Prunes the two bounded histories that are disabled by default:

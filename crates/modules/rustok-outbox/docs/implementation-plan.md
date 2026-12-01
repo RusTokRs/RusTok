@@ -602,6 +602,18 @@ compilation, migration and contention execution remain pending.
 
 ## Durable event retention policy (2026-11-28; source only)
 
+Before candidate selection PostgreSQL reserves the registry SHARE, parent and
+cascade ROW EXCLUSIVE, and identity/clock ACCESS SHARE relation modes with
+NOWAIT under the retention policy fence. After locking the bounded parent
+batch, it prelocks the exact attempts, checkpoints and consumer receipts with
+FOR UPDATE NOWAIT in a fresh READ COMMITTED snapshot. A busy child or relation
+aborts the current event-delete transaction before any cascade; the caller
+can retry. Busy parent rows are still skipped. This does not bound independent
+clock/policy admission, arbitrary external triggers or privileged maintenance.
+PostgreSQL regression source covers locked oldest rows, child rows and relation
+write admission; compilation and runtime verification remain pending.
+
+
 Migration `m20261128_000208_create_outbox_event_retention_policy` and standalone schema share a singleton
 `outbox_event_retention_policy`. A database starts unbound: event deletion
 fails closed until the first valid pruner binds the delivered and optional DLQ

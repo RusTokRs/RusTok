@@ -401,8 +401,46 @@ async fn postgres_retention_skips_locked_delivered_and_failed_events() -> TestRe
         assert!(entity::Entity::find_by_id(rows[0].id).one(&second).await?.is_some());
         assert!(entity::Entity::find_by_id(rows[1].id).one(&second).await?.is_none());
     }
+    // The remaining events have durable attempts and checkpoints. Add
+    // consumer ACKs so all three cascading child relations are exercised.
+    let consumer = OutboxConsumer::new(db.clone());
+    let key = "retention.cascade";
+    consumer.register_required_event_types(key, &[delivered[0].event_type.clone()]).await?;
+    for event in [&delivered[0], &failed[0]] {
+        consumer.acknowledge_existing(key, event.id).await?;
+    }
+    for (table, parent_column) in [
+        ("outbox_dispatch_attempts", "event_id"),
+        ("outbox_delivery_checkpoints", "event_id"),
+        ("sys_event_consumer_receipts", "outbox_event_id"),
+    ] {
+        let locker = db.begin().await?;
+        let rows = locker.query_all_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            format!("SELECT {parent_column} FROM {table} WHERE {parent_column} = $1 FOR UPDATE"),
+            [delivered[0].id.into()],
+        )).await?;
+        assert!(!rows.is_empty(), "{table}");
+        let denied = tokio::time::timeout(std::time::Duration::from_secs(2), retention.prune_once()).await;
+        locker.rollback().await?;
+        assert!(denied.expect("retention must not wait on locked cascade rows").is_err(), "{table}");
+        for event in [&delivered[0], &failed[0]] {
+            assert_eq!(entity::Entity::find_by_id(event.id).one(&second).await?.as_ref(), Some(event));
+        }
+    }
+    for table in ["sys_events", "outbox_dispatch_attempts", "outbox_delivery_checkpoints", "sys_event_consumer_receipts"] {
+        let locker = db.begin().await?;
+        locker.execute_unprepared(&format!("LOCK TABLE {table} IN SHARE MODE")).await?;
+        let denied = tokio::time::timeout(std::time::Duration::from_secs(2), retention.prune_once()).await;
+        locker.rollback().await?;
+        assert!(denied.expect("retention must not wait on cascade relation write admission").is_err(), "{table}");
+        assert!(entity::Entity::find_by_id(delivered[0].id).one(&second).await?.is_some());
+    }
     let report = retention.prune_once().await?;
     assert_eq!((report.pruned, report.pruned_failed), (1, 1));
+    for event in [&delivered[0], &failed[0]] {
+        assert!(entity::Entity::find_by_id(event.id).one(&second).await?.is_none());
+    }
     Ok(())
 }
 
