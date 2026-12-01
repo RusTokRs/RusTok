@@ -366,3 +366,17 @@ no automatic replay or renewal. Background and lifecycle owner admission is
 unchanged. This is not a database-incarnation witness, does not retroactively
 undo external effects, and relies on the existing ordinary-DML generation
 coupling. SQLite regression source authored, unrun.
+
+## Security epoch visibility and storage (2026-12-01)
+
+The shared and exclusive commit fences require PostgreSQL READ COMMITTED and
+complete singleton visibility after their existing NOWAIT relation admission.
+An active RLS policy is not a complete global authority, even when it permits
+the singleton. Generic epoch reads and advances check visibility in their
+own SQL statement, avoiding an independent pool checkout; ordinary snapshot
+reads may still use snapshot isolation and are not commit fences. SQLite reads
+and writer reservations reject non-integer storage before modifying a row.
+The existing exact-successor, exhaustion and slug-before-epoch contracts remain;
+ordinary epoch row serialization is intentionally blocking. No migration or
+new counter. PostgreSQL isolation/RLS and SQLite corrupt-storage regression
+sources are unrun; the RLS test requires role creation privileges.

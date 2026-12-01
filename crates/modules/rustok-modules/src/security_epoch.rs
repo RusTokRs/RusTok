@@ -179,11 +179,17 @@ impl SeaOrmSecurityEpochStore {
 
         let backend = SupportedBackend::new(db.get_database_backend())
             .map_err(|e| SecurityEpochStoreError::Persistence(e.to_string()))?;
+        // Keep visibility and the row observation in the same statement:
+        // a generic connection may be a pool, not a pinned transaction.
+        let storage_guard = match backend {
+            SupportedBackend::Postgres => " AND NOT row_security_active('module_security_epoch'::regclass)",
+            SupportedBackend::Sqlite => " AND typeof(epoch) = 'integer'",
+        };
         let row = db
             .query_one_raw(Statement::from_string(
                 backend.db_backend(),
-                "SELECT epoch, last_reason, updated_at FROM module_security_epoch \
-                 WHERE singleton_id = 1",
+                format!("SELECT epoch, last_reason, updated_at FROM module_security_epoch \
+                 WHERE singleton_id = 1{storage_guard}"),
             ))
             .await?
             .ok_or(SecurityEpochStoreError::MissingRow)?;
@@ -261,12 +267,29 @@ impl SeaOrmSecurityEpochStore {
                 "LOCK TABLE module_security_epoch IN ROW SHARE MODE NOWAIT"
             };
             tx.execute_unprepared(relation_lock).await?;
+            // Check after relation admission on the exact owner transaction.
+            // A filtered view or stale MVCC snapshot is not the global
+            // preemption authority, even when it exposes the singleton.
+            let visibility = tx
+                .query_one_raw(Statement::from_string(
+                    backend.db_backend(),
+                    "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('module_security_epoch'::regclass) AS complete",
+                ))
+                .await?
+                .ok_or_else(|| SecurityEpochStoreError::Persistence(
+                    "security epoch visibility unavailable".into(),
+                ))?;
+            if !visibility.try_get::<bool>("", "complete")? {
+                return Err(SecurityEpochStoreError::Persistence(
+                    "security epoch fence requires current and complete visibility".into(),
+                ));
+            }
         }
         if backend == SupportedBackend::Sqlite {
             let result = tx
                 .execute_raw(Statement::from_string(
                     backend.db_backend(),
-                    "UPDATE module_security_epoch SET epoch = epoch WHERE singleton_id = 1",
+                    "UPDATE module_security_epoch SET epoch = epoch WHERE singleton_id = 1 AND typeof(epoch) = 'integer' AND epoch >= 1",
                 ))
                 .await?;
             if result.rows_affected() != 1 {
@@ -328,10 +351,11 @@ impl SeaOrmSecurityEpochStore {
         let p2 = backend.placeholder(2);
         // Return the epoch assigned by this statement, not a later read.
         // SQLite must not promote an exhausted INTEGER to REAL.
-        let type_guard = if backend == SupportedBackend::Sqlite {
-            " AND typeof(epoch) = 'integer'"
-        } else {
-            ""
+        // The visibility predicate belongs to the UPDATE itself, including
+        // standalone callers that did not take the transaction fence.
+        let storage_guard = match backend {
+            SupportedBackend::Postgres => " AND NOT row_security_active('module_security_epoch'::regclass)",
+            SupportedBackend::Sqlite => " AND typeof(epoch) = 'integer'",
         };
         let row = db
             .query_one_raw(Statement::from_sql_and_values(
@@ -339,7 +363,7 @@ impl SeaOrmSecurityEpochStore {
                 format!(
                     "UPDATE module_security_epoch \
                      SET epoch = epoch + 1, last_reason = {p1}, updated_at = {p2} \
-                     WHERE singleton_id = 1 AND epoch >= 1 AND epoch < 9223372036854775807{type_guard} \
+                     WHERE singleton_id = 1 AND epoch >= 1 AND epoch < 9223372036854775807{storage_guard} \
                      RETURNING epoch"
                 ),
                 [reason.to_string().into(), updated_at],
@@ -381,6 +405,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sqlite_corrupt_epoch_is_not_a_read_or_write_authority() {
+        use sea_orm::{ConnectionTrait, Database, TransactionTrait};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE module_security_epoch (singleton_id INTEGER PRIMARY KEY,
+                epoch INTEGER NOT NULL, last_reason TEXT NOT NULL, updated_at TEXT NOT NULL);
+             INSERT INTO module_security_epoch VALUES
+                (1, 7.5, 'original', '1970-01-01T00:00:00+00:00')",
+        ).await.unwrap();
+        assert!(SeaOrmSecurityEpochStore::load_record(&db).await.is_err());
+        let tx = db.begin().await.unwrap();
+        assert!(SeaOrmSecurityEpochStore::load_registry_for_commit(&tx).await.is_err());
+        assert!(SeaOrmSecurityEpochStore::lock_for_advance(&tx).await.is_err());
+        assert!(SeaOrmSecurityEpochStore::advance(&tx, "invalid", Utc::now()).await.is_err());
+        tx.commit().await.unwrap();
+        let row = db.query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT CAST(epoch AS TEXT) AS stored, last_reason FROM module_security_epoch",
+        )).await.unwrap().unwrap();
+        assert_eq!(row.try_get::<String>("", "stored").unwrap(), "7.5");
+        assert_eq!(row.try_get::<String>("", "last_reason").unwrap(), "original");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL role and schema creation privileges"]
+    async fn postgres_epoch_rejects_permissive_active_rls() {
+        use sea_orm::{ConnectionTrait, Database};
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await.unwrap();
+        let suffix = uuid::Uuid::new_v4().simple();
+        let schema = format!("epoch_rls_{suffix}");
+        let role = format!("epoch_reader_{suffix}");
+        let tx = crate::backend::begin_fenced_transaction(&db).await.unwrap();
+        // Keep schema, role and grants transactional so rollback cleans all
+        // fixtures. A non-owner role exercises RLS even on a superuser pool.
+        tx.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema};
+             SET LOCAL search_path TO {schema};
+             CREATE TABLE module_security_epoch (singleton_id INTEGER PRIMARY KEY,
+                epoch BIGINT NOT NULL, last_reason TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL);
+             INSERT INTO module_security_epoch VALUES (1, 7, 'initial', now());
+             CREATE ROLE {role} NOLOGIN;
+             GRANT {role} TO CURRENT_USER;
+             GRANT USAGE ON SCHEMA {schema} TO {role};
+             GRANT SELECT, UPDATE ON module_security_epoch TO {role};
+             ALTER TABLE module_security_epoch ENABLE ROW LEVEL SECURITY;
+             CREATE POLICY epoch_test_visible ON module_security_epoch FOR ALL TO {role}
+                 USING (true) WITH CHECK (true);
+             SET LOCAL ROLE {role}"
+        )).await.unwrap();
+        let visible = tx.query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            "SELECT epoch FROM module_security_epoch WHERE singleton_id = 1",
+        )).await.unwrap().unwrap();
+        assert_eq!(visible.try_get::<i64>("", "epoch").unwrap(), 7);
+        assert!(SeaOrmSecurityEpochStore::load_record(&tx).await.is_err());
+        assert!(SeaOrmSecurityEpochStore::load_registry_for_commit(&tx).await.is_err());
+        assert!(SeaOrmSecurityEpochStore::lock_for_advance(&tx).await.is_err());
+        assert!(matches!(
+            SeaOrmSecurityEpochStore::advance(&tx, "denied", Utc::now()).await,
+            Err(SecurityEpochStoreError::AdvanceMatchedNoRow)
+        ));
+        tx.execute_unprepared("RESET ROLE").await.unwrap();
+        let record = SeaOrmSecurityEpochStore::load_record(&tx).await.unwrap();
+        assert_eq!(record.epoch, GlobalSecurityEpoch(7));
+        assert_eq!(record.reason, "initial");
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_epoch_commit_fence_serializes_advancement_in_both_orders() {
         use sea_orm::{
@@ -414,6 +508,25 @@ mod tests {
             .await
             .unwrap();
         setup.commit().await.unwrap();
+
+        // A commit fence is not a historical snapshot reader, even if the
+        // row has not changed and PostgreSQL could successfully lock it.
+        use sea_orm::{IsolationLevel, TransactionTrait};
+        for isolation in [IsolationLevel::RepeatableRead, IsolationLevel::Serializable] {
+            let stale = db.begin_with_config(Some(isolation), None).await.unwrap();
+            stale.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            assert!(matches!(
+                SeaOrmSecurityEpochStore::load_registry_for_commit(&stale).await,
+                Err(SecurityEpochStoreError::Persistence(message))
+                    if message.contains("current and complete visibility")
+            ));
+            assert!(matches!(
+                SeaOrmSecurityEpochStore::lock_for_advance(&stale).await,
+                Err(SecurityEpochStoreError::Persistence(message))
+                    if message.contains("current and complete visibility")
+            ));
+            stale.rollback().await.unwrap();
+        }
 
         // A maintenance SHARE lock is compatible with the implicit ROW
         // SHARE of SELECT FOR UPDATE, but not with a later UPDATE. Reject

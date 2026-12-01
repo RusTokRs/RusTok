@@ -1242,7 +1242,11 @@ writing security state. PostgreSQL reserves ROW EXCLUSIVE NOWAIT on the epoch
 relation before the exclusive row lock, and ROW SHARE NOWAIT before the shared
 row lock. This prevents a maintenance SHARE lock from interposing between
 FOR UPDATE and UPDATE and rejects conflicting relation locks while earlier
-slug fences are held. Ordinary epoch row waits remain intentional. Clear-quarantine
+slug fences are held. Both epoch admission modes require READ COMMITTED and
+reject active PostgreSQL RLS after reserving the relation mode. Standalone
+epoch reads and increments also reject active RLS in the same SQL statement;
+SQLite rejects non-integer storage before a read or writer reservation.
+Ordinary epoch row waits remain intentional. Clear-quarantine
 does not advance the epoch. A
 conflicting receipt key without a visible exact receipt fails closed. All
 replays still require the transaction-bound host authority at commit.
