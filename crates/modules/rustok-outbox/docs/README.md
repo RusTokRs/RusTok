@@ -274,6 +274,10 @@ claim closes that open attempt as uncertain, charges one retry failure and
 schedules ordinary backoff or DLQ before another publish. Recovery itself is
 not another external effect. A proven pre-call lease-budget failure closes the
 intent as not_started and releases the claim without charging retry budget.
+Both pre-intent release and intent cancellation verify the entire existing
+route/checkpoint (including absence) after event and attempt writes. A rewrite
+rolls back the release and preserves prior primary acceptance. SQLite regression
+source covers both paths; compilation and runtime verification remain pending.
 Invalid envelopes still go directly to DLQ without a transport intent.
 
 Migration `m20261127_000204_create_outbox_dispatch_attempts` adds the owner
