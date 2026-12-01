@@ -844,3 +844,7 @@ read-only parent locks and rollback. PostgreSQL execution pending.
 ### Localized presentation write integrity
 
 Localized role/permission presentation writes are copy-only, tenant/resource/locale-bound operations. Creation relies on the persisted unique identity (duplicate creation returns `AlreadyExists`). Copy CAS checks a positive revision, advances it using checked integer arithmetic, and reads back the exact written copy within the same transaction before returning a committed result. An exact replay does not advance the revision; an exhausted revision rejects changed copy without mutation. Readback mismatches roll back the owner write. SQLite reserves the writer before observing the CAS revision. These checks do not change grant authority or the durable permission invalidation generation. Regression sources are present; runtime verification remains pending.
+
+### Exact explicit generation successor
+
+Explicit owner reservation observes the predecessor under the existing PostgreSQL NOWAIT singleton lock (SQLite reserves the writer before the read). It verifies both the returned and persisted generation equal exactly predecessor + 1 before exposing the marker. A rewritten or suppressed successor is a failed reservation: roll back the entire owner transaction, never publish or retry the reservation alone. Deliberate forward-only recovery and deferred relation-owned generation triggers retain their separate contracts. SQLite and opt-in PostgreSQL regression sources are unrun.

@@ -136,7 +136,8 @@ watermark: PostgreSQL flushes the named deferred constraints before commit,
 SQLite has already advanced. A supplied empty-to-empty replacement retains
 one explicit marker. Suppressed grant insert/delete effects reject the write.
 The explicit reservation is a late transaction-held row write returning its exact
-successor and rejecting invalid or exhausted integer storage. PostgreSQL
+successor and rejecting invalid or exhausted integer storage. Explicit owner reservation observes the predecessor under the existing PostgreSQL NOWAIT singleton lock (SQLite reserves the writer before the read). It verifies both the returned and persisted generation equal exactly predecessor + 1 before exposing the marker. A rewritten or suppressed successor is a failed reservation: roll back the entire owner transaction, never publish or retry the reservation alone. Deliberate forward-only recovery and deferred relation-owned generation triggers retain their separate contracts. SQLite and opt-in PostgreSQL regression sources are unrun.
+PostgreSQL
 reserves its table and singleton with NOWAIT: contention aborts the owner
 transaction instead of waiting below earlier domain locks. Driver errors remain
 typed for transaction owners. The standalone committed replacement retries

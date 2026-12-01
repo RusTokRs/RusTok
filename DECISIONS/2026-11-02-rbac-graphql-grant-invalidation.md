@@ -110,6 +110,7 @@ the assigned committed generation. Do not use this global watermark as a
 per-role authorization fence. The seeded singleton is permanent under ordinary
 SQL DML; updates must strictly increase its integer generation. Explicit
 forward-only recovery may skip values; ordinary reservation advances by one.
+Explicit owner reservation observes the predecessor under the existing PostgreSQL NOWAIT singleton lock (SQLite reserves the writer before the read). It verifies both the returned and persisted generation equal exactly predecessor + 1 before exposing the marker. A rewritten or suppressed successor is a failed reservation: roll back the entire owner transaction, never publish or retry the reservation alone. Deliberate forward-only recovery and deferred relation-owned generation triggers retain their separate contracts. SQLite and opt-in PostgreSQL regression sources are unrun.
 Corrupt or missing predecessor storage requires offline recovery. Privileged
 DDL and restoration remain separate boundaries. Single-role grant materialization uses the
 same ordered (resource, action) vocabulary keys in control-plane, bootstrap

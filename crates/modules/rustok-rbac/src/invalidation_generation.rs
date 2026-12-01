@@ -30,7 +30,7 @@ pub async fn reserve_permission_invalidation_generation(
 ) -> Result<u64, RbacInvalidationGenerationError> {
     let backend = db.get_database_backend();
     let storage_guard = integer_storage_guard(backend)?;
-    if backend == DbBackend::Postgres {
+    let previous = if backend == DbBackend::Postgres {
         // NOWAIT on the row alone does not protect against a conflicting
         // table lock. Reserve the strongest table mode needed by the UPDATE
         // first, then fence the exact existing singleton without waiting.
@@ -53,14 +53,28 @@ pub async fn reserve_permission_invalidation_generation(
         {
             return Err(RbacInvalidationGenerationError::CommitVisibility);
         }
-        db.query_one_raw(Statement::from_string(
+        let row = db.query_one_raw(Statement::from_string(
             backend,
             format!("SELECT generation FROM rbac_invalidation_state WHERE scope = '{RBAC_PERMISSION_INVALIDATION_SCOPE}' FOR UPDATE NOWAIT"),
         ))
         .await
         .map_err(RbacInvalidationGenerationError::Database)?
         .ok_or(RbacInvalidationGenerationError::MissingOrExhausted)?;
-    }
+        decode_generation(&row)?
+    } else {
+        // Acquire SQLite's write fence before reading the predecessor.
+        // This touches no rows and cannot advance the protected singleton.
+        db.execute_unprepared(
+            "UPDATE rbac_invalidation_state SET generation = generation WHERE 0",
+        )
+        .await
+        .map_err(RbacInvalidationGenerationError::Database)?;
+        read_permission_invalidation_generation(db).await?
+    };
+    let expected = previous
+        .checked_add(1)
+        .filter(|next| *next <= MAX_DURABLE_GENERATION as u64)
+        .ok_or(RbacInvalidationGenerationError::MissingOrExhausted)?;
     let row = db
         .query_one_raw(Statement::from_string(
             backend,
@@ -75,7 +89,19 @@ pub async fn reserve_permission_invalidation_generation(
         .await
         .map_err(RbacInvalidationGenerationError::Database)?
         .ok_or(RbacInvalidationGenerationError::MissingOrExhausted)?;
-    decode_generation(&row)
+    let returned = decode_generation(&row)?;
+    // RETURNING alone is not sufficient: a BEFORE trigger can rewrite
+    // the successor, and an AFTER trigger can change persisted storage.
+    // The existing writer fence remains held for this exact readback.
+    let persisted = read_permission_invalidation_generation(db).await?;
+    if returned != expected || persisted != expected {
+        return Err(RbacInvalidationGenerationError::Database(
+            sea_orm::DbErr::Custom(
+                "RBAC invalidation generation did not persist its exact successor; roll back the owner transaction".into(),
+            ),
+        ));
+    }
+    Ok(expected)
 }
 
 /// Finish known actual static relation changes at the SQL-only transaction
@@ -398,9 +424,67 @@ mod tests {
             3
         );
         verify.rollback().await.unwrap();
+
+        // A monotonic but rewritten successor is not the ordinary +1
+        // reservation. PostgreSQL RETURNING includes BEFORE-trigger changes.
+        let setup = transaction(&db, &schema).await;
+        setup.execute_unprepared(
+            "CREATE FUNCTION rewrite_generation() RETURNS trigger LANGUAGE plpgsql AS $
+             BEGIN NEW.generation := NEW.generation + 1; RETURN NEW; END $;
+             CREATE TRIGGER rewrite_generation BEFORE UPDATE ON rbac_invalidation_state
+             FOR EACH ROW EXECUTE FUNCTION rewrite_generation();",
+        ).await.unwrap();
+        setup.commit().await.unwrap();
+        let writer = transaction(&db, &schema).await;
+        let error = reserve_permission_invalidation_generation(&writer)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("exact successor"), "{error}");
+        writer.rollback().await.unwrap();
+        let verify = transaction(&db, &schema).await;
+        assert_eq!(read_permission_invalidation_generation(&verify).await.unwrap(), 3);
+        verify.rollback().await.unwrap();
+
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn sqlite_reservation_rejects_rewritten_successor_and_owner_rolls_back() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE rbac_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL, updated_at TEXT NOT NULL);
+             INSERT INTO rbac_invalidation_state VALUES ('permissions', 0, 'original');
+             CREATE TABLE owner_mutation (id INTEGER PRIMARY KEY);
+             CREATE TRIGGER rewrite_generation AFTER UPDATE OF generation ON rbac_invalidation_state
+             WHEN NEW.generation = OLD.generation + 1
+             BEGIN
+                 UPDATE rbac_invalidation_state SET generation = NEW.generation + 2 WHERE scope = NEW.scope;
+             END;",
+        ).await.unwrap();
+
+        let tx = db.begin().await.unwrap();
+        tx.execute_unprepared("INSERT INTO owner_mutation VALUES (1)")
+            .await
+            .unwrap();
+        let error = reserve_permission_invalidation_generation(&tx)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("exact successor"), "{error}");
+        tx.rollback().await.unwrap();
+        assert_eq!(read_permission_invalidation_generation(&db).await.unwrap(), 0);
+        let row = db.query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT COUNT(*) AS total FROM owner_mutation",
+        )).await.unwrap().unwrap();
+        assert_eq!(row.try_get::<i64>("", "total").unwrap(), 0);
+
+        db.execute_unprepared("DROP TRIGGER rewrite_generation").await.unwrap();
+        let tx = db.begin().await.unwrap();
+        assert_eq!(reserve_permission_invalidation_generation(&tx).await.unwrap(), 1);
+        tx.commit().await.unwrap();
+        assert_eq!(read_permission_invalidation_generation(&db).await.unwrap(), 1);
     }
 
     #[tokio::test]
