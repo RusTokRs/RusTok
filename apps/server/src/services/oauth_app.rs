@@ -854,7 +854,7 @@ impl OAuthAppService {
             rustok_auth::application_clock::decision_time(verified, clock()?)?,
         )?;
 
-        let consent_id = if app.requires_user_consent() {
+        let expected_consent = if app.requires_user_consent() {
             let consent = OAuthConsents::find_active_consent(&tx, app_id, user.id, tenant_id)
                 .await
                 .map_err(|_| Error::InternalServerError)?;
@@ -910,7 +910,7 @@ impl OAuthAppService {
                     "OAuth consent no longer covers requested scopes".to_string(),
                 ));
             }
-            Some(consent.id)
+            Some(consent)
         } else {
             None
         };
@@ -930,30 +930,79 @@ impl OAuthAppService {
         let expires_at = now
             .checked_add_signed(chrono::Duration::minutes(10))
             .ok_or(Error::InternalServerError)?;
-        let stored = OAuthCodeActiveModel {
-            id: Set(Uuid::new_v4()),
-            app_id: Set(app_id),
-            user_id: Set(user.id),
-            tenant_id: Set(tenant_id),
-            code_hash: Set(code_hash),
-            consent_id: Set(consent_id),
-            redirect_uri: Set(redirect_uri),
-            scopes: Set(serde_json::to_value(&scopes).map_err(|_| Error::InternalServerError)?),
-            code_challenge: Set(code_challenge),
-            code_challenge_method: Set("S256".to_string()),
-            expires_at: Set(expires_at.into()),
+        // Construct the exact intended code independently of INSERT RETURNING.
+        let expected = oauth_authorization_codes::Model {
+            id: Uuid::new_v4(),
+            app_id,
+            user_id: user.id,
+            tenant_id,
+            code_hash,
+            consent_id: expected_consent.as_ref().map(|consent| consent.id),
+            redirect_uri,
+            scopes: serde_json::to_value(&scopes).map_err(|_| Error::InternalServerError)?,
+            code_challenge,
+            code_challenge_method: "S256".to_string(),
+            expires_at: super::auth_lifecycle::recovery_persisted_timestamp(&tx, expires_at)
+                .map_err(|_| Error::InternalServerError)?,
+            used_at: None,
+            created_at: super::auth_lifecycle::recovery_persisted_timestamp(&tx, now)
+                .map_err(|_| Error::InternalServerError)?,
+        };
+        OAuthCodeActiveModel {
+            id: Set(expected.id),
+            app_id: Set(expected.app_id),
+            user_id: Set(expected.user_id),
+            tenant_id: Set(expected.tenant_id),
+            code_hash: Set(expected.code_hash.clone()),
+            consent_id: Set(expected.consent_id),
+            redirect_uri: Set(expected.redirect_uri.clone()),
+            scopes: Set(expected.scopes.clone()),
+            code_challenge: Set(expected.code_challenge.clone()),
+            code_challenge_method: Set(expected.code_challenge_method.clone()),
+            expires_at: Set(expected.expires_at),
             used_at: Set(None),
-            created_at: Set(now.into()),
+            created_at: Set(expected.created_at),
         }
         .insert(&tx)
         .await
         .map_err(|_| Error::InternalServerError)?;
+        // Reobserve the exact code and its previously fenced authority after
+        // all writes. An INSERT result cannot attest AFTER-trigger effects.
+        let stored = oauth_authorization_codes::Entity::find_by_id(expected.id)
+            .filter(oauth_authorization_codes::Column::TenantId.eq(tenant_id))
+            .filter(oauth_authorization_codes::Column::AppId.eq(app_id))
+            .filter(oauth_authorization_codes::Column::UserId.eq(user.id))
+            .one(&tx).await?;
+        let settled_app = OAuthApps::find_by_id(app_id)
+            .filter(oauth_apps::Column::TenantId.eq(tenant_id))
+            .one(&tx).await?;
+        let settled_user = users::Entity::find_by_id(user.id)
+            .filter(users::Column::TenantId.eq(tenant_id))
+            .one(&tx).await?;
+        let settled_session = crate::models::sessions::Entity::find_by_id(session.id)
+            .filter(crate::models::sessions::Column::TenantId.eq(tenant_id))
+            .filter(crate::models::sessions::Column::UserId.eq(user.id))
+            .one(&tx).await?;
+        if stored.as_ref() != Some(&expected)
+            || settled_app.as_ref() != Some(&app)
+            || settled_user.as_ref() != Some(&user)
+            || settled_session.as_ref() != Some(&session)
+        {
+            return Err(Error::InternalServerError);
+        }
+        if let Some(consent) = expected_consent.as_ref() {
+            let settled = OAuthConsents::find_active_consent(&tx, app_id, user.id, tenant_id)
+                .await?;
+            if settled.as_ref() != Some(consent) {
+                return Err(Error::InternalServerError);
+            }
+        }
         // Recheck immediately before attempting commit; a slow code write
         // must not pass a stale authorization decision. The session stays locked.
         let verified = rustok_auth::application_clock::verified_now(&tx).await?;
         let now = rustok_auth::application_clock::decision_time(verified, clock()?)?;
         subject.ensure_live(&session, now)?;
-        if !stored.is_active_at(now) {
+        if !expected.is_active_at(now) {
             return Err(Error::Unauthorized(
                 "OAuth authorization code expired before commit".to_string(),
             ));
@@ -963,7 +1012,7 @@ impl OAuthAppService {
         // A committed code cannot be rolled back after acknowledgement.
         // Refuse publication if the clock fence closed or the code expired.
         rustok_auth::application_clock::check_local()?;
-        if !stored.is_active_at(clock()?) {
+        if !expected.is_active_at(clock()?) {
             return Err(Error::Unauthorized(
                 "OAuth authorization code expired before response".to_string(),
             ));
@@ -3474,6 +3523,51 @@ mod tests {
             2,
             "app revocation cannot be followed by newly inserted auth codes"
         );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn code_issuance_rolls_back_consent_on_unexpected_settlement() {
+        let (db, tenant) = test_db_with_tenant().await;
+        let app = insert_revocation_app(&db, tenant.id, "code-settlement").await;
+        let user = users::ActiveModel::new(tenant.id, "code-settlement@example.com", "hash")
+            .insert(&db).await.unwrap();
+        let mut subject = authorization_subject(&db, &user).await;
+        subject.confirmation_deadline = Some(subject.access_expires_at);
+        let session = crate::models::sessions::Entity::find_by_id(subject.session_id)
+            .one(&db).await.unwrap().unwrap();
+        let issue = || OAuthAppService::generate_authorization_code(
+            &db, app.id, subject, tenant.id,
+            "https://partner.example.com/callback".to_string(),
+            vec!["openid".to_string()], "challenge".to_string(),
+            &authorization_test_clock,
+        );
+        for trigger in [
+            "CREATE TRIGGER code_settlement_fault AFTER INSERT ON oauth_authorization_codes
+             BEGIN UPDATE sessions SET user_agent = 'unexpected'
+                   WHERE user_id = NEW.user_id; END;",
+            "CREATE TRIGGER code_settlement_fault AFTER INSERT ON oauth_authorization_codes
+             BEGIN UPDATE oauth_authorization_codes SET used_at = NEW.created_at
+                   WHERE id = NEW.id; END;",
+        ] {
+            db.execute_unprepared(trigger).await.unwrap();
+            assert!(matches!(issue().await, Err(Error::InternalServerError)));
+            db.execute_unprepared("DROP TRIGGER code_settlement_fault").await.unwrap();
+            assert_eq!(oauth_authorization_codes::Entity::find().count(&db).await.unwrap(), 0);
+            assert_eq!(OAuthConsents::find().count(&db).await.unwrap(), 0);
+            assert_eq!(
+                crate::models::sessions::Entity::find_by_id(subject.session_id)
+                    .one(&db).await.unwrap(), Some(session.clone()),
+            );
+        }
+        let code = issue().await.expect("issue after fault remediation");
+        let stored = oauth_authorization_codes::Entity::find()
+            .filter(oauth_authorization_codes::Column::CodeHash.eq(auth::hash_refresh_token(&code)))
+            .one(&db).await.unwrap().unwrap();
+        let consent = OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
+            .await.unwrap().unwrap();
+        assert_eq!(stored.consent_id, Some(consent.id));
+        assert!(stored.used_at.is_none());
     }
 
     #[tokio::test]

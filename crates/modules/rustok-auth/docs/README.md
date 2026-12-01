@@ -798,7 +798,12 @@ locks app, user and direct session in order, rechecks ownership, session livenes
 email policy and access credential expiry, then grants missing consent only for
 explicit approval. The same locked session and access deadlines are rechecked
 before code insertion and before commit; expiry or code insertion failure rolls
-back the consent change. Code exchange admits only the interval
+back the consent change. Code issuance builds the expected exact row independently
+of INSERT RETURNING and re-observes the scoped code, locked app/user/session
+and captured active consent after insertion. A mismatch aborts the transaction
+including consent approval; final expiry is measured from the expected code
+at database precision. No additional write locks or deferred-trigger guarantee
+is introduced. SQLite fault regression is authored, unrun. Code exchange admits only the interval
 `created_at <= now < expires_at`, using one timestamp for the conditional
 consumption and its recorded use time. Prepared access/refresh deadlines are
 rechecked after insertion before commit. Service-token responses likewise

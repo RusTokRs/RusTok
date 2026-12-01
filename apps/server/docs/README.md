@@ -1458,6 +1458,10 @@ scope never bypasses validation of the selected default, and authorization
 code exchange cannot consume a code with an empty decoded scope list.
 Existing access-token admission and its empty-permission semantics are unchanged
 for well-formed grants.
+Authorization-code issuance independently checks the exact stored code and
+its locked app, user, direct session and applicable consent after code insertion
+and before the final clock check. Unexpected state aborts the transaction,
+including a consent grant made during browser approval.
 Stored authorization-code and consent scopes are decoded as complete JSON string
 arrays. A malformed element rejects the entire grant, including during locked
 token issuance and access-token consent admission. Consent lookups report an
