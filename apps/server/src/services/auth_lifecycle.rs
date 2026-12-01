@@ -1683,7 +1683,7 @@ impl AuthLifecycleService {
     /// Revalidate the original access ceiling, not just the sliding refresh
     /// lifetime. The caller must hold the user fence and, for operations
     /// requiring active-tenant admission, the preceding tenant fence.
-    async fn lock_admitted_direct_session_in_tx(
+    pub(super) async fn lock_admitted_direct_session_in_tx(
         txn: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
@@ -1701,7 +1701,7 @@ impl AuthLifecycleService {
         Ok((session, now))
     }
 
-    fn ensure_admitted_session_live_at(
+    pub(super) fn ensure_admitted_session_live_at(
         session: &sessions::Model,
         expires_at: chrono::DateTime<Utc>,
         now: chrono::DateTime<Utc>,

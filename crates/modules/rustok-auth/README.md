@@ -389,6 +389,14 @@ RLS admission and dependent writes therefore cannot accidentally run in
 separate autocommit statements. A SQLite regression injects a failure during
 code invalidation after token revocation and verifies explicit rollback,
 then successful retry and idempotence. Source regression unrun.
+Email-change issuance and authenticated confirmation require the original
+admitted direct-session credential (session ID, access deadline and account
+recovery revision), not just UUIDs. The GraphQL host resolves exact request
+scope evidence; authenticated failures never fall back to token-only
+confirmation. Access expiry and the session ceiling are rechecked before
+challenge replacement, identity transition and transaction settlement,
+including challenge-consuming error paths. Token-only confirmation remains
+supported and revokes every session. Source regressions are unrun.
 Email-change confirmation now locks the user and optional proving session
 before the exact challenge. Issuance, confirmation and reclamation reject
 policy-filtered PostgreSQL reads/writes; challenge writers reserve the DELETE
