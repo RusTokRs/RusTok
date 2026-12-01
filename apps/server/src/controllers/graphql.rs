@@ -41,7 +41,10 @@ use crate::middleware::rate_limit::{
 use crate::middleware::auth_context::AdmittedHttpRbacScope;
 use crate::middleware::tenant;
 use rustok_api::context::{AuthContextExtension, AuthPrincipalContextExtension};
-use crate::services::rbac_request_scope::{RbacRequestScope, ensure_http_graphql_scope_binding, with_rbac_request_scope};
+use crate::services::rbac_request_scope::{
+    RbacRequestScope, WebSocketRbacScope, ensure_http_graphql_scope_binding,
+    with_rbac_request_scope, with_websocket_rbac_scope,
+};
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
 use rustok_core::ModuleRegistry;
 
@@ -488,7 +491,7 @@ async fn handle_graphql_ws(
             loop {
                 let scope_before_poll = match auth_lease.get() {
                     Some(lease) => match lease.revalidate(&auth_runtime).await {
-                        Ok(scope) => Some(scope),
+                        Ok(()) => Some(&lease.scope),
                         Err(_) => {
                             close_ws_for_auth_change_observed(&mut sink).await;
                             break;
@@ -538,7 +541,7 @@ async fn handle_graphql_ws(
                         }
                         continue;
                     }
-                    message = with_rbac_request_scope(scope_before_poll, graphql_stream.next()) => message,
+                    message = with_websocket_rbac_scope(scope_before_poll, graphql_stream.next()) => message,
                 };
                 // Admission may reject an input while the protocol engine also has a
                 // ready output. Prioritize the close over that output.
@@ -934,28 +937,51 @@ fn ws_server_terminal_id(text: &str) -> Option<String> {
 struct WsConnectionLease {
     auth: WebSocketAuthLease,
     channel_generation: u64,
+    scope: WebSocketRbacScope,
 }
 
 impl WsConnectionLease {
     fn remaining(&self) -> Duration {
-        self.auth.remaining()
+        if self.scope.is_valid() {
+            self.auth.remaining()
+        } else {
+            Duration::ZERO
+        }
     }
 
     fn ensure_local_authority(&self, auth_runtime: &ServerAuthRuntime) -> Result<(), ()> {
-        self.auth.ensure_local_authority(auth_runtime).map_err(|_| ())
+        if !self.scope.is_valid()
+            || self.auth.ensure_local_authority(auth_runtime).is_err()
+            || !self.scope.is_valid()
+        {
+            self.scope.invalidate();
+            return Err(());
+        }
+        Ok(())
     }
 
-    async fn revalidate(&self, auth_runtime: &ServerAuthRuntime) -> Result<RbacRequestScope, ()> {
-        let scope = self.auth.revalidate(auth_runtime).await.map_err(|_| ())?;
-        require_ws_channel_generation(
-            auth_runtime.runtime_ctx().db(),
-            self.channel_generation,
-            self.remaining(),
-        ).await?;
-        // A slow generation lookup cannot extend the credential lifetime
-        // or revive locally revoked authority.
-        self.ensure_local_authority(auth_runtime)?;
-        Ok(scope)
+    async fn revalidate(&self, auth_runtime: &ServerAuthRuntime) -> Result<(), ()> {
+        let result = async {
+            if !self.scope.is_valid() {
+                return Err(());
+            }
+            let observed = self.auth.revalidate(auth_runtime).await.map_err(|_| ())?;
+            if !self.scope.matches_valid(&observed) {
+                return Err(());
+            }
+            require_ws_channel_generation(
+                auth_runtime.runtime_ctx().db(),
+                self.channel_generation,
+                self.remaining(),
+            ).await?;
+            // A slow generation lookup cannot extend the credential lifetime
+            // or revive locally revoked authority.
+            self.ensure_local_authority(auth_runtime)
+        }.await;
+        if result.is_err() {
+            self.scope.invalidate();
+        }
+        result
     }
 }
 
@@ -1046,6 +1072,7 @@ async fn build_ws_connection_data(
     let lease = WsConnectionLease {
         auth: WebSocketAuthLease::new(access_token, &current_user),
         channel_generation,
+        scope: WebSocketRbacScope::new(request_scope.clone()),
     };
     lease
         .ensure_local_authority(&auth_runtime)

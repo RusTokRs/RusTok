@@ -1,5 +1,20 @@
 # Documentation: `apps/server`
 
+## Connection-owned WebSocket RBAC validity
+
+GraphQL WebSocket creates one shared validity state at authenticated
+connection admission. Every stream poll re-enters that exact state, including
+after an interval tick cancels an outstanding next() future. Revalidation
+compares fresh observations with the immutable original snapshot and checks
+its terminal validity; it never creates another state or revives an invalid
+one. Failed auth/channel observations invalidate the state and the existing
+authorization-changed close path denies further output. Captured direct
+artifact callbacks share its invalidation flag; dropping the connection-owned
+state revokes those captures. Pre-init polls explicitly mask outer authority.
+This is connection-wide conservative invalidation, not independent operation
+leases, generic task-local inheritance, or cancellation of a committed effect.
+Regression sources cover cancelled polls and capture revocation on drop; unrun.
+
 ## Host response cookie security
 
 The composed HTTP host now applies a final monotonic Secure-cookie policy

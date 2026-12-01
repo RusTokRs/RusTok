@@ -334,3 +334,15 @@ RBAC scope with a fresh one. Anonymous dispatch explicitly masks outer
 scope. This is a pre-dispatch observation, not a transaction fence, and does
 not change independent module routes or document SSR. Source regressions
 are unrun.
+
+## Connection-owned WebSocket RBAC validity (2026-12-01)
+
+Create one shared validity state when the connection publishes its admitted
+snapshot. Polling the GraphQL stream re-enters this exact state, rather than
+constructing another from equal immutable evidence. Terminal invalidation
+survives cancelled polls and later successful durable observations; revalidation
+and local output checks reject it. Failed revalidation invalidates the state.
+The state is connection-wide and its owner revokes captured callbacks on drop.
+Pre-init polls mask outer scope. This does not propagate task-locals through
+arbitrary detached tasks or revoke an already committed effect. Regression
+sources are unrun.

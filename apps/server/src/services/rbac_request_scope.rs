@@ -206,6 +206,46 @@ where
         .await
 }
 
+/// One terminally invalidatable state for the lifetime of an authenticated
+/// WebSocket. Re-entering a task-local around a cancelled stream poll must
+/// not construct a fresh validity flag from the same immutable snapshot.
+pub(crate) struct WebSocketRbacScope(Arc<RbacRequestScopeState>);
+
+impl WebSocketRbacScope {
+    pub(crate) fn new(scope: RbacRequestScope) -> Self {
+        Self(Arc::new(RbacRequestScopeState::new(scope)))
+    }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        self.0.is_valid()
+    }
+
+    pub(crate) fn matches_valid(&self, observed: &RbacRequestScope) -> bool {
+        &self.0.scope == observed && self.is_valid()
+    }
+
+    pub(crate) fn invalidate(&self) {
+        self.0.valid.store(false, Ordering::Release);
+    }
+}
+
+impl Drop for WebSocketRbacScope {
+    fn drop(&mut self) {
+        // Captured artifact callbacks can hold a clone of the state after
+        // the connection ends. They must not extend the transport lease.
+        self.invalidate();
+    }
+}
+
+pub(crate) async fn with_websocket_rbac_scope<F: Future>(
+    scope: Option<&WebSocketRbacScope>,
+    future: F,
+) -> F::Output {
+    CURRENT_RBAC_SCOPE
+        .scope(scope.map(|scope| Arc::clone(&scope.0)), future)
+        .await
+}
+
 /// Host-only capture of the original request authority for isolated sandbox
 /// callbacks. Clones share the invalidation flag; no credentials cross the
 /// worker transport. The durable session/role fence must still be rechecked.
@@ -995,6 +1035,75 @@ mod tests {
             assert!(credential_for_admin(&context).is_err());
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn websocket_scope_preserves_terminal_invalidation_across_cancelled_polls() {
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let mut scope = RbacRequestScope::new(
+            tenant, actor, vec![Permission::MODULES_MANAGE], UserRole::Admin,
+        );
+        scope.credential = Some(RequestCredentialAuthority {
+            principal_kind: AuthPrincipalKind::DirectUser,
+            session_id: Uuid::new_v4(),
+            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            recovery_revision: 1,
+            oauth: None,
+        });
+        let connection = WebSocketRbacScope::new(scope.clone());
+        let captured = with_websocket_rbac_scope(Some(&connection), async {
+            assert!(permissions_for(&tenant, &actor).is_some());
+            CapturedArtifactRequestScope::capture(tenant, actor).unwrap()
+        }).await;
+        assert!(permissions_for(&tenant, &actor).is_none());
+        assert!(connection.matches_valid(&scope));
+
+        // The stream's next() future can be cancelled by an interval tick
+        // after a resolver has already invalidated the active snapshot.
+        {
+            let poll = with_websocket_rbac_scope(Some(&connection), async {
+                invalidate_current_rbac_request_scope(&tenant, &actor);
+                std::future::pending::<()>().await;
+            });
+            tokio::pin!(poll);
+            assert!(futures_util::poll!(poll.as_mut()).is_pending());
+        }
+        assert!(!connection.matches_valid(&scope));
+        assert!(!captured.is_valid());
+        with_websocket_rbac_scope(Some(&connection), async {
+            assert!(checked_permissions_for(&tenant, &actor).is_err());
+            assert!(ensure_scope_not_invalidated(&tenant, &actor).is_err());
+        }).await;
+        assert!(permissions_for(&tenant, &actor).is_none());
+    }
+
+    #[tokio::test]
+    async fn websocket_scope_drop_revokes_captured_callbacks() {
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let mut scope = RbacRequestScope::new(
+            tenant, actor, vec![Permission::MODULES_MANAGE], UserRole::Admin,
+        );
+        scope.credential = Some(RequestCredentialAuthority {
+            principal_kind: AuthPrincipalKind::DirectUser,
+            session_id: Uuid::new_v4(),
+            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            recovery_revision: 1,
+            oauth: None,
+        });
+        let connection = WebSocketRbacScope::new(scope);
+        let captured = with_websocket_rbac_scope(Some(&connection), async {
+            CapturedArtifactRequestScope::capture(tenant, actor).unwrap()
+        }).await;
+        assert!(captured.is_valid());
+        drop(connection);
+        assert!(!captured.is_valid());
+        tokio::spawn(async move {
+            captured.run(async {
+                assert!(checked_permissions_for(&tenant, &actor).is_err());
+            }).await;
+        }).await.unwrap();
     }
 
     #[tokio::test]
