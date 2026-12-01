@@ -94,6 +94,7 @@ mod composition {
     mod m20261201_000217_fence_outbox_delete_locks;
     mod m20261201_000219_fence_outbox_relation_locks;
     mod m20261201_000220_fence_outbox_policy_relation_locks;
+    mod m20261201_000221_fence_outbox_attempt_settlement;
 
     #[cfg(test)]
     mod contract_tests;
@@ -573,6 +574,7 @@ mod composition {
         all.push(Box::new(m20261201_000217_fence_outbox_delete_locks::Migration));
         all.push(Box::new(m20261201_000219_fence_outbox_relation_locks::Migration));
         all.push(Box::new(m20261201_000220_fence_outbox_policy_relation_locks::Migration));
+        all.push(Box::new(m20261201_000221_fence_outbox_attempt_settlement::Migration));
         all
     }
 

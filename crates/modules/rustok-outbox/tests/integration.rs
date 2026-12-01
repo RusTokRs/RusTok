@@ -711,6 +711,56 @@ async fn assert_dispatch_attempt_history(db: &DatabaseConnection) -> TestResult<
     Ok(())
 }
 
+
+#[tokio::test]
+async fn postgres_attempt_settlement_requires_atomic_event_and_attempt_update() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else { return Ok(()) };
+    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+
+    RelayConfig::default().verify_execution_admission(&db).await?;
+    let event = seed_event(&db).await?;
+    db.execute_unprepared(&format!(
+        "UPDATE sys_events SET claimed_by = 'settlement-worker', claimed_at = clock_timestamp() WHERE id = '{}'", event.id,
+    )).await?;
+    db.execute_unprepared(&format!(
+        "INSERT INTO outbox_delivery_checkpoints (event_id, route_key) VALUES ('{}', 'raw-route')", event.id,
+    )).await?;
+    let attempt = Uuid::new_v4();
+    db.execute_unprepared(&format!(
+        "INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) VALUES ('{attempt}', '{}', 'settlement-worker', clock_timestamp(), 'open')", event.id,
+    )).await?;
+    let before = entity::Entity::find_by_id(event.id).one(&db).await?.expect("event");
+    let release = format!("UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL WHERE id = '{}'", event.id);
+    let fail = format!("UPDATE sys_events SET status = 'failed', retry_count = retry_count + 1, last_error = 'failed', claimed_by = NULL, claimed_at = NULL WHERE id = '{}'", event.id);
+    let dispatch = format!("UPDATE sys_events SET status = 'dispatched', dispatched_at = clock_timestamp(), claimed_by = NULL, claimed_at = NULL WHERE id = '{}'", event.id);
+    for sql in [&release, &fail, &dispatch] {
+        let txn = db.begin().await?;
+        assert_eq!(txn.execute_unprepared(sql).await?.rows_affected(), 1);
+        let error = txn.commit().await.expect_err("an open attempt cannot survive settlement");
+        assert!(error.to_string().contains("must close its open attempt"), "{error}");
+        assert_eq!(entity::Entity::find_by_id(event.id).one(&db).await?.as_ref(), Some(&before));
+    }
+
+    // Reject a stale snapshot even if no contention is currently visible.
+    let txn = db.begin().await?;
+    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
+    assert!(txn.execute_unprepared(&release).await.is_err());
+    txn.rollback().await?;
+
+    // The exact canonical two-statement settlement remains admissible.
+    let txn = db.begin().await?;
+    assert_eq!(txn.execute_unprepared(&dispatch).await?.rows_affected(), 1);
+    assert_eq!(txn.execute_unprepared(&format!(
+        "UPDATE outbox_dispatch_attempts SET state = 'confirmed', finished_at = clock_timestamp() WHERE id = '{attempt}'",
+    )).await?.rows_affected(), 1);
+    txn.commit().await?;
+    let after = entity::Entity::find_by_id(event.id).one(&db).await?.expect("event");
+    assert_eq!(after.status, SysEventStatus::Dispatched);
+    assert!(after.claimed_by.is_none());
+    Ok(())
+}
+
 #[tokio::test]
 async fn postgres_direct_child_writes_reject_late_relation_locks() -> TestResult<()> {
     let _guard = test_lock().lock().await;

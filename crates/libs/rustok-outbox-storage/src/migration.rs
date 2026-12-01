@@ -41,10 +41,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_delete_lock_fence(manager).await?;
         create_outbox_relation_lock_fences(manager).await?;
         create_outbox_policy_relation_lock_fences(manager).await?;
+        create_outbox_attempt_settlement_integrity(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_attempt_settlement_integrity(manager).await?;
         drop_outbox_policy_relation_lock_fences(manager).await?;
         drop_outbox_relation_lock_fences(manager).await?;
         drop_outbox_delete_lock_fence(manager).await?;
@@ -220,6 +222,92 @@ pub async fn create_outbox_relation_lock_fences(manager: &SchemaManager<'_>) -> 
 
 pub async fn drop_outbox_relation_lock_fences(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     set_outbox_relation_lock_fences(manager, false).await
+}
+
+
+const POSTGRES_ATTEMPT_SETTLEMENT_GUARDS: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_preflight_attempt_settlement() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+BEGIN
+    IF ROW(NEW.status, NEW.retry_count, NEW.next_attempt_at, NEW.last_error,
+           NEW.claimed_by, NEW.claimed_at, NEW.dispatched_at)
+       IS NOT DISTINCT FROM
+       ROW(OLD.status, OLD.retry_count, OLD.next_attempt_at, OLD.last_error,
+           OLD.claimed_by, OLD.claimed_at, OLD.dispatched_at) THEN
+        RETURN NEW;
+    END IF;
+    -- The immediate event guard reads attempt history under the source lock.
+    EXECUTE format('LOCK TABLE %I.outbox_dispatch_attempts IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    -- A row-lock-only child insertion does not advance the parent's MVCC
+    -- version. A stale snapshot must not authorize releasing that parent.
+    IF (NEW.status <> 'pending' OR NEW.claimed_by IS NULL OR NEW.claimed_at IS NULL)
+       AND current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox attempt settlement requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+
+CREATE OR REPLACE FUNCTION outbox_check_attempt_settlement() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    inconsistent boolean;
+BEGIN
+    -- Read the final state, not the queued NEW tuple: the canonical relay
+    -- updates the event before it closes the attempt in this transaction.
+    EXECUTE format(
+        'SELECT EXISTS (SELECT 1 FROM %I.sys_events e JOIN %I.outbox_dispatch_attempts a ON a.event_id = e.id WHERE e.id = $1 AND a.state = ''open'' AND (e.status <> ''pending'' OR e.claimed_by IS NULL OR e.claimed_at IS NULL))',
+        TG_TABLE_SCHEMA, TG_TABLE_SCHEMA
+    ) INTO inconsistent USING NEW.id;
+    IF inconsistent THEN
+        RAISE EXCEPTION 'outbox event settlement must close its open attempt in the same transaction' USING ERRCODE = '23514';
+    END IF;
+    RETURN NULL;
+END $body$;
+"#;
+
+/// Require complete event/attempt settlement at the PostgreSQL commit
+/// boundary. SQLite has no deferred user-defined constraint triggers;
+/// canonical runtime settlement checks its write set on both backends.
+async fn set_outbox_attempt_settlement_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let backend = txn.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE sys_events, outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+        }
+        DbBackend::Sqlite => {
+            if !install { return Ok(()); }
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox attempt settlement backend".into())),
+    }
+    if install {
+        let row = txn.query_one_raw(Statement::from_string(backend,
+            "SELECT COUNT(*) AS count FROM sys_events e JOIN outbox_dispatch_attempts a ON a.event_id = e.id WHERE a.state = 'open' AND (e.status <> 'pending' OR e.claimed_by IS NULL OR e.claimed_at IS NULL)",
+        )).await?.ok_or_else(|| DbErr::Migration("outbox attempt settlement validation unavailable".into()))?;
+        if row.try_get::<i64>("", "count")? != 0 {
+            return Err(DbErr::Migration("outbox unresolved attempt on unclaimed or terminal event; offline reconciliation required".into()));
+        }
+    }
+    if backend == DbBackend::Postgres {
+        txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_attempt_settlement_constraint ON sys_events").await?;
+        txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_00_attempt_settlement_preflight ON sys_events").await?;
+        if install {
+            txn.execute_unprepared(POSTGRES_ATTEMPT_SETTLEMENT_GUARDS).await?;
+            txn.execute_unprepared("CREATE TRIGGER outbox_00_attempt_settlement_preflight BEFORE UPDATE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_preflight_attempt_settlement()").await?;
+            txn.execute_unprepared("CREATE CONSTRAINT TRIGGER outbox_attempt_settlement_constraint AFTER UPDATE ON sys_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((NEW.status <> 'pending' OR NEW.claimed_by IS NULL OR NEW.claimed_at IS NULL) AND (OLD.status IS DISTINCT FROM NEW.status OR OLD.claimed_by IS DISTINCT FROM NEW.claimed_by OR OLD.claimed_at IS DISTINCT FROM NEW.claimed_at)) EXECUTE FUNCTION outbox_check_attempt_settlement()").await?;
+        } else {
+            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_check_attempt_settlement()").await?;
+            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_preflight_attempt_settlement()").await?;
+        }
+    }
+    txn.commit().await
+}
+
+pub async fn create_outbox_attempt_settlement_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_attempt_settlement_integrity(manager, true).await
+}
+
+pub async fn drop_outbox_attempt_settlement_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_attempt_settlement_integrity(manager, false).await
 }
 
 const POSTGRES_POLICY_RELATION_LOCK_FENCES: &str = r#"

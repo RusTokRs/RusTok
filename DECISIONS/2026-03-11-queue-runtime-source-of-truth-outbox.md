@@ -779,3 +779,22 @@ success/refusal, including a real revoked direct session. The provider reuses
 existing Auth/OAuth fence code; live PostgreSQL contention and delegated/service
 end-to-end execution remain unverified. No external effect or arbitrary
 privileged SQL trigger is covered by this application authority guarantee.
+
+## Atomic dispatch attempt settlement (2026-12-01; source only)
+
+Migration `m20261201_000221_fence_outbox_attempt_settlement` and standalone
+schema setup reject existing open attempts on terminal or unclaimed events
+without inventing a delivery outcome. PostgreSQL reserves the attempt relation
+with NOWAIT before the immediate state guard and requires READ COMMITTED for
+claim release/terminal settlement. A deferred constraint trigger checks the
+final event/attempt state at commit: an open attempt may survive only on a
+claimed pending event (including an interrupted older claim). The canonical
+two-statement settlement must run in a single transaction with this constraint
+left deferred. Direct structurally valid but dishonest broker acknowledgements
+remain outside this guarantee. SQLite has no deferred user-defined constraint
+trigger; its raw SQL split-settlement gap remains, while the canonical relay
+checks that no open attempt survives every release, retry, DLQ or dispatch
+settlement before committing on either backend. Drain writers before upgrade;
+reconcile inconsistent legacy rows offline rather than automatically closing
+unconfirmed evidence. Regression sources added; compilation and database
+execution remain pending.

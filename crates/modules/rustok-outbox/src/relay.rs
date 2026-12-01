@@ -1138,6 +1138,17 @@ impl OutboxRelay {
         Ok(AttemptAdmission::Ready(id))
     }
 
+    async fn verify_no_open_attempt(txn: &DatabaseTransaction, event_id: Uuid) -> Result<()> {
+        if attempts::Entity::find()
+            .filter(attempts::Column::EventId.eq(event_id))
+            .filter(attempts::Column::State.eq(attempts::OPEN))
+            .one(txn).await?.is_some()
+        {
+            return Err(Error::External(format!("outbox event {event_id} settlement left an open dispatch attempt")));
+        }
+        Ok(())
+    }
+
     async fn finish_dispatch_attempt(
         &self, txn: &DatabaseTransaction, event_id: Uuid, attempt_id: Uuid,
         claim_token: &str, state: &str, now: DateTime<Utc>,
@@ -1225,6 +1236,7 @@ impl OutboxRelay {
         if checkpoint_after != checkpoint_before {
             return Err(Error::External("outbox checkpoint changed during unpublished claim release".into()));
         }
+        Self::verify_no_open_attempt(&txn, model.id).await?;
         txn.commit().await?;
         Ok(())
     }
@@ -1264,6 +1276,7 @@ impl OutboxRelay {
         if checkpoint_after != checkpoint_before {
             return Err(Error::External("outbox checkpoint changed during dispatch settlement".into()));
         }
+        Self::verify_no_open_attempt(&txn, model.id).await?;
         txn.commit().await?;
         Ok(())
     }
@@ -1348,6 +1361,7 @@ impl OutboxRelay {
         if checkpoint_after != checkpoint_before {
             return Err(Error::External("outbox checkpoint changed during attempt failure settlement".into()));
         }
+        Self::verify_no_open_attempt(&txn, model.id).await?;
         txn.commit().await?;
 
         if moved_to_dlq {
@@ -2260,6 +2274,12 @@ mod tests {
         let claimed = relay.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
         let renewed = relay.refresh_claim(&claimed).await.unwrap();
         let AttemptAdmission::Ready(attempt) = relay.begin_dispatch_attempt(&renewed).await.unwrap() else { panic!("intent"); };
+        // Passing no attempt must not silently release a journalled claim.
+        let open = attempts::Entity::find_by_id(attempt).one(&db).await.unwrap().unwrap();
+        assert!(relay.release_unpublished_claim(&renewed, None).await.is_err());
+        assert!(relay.mark_failed_attempt(&renewed, Error::Validation("invalid".into()), true, None).await.is_err());
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), Some(renewed.clone()));
+        assert_eq!(attempts::Entity::find_by_id(attempt).one(&db).await.unwrap(), Some(open));
         relay.release_unpublished_claim(&renewed, Some(attempt)).await.unwrap();
         let row = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
         assert_eq!(row.retry_count, 0);
