@@ -15,8 +15,10 @@
     tenant/user graph read; the SeaORM adapter uses one SQL statement.
   - `RelationPermissionStore::cached_permissions_are_current` validates a
     candidate against current authority; the default compares a fresh typed read,
-    and SeaORM checks exact persisted vocabulary pairs. `PermissionCache::is_lookup_current`
-    rechecks the local generation after this asynchronous observation.
+    and SeaORM checks exact persisted vocabulary pairs with a typed fallback.
+    Every accepted fill and hit needs authority validation;
+    `PermissionCache::is_lookup_current` rechecks the local generation after
+    this asynchronous observation.
   - `PermissionCacheResolutionError<E>` distinguishes store failure from exhausted
     cache-generation validation. Cached resolution returns this typed error;
     runtime adapters must map it without creating an authorization decision.

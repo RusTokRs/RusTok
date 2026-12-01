@@ -375,10 +375,11 @@ transition still requires coordinated recovery. Regression sources are unrun.
 
 ### Raw relation writes and cached decisions
 
-Unscoped persisted permission resolution validates each cache hit by exact
-tenant/user grant-set equivalence in a database statement, then rechecks the
-local token. A mismatch is a cache miss; read failure is an authority failure
-even with a warm entry. A raw relation change no longer depends on the global
+Unscoped persisted permission resolution validates each cache hit and
+accepted fill by exact tenant/user grant-set equivalence, then rechecks the
+local token. A mismatch rejects the candidate; read failure is an authority
+failure even with a warm entry. Raw spelling mismatches on unbound
+candidates use the canonical typed reader, as on revision-bound candidates. A raw relation change no longer depends on the global
 watermark or a pub/sub notification to be observed by the next such decision.
 The extra database read is intentional; this does not revoke already admitted
 request snapshots or make direct DML advance the recovery watermark. No new
@@ -509,7 +510,9 @@ the same permission parser as the normal reader. ABA is a miss; equal counters
 with different grants after database replacement are also rejected. In an
 opted-in cache, unbound nonempty candidates must refill; unbound empty hits
 require absent subject evidence and exact empty-grant validation. Adapters
-without revision support retain exact checks. A revision-aware miss with absent subject evidence may
+without revision support also require a fresh exact grant observation after
+publication and a local token recheck; this does not add revision guarantees.
+A revision-aware miss with absent subject evidence may
 publish only empty grants: a nonempty read without a revision retries before
 publication, even if the subject would again be absent afterward. Revision
 storage counts toward the cache weight. Exact

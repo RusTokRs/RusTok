@@ -142,7 +142,15 @@ impl<C: ConnectionTrait> ConnectionRelationPermissionStore<'_, C> {
         let row = self.db.query_one_raw(self.statement(&sql, values)?).await?.ok_or_else(|| {
             sea_orm::DbErr::Custom("RBAC cache validation returned no result".to_string())
         })?;
-        row.try_get("", "grants_match")
+        let matches: bool = row.try_get("", "grants_match")?;
+        if matches {
+            return Ok(true);
+        }
+        // Unbound candidates must use the same canonical parser as bound
+        // candidates. A raw spelling mismatch is not necessarily a grant
+        // change; a fresh typed read also propagates malformed vocabulary.
+        Ok(normalize_permissions(self.load_permissions_for_user(tenant_id, user_id).await?)
+            == permissions)
     }
 
     async fn typed_grants_match_revision(
@@ -644,22 +652,29 @@ where
             .insert_bound_if_current(tenant_id, user_id, token, resolved_permissions.clone(), revision.clone())
             .await
         {
-            if revision_aware {
-                // Validate the original revision AND grants after publication.
-                // Restore/replacement can reproduce counters with different
-                // contents; revision equality alone cannot confirm the fill.
-                let matches = match revision.as_deref() {
-                    Some(revision) => store.cached_permissions_match_revision(
+            // A successful local publication is not proof of persisted
+            // authority. Even adapters without revision support must confirm
+            // the exact grants after publication (e.g. a missed invalidation).
+            let matches = match revision.as_deref() {
+                Some(revision) => store
+                    .cached_permissions_match_revision(
                         tenant_id, user_id, &resolved_permissions, revision,
-                    ).await.map_err(PermissionCacheResolutionError::Store)?,
-                    // Only an empty set reaches this branch. An absent
-                    // subject in the canonical graph cannot own grants.
-                    None => store.read_static_revision(tenant_id, user_id).await
-                        .map_err(PermissionCacheResolutionError::Store)?.is_none(),
-                };
-                if !matches || !cache.is_lookup_current(tenant_id, user_id, token).await {
-                    continue;
-                }
+                    )
+                    .await
+                    .map_err(PermissionCacheResolutionError::Store)?,
+                // Only an empty set reaches this revision-aware branch.
+                None if revision_aware => store
+                    .read_static_revision(tenant_id, user_id)
+                    .await
+                    .map_err(PermissionCacheResolutionError::Store)?
+                    .is_none(),
+                None => store
+                    .cached_permissions_are_current(tenant_id, user_id, &resolved_permissions)
+                    .await
+                    .map_err(PermissionCacheResolutionError::Store)?,
+            };
+            if !matches || !cache.is_lookup_current(tenant_id, user_id, token).await {
+                continue;
             }
             return Ok(crate::PermissionResolution {
                 permissions: resolved_permissions,
@@ -851,6 +866,34 @@ mod tests {
             .await.expect("refresh after direct grant insertion");
         assert!(!grant_restored.cache_hit);
         assert_eq!(grant_restored.permissions, vec![Permission::MODULES_MANAGE]);
+
+        // Legacy spellings accepted by the canonical parser are equivalent
+        // grants, not a reason to miss indefinitely on an unbound cache.
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE permissions SET resource = ' modules ', action = ' manage ' WHERE id = ?1",
+            vec![permission_id.into()],
+        )).await.unwrap();
+        let equivalent = resolve_permissions_with_cache(&store, &cache, &tenant_id, &user_id)
+            .await.expect("typed fallback for an unbound cache hit");
+        assert!(equivalent.cache_hit);
+        assert_eq!(equivalent.permissions, vec![Permission::MODULES_MANAGE]);
+
+        // Malformed vocabulary must be surfaced, not silently cached as a miss.
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE permissions SET action = 'invalid-action' WHERE id = ?1",
+            vec![permission_id.into()],
+        )).await.unwrap();
+        assert!(matches!(
+            resolve_permissions_with_cache(&store, &cache, &tenant_id, &user_id).await,
+            Err(PermissionCacheResolutionError::Store(_))
+        ));
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE permissions SET resource = 'modules', action = 'manage' WHERE id = ?1",
+            vec![permission_id.into()],
+        )).await.unwrap();
 
         for (tenant, user) in [
             (tenant_id, foreign_user_id),
@@ -1694,6 +1737,69 @@ mod tests {
             Err(PermissionCacheResolutionError::Invalidated)
         ));
         assert!(grants.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn unbound_fill_rechecks_persisted_grants_after_accepted_publication() {
+        struct MutableStore {
+            grants: Arc<Mutex<Vec<Permission>>>,
+        }
+        #[async_trait]
+        impl RelationPermissionStore for MutableStore {
+            type Error = String;
+
+            async fn load_permissions_for_user(
+                &self,
+                _: &uuid::Uuid,
+                _: &uuid::Uuid,
+            ) -> Result<Vec<Permission>, Self::Error> {
+                Ok(self.grants.lock().await.clone())
+            }
+        }
+
+        struct RevokingCache {
+            grants: Arc<Mutex<Vec<Permission>>>,
+            publications: AtomicUsize,
+        }
+        #[async_trait]
+        impl PermissionCache for RevokingCache {
+            async fn get(&self, _: &uuid::Uuid, _: &uuid::Uuid) -> Option<Vec<Permission>> {
+                None
+            }
+
+            async fn insert(&self, _: &uuid::Uuid, _: &uuid::Uuid, permissions: Vec<Permission>) {
+                if self.publications.fetch_add(1, Ordering::SeqCst) == 0 {
+                    assert_eq!(permissions, vec![Permission::USERS_MANAGE]);
+                    // Persisted revocation is not accompanied by a local
+                    // notification; the cache still accepts the old fill.
+                    self.grants.lock().await.clear();
+                } else {
+                    assert!(permissions.is_empty());
+                }
+            }
+
+            async fn invalidate(&self, _: &uuid::Uuid, _: &uuid::Uuid) {}
+        }
+
+        let grants = Arc::new(Mutex::new(vec![Permission::USERS_MANAGE]));
+        let store = MutableStore { grants: grants.clone() };
+        let cache = RevokingCache {
+            grants,
+            publications: AtomicUsize::new(0),
+        };
+
+        let resolution = resolve_permissions_with_cache(
+            &store,
+            &cache,
+            &uuid::Uuid::new_v4(),
+            &uuid::Uuid::new_v4(),
+        )
+        .await
+        .expect("retry with current persisted grants");
+
+        assert!(resolution.permissions.is_empty());
+        assert!(!resolution.cache_hit);
+        assert_eq!(cache.publications.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

@@ -21,8 +21,9 @@ the exact persisted permission pairs in a fresh statement before returning a
 hit, followed by a local token recheck. This handles direct SQL and missed
 notifications without adding a global write lock. Cache hits still incur a DB
 query; a mismatch triggers the typed relation read and conditional publication.
-Revision-aware fills also validate the original grants and revision together after
-publication, before rechecking the local epoch. Unbound nonempty candidates in
+Every accepted fill is confirmed against persisted grants before returning
+and rechecks the local token. Revision-aware fills validate the original
+grants and revision together; unbound fills validate exact typed grants. Unbound nonempty candidates in
 an opted-in cache are misses; unbound empty hits require absent subject evidence. Equal counters after a database
 replacement cannot alone validate a fill. Noncanonical but parseable grant
 spellings use a coherent typed fallback; source regressions are unrun.

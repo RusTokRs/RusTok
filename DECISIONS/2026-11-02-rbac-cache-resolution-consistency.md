@@ -35,9 +35,10 @@ are derived state. `apps/server` owns its cache adapter and transport mapping.
 ### Allowed states
 
 A cache hit validated against a coherent persisted relation observation and
-a still-current local token, or a relation read accepted by the adapter's
-conditional publication, can be returned. Store failure or exhausted generation
-checks produce an error.
+a still-current local token, or a relation read accepted by conditional
+publication and subsequently confirmed against persisted authority with a
+still-current local token, can be returned. Store failure or exhausted
+validation attempts produce an error.
 The nil-identity fast path retains its existing empty-denial behavior.
 
 ### Forbidden states
@@ -86,8 +87,13 @@ In a revision-aware fill, a missing subject revision cannot witness nonempty
 grants: subject creation/deletion or tenant movement may occur between two
 absent observations. Retry before publishing any such contradictory read;
 exhaustion remains an unavailable error. Stable absence can publish empty
-grants. Legacy adapters that do not opt in retain the existing contract. Include
-revision heap allocation in the bounded Moka entry weight.
+grants. Adapters that do not opt in confirm exact typed grant-set equivalence
+after conditional publication, then recheck the local token. An accepted
+cache fill alone cannot witness persisted authority. Raw spelling mismatches
+also fall back to a coherent typed read on the unbound path. Default cache
+tokens still cannot detect local invalidation or grant-equivalent ABA; the
+fresh observation is not a later commit-time fence. Include revision heap
+allocation in the bounded Moka entry weight.
 
 Do not replace exact-set validation with revision equality alone: privileged
 restore/replacement of the underlying database can reproduce counters with
