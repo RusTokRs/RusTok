@@ -40,7 +40,10 @@ impl MigrationTrait for Migration {
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         if SupportedBackend::new(manager.get_database_backend())? == SupportedBackend::Postgres {
-            manager.get_connection().execute_unprepared(POSTGRES).await?;
+            manager
+                .get_connection()
+                .execute_unprepared(POSTGRES)
+                .await?;
         }
         // SQLite serializes writers; there is no independent unique-key wait.
         Ok(())
@@ -66,7 +69,8 @@ mod tests {
     async fn tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = crate::backend::begin_fenced_transaction(db).await.unwrap();
         tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
-            .await.unwrap();
+            .await
+            .unwrap();
         tx
     }
 
@@ -80,10 +84,16 @@ mod tests {
 
     async fn reject_busy(db: &DatabaseConnection, schema: &str, sql: &str) {
         let contender = tx(db, schema).await;
-        let error = tokio::time::timeout(
-            Duration::from_secs(3), contender.execute_unprepared(sql),
-        ).await.expect("late receipt key must not wait").unwrap_err();
-        assert!(error.to_string().contains("Artifact security receipt key busy"), "{error}");
+        let error = tokio::time::timeout(Duration::from_secs(3), contender.execute_unprepared(sql))
+            .await
+            .expect("late receipt key must not wait")
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Artifact security receipt key busy"),
+            "{error}"
+        );
         contender.rollback().await.unwrap();
     }
 
@@ -91,13 +101,18 @@ mod tests {
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_security_receipt_key_contention_is_nonblocking_and_transaction_bound() {
         let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("security_receipt_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = tx(&db, &schema).await;
         super::super::m20260722_000036_artifact_security_state::Migration
-            .up(&SchemaManager::new(&setup)).await.unwrap();
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         setup.commit().await.unwrap();
 
@@ -112,33 +127,64 @@ mod tests {
         owner.rollback().await.unwrap();
 
         let retry = tx(&db, &schema).await;
-        assert_eq!(retry.execute_unprepared(&insert(key)).await.unwrap().rows_affected(), 1);
-        retry.execute_unprepared(&format!(
-            "UPDATE module_artifact_security_operations SET receipt_json = '{{}}',
+        assert_eq!(
+            retry
+                .execute_unprepared(&insert(key))
+                .await
+                .unwrap()
+                .rows_affected(),
+            1
+        );
+        retry
+            .execute_unprepared(&format!(
+                "UPDATE module_artifact_security_operations SET receipt_json = '{{}}',
              completed_at = CURRENT_TIMESTAMP WHERE idempotency_key = '{key}'"
-        )).await.unwrap();
+            ))
+            .await
+            .unwrap();
         retry.commit().await.unwrap();
 
         let replay = tx(&db, &schema).await;
-        assert_eq!(replay.execute_unprepared(&insert(key)).await.unwrap().rows_affected(), 0);
+        assert_eq!(
+            replay
+                .execute_unprepared(&insert(key))
+                .await
+                .unwrap()
+                .rows_affected(),
+            0
+        );
         replay.rollback().await.unwrap();
 
         let editor = tx(&db, &schema).await;
-        editor.execute_unprepared(&format!(
-            "UPDATE module_artifact_security_operations SET trace_id = 'maintenance'
+        editor
+            .execute_unprepared(&format!(
+                "UPDATE module_artifact_security_operations SET trace_id = 'maintenance'
              WHERE idempotency_key = '{key}'"
-        )).await.unwrap();
+            ))
+            .await
+            .unwrap();
         reject_busy(&db, &schema, &insert(key)).await;
         editor.rollback().await.unwrap();
 
         let invalid = tx(&db, &schema).await;
-        let error = invalid.execute_unprepared(&format!(
-            "UPDATE module_artifact_security_operations SET idempotency_key = '{}'
-             WHERE idempotency_key = '{key}'", Uuid::new_v4()
-        )).await.unwrap_err();
-        assert!(error.to_string().contains("Artifact security receipt key is immutable"), "{error}");
+        let error = invalid
+            .execute_unprepared(&format!(
+                "UPDATE module_artifact_security_operations SET idempotency_key = '{}'
+             WHERE idempotency_key = '{key}'",
+                Uuid::new_v4()
+            ))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Artifact security receipt key is immutable"),
+            "{error}"
+        );
         invalid.rollback().await.unwrap();
 
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

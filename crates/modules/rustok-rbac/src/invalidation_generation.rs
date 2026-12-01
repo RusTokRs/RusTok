@@ -101,7 +101,9 @@ where
     decode_generation(&row)
 }
 
-fn integer_storage_guard(backend: DbBackend) -> Result<&'static str, RbacInvalidationGenerationError> {
+fn integer_storage_guard(
+    backend: DbBackend,
+) -> Result<&'static str, RbacInvalidationGenerationError> {
     match backend {
         DbBackend::Postgres => Ok(""),
         // SQLite's INTEGER affinity permits REAL values. Reject corrupt storage
@@ -112,7 +114,9 @@ fn integer_storage_guard(backend: DbBackend) -> Result<&'static str, RbacInvalid
 }
 
 fn decode_generation(row: &sea_orm::QueryResult) -> Result<u64, RbacInvalidationGenerationError> {
-    let generation: i64 = row.try_get("", "generation").map_err(RbacInvalidationGenerationError::Database)?;
+    let generation: i64 = row
+        .try_get("", "generation")
+        .map_err(RbacInvalidationGenerationError::Database)?;
     u64::try_from(generation).map_err(|_| RbacInvalidationGenerationError::Negative(generation))
 }
 
@@ -164,9 +168,15 @@ mod tests {
              INSERT INTO rbac_invalidation_state VALUES ('permissions', 0.5, 'original')"
         ).await.unwrap();
         assert!(read_permission_invalidation_generation(&db).await.is_err());
-        for (stored, expected_text) in [("0.5", "0.5"), ("9223372036854775807", "9223372036854775807")] {
-            db.execute_unprepared(&format!("UPDATE rbac_invalidation_state SET generation = {stored}"))
-                .await.unwrap();
+        for (stored, expected_text) in [
+            ("0.5", "0.5"),
+            ("9223372036854775807", "9223372036854775807"),
+        ] {
+            db.execute_unprepared(&format!(
+                "UPDATE rbac_invalidation_state SET generation = {stored}"
+            ))
+            .await
+            .unwrap();
             let tx = db.begin().await.unwrap();
             assert!(matches!(
                 reserve_permission_invalidation_generation(&tx).await,
@@ -184,20 +194,30 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
-    async fn postgres_generation_reservations_reject_contention_and_rollback_reuses_uncommitted_successor() {
+    async fn postgres_generation_reservations_reject_contention_and_rollback_reuses_uncommitted_successor()
+     {
         use sea_orm::{DatabaseConnection, DatabaseTransaction, DbBackend, IsolationLevel};
         use std::time::Duration;
 
         async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
-            let tx = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            let tx = db
+                .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                .await
+                .unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             tx
         }
 
-        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("rbac_generation_test_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = transaction(&db, &schema).await;
         setup.execute_unprepared(
             "CREATE TABLE rbac_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL, updated_at TIMESTAMPTZ NOT NULL);
@@ -208,7 +228,9 @@ mod tests {
         for (commit_first, expected) in [(false, 1_u64), (true, 3_u64)] {
             let first = transaction(&db, &schema).await;
             assert_eq!(
-                reserve_permission_invalidation_generation(&first).await.unwrap(),
+                reserve_permission_invalidation_generation(&first)
+                    .await
+                    .unwrap(),
                 if commit_first { 2 } else { 1 }
             );
             let second = transaction(&db, &schema).await;
@@ -216,12 +238,17 @@ mod tests {
                 Duration::from_secs(3),
                 reserve_permission_invalidation_generation(&second),
             )
-            .await.expect("late generation fence must not wait").unwrap_err();
+            .await
+            .expect("late generation fence must not wait")
+            .unwrap_err();
             let super::RbacInvalidationGenerationError::Database(error) = error else {
                 panic!("expected typed database contention");
             };
             assert_eq!(
-                rustok_core::resilience::retry::PostgresTransactionConflict::classify(DbBackend::Postgres, &error),
+                rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                    DbBackend::Postgres,
+                    &error
+                ),
                 Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable)
             );
             second.rollback().await.unwrap();
@@ -231,33 +258,53 @@ mod tests {
                 first.rollback().await.unwrap();
             }
             let retry = transaction(&db, &schema).await;
-            assert_eq!(reserve_permission_invalidation_generation(&retry).await.unwrap(), expected);
+            assert_eq!(
+                reserve_permission_invalidation_generation(&retry)
+                    .await
+                    .unwrap(),
+                expected
+            );
             retry.commit().await.unwrap();
         }
 
         // A row-level NOWAIT alone would still wait on this table lock.
         let holder = transaction(&db, &schema).await;
-        holder.execute_unprepared("LOCK TABLE rbac_invalidation_state IN SHARE MODE").await.unwrap();
+        holder
+            .execute_unprepared("LOCK TABLE rbac_invalidation_state IN SHARE MODE")
+            .await
+            .unwrap();
         let writer = transaction(&db, &schema).await;
         let error = tokio::time::timeout(
             Duration::from_secs(3),
             reserve_permission_invalidation_generation(&writer),
         )
-        .await.expect("late generation table fence must not wait").unwrap_err();
+        .await
+        .expect("late generation table fence must not wait")
+        .unwrap_err();
         let super::RbacInvalidationGenerationError::Database(error) = error else {
             panic!("expected typed database contention");
         };
         assert_eq!(
-            rustok_core::resilience::retry::PostgresTransactionConflict::classify(DbBackend::Postgres, &error),
+            rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                DbBackend::Postgres,
+                &error
+            ),
             Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable)
         );
         writer.rollback().await.unwrap();
         holder.rollback().await.unwrap();
 
         let verify = transaction(&db, &schema).await;
-        assert_eq!(read_permission_invalidation_generation(&verify).await.unwrap(), 3);
+        assert_eq!(
+            read_permission_invalidation_generation(&verify)
+                .await
+                .unwrap(),
+            3
+        );
         verify.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

@@ -58,28 +58,39 @@ FOR EACH ROW EXECUTE FUNCTION rbac_fence_static_parent_cascade();
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         match manager.get_database_backend() {
             DatabaseBackend::Postgres => {
-                manager.get_connection().execute_unprepared(POSTGRES).await?;
+                manager
+                    .get_connection()
+                    .execute_unprepared(POSTGRES)
+                    .await?;
                 Ok(())
             }
             DatabaseBackend::Sqlite => Ok(()),
-            _ => Err(DbErr::Migration("unsupported RBAC static cascade backend".into())),
+            _ => Err(DbErr::Migration(
+                "unsupported RBAC static cascade backend".into(),
+            )),
         }
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("RBAC static cascade fence cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "RBAC static cascade fence cannot be downgraded safely".into(),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm_migration::sea_orm::{Database, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait};
+    use sea_orm_migration::sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait,
+    };
     use std::time::Duration;
     use uuid::Uuid;
 
@@ -95,18 +106,30 @@ mod tests {
 
     async fn tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx
     }
 
     async fn value(tx: &DatabaseTransaction, sql: &str) -> i64 {
-        tx.query_one_raw(Statement::from_string(DatabaseBackend::Postgres, sql.to_owned()))
-            .await.unwrap().unwrap().try_get("", "value").unwrap()
+        tx.query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            sql.to_owned(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "value")
+        .unwrap()
     }
 
     fn assert_busy(error: &DbErr) {
         assert_eq!(
-            rustok_core::resilience::retry::PostgresTransactionConflict::classify(DatabaseBackend::Postgres, error),
+            rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                DatabaseBackend::Postgres,
+                error
+            ),
             Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
         );
     }
@@ -115,8 +138,11 @@ mod tests {
         let holder = tx(db, schema).await;
         holder.execute_unprepared(lock).await.unwrap();
         let writer = tx(db, schema).await;
-        let error = tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(deletion))
-            .await.expect("static cascade must not wait").unwrap_err();
+        let error =
+            tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(deletion))
+                .await
+                .expect("static cascade must not wait")
+                .unwrap_err();
         assert_busy(&error);
         writer.rollback().await.unwrap();
         holder.rollback().await.unwrap();
@@ -125,10 +151,14 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_static_parent_cascades_fence_children_and_keep_generation_atomic() {
-        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("rbac_parent_cascade_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = tx(&db, &schema).await;
         setup.execute_unprepared(&format!(
             "CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL);
@@ -149,28 +179,81 @@ mod tests {
              INSERT INTO user_roles VALUES ('{M}','{U}','{R}'), ('{N}','{V}','{S}');
              INSERT INTO role_permissions VALUES ('{M}','{R}','{P}'), ('{N}','{S}','{Q}');"
         )).await.unwrap();
-        crate::m20261127_000001_create_rbac_membership_revision::Migration.up(&SchemaManager::new(&setup)).await.unwrap();
-        crate::m20261127_000003_create_rbac_role_grant_revision::Migration.up(&SchemaManager::new(&setup)).await.unwrap();
-        crate::m20261127_000006_fence_rbac_relation_parents::Migration.up(&SchemaManager::new(&setup)).await.unwrap();
-        crate::m20261127_000207_couple_static_relation_generation::Migration.up(&SchemaManager::new(&setup)).await.unwrap();
+        crate::m20261127_000001_create_rbac_membership_revision::Migration
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
+        crate::m20261127_000003_create_rbac_role_grant_revision::Migration
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
+        crate::m20261127_000006_fence_rbac_relation_parents::Migration
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
+        crate::m20261127_000207_couple_static_relation_generation::Migration
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
-        crate::m20261201_000216_fence_static_revision_write_modes::Migration.up(&SchemaManager::new(&setup)).await.unwrap();
-        let initial = crate::read_permission_invalidation_generation(&setup).await.unwrap();
+        crate::m20261201_000216_fence_static_revision_write_modes::Migration
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
+        let initial = crate::read_permission_invalidation_generation(&setup)
+            .await
+            .unwrap();
         setup.commit().await.unwrap();
 
         let delete_user = format!("DELETE FROM users WHERE id = '{U}'");
         let delete_role = format!("DELETE FROM roles WHERE id = '{R}'");
         let delete_permission = format!("DELETE FROM permissions WHERE id = '{P}'");
         for deletion in [&delete_user, &delete_role] {
-            reject_busy(&db, &schema, &format!("SELECT id FROM user_roles WHERE id = '{M}' FOR UPDATE"), deletion).await;
-            reject_busy(&db, &schema, "LOCK TABLE user_roles IN SHARE MODE", deletion).await;
+            reject_busy(
+                &db,
+                &schema,
+                &format!("SELECT id FROM user_roles WHERE id = '{M}' FOR UPDATE"),
+                deletion,
+            )
+            .await;
+            reject_busy(
+                &db,
+                &schema,
+                "LOCK TABLE user_roles IN SHARE MODE",
+                deletion,
+            )
+            .await;
         }
         for deletion in [&delete_role, &delete_permission] {
-            reject_busy(&db, &schema, &format!("SELECT id FROM role_permissions WHERE id = '{M}' FOR UPDATE"), deletion).await;
-            reject_busy(&db, &schema, "LOCK TABLE role_permissions IN SHARE MODE", deletion).await;
+            reject_busy(
+                &db,
+                &schema,
+                &format!("SELECT id FROM role_permissions WHERE id = '{M}' FOR UPDATE"),
+                deletion,
+            )
+            .await;
+            reject_busy(
+                &db,
+                &schema,
+                "LOCK TABLE role_permissions IN SHARE MODE",
+                deletion,
+            )
+            .await;
         }
-        reject_busy(&db, &schema, &format!("SELECT id FROM users WHERE id = '{U}' FOR UPDATE"), &delete_role).await;
-        reject_busy(&db, &schema, &format!("SELECT id FROM roles WHERE id = '{R}' FOR UPDATE"), &delete_permission).await;
+        reject_busy(
+            &db,
+            &schema,
+            &format!("SELECT id FROM users WHERE id = '{U}' FOR UPDATE"),
+            &delete_role,
+        )
+        .await;
+        reject_busy(
+            &db,
+            &schema,
+            &format!("SELECT id FROM roles WHERE id = '{R}' FOR UPDATE"),
+            &delete_permission,
+        )
+        .await;
 
         // SHARE allows ROW SHARE but conflicts with ROW EXCLUSIVE. Each
         // relation operation must reject before its AFTER revision UPDATE
@@ -209,28 +292,73 @@ mod tests {
             holder.execute_unprepared(lock).await.unwrap();
             let writer = tx(&db, &schema).await;
             assert_eq!(value(&writer, &revision_sql).await, 0);
-            tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(&statement))
-                .await.expect("read-only parent table must remain compatible").unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                writer.execute_unprepared(&statement),
+            )
+            .await
+            .expect("read-only parent table must remain compatible")
+            .unwrap();
             assert_eq!(value(&writer, &revision_sql).await, 1);
-            assert_eq!(crate::flush_static_relation_invalidation_generation(&writer).await.unwrap(), initial + 1);
+            assert_eq!(
+                crate::flush_static_relation_invalidation_generation(&writer)
+                    .await
+                    .unwrap(),
+                initial + 1
+            );
             writer.rollback().await.unwrap();
             holder.rollback().await.unwrap();
         }
         let verify = tx(&db, &schema).await;
-        assert_eq!(value(&verify, &format!("SELECT rbac_membership_revision AS value FROM users WHERE id = '{U}'")).await, 0);
-        assert_eq!(value(&verify, &format!("SELECT grant_revision AS value FROM roles WHERE id = '{R}'")).await, 0);
-        assert_eq!(crate::read_permission_invalidation_generation(&verify).await.unwrap(), initial);
-        assert_eq!(value(&verify, "SELECT COUNT(*) AS value FROM user_roles").await, 2);
-        assert_eq!(value(&verify, "SELECT COUNT(*) AS value FROM role_permissions").await, 2);
+        assert_eq!(
+            value(
+                &verify,
+                &format!("SELECT rbac_membership_revision AS value FROM users WHERE id = '{U}'")
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            value(
+                &verify,
+                &format!("SELECT grant_revision AS value FROM roles WHERE id = '{R}'")
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            crate::read_permission_invalidation_generation(&verify)
+                .await
+                .unwrap(),
+            initial
+        );
+        assert_eq!(
+            value(&verify, "SELECT COUNT(*) AS value FROM user_roles").await,
+            2
+        );
+        assert_eq!(
+            value(&verify, "SELECT COUNT(*) AS value FROM role_permissions").await,
+            2
+        );
         verify.rollback().await.unwrap();
 
         // A busy late watermark rolls back parent, children and revision.
         let holder = tx(&db, &schema).await;
-        holder.execute_unprepared("SELECT scope FROM rbac_invalidation_state WHERE scope = 'permissions' FOR UPDATE").await.unwrap();
+        holder
+            .execute_unprepared(
+                "SELECT scope FROM rbac_invalidation_state WHERE scope = 'permissions' FOR UPDATE",
+            )
+            .await
+            .unwrap();
         let writer = tx(&db, &schema).await;
         writer.execute_unprepared(&delete_role).await.unwrap();
-        let error = tokio::time::timeout(Duration::from_secs(3), crate::flush_static_relation_invalidation_generation(&writer))
-            .await.expect("deferred generation must not wait").unwrap_err();
+        let error = tokio::time::timeout(
+            Duration::from_secs(3),
+            crate::flush_static_relation_invalidation_generation(&writer),
+        )
+        .await
+        .expect("deferred generation must not wait")
+        .unwrap_err();
         match error {
             crate::RbacInvalidationGenerationError::Database(error) => assert_busy(&error),
             other => panic!("unexpected generation failure: {other:?}"),
@@ -241,24 +369,82 @@ mod tests {
         let holder = tx(&db, &schema).await;
         holder.execute_unprepared(&format!("SELECT id FROM user_roles WHERE id = '{N}' FOR UPDATE; SELECT id FROM role_permissions WHERE id = '{N}' FOR UPDATE")).await.unwrap();
         let writer = tx(&db, &schema).await;
-        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM roles").await, 2);
-        assert_eq!(value(&writer, &format!("SELECT rbac_membership_revision AS value FROM users WHERE id = '{U}'")).await, 0);
-        assert_eq!(crate::read_permission_invalidation_generation(&writer).await.unwrap(), initial);
-        tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(&delete_role))
-            .await.expect("unrelated relations must not block role deletion").unwrap();
-        assert_eq!(value(&writer, &format!("SELECT rbac_membership_revision AS value FROM users WHERE id = '{U}'")).await, 1);
-        assert_eq!(crate::flush_static_relation_invalidation_generation(&writer).await.unwrap(), initial + 2);
+        assert_eq!(
+            value(&writer, "SELECT COUNT(*) AS value FROM roles").await,
+            2
+        );
+        assert_eq!(
+            value(
+                &writer,
+                &format!("SELECT rbac_membership_revision AS value FROM users WHERE id = '{U}'")
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            crate::read_permission_invalidation_generation(&writer)
+                .await
+                .unwrap(),
+            initial
+        );
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            writer.execute_unprepared(&delete_role),
+        )
+        .await
+        .expect("unrelated relations must not block role deletion")
+        .unwrap();
+        assert_eq!(
+            value(
+                &writer,
+                &format!("SELECT rbac_membership_revision AS value FROM users WHERE id = '{U}'")
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            crate::flush_static_relation_invalidation_generation(&writer)
+                .await
+                .unwrap(),
+            initial + 2
+        );
         writer.commit().await.unwrap();
         holder.rollback().await.unwrap();
 
         let writer = tx(&db, &schema).await;
-        writer.execute_unprepared(&format!("DELETE FROM permissions WHERE id = '{Q}'")).await.unwrap();
-        assert_eq!(value(&writer, &format!("SELECT grant_revision AS value FROM roles WHERE id = '{S}'")).await, 1);
-        writer.execute_unprepared(&format!("DELETE FROM users WHERE id = '{V}'")).await.unwrap();
-        assert_eq!(crate::flush_static_relation_invalidation_generation(&writer).await.unwrap(), initial + 4);
-        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM user_roles").await, 0);
-        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM role_permissions").await, 0);
+        writer
+            .execute_unprepared(&format!("DELETE FROM permissions WHERE id = '{Q}'"))
+            .await
+            .unwrap();
+        assert_eq!(
+            value(
+                &writer,
+                &format!("SELECT grant_revision AS value FROM roles WHERE id = '{S}'")
+            )
+            .await,
+            1
+        );
+        writer
+            .execute_unprepared(&format!("DELETE FROM users WHERE id = '{V}'"))
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::flush_static_relation_invalidation_generation(&writer)
+                .await
+                .unwrap(),
+            initial + 4
+        );
+        assert_eq!(
+            value(&writer, "SELECT COUNT(*) AS value FROM user_roles").await,
+            0
+        );
+        assert_eq!(
+            value(&writer, "SELECT COUNT(*) AS value FROM role_permissions").await,
+            0
+        );
         writer.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

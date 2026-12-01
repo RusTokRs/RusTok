@@ -54,15 +54,28 @@ impl MigrationTrait for Migration {
         let backend = manager.get_database_backend();
         let (integer_guard, guards) = match backend {
             DatabaseBackend::Postgres => {
-                db.execute_unprepared("LOCK TABLE auth_application_clock IN SHARE ROW EXCLUSIVE MODE").await?;
+                db.execute_unprepared(
+                    "LOCK TABLE auth_application_clock IN SHARE ROW EXCLUSIVE MODE",
+                )
+                .await?;
                 ("", POSTGRES)
             }
             DatabaseBackend::Sqlite => {
                 // Reserve the writer before validating the existing singleton.
-                db.execute_unprepared("UPDATE auth_application_clock SET host_ms = host_ms WHERE id = 1").await?;
-                (" AND typeof(host_ms) = 'integer' AND typeof(database_ms) = 'integer'", SQLITE)
+                db.execute_unprepared(
+                    "UPDATE auth_application_clock SET host_ms = host_ms WHERE id = 1",
+                )
+                .await?;
+                (
+                    " AND typeof(host_ms) = 'integer' AND typeof(database_ms) = 'integer'",
+                    SQLITE,
+                )
             }
-            _ => return Err(DbErr::Migration("unsupported Auth application clock backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported Auth application clock backend".into(),
+                ));
+            }
         };
         let row = db.query_one_raw(Statement::from_string(
             backend,
@@ -71,37 +84,56 @@ impl MigrationTrait for Migration {
                 FROM auth_application_clock"),
         )).await?.ok_or_else(|| DbErr::Migration("Auth application clock validation unavailable".into()))?;
         if row.try_get::<i64>("", "total")? != 1 || row.try_get::<i64>("", "valid")? != 1 {
-            return Err(DbErr::Migration("invalid Auth application clock; offline recovery required".into()));
+            return Err(DbErr::Migration(
+                "invalid Auth application clock; offline recovery required".into(),
+            ));
         }
         db.execute_unprepared(guards).await?;
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Auth application clock continuity cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "Auth application clock continuity cannot be downgraded safely".into(),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm_migration::sea_orm::{Database, DatabaseConnection, DatabaseTransaction, TransactionTrait};
+    use sea_orm_migration::sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, TransactionTrait,
+    };
 
     async fn setup(manager: &SchemaManager<'_>) {
         super::super::m20261126_000062_create_auth_application_clock::Migration
-            .up(manager).await.unwrap();
-        manager.get_connection().execute_unprepared(
-            "UPDATE auth_application_clock SET host_ms = 100, database_ms = 200 WHERE id = 1",
-        ).await.unwrap();
+            .up(manager)
+            .await
+            .unwrap();
+        manager
+            .get_connection()
+            .execute_unprepared(
+                "UPDATE auth_application_clock SET host_ms = 100, database_ms = 200 WHERE id = 1",
+            )
+            .await
+            .unwrap();
         Migration.up(manager).await.unwrap();
     }
 
     async fn floors(db: &impl ConnectionTrait) -> (i64, i64) {
-        let row = db.query_one_raw(Statement::from_string(
-            db.get_database_backend(),
-            "SELECT host_ms, database_ms FROM auth_application_clock WHERE id = 1",
-        )).await.unwrap().unwrap();
-        (row.try_get("", "host_ms").unwrap(), row.try_get("", "database_ms").unwrap())
+        let row = db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT host_ms, database_ms FROM auth_application_clock WHERE id = 1",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        (
+            row.try_get("", "host_ms").unwrap(),
+            row.try_get("", "database_ms").unwrap(),
+        )
     }
 
     const INVALID: &[&str] = &[
@@ -120,7 +152,9 @@ mod tests {
         let tx = db.begin().await.unwrap();
         setup(&SchemaManager::new(&tx)).await;
         tx.commit().await.unwrap();
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
         for sql in INVALID.iter().copied().chain([
             "INSERT OR REPLACE INTO auth_application_clock VALUES (1, 0, 0)",
             "INSERT OR IGNORE INTO auth_application_clock VALUES (1, 0, 0)",
@@ -132,17 +166,25 @@ mod tests {
         }
 
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared("UPDATE auth_application_clock SET host_ms = host_ms WHERE id = 1").await.unwrap();
-        tx.execute_unprepared("UPDATE auth_application_clock SET host_ms = 101").await.unwrap();
+        tx.execute_unprepared("UPDATE auth_application_clock SET host_ms = host_ms WHERE id = 1")
+            .await
+            .unwrap();
+        tx.execute_unprepared("UPDATE auth_application_clock SET host_ms = 101")
+            .await
+            .unwrap();
         assert_eq!(floors(&tx).await, (101, 200));
         tx.rollback().await.unwrap();
         assert_eq!(floors(&db).await, (100, 200));
 
-        db.execute_unprepared("UPDATE auth_application_clock SET database_ms = 201").await.unwrap();
+        db.execute_unprepared("UPDATE auth_application_clock SET database_ms = 201")
+            .await
+            .unwrap();
         assert_eq!(floors(&db).await, (100, 201));
         // The existing owner admission writer remains compatible with the guard.
-        let sample = crate::application_clock::admit_with_clock(&db, &crate::jwt_clock::ClockGuard::new())
-            .await.unwrap();
+        let sample =
+            crate::application_clock::admit_with_clock(&db, &crate::jwt_clock::ClockGuard::new())
+                .await
+                .unwrap();
         let (host, database) = floors(&db).await;
         assert_eq!(host, sample.timestamp_millis());
         assert!(host >= 100 && database >= 201);
@@ -152,52 +194,79 @@ mod tests {
     async fn sqlite_missing_floor_is_not_reseeded_at_upgrade() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         super::super::m20261126_000062_create_auth_application_clock::Migration
-            .up(&SchemaManager::new(&db)).await.unwrap();
-        db.execute_unprepared("DELETE FROM auth_application_clock").await.unwrap();
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        db.execute_unprepared("DELETE FROM auth_application_clock")
+            .await
+            .unwrap();
         let tx = db.begin().await.unwrap();
         assert!(Migration.up(&SchemaManager::new(&tx)).await.is_err());
         tx.rollback().await.unwrap();
-        let row = db.query_one_raw(Statement::from_string(DatabaseBackend::Sqlite,
-            "SELECT COUNT(*) AS total FROM auth_application_clock"))
-            .await.unwrap().unwrap();
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT COUNT(*) AS total FROM auth_application_clock",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "total").unwrap(), 0);
     }
 
     async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_application_clock_rejects_reset_and_keeps_committed_floors() {
-        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("auth_clock_integrity_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let tx = transaction(&db, &schema).await;
         setup(&SchemaManager::new(&tx)).await;
         assert_eq!(floors(&tx).await, (100, 200));
         tx.commit().await.unwrap();
 
-        for sql in INVALID.iter().copied().chain(["TRUNCATE auth_application_clock"]) {
+        for sql in INVALID
+            .iter()
+            .copied()
+            .chain(["TRUNCATE auth_application_clock"])
+        {
             let tx = transaction(&db, &schema).await;
             assert!(tx.execute_unprepared(sql).await.is_err(), "{sql}");
             tx.rollback().await.unwrap();
         }
         let tx = transaction(&db, &schema).await;
         assert_eq!(floors(&tx).await, (100, 200));
-        tx.execute_unprepared("UPDATE auth_application_clock SET host_ms = host_ms").await.unwrap();
-        tx.execute_unprepared("UPDATE auth_application_clock SET host_ms = 101, database_ms = 201").await.unwrap();
+        tx.execute_unprepared("UPDATE auth_application_clock SET host_ms = host_ms")
+            .await
+            .unwrap();
+        tx.execute_unprepared("UPDATE auth_application_clock SET host_ms = 101, database_ms = 201")
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         let tx = transaction(&db, &schema).await;
         assert_eq!(floors(&tx).await, (101, 201));
-        tx.execute_unprepared("UPDATE auth_application_clock SET database_ms = 202").await.unwrap();
+        tx.execute_unprepared("UPDATE auth_application_clock SET database_ms = 202")
+            .await
+            .unwrap();
         tx.rollback().await.unwrap();
         let tx = transaction(&db, &schema).await;
         assert_eq!(floors(&tx).await, (101, 201));
         tx.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

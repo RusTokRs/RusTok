@@ -472,7 +472,9 @@ pub(crate) fn resolve_explicit_slug(
     value: &str,
     settings: &RustokSettings,
 ) -> Result<TenantResolution, TenantResolutionError> {
-    settings.tenant.validate()
+    settings
+        .tenant
+        .validate()
         .map_err(|error| TenantResolutionError::InvalidPolicy(error.to_string()))?;
     let slug = validate_slug(value)?;
     if settings.tenant.profile == TenantRuntimeProfile::SingleTenant {
@@ -530,7 +532,8 @@ mod tests {
 
     #[test]
     fn explicit_slug_resolution_has_typed_handshake_source() {
-        let resolution = resolve_explicit_slug("demo", &RustokSettings::default()).expect("explicit slug resolution");
+        let resolution = resolve_explicit_slug("demo", &RustokSettings::default())
+            .expect("explicit slug resolution");
         assert_eq!(
             resolution.identifier,
             ResolvedTenantIdentifier::Slug("demo".to_string())
@@ -588,16 +591,26 @@ mod tests {
         settings.tenant.profile = TenantRuntimeProfile::Development;
         settings.tenant.fallback_mode = TenantFallbackMode::DefaultTenant;
         for (name, value) in [("X-Tenant-ID", ""), ("X-Tenant-Slug", "   ")] {
-            let req = Request::builder().uri("/api/users")
-                .header(name, value).body(Body::empty()).unwrap();
-            assert!(matches!(resolve_request(&req, &settings),
-                Err(TenantResolutionError::InvalidHeaderValue { .. })));
+            let req = Request::builder()
+                .uri("/api/users")
+                .header(name, value)
+                .body(Body::empty())
+                .unwrap();
+            assert!(matches!(
+                resolve_request(&req, &settings),
+                Err(TenantResolutionError::InvalidHeaderValue { .. })
+            ));
         }
-        let req = Request::builder().uri("/api/users")
-            .header("X-Tenant-ID", " ").header("X-Tenant-Slug", "demo")
-            .body(Body::empty()).unwrap();
-        assert!(matches!(resolve_request(&req, &settings),
-            Err(TenantResolutionError::InvalidHeaderValue { .. })));
+        let req = Request::builder()
+            .uri("/api/users")
+            .header("X-Tenant-ID", " ")
+            .header("X-Tenant-Slug", "demo")
+            .body(Body::empty())
+            .unwrap();
+        assert!(matches!(
+            resolve_request(&req, &settings),
+            Err(TenantResolutionError::InvalidHeaderValue { .. })
+        ));
     }
 
     #[test]
@@ -606,12 +619,18 @@ mod tests {
         settings.tenant.profile = TenantRuntimeProfile::SingleTenant;
         settings.tenant.enabled = false;
         let resolved = resolve_explicit_slug("other", &settings).unwrap();
-        assert_eq!(resolved.identifier, ResolvedTenantIdentifier::Uuid(settings.tenant.default_id));
+        assert_eq!(
+            resolved.identifier,
+            ResolvedTenantIdentifier::Uuid(settings.tenant.default_id)
+        );
         assert_eq!(resolved.asserted_slug.as_deref(), Some("other"));
         assert!(resolved.validate_resolved_slug("default").is_err());
         assert!(resolved.validate_resolved_slug("other").is_ok());
         let multi = resolve_explicit_slug("other", &RustokSettings::default()).unwrap();
-        assert_eq!(multi.identifier, ResolvedTenantIdentifier::Slug("other".to_string()));
+        assert_eq!(
+            multi.identifier,
+            ResolvedTenantIdentifier::Slug("other".to_string())
+        );
         assert_eq!(multi.asserted_slug, None);
     }
 

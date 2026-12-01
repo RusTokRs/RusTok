@@ -17,7 +17,12 @@ const CLAIMS: &[(&str, &str, &str, bool)] = &[
     ("oauth_tokens", "id", "oauth_token", true),
     ("oauth_tokens", "token_hash", "oauth_token_digest", false),
     ("oauth_authorization_codes", "id", "oauth_code", true),
-    ("oauth_authorization_codes", "code_hash", "oauth_code_digest", false),
+    (
+        "oauth_authorization_codes",
+        "code_hash",
+        "oauth_code_digest",
+        false,
+    ),
     ("oauth_consents", "id", "oauth_consent", true),
 ];
 
@@ -98,10 +103,20 @@ const TERMINAL_FIELDS: &[(&str, &str)] = &[
 const ISSUED_CLAIMS: &[(&str, &[&str])] = &[
     ("oauth_tokens", &["scopes", "expires_at"]),
     ("oauth_consents", &["scopes", "granted_at"]),
-    ("oauth_authorization_codes", &[
-        "app_id", "user_id", "tenant_id", "redirect_uri", "scopes",
-        "code_challenge", "code_challenge_method", "expires_at", "created_at",
-    ]),
+    (
+        "oauth_authorization_codes",
+        &[
+            "app_id",
+            "user_id",
+            "tenant_id",
+            "redirect_uri",
+            "scopes",
+            "code_challenge",
+            "code_challenge_method",
+            "expires_at",
+            "created_at",
+        ],
+    ),
 ];
 
 const POSTGRES_TERMINAL: &str = r#"
@@ -231,17 +246,24 @@ impl MigrationTrait for Migration {
                 ).await?;
             }
             DatabaseBackend::Sqlite => {
-                db.execute_unprepared("UPDATE sessions SET id = id WHERE 0").await?;
+                db.execute_unprepared("UPDATE sessions SET id = id WHERE 0")
+                    .await?;
             }
             _ => return Err(DbErr::Migration("unsupported Auth identity backend".into())),
         }
         let shape = match backend {
             DatabaseBackend::Postgres => "identity_key ~ '^[0-9a-f]{32}$'",
-            _ => "typeof(identity_key) = 'text' AND length(identity_key) = 32 AND identity_key NOT GLOB '*[^0-9a-f]*'",
+            _ => {
+                "typeof(identity_key) = 'text' AND length(identity_key) = 32 AND identity_key NOT GLOB '*[^0-9a-f]*'"
+            }
         };
         // SQLite's hidden rowid would be a second conflict key: REPLACE
         // could delete an unrelated consumed identity without a DELETE trigger.
-        let table_suffix = if backend == DatabaseBackend::Sqlite { " WITHOUT ROWID" } else { "" };
+        let table_suffix = if backend == DatabaseBackend::Sqlite {
+            " WITHOUT ROWID"
+        } else {
+            ""
+        };
         db.execute_unprepared(&format!(
             "CREATE TABLE auth_credential_witnesses (
                 kind TEXT NOT NULL CHECK (kind IN ({KINDS})),
@@ -257,18 +279,21 @@ impl MigrationTrait for Migration {
                 "INSERT INTO auth_credential_witnesses (kind, identity_key)
                  SELECT '{kind}', {} FROM {table}",
                 key_expression(backend, column, uuid)
-            )).await?;
+            ))
+            .await?;
         }
         // History and the current session digest must be disjoint. Do not
         // hide duplicate or inconsistent retained evidence with ON CONFLICT.
         db.execute_unprepared(
             "INSERT INTO auth_credential_witnesses (kind, identity_key)
-             SELECT 'session_digest', token_hash FROM session_refresh_history"
-        ).await?;
+             SELECT 'session_digest', token_hash FROM session_refresh_history",
+        )
+        .await?;
         db.execute_unprepared(match backend {
             DatabaseBackend::Postgres => POSTGRES_GUARDS,
             _ => SQLITE_GUARDS,
-        }).await?;
+        })
+        .await?;
         for &(table, column, kind, uuid) in CLAIMS {
             let trigger = format!("auth_{kind}_identity");
             if kind == "session_digest" {
@@ -313,7 +338,8 @@ impl MigrationTrait for Migration {
                          WHEN NEW.{column} IS NOT OLD.{column}
                          BEGIN SELECT RAISE(ABORT, 'Auth credential identity is immutable'); END;",
                         key_expression(backend, &format!("NEW.{column}"), uuid)
-                    )).await?;
+                    ))
+                    .await?;
                 }
                 _ => unreachable!("backend checked"),
             }
@@ -321,7 +347,8 @@ impl MigrationTrait for Migration {
         db.execute_unprepared(match backend {
             DatabaseBackend::Postgres => POSTGRES_TERMINAL,
             _ => SQLITE_TERMINAL,
-        }).await?;
+        })
+        .await?;
         for &(table, field) in TERMINAL_FIELDS {
             let sql = match backend {
                 DatabaseBackend::Postgres => format!(
@@ -340,13 +367,22 @@ impl MigrationTrait for Migration {
         for &(table, fields) in ISSUED_CLAIMS {
             let sql = match backend {
                 DatabaseBackend::Postgres => {
-                    let arguments = fields.iter().map(|field| format!("'{field}'")).collect::<Vec<_>>().join(", ");
-                    format!("CREATE TRIGGER auth_issued_claims_guard BEFORE UPDATE ON {table}
-                        FOR EACH ROW EXECUTE FUNCTION auth_guard_issued_oauth_claims({arguments})")
+                    let arguments = fields
+                        .iter()
+                        .map(|field| format!("'{field}'"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!(
+                        "CREATE TRIGGER auth_issued_claims_guard BEFORE UPDATE ON {table}
+                        FOR EACH ROW EXECUTE FUNCTION auth_guard_issued_oauth_claims({arguments})"
+                    )
                 }
                 DatabaseBackend::Sqlite => {
-                    let predicate = fields.iter().map(|field| format!("NEW.{field} IS NOT OLD.{field}"))
-                        .collect::<Vec<_>>().join(" OR ");
+                    let predicate = fields
+                        .iter()
+                        .map(|field| format!("NEW.{field} IS NOT OLD.{field}"))
+                        .collect::<Vec<_>>()
+                        .join(" OR ");
                     format!("CREATE TRIGGER auth_issued_claims_guard_{table} BEFORE UPDATE ON {table}
                         WHEN {predicate}
                         BEGIN SELECT RAISE(ABORT, 'Issued OAuth credential claims are immutable'); END")
@@ -358,7 +394,11 @@ impl MigrationTrait for Migration {
         if backend == DatabaseBackend::Sqlite {
             // A fresh UUID must not displace an unrelated credential via
             // a hidden rowid conflict with recursive triggers disabled.
-            for table in ["oauth_tokens", "oauth_authorization_codes", "oauth_consents"] {
+            for table in [
+                "oauth_tokens",
+                "oauth_authorization_codes",
+                "oauth_consents",
+            ] {
                 db.execute_unprepared(&format!(
                     "CREATE TRIGGER auth_{table}_rowid_insert_guard BEFORE INSERT ON {table}
                      WHEN EXISTS (SELECT 1 FROM {table} WHERE rowid = NEW.rowid)
@@ -366,7 +406,8 @@ impl MigrationTrait for Migration {
                      CREATE TRIGGER auth_{table}_rowid_update_guard BEFORE UPDATE ON {table}
                      WHEN NEW.rowid IS NOT OLD.rowid
                      BEGIN SELECT RAISE(ABORT, 'Auth credential row identity is immutable'); END;"
-                )).await?;
+                ))
+                .await?;
             }
         }
         // SQLite REPLACE on an unrevoked refresh family's unique index can
@@ -390,7 +431,9 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Auth credential witnesses cannot be discarded safely".into()))
+        Err(DbErr::Migration(
+            "Auth credential witnesses cannot be discarded safely".into(),
+        ))
     }
 }
 
@@ -443,15 +486,23 @@ mod tests {
     }
 
     async fn count(db: &impl ConnectionTrait) -> i64 {
-        db.query_one_raw(Statement::from_string(db.get_database_backend(),
-            "SELECT COUNT(*) AS count FROM auth_credential_witnesses"))
-            .await.unwrap().unwrap().try_get("", "count").unwrap()
+        db.query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT COUNT(*) AS count FROM auth_credential_witnesses",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap()
     }
 
     #[tokio::test]
     async fn sqlite_identity_and_digest_claims_survive_cleanup_and_replacement() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
         fixture(&db).await;
         let tx = db.begin().await.unwrap();
         Migration.up(&SchemaManager::new(&tx)).await.unwrap();
@@ -459,29 +510,55 @@ mod tests {
         assert_eq!(count(&db).await, 9);
 
         // Session refresh rotation remains legal; it is not a new session.
-        db.execute_unprepared("UPDATE sessions SET token_hash = 'rotated-session'").await.unwrap();
-        db.execute_unprepared("UPDATE sessions SET token_hash = token_hash").await.unwrap();
+        db.execute_unprepared("UPDATE sessions SET token_hash = 'rotated-session'")
+            .await
+            .unwrap();
+        db.execute_unprepared("UPDATE sessions SET token_hash = token_hash")
+            .await
+            .unwrap();
         assert_eq!(count(&db).await, 10);
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared("UPDATE sessions SET token_hash = 'rolled-back-session'").await.unwrap();
+        tx.execute_unprepared("UPDATE sessions SET token_hash = 'rolled-back-session'")
+            .await
+            .unwrap();
         tx.rollback().await.unwrap();
         assert_eq!(count(&db).await, 10);
         for digest in ["old-session", "historical-session"] {
-            assert!(db.execute_unprepared(&format!("UPDATE OR IGNORE sessions SET token_hash = '{digest}'")).await.is_err());
+            assert!(
+                db.execute_unprepared(&format!(
+                    "UPDATE OR IGNORE sessions SET token_hash = '{digest}'"
+                ))
+                .await
+                .is_err()
+            );
         }
         for sql in [
-            format!("INSERT OR REPLACE INTO oauth_tokens (id, token_hash, family_id, token_kind, revoked_at) VALUES ('{C}', 'new-token', '{A}', 'refresh', NULL)"),
-            format!("INSERT OR REPLACE INTO oauth_tokens (id, token_hash, family_id, token_kind, revoked_at) VALUES ('{C}', 'old-token', '{C}', 'refresh', NULL)"),
+            format!(
+                "INSERT OR REPLACE INTO oauth_tokens (id, token_hash, family_id, token_kind, revoked_at) VALUES ('{C}', 'new-token', '{A}', 'refresh', NULL)"
+            ),
+            format!(
+                "INSERT OR REPLACE INTO oauth_tokens (id, token_hash, family_id, token_kind, revoked_at) VALUES ('{C}', 'old-token', '{C}', 'refresh', NULL)"
+            ),
             format!("INSERT OR REPLACE INTO oauth_apps VALUES ('{C}', '{B}')"),
-            format!("INSERT OR REPLACE INTO oauth_authorization_codes (id, code_hash) VALUES ('{C}', 'old-code')"),
+            format!(
+                "INSERT OR REPLACE INTO oauth_authorization_codes (id, code_hash) VALUES ('{C}', 'old-code')"
+            ),
             format!("UPDATE oauth_apps SET client_id = '{D}'"),
             "UPDATE oauth_tokens SET token_hash = 'changed'".to_owned(),
             "UPDATE oauth_authorization_codes SET code_hash = 'changed'".to_owned(),
         ] {
             assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
         }
-        for table in ["session_refresh_history", "sessions", "oauth_apps", "oauth_tokens", "oauth_authorization_codes"] {
-            db.execute_unprepared(&format!("DELETE FROM {table}")).await.unwrap();
+        for table in [
+            "session_refresh_history",
+            "sessions",
+            "oauth_apps",
+            "oauth_tokens",
+            "oauth_authorization_codes",
+        ] {
+            db.execute_unprepared(&format!("DELETE FROM {table}"))
+                .await
+                .unwrap();
         }
         for sql in [
             format!("INSERT INTO sessions (id, token_hash) VALUES ('{A}', 'new-session')"),
@@ -519,7 +596,11 @@ mod tests {
              INSERT INTO oauth_tokens (id, token_hash, family_id, token_kind, revoked_at) VALUES ('{D}', 'successor', '{C}', 'refresh', NULL)"
         )).await.unwrap();
         assert_eq!(count(&db).await, 14);
-        db.execute_unprepared(&format!("INSERT INTO sessions (id, token_hash) VALUES ('{C}', 'rolled-back-session')")).await.unwrap();
+        db.execute_unprepared(&format!(
+            "INSERT INTO sessions (id, token_hash) VALUES ('{C}', 'rolled-back-session')"
+        ))
+        .await
+        .unwrap();
         assert_eq!(count(&db).await, 16);
     }
 
@@ -533,7 +614,9 @@ mod tests {
         let mut writes = Vec::new();
         for &(table, field) in TERMINAL_FIELDS {
             for value in ["NULL", "'2026-01-03'", "'2025-12-31'"] {
-                writes.push(format!("UPDATE {table} SET {field} = {value} WHERE id = '{A}'"));
+                writes.push(format!(
+                    "UPDATE {table} SET {field} = {value} WHERE id = '{A}'"
+                ));
             }
         }
         writes.extend([
@@ -554,7 +637,8 @@ mod tests {
             format!("UPDATE oauth_authorization_codes SET app_id = '{D}'"),
             format!("UPDATE oauth_authorization_codes SET user_id = '{D}'"),
             format!("UPDATE oauth_authorization_codes SET tenant_id = '{D}'"),
-            "UPDATE oauth_authorization_codes SET redirect_uri = 'https://other.example/callback'".into(),
+            "UPDATE oauth_authorization_codes SET redirect_uri = 'https://other.example/callback'"
+                .into(),
             "UPDATE oauth_authorization_codes SET scopes = 'other'".into(),
             "UPDATE oauth_authorization_codes SET code_challenge = 'other'".into(),
             "UPDATE oauth_authorization_codes SET code_challenge_method = 'plain'".into(),
@@ -578,17 +662,22 @@ mod tests {
         for &(table, field) in TERMINAL_FIELDS {
             db.execute_unprepared(&format!(
                 "UPDATE {table} SET {field} = '2026-01-02' WHERE id = '{A}'"
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
             // Repeating the exact stored value is not a new transition.
             db.execute_unprepared(&format!("UPDATE {table} SET {field} = {field}"))
-                .await.unwrap();
+                .await
+                .unwrap();
         }
     }
 
     #[tokio::test]
     async fn sqlite_terminal_credentials_are_one_way_and_consent_regrant_is_fresh() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
         fixture(&db).await;
         seed_consent(&db).await;
         let tx = db.begin().await.unwrap();
@@ -598,12 +687,22 @@ mod tests {
         for sql in issued_claim_writes() {
             assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
         }
-        db.execute_unprepared("UPDATE oauth_tokens SET scopes = scopes;
-            UPDATE oauth_authorization_codes SET expires_at = expires_at").await.unwrap();
-        db.execute_unprepared("UPDATE oauth_consents SET scopes = scopes").await.unwrap();
-        db.execute_unprepared("UPDATE sessions SET absolute_expires_at = '2026-02-01 00:00:00+00:00';
+        db.execute_unprepared(
+            "UPDATE oauth_tokens SET scopes = scopes;
+            UPDATE oauth_authorization_codes SET expires_at = expires_at",
+        )
+        .await
+        .unwrap();
+        db.execute_unprepared("UPDATE oauth_consents SET scopes = scopes")
+            .await
+            .unwrap();
+        db.execute_unprepared(
+            "UPDATE sessions SET absolute_expires_at = '2026-02-01 00:00:00+00:00';
             UPDATE sessions SET absolute_expires_at = '2026-01-15 00:00:00+00:00';
-            UPDATE sessions SET absolute_expires_at = absolute_expires_at").await.unwrap();
+            UPDATE sessions SET absolute_expires_at = absolute_expires_at",
+        )
+        .await
+        .unwrap();
         for sql in deadline_extensions() {
             assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
         }
@@ -613,7 +712,9 @@ mod tests {
         let tx = db.begin().await.unwrap();
         revoke_fixture(&tx).await;
         tx.rollback().await.unwrap();
-        db.execute_unprepared("UPDATE oauth_consents SET scopes = scopes").await.unwrap();
+        db.execute_unprepared("UPDATE oauth_consents SET scopes = scopes")
+            .await
+            .unwrap();
         revoke_fixture(&db).await;
         for sql in terminal_writes().into_iter().chain([
             format!("INSERT OR REPLACE INTO oauth_tokens (rowid, id, token_hash, family_id, token_kind)
@@ -637,21 +738,33 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_terminal_credentials_are_one_way_and_consent_regrant_is_fresh() {
-        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("auth_terminal_{}", uuid::Uuid::new_v4().simple());
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
+        ))
+        .await
+        .unwrap();
         fixture(&tx).await;
         seed_consent(&tx).await;
         Migration.up(&SchemaManager::new(&tx)).await.unwrap();
-        tx.execute_unprepared("UPDATE sessions SET absolute_expires_at = '2026-02-01 00:00:00+00:00';
+        tx.execute_unprepared(
+            "UPDATE sessions SET absolute_expires_at = '2026-02-01 00:00:00+00:00';
             UPDATE sessions SET absolute_expires_at = '2026-01-15 00:00:00+00:00';
-            UPDATE sessions SET absolute_expires_at = absolute_expires_at").await.unwrap();
+            UPDATE sessions SET absolute_expires_at = absolute_expires_at",
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         for sql in deadline_extensions() {
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             assert!(tx.execute_unprepared(sql).await.is_err(), "{sql}");
             tx.rollback().await.unwrap();
         }
@@ -659,19 +772,29 @@ mod tests {
         // cannot acquire a different grant or a longer lifetime.
         for sql in issued_claim_writes() {
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             assert!(tx.execute_unprepared(&sql).await.is_err(), "{sql}");
             tx.rollback().await.unwrap();
         }
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-        tx.execute_unprepared("UPDATE oauth_tokens SET scopes = scopes;
-            UPDATE oauth_authorization_codes SET expires_at = expires_at").await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        tx.execute_unprepared(
+            "UPDATE oauth_tokens SET scopes = scopes;
+            UPDATE oauth_authorization_codes SET expires_at = expires_at",
+        )
+        .await
+        .unwrap();
         revoke_fixture(&tx).await;
         tx.commit().await.unwrap();
         for sql in terminal_writes().into_iter().chain(issued_claim_writes()) {
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             assert!(tx.execute_unprepared(&sql).await.is_err(), "{sql}");
             tx.rollback().await.unwrap();
         }
@@ -683,56 +806,90 @@ mod tests {
         )).await.unwrap();
         tx.commit().await.unwrap();
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         assert!(tx.execute_unprepared(&format!(
             "INSERT INTO oauth_consents VALUES ('{A}', '{A}', '{B}', '{C}', 'profile', '2026-01-04', '2026-01-05')"
         )).await.is_err());
         tx.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_credential_witnesses_reject_reuse_and_late_contention() {
         use std::time::Duration;
-        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("auth_identity_{}", uuid::Uuid::new_v4().simple());
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
+        ))
+        .await
+        .unwrap();
         fixture(&tx).await;
         Migration.up(&SchemaManager::new(&tx)).await.unwrap();
         assert_eq!(count(&tx).await, 9);
-        tx.execute_unprepared("UPDATE sessions SET token_hash = 'rotated-session'").await.unwrap();
+        tx.execute_unprepared("UPDATE sessions SET token_hash = 'rotated-session'")
+            .await
+            .unwrap();
         assert_eq!(count(&tx).await, 10);
-        tx.execute_unprepared("DELETE FROM session_refresh_history; DELETE FROM sessions").await.unwrap();
-        tx.execute_unprepared("DELETE FROM oauth_tokens").await.unwrap();
+        tx.execute_unprepared("DELETE FROM session_refresh_history; DELETE FROM sessions")
+            .await
+            .unwrap();
+        tx.execute_unprepared("DELETE FROM oauth_tokens")
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         assert!(tx.execute_unprepared(&format!("INSERT INTO oauth_tokens (id, token_hash, family_id, token_kind, revoked_at) VALUES ('{C}', 'old-token', '{C}', 'refresh', NULL)")).await.is_err());
         tx.rollback().await.unwrap();
         for digest in ["old-session", "historical-session", "rotated-session"] {
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-            assert!(tx.execute_unprepared(&format!("INSERT INTO sessions (id, token_hash) VALUES ('{C}', '{digest}')")).await.is_err());
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
+            assert!(
+                tx.execute_unprepared(&format!(
+                    "INSERT INTO sessions (id, token_hash) VALUES ('{C}', '{digest}')"
+                ))
+                .await
+                .is_err()
+            );
             tx.rollback().await.unwrap();
         }
         let holder = db.begin().await.unwrap();
         holder.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; INSERT INTO auth_credential_witnesses VALUES ('oauth_token_digest', 'fresh')")).await.unwrap();
         let contender = db.begin().await.unwrap();
-        contender.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        contender
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         let error = tokio::time::timeout(Duration::from_secs(3), contender.execute_unprepared(
             &format!("INSERT INTO oauth_tokens (id, token_hash, family_id, token_kind, revoked_at) VALUES ('{C}', 'fresh', '{C}', 'refresh', NULL)")
         )).await.expect("witness must not wait").expect_err("competing digest must fail");
-        assert!(error.to_string().contains("Auth credential witness busy"), "{error}");
+        assert!(
+            error.to_string().contains("Auth credential witness busy"),
+            "{error}"
+        );
         contender.rollback().await.unwrap();
         holder.rollback().await.unwrap();
         let tx = db.begin().await.unwrap();
         tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; INSERT INTO oauth_tokens (id, token_hash, family_id, token_kind, revoked_at) VALUES ('{C}', 'fresh', '{C}', 'refresh', NULL)")).await.unwrap();
         assert_eq!(count(&tx).await, 12);
         tx.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

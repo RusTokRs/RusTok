@@ -663,9 +663,16 @@ async fn validate_token_consent_generation<C: ConnectionTrait>(
         OAuthTokenProtocolError::invalid_grant("Refresh token has no associated user")
     })?;
     if !OAuthConsents::matches_consumed_code_generation(
-        db, token.authorization_code_id, consent_id, token.app_id,
-        user_id, token.tenant_id,
-    ).await.map_err(|_| OAuthTokenProtocolError::server_error("Failed to validate consent generation"))? {
+        db,
+        token.authorization_code_id,
+        consent_id,
+        token.app_id,
+        user_id,
+        token.tenant_id,
+    )
+    .await
+    .map_err(|_| OAuthTokenProtocolError::server_error("Failed to validate consent generation"))?
+    {
         return Err(OAuthTokenProtocolError::invalid_grant(
             "Refresh token belongs to a different or unbound consent generation",
         ));
@@ -1163,7 +1170,8 @@ pub(crate) async fn revoke_oauth_token_scope_in_tx(
         DbBackend::Postgres => {
             // A filtered family is not a successful revocation. This setting
             // denies RLS-filtered statements; it does not bypass policies.
-            tx.execute_unprepared("SET LOCAL row_security = off").await?;
+            tx.execute_unprepared("SET LOCAL row_security = off")
+                .await?;
             tx.execute_unprepared("LOCK TABLE oauth_tokens IN ROW EXCLUSIVE MODE NOWAIT")
                 .await?;
             let query = OAuthTokens::find()
@@ -1175,7 +1183,11 @@ pub(crate) async fn revoke_oauth_token_scope_in_tx(
             tx.query_all_raw(query.build(DbBackend::Postgres)).await?;
         }
         DbBackend::Sqlite => {}
-        _ => return Err(sea_orm::DbErr::Custom("unsupported OAuth token revocation database".into())),
+        _ => {
+            return Err(sea_orm::DbErr::Custom(
+                "unsupported OAuth token revocation database".into(),
+            ));
+        }
     }
     let result = OAuthTokens::update_many()
         .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(now))
@@ -1204,15 +1216,32 @@ pub(crate) async fn lock_bulk_oauth_credentials<C: ConnectionTrait>(
     match db.get_database_backend() {
         DbBackend::Sqlite => return Ok(()),
         DbBackend::Postgres => {}
-        _ => return Err(sea_orm::DbErr::Custom("unsupported OAuth bulk revocation database".into())),
+        _ => {
+            return Err(sea_orm::DbErr::Custom(
+                "unsupported OAuth bulk revocation database".into(),
+            ));
+        }
     }
     // The owner transaction must observe the complete token/code/consent
     // scope, including rows hidden by a SELECT or UPDATE policy. The local
     // setting survives until transaction end and makes filtering an error.
-    db.execute_unprepared("SET LOCAL row_security = off").await?;
-    let (scope_predicate, values, token_filter, include_consents): (&str, Vec<sea_orm::Value>, &str, bool) = match scope {
-        BulkOAuthRevocationScope::Application(id) => ("app_id = $2", vec![tenant_id.into(), id.into()], "", true),
-        BulkOAuthRevocationScope::User(id) => ("user_id = $2", vec![tenant_id.into(), id.into()], " AND grant_type = 'authorization_code'", false),
+    db.execute_unprepared("SET LOCAL row_security = off")
+        .await?;
+    let (scope_predicate, values, token_filter, include_consents): (
+        &str,
+        Vec<sea_orm::Value>,
+        &str,
+        bool,
+    ) = match scope {
+        BulkOAuthRevocationScope::Application(id) => {
+            ("app_id = $2", vec![tenant_id.into(), id.into()], "", true)
+        }
+        BulkOAuthRevocationScope::User(id) => (
+            "user_id = $2",
+            vec![tenant_id.into(), id.into()],
+            " AND grant_type = 'authorization_code'",
+            false,
+        ),
         BulkOAuthRevocationScope::Consent { app_id, user_id } => (
             "app_id = $2 AND user_id = $3",
             vec![tenant_id.into(), app_id.into(), user_id.into()],
@@ -1227,7 +1256,9 @@ pub(crate) async fn lock_bulk_oauth_credentials<C: ConnectionTrait>(
         ("oauth_authorization_codes", "used_at IS NULL".to_owned()),
         ("oauth_consents", "revoked_at IS NULL".to_owned()),
     ] {
-        if table == "oauth_consents" && !include_consents { continue; }
+        if table == "oauth_consents" && !include_consents {
+            continue;
+        }
         // FOR UPDATE NOWAIT only covers tuple locks. Reserve the relation
         // mode needed by the subsequent UPDATE, also without waiting.
         db.execute_unprepared(&format!("LOCK TABLE {table} IN ROW EXCLUSIVE MODE NOWAIT"))
@@ -1280,8 +1311,14 @@ async fn validate_active_subject_and_consent(
     tenant_id: Uuid,
     user_id: Uuid,
     scopes: &[String],
-) -> Result<(users::Model, Option<sea_orm::prelude::DateTimeWithTimeZone>, Option<Uuid>), OAuthTokenProtocolError>
-{
+) -> Result<
+    (
+        users::Model,
+        Option<sea_orm::prelude::DateTimeWithTimeZone>,
+        Option<Uuid>,
+    ),
+    OAuthTokenProtocolError,
+> {
     let user = Users::find_by_id(user_id)
         .filter(users::Column::TenantId.eq(tenant_id))
         .one(db)
@@ -1365,7 +1402,9 @@ async fn lock_issuance_oauth_app(
         .await
         .map_err(|_| OAuthTokenProtocolError::server_error("Failed to lock OAuth tenant"))?;
     if !active {
-        return Err(OAuthTokenProtocolError::invalid_client("OAuth client is unavailable"));
+        return Err(OAuthTokenProtocolError::invalid_client(
+            "OAuth client is unavailable",
+        ));
     }
     lock_active_oauth_app(tx, app_id, tenant_id).await
 }
@@ -2160,7 +2199,8 @@ mod tests {
         for tenant_id in [tenant.id, Uuid::new_v4()] {
             let tx = db.begin().await.expect("begin issuance");
             let error = super::lock_issuance_oauth_app(&tx, Uuid::new_v4(), tenant_id)
-                .await.expect_err("inactive or missing tenant must reject issuance");
+                .await
+                .expect_err("inactive or missing tenant must reject issuance");
             assert_eq!(error.error, "invalid_client");
             tx.rollback().await.expect("rollback issuance");
         }
@@ -2173,7 +2213,8 @@ mod tests {
         use std::time::Duration;
 
         let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("oauth_tenant_admission_{}", Uuid::new_v4().simple());
         let tenant_id = Uuid::new_v4();
@@ -2181,21 +2222,29 @@ mod tests {
             "CREATE SCHEMA {schema};
              CREATE TABLE {schema}.tenants (id UUID PRIMARY KEY, is_active BOOLEAN NOT NULL);
              INSERT INTO {schema}.tenants VALUES ('{tenant_id}', TRUE)"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
 
         let deactivation = db.begin().await.unwrap();
-        deactivation.execute_unprepared(&format!(
-            "UPDATE {schema}.tenants SET is_active = FALSE WHERE id = '{tenant_id}'"
-        )).await.unwrap();
+        deactivation
+            .execute_unprepared(&format!(
+                "UPDATE {schema}.tenants SET is_active = FALSE WHERE id = '{tenant_id}'"
+            ))
+            .await
+            .unwrap();
 
         let worker_db = db.clone();
         let worker_schema = schema.clone();
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let mut worker = tokio::spawn(async move {
-            let tx = worker_db.begin_with_config(Some(IsolationLevel::ReadCommitted), None)
-                .await.unwrap();
+            let tx = worker_db
+                .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                .await
+                .unwrap();
             tx.execute_unprepared(&format!("SET LOCAL search_path TO {worker_schema}"))
-                .await.unwrap();
+                .await
+                .unwrap();
             ready_tx.send(()).unwrap();
             // No app table in this isolated schema: touching it before the
             // tenant fence would produce a database error, not invalid_client.
@@ -2204,12 +2253,21 @@ mod tests {
             result
         });
         ready_rx.await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(150), &mut worker).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut worker)
+                .await
+                .is_err()
+        );
         deactivation.commit().await.unwrap();
         let error = tokio::time::timeout(Duration::from_secs(5), worker)
-            .await.unwrap().unwrap().unwrap_err();
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
         assert_eq!(error.error, "invalid_client");
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -2516,16 +2574,25 @@ mod tests {
         let id = Uuid::new_v4();
         let replacement = Uuid::new_v4();
         assert!(super::validate_code_consent_epoch(&code, None, None).is_ok());
-        assert!(super::validate_code_consent_epoch(&code, Some(&older), Some(id)).is_err(),
-            "legacy unbound code cannot adopt a consent");
+        assert!(
+            super::validate_code_consent_epoch(&code, Some(&older), Some(id)).is_err(),
+            "legacy unbound code cannot adopt a consent"
+        );
         let mut code = code;
         code.consent_id = Some(id);
         assert!(super::validate_code_consent_epoch(&code, Some(&older), Some(id)).is_ok());
-        assert!(super::validate_code_consent_epoch(&code, Some(&code.created_at), Some(id)).is_ok());
-        assert!(super::validate_code_consent_epoch(&code, Some(&code.created_at), Some(replacement)).is_err(),
-            "same-timestamp replacement is a different generation");
-        assert!(super::validate_code_consent_epoch(&code, None, None).is_err(),
-            "a bound code cannot silently become consent-exempt");
+        assert!(
+            super::validate_code_consent_epoch(&code, Some(&code.created_at), Some(id)).is_ok()
+        );
+        assert!(
+            super::validate_code_consent_epoch(&code, Some(&code.created_at), Some(replacement))
+                .is_err(),
+            "same-timestamp replacement is a different generation"
+        );
+        assert!(
+            super::validate_code_consent_epoch(&code, None, None).is_err(),
+            "a bound code cannot silently become consent-exempt"
+        );
         let error = super::validate_code_consent_epoch(&code, Some(&newer), Some(id))
             .expect_err("a stale code cannot adopt later consent");
         assert_eq!(error.error, "invalid_grant");
@@ -2554,7 +2621,8 @@ mod tests {
             .await
             .expect("OAuth tokens table");
         db.execute_raw(backend.build(&schema.create_table_from_entity(oauth_codes::Entity)))
-            .await.expect("OAuth codes table");
+            .await
+            .expect("OAuth codes table");
 
         let tenant = tenants::ActiveModel::new("Consent lock tenant", "consent-lock")
             .insert(&db)
@@ -2605,7 +2673,10 @@ mod tests {
             expires_at: Set((now + chrono::Duration::minutes(10)).into()),
             used_at: Set(Some(now.into())),
             created_at: Set(now.into()),
-        }.insert(&db).await.expect("consumed original code");
+        }
+        .insert(&db)
+        .await
+        .expect("consumed original code");
         let current_id = Uuid::new_v4();
         let current = oauth_tokens::ActiveModel {
             id: Set(current_id),
@@ -2672,31 +2743,48 @@ mod tests {
         };
 
         super::validate_token_consent_generation(&db, &current, Some(consent.id))
-            .await.expect("original consumed code proves generation");
+            .await
+            .expect("original consumed code proves generation");
         super::validate_prepared_consent_lineage(&prepared, Some(original_code.id))
             .expect("prepared models retain exact code");
-        assert!(super::validate_prepared_consent_lineage(&prepared, Some(Uuid::new_v4()))
-            .is_err());
+        assert!(super::validate_prepared_consent_lineage(&prepared, Some(Uuid::new_v4())).is_err());
         let mut unbound = current.clone();
         unbound.authorization_code_id = None;
-        assert!(super::validate_token_consent_generation(&db, &unbound, Some(consent.id))
-            .await.is_err());
+        assert!(
+            super::validate_token_consent_generation(&db, &unbound, Some(consent.id))
+                .await
+                .is_err()
+        );
         let mut retired: oauth_consents::ActiveModel = consent.clone().into();
         retired.revoked_at = Set(Some(now.into()));
         retired.update(&db).await.expect("retire old grant");
-        assert!(super::validate_token_consent_generation(&db, &current, Some(consent.id))
-            .await.is_err(), "a stale grant observation cannot authorize a retired code");
+        assert!(
+            super::validate_token_consent_generation(&db, &current, Some(consent.id))
+                .await
+                .is_err(),
+            "a stale grant observation cannot authorize a retired code"
+        );
         let mut replacement: oauth_consents::ActiveModel = consent.clone().into();
         replacement.id = Set(Uuid::new_v4());
         replacement.revoked_at = Set(None);
-        let changed_consent = replacement.insert(&db).await.expect("same-timestamp replacement");
+        let changed_consent = replacement
+            .insert(&db)
+            .await
+            .expect("same-timestamp replacement");
         let live_id = super::validate_locked_oauth_consent(
-            &db, &client, tenant.id, user.id, &["profile".to_string()],
+            &db,
+            &client,
+            tenant.id,
+            user.id,
+            &["profile".to_string()],
             Some(granted_at.clone()),
-        ).await.expect("timestamp alone cannot distinguish grants");
+        )
+        .await
+        .expect("timestamp alone cannot distinguish grants");
         assert_eq!(live_id, Some(changed_consent.id));
         let stale_epoch = super::validate_token_consent_generation(&db, &current, live_id)
-            .await.expect_err("different UUID must reject in-flight issuance");
+            .await
+            .expect_err("different UUID must reject in-flight issuance");
         assert_eq!(stale_epoch.error, "invalid_grant");
 
         let commit_error = super::commit_refresh_rotation(
@@ -2977,7 +3065,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn inactive_tenant_after_refresh_preflight_preserves_admitted_proof_and_revokes_unproved_replay() {
+    async fn inactive_tenant_after_refresh_preflight_preserves_admitted_proof_and_revokes_unproved_replay()
+     {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("SQLite database");
@@ -3066,7 +3155,10 @@ mod tests {
             .update(&db)
             .await
             .expect("simulate concurrent rotation");
-        assert!(super::within_refresh_rotation_grace(&stored_stale, rotated_at));
+        assert!(super::within_refresh_rotation_grace(
+            &stored_stale,
+            rotated_at
+        ));
         assert!(!super::within_refresh_rotation_grace(&stored_stale, now));
 
         let live_id = Uuid::new_v4();
@@ -3304,13 +3396,17 @@ mod tests {
         );
     }
 
-
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_bulk_oauth_revocation_prelocks_exact_rows_without_waiting() {
-        let db = sea_orm::Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db =
+            sea_orm::Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+                .await
+                .unwrap();
         let schema = format!("oauth_bulk_fence_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let tenant = uuid::Uuid::new_v4();
         let app = uuid::Uuid::new_v4();
         let user = uuid::Uuid::new_v4();
@@ -3322,7 +3418,10 @@ mod tests {
         let other_app_token = uuid::Uuid::new_v4();
         let other_app = uuid::Uuid::new_v4();
         let setup = db.begin().await.unwrap();
-        setup.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        setup
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         setup.execute_unprepared(&format!(
             "CREATE TABLE oauth_tokens (id UUID PRIMARY KEY, tenant_id UUID, app_id UUID, user_id UUID, grant_type TEXT, revoked_at TIMESTAMPTZ, updated_at TIMESTAMPTZ);
              CREATE TABLE oauth_authorization_codes (id UUID PRIMARY KEY, tenant_id UUID, app_id UUID, user_id UUID, used_at TIMESTAMPTZ);
@@ -3337,139 +3436,260 @@ mod tests {
 
         // A nonprivileged owner subject to FORCE RLS must not commit a
         // partial revocation, even if an earlier relation was visible.
-        for (table, id) in [("oauth_tokens", token), ("oauth_authorization_codes", code), ("oauth_consents", consent)] {
+        for (table, id) in [
+            ("oauth_tokens", token),
+            ("oauth_authorization_codes", code),
+            ("oauth_consents", consent),
+        ] {
             let policy = db.begin().await.unwrap();
-            policy.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-            policy.execute_unprepared(&format!(
-                "ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;
+            policy
+                .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
+            policy
+                .execute_unprepared(&format!(
+                    "ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;
                  ALTER TABLE {table} FORCE ROW LEVEL SECURITY;
                  CREATE POLICY hidden_credential ON {table} USING (id <> '{id}')"
-            )).await.unwrap();
-            let active = policy.query_one_raw(sea_orm::Statement::from_string(
-                sea_orm::DbBackend::Postgres,
-                format!("SELECT row_security_active('{table}'::regclass) AS active"),
-            )).await.unwrap().unwrap().try_get::<bool>("", "active").unwrap();
+                ))
+                .await
+                .unwrap();
+            let active = policy
+                .query_one_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    format!("SELECT row_security_active('{table}'::regclass) AS active"),
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get::<bool>("", "active")
+                .unwrap();
             policy.commit().await.unwrap();
             if active {
                 let writer = db.begin().await.unwrap();
-                writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-                assert!(super::lock_bulk_oauth_credentials(
-                    &writer, tenant, super::BulkOAuthRevocationScope::Application(app),
-                ).await.is_err(), "{table}");
+                writer
+                    .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                    .await
+                    .unwrap();
+                assert!(
+                    super::lock_bulk_oauth_credentials(
+                        &writer,
+                        tenant,
+                        super::BulkOAuthRevocationScope::Application(app),
+                    )
+                    .await
+                    .is_err(),
+                    "{table}"
+                );
                 writer.rollback().await.unwrap();
                 if table != "oauth_consents" {
                     let writer = db.begin().await.unwrap();
-                    writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-                    assert!(super::revoke_user_delegated_tokens_in_tx(
-                        &writer, tenant, user, chrono::Utc::now(),
-                    ).await.is_err(), "{table}");
+                    writer
+                        .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                        .await
+                        .unwrap();
+                    assert!(
+                        super::revoke_user_delegated_tokens_in_tx(
+                            &writer,
+                            tenant,
+                            user,
+                            chrono::Utc::now(),
+                        )
+                        .await
+                        .is_err(),
+                        "{table}"
+                    );
                     writer.rollback().await.unwrap();
                 }
             }
             db.execute_unprepared(&format!(
                 "ALTER TABLE {schema}.{table} DISABLE ROW LEVEL SECURITY;
                  DROP POLICY hidden_credential ON {schema}.{table}"
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
         }
 
-        for (table, id) in [("oauth_tokens", token), ("oauth_authorization_codes", code), ("oauth_consents", consent)] {
-          for lock in [
-            format!("SELECT id FROM {table} WHERE id = '{id}' FOR UPDATE"),
-            format!("LOCK TABLE {table} IN SHARE MODE"),
-          ] {
-            let owner = db.begin().await.unwrap();
-            owner.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-            owner.execute_unprepared(&lock).await.unwrap();
-            let mut scopes = vec![
-                super::BulkOAuthRevocationScope::Application(app),
-                super::BulkOAuthRevocationScope::Consent { app_id: app, user_id: user },
-            ];
-            if table != "oauth_consents" {
-                scopes.push(super::BulkOAuthRevocationScope::User(user));
-            }
-            for scope in scopes {
-                let writer = db.begin().await.unwrap();
-                writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-                let result = tokio::time::timeout(std::time::Duration::from_secs(3),
-                    super::lock_bulk_oauth_credentials(&writer, tenant, scope)).await.expect("bulk prelock must not wait");
-                let error = result.unwrap_err();
-                assert_eq!(
+        for (table, id) in [
+            ("oauth_tokens", token),
+            ("oauth_authorization_codes", code),
+            ("oauth_consents", consent),
+        ] {
+            for lock in [
+                format!("SELECT id FROM {table} WHERE id = '{id}' FOR UPDATE"),
+                format!("LOCK TABLE {table} IN SHARE MODE"),
+            ] {
+                let owner = db.begin().await.unwrap();
+                owner
+                    .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                    .await
+                    .unwrap();
+                owner.execute_unprepared(&lock).await.unwrap();
+                let mut scopes = vec![
+                    super::BulkOAuthRevocationScope::Application(app),
+                    super::BulkOAuthRevocationScope::Consent {
+                        app_id: app,
+                        user_id: user,
+                    },
+                ];
+                if table != "oauth_consents" {
+                    scopes.push(super::BulkOAuthRevocationScope::User(user));
+                }
+                for scope in scopes {
+                    let writer = db.begin().await.unwrap();
+                    writer
+                        .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                        .await
+                        .unwrap();
+                    let result = tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        super::lock_bulk_oauth_credentials(&writer, tenant, scope),
+                    )
+                    .await
+                    .expect("bulk prelock must not wait");
+                    let error = result.unwrap_err();
+                    assert_eq!(
                     rustok_core::resilience::retry::PostgresTransactionConflict::classify(
                         sea_orm::DbBackend::Postgres, &error
                     ),
                     Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable)
                 );
-                assert!(rustok_core::resilience::retry::rollback_for_transaction_retry(writer, &error, 1).await.unwrap());
-            }
-            // Exercise the real re-grant writer, not only its prelock helper.
-            // The deliberately minimal fixture is sufficient because no
-            // INSERT or credential UPDATE may be reached under contention.
-            let writer = db.begin().await.unwrap();
-            writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-            let scopes = serde_json::json!(["profile"]);
-            let result = tokio::time::timeout(
-                std::time::Duration::from_secs(3),
-                OAuthAppService::grant_consent_in_transaction(
-                    &writer, app, user, tenant, &scopes, Utc::now(),
-                ),
-            ).await.expect("consent re-grant must not wait on a late credential lock");
-            let error = match result {
-                Err(crate::services::oauth_app::GrantConsentAttempt::Fatal(
-                    crate::error::Error::Database(error),
-                )) => error,
-                _ => panic!("consent re-grant must preserve the typed lock conflict"),
-            };
-            assert_eq!(
+                    assert!(
+                        rustok_core::resilience::retry::rollback_for_transaction_retry(
+                            writer, &error, 1
+                        )
+                        .await
+                        .unwrap()
+                    );
+                }
+                // Exercise the real re-grant writer, not only its prelock helper.
+                // The deliberately minimal fixture is sufficient because no
+                // INSERT or credential UPDATE may be reached under contention.
+                let writer = db.begin().await.unwrap();
+                writer
+                    .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                    .await
+                    .unwrap();
+                let scopes = serde_json::json!(["profile"]);
+                let result = tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    crate::services::oauth_app::OAuthAppService::grant_consent_in_transaction(
+                        &writer,
+                        app,
+                        user,
+                        tenant,
+                        &scopes,
+                        Utc::now(),
+                    ),
+                )
+                .await
+                .expect("consent re-grant must not wait on a late credential lock");
+                let error = match result {
+                    Err(crate::services::oauth_app::GrantConsentAttempt::Fatal(
+                        crate::error::Error::Database(error),
+                    )) => error,
+                    _ => panic!("consent re-grant must preserve the typed lock conflict"),
+                };
+                assert_eq!(
                 rustok_core::resilience::retry::PostgresTransactionConflict::classify(
-                    DbBackend::Postgres, &error,
+                    sea_orm::DbBackend::Postgres, &error,
                 ),
                 Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
             );
-            writer.rollback().await.unwrap();
-            owner.rollback().await.unwrap();
-          }
+                writer.rollback().await.unwrap();
+                owner.rollback().await.unwrap();
+            }
         }
 
         // No failed re-grant may leave a committed partial invalidation.
         let check = db.begin().await.unwrap();
-        check.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        check
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         for (table, column, id) in [
             ("oauth_tokens", "revoked_at", token),
             ("oauth_authorization_codes", "used_at", code),
             ("oauth_consents", "revoked_at", consent),
         ] {
-            let row = check.query_one_raw(sea_orm::Statement::from_string(
-                DbBackend::Postgres,
-                format!("SELECT {column} IS NULL AS unchanged FROM {table} WHERE id = '{id}'"),
-            )).await.unwrap().unwrap();
+            let row = check
+                .query_one_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    format!("SELECT {column} IS NULL AS unchanged FROM {table} WHERE id = '{id}'"),
+                ))
+                .await
+                .unwrap()
+                .unwrap();
             assert!(row.try_get::<bool>("", "unchanged").unwrap());
         }
         check.rollback().await.unwrap();
 
         let owner = db.begin().await.unwrap();
-        owner.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-        owner.execute_unprepared(&format!("SELECT id FROM oauth_tokens WHERE id = '{unrelated}' FOR UPDATE")).await.unwrap();
+        owner
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        owner
+            .execute_unprepared(&format!(
+                "SELECT id FROM oauth_tokens WHERE id = '{unrelated}' FOR UPDATE"
+            ))
+            .await
+            .unwrap();
         let writer = db.begin().await.unwrap();
-        writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        writer
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         // Consent scope must not lock either another user in this app or
         // another app for the same user. Roll back the probe before exercising
         // the broader user-wide writer.
-        owner.execute_unprepared(&format!("SELECT id FROM oauth_tokens WHERE id = '{other_app_token}' FOR UPDATE")).await.unwrap();
-        super::lock_bulk_oauth_credentials(&writer, tenant,
-            super::BulkOAuthRevocationScope::Consent { app_id: app, user_id: user }).await.unwrap();
+        owner
+            .execute_unprepared(&format!(
+                "SELECT id FROM oauth_tokens WHERE id = '{other_app_token}' FOR UPDATE"
+            ))
+            .await
+            .unwrap();
+        super::lock_bulk_oauth_credentials(
+            &writer,
+            tenant,
+            super::BulkOAuthRevocationScope::Consent {
+                app_id: app,
+                user_id: user,
+            },
+        )
+        .await
+        .unwrap();
         writer.rollback().await.unwrap();
         owner.rollback().await.unwrap();
 
         let writer = db.begin().await.unwrap();
-        writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        writer
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         let now = chrono::Utc::now();
-        assert_eq!(super::revoke_user_delegated_tokens_in_tx(&writer, tenant, user, now).await.unwrap(), 2);
+        assert_eq!(
+            super::revoke_user_delegated_tokens_in_tx(&writer, tenant, user, now)
+                .await
+                .unwrap(),
+            2
+        );
         writer.commit().await.unwrap();
         let check = db.begin().await.unwrap();
-        check.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-        assert_eq!(super::revoke_user_delegated_tokens_in_tx(&check, tenant, user, now).await.unwrap(), 0);
+        check
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            super::revoke_user_delegated_tokens_in_tx(&check, tenant, user, now)
+                .await
+                .unwrap(),
+            0
+        );
         check.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -3479,7 +3699,8 @@ mod tests {
         use std::time::Duration;
 
         let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("oauth_exact_revoke_{}", Uuid::new_v4().simple());
         let family = Uuid::new_v4();
@@ -3496,32 +3717,53 @@ mod tests {
              INSERT INTO {schema}.oauth_tokens VALUES
                 ('{target}', '{tenant}', '{app}', '{subject}', '{family}', NULL, NULL),
                 ('{other}', '{tenant}', '{app}', '{subject}', '{other}', NULL, NULL)"
-        )).await.unwrap();
-        let scope = || Condition::all()
-            .add(oauth_tokens::Column::TenantId.eq(tenant))
-            .add(oauth_tokens::Column::AppId.eq(app))
-            .add(oauth_tokens::Column::UserId.eq(subject))
-            .add(oauth_tokens::Column::FamilyId.eq(family));
+        ))
+        .await
+        .unwrap();
+        let scope = || {
+            Condition::all()
+                .add(oauth_tokens::Column::TenantId.eq(tenant))
+                .add(oauth_tokens::Column::AppId.eq(app))
+                .add(oauth_tokens::Column::UserId.eq(subject))
+                .add(oauth_tokens::Column::FamilyId.eq(family))
+        };
 
         db.execute_unprepared(&format!(
             "ALTER TABLE {schema}.oauth_tokens ENABLE ROW LEVEL SECURITY;
              ALTER TABLE {schema}.oauth_tokens FORCE ROW LEVEL SECURITY;
              CREATE POLICY hidden_family ON {schema}.oauth_tokens USING (id <> '{target}')"
-        )).await.unwrap();
-        let active = db.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            format!("SELECT row_security_active('{schema}.oauth_tokens'::regclass) AS active"),
-        )).await.unwrap().unwrap().try_get::<bool>("", "active").unwrap();
+        ))
+        .await
+        .unwrap();
+        let active = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                format!("SELECT row_security_active('{schema}.oauth_tokens'::regclass) AS active"),
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<bool>("", "active")
+            .unwrap();
         if active {
             let writer = db.begin().await.unwrap();
-            writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-            assert!(super::revoke_oauth_token_scope_in_tx(&writer, scope(), Utc::now()).await.is_err());
+            writer
+                .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
+            assert!(
+                super::revoke_oauth_token_scope_in_tx(&writer, scope(), Utc::now())
+                    .await
+                    .is_err()
+            );
             writer.rollback().await.unwrap();
         }
         db.execute_unprepared(&format!(
             "ALTER TABLE {schema}.oauth_tokens DISABLE ROW LEVEL SECURITY;
              DROP POLICY hidden_family ON {schema}.oauth_tokens"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
 
         for lock in [
             format!("SELECT id FROM {schema}.oauth_tokens WHERE id = '{target}' FOR UPDATE"),
@@ -3530,14 +3772,20 @@ mod tests {
             let holder = db.begin().await.unwrap();
             holder.execute_unprepared(&lock).await.unwrap();
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             let error = tokio::time::timeout(
                 Duration::from_secs(3),
                 super::revoke_oauth_token_scope_in_tx(&tx, scope(), Utc::now()),
-            ).await.expect("exact revocation must not wait").unwrap_err();
+            )
+            .await
+            .expect("exact revocation must not wait")
+            .unwrap_err();
             assert_eq!(
                 rustok_core::resilience::retry::PostgresTransactionConflict::classify(
-                    DbBackend::Postgres, &error,
+                    DbBackend::Postgres,
+                    &error,
                 ),
                 Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
             );
@@ -3546,13 +3794,28 @@ mod tests {
         }
 
         let holder = db.begin().await.unwrap();
-        holder.execute_unprepared(&format!(
-            "SELECT id FROM {schema}.oauth_tokens WHERE id = '{other}' FOR UPDATE"
-        )).await.unwrap();
+        holder
+            .execute_unprepared(&format!(
+                "SELECT id FROM {schema}.oauth_tokens WHERE id = '{other}' FOR UPDATE"
+            ))
+            .await
+            .unwrap();
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-        assert_eq!(super::revoke_oauth_token_scope_in_tx(&tx, scope(), Utc::now()).await.unwrap(), 1);
-        assert_eq!(super::revoke_oauth_token_scope_in_tx(&tx, scope(), Utc::now()).await.unwrap(), 0);
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            super::revoke_oauth_token_scope_in_tx(&tx, scope(), Utc::now())
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            super::revoke_oauth_token_scope_in_tx(&tx, scope(), Utc::now())
+                .await
+                .unwrap(),
+            0
+        );
         tx.commit().await.unwrap();
         holder.rollback().await.unwrap();
 
@@ -3561,7 +3824,9 @@ mod tests {
             format!("SELECT COUNT(*) AS remaining FROM {schema}.oauth_tokens WHERE revoked_at IS NULL"),
         )).await.unwrap().unwrap();
         assert_eq!(row.try_get::<i64>("", "remaining").unwrap(), 1);
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -3627,7 +3892,7 @@ mod tests {
             user_id: Set(user_id),
             tenant_id: Set(tenant_id),
             code_hash: Set("pending-authorization-code".to_string()),
-                consent_id: Set(None),
+            consent_id: Set(None),
             redirect_uri: Set("https://client.example/callback".to_string()),
             scopes: Set(serde_json::json!(["openid"])),
             code_challenge: Set("challenge".to_string()),

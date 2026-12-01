@@ -86,7 +86,8 @@ pub fn build_runtime_extensions(
         ));
     }
     #[cfg(feature = "mod-product")]
-    if registry.contains("product") && registry.contains("taxonomy")
+    if registry.contains("product")
+        && registry.contains("taxonomy")
         && !extensions.contains::<rustok_product::ports::ProductTaxonomyPortFactory>()
     {
         extensions.insert(rustok_product::ports::ProductTaxonomyPortFactory(

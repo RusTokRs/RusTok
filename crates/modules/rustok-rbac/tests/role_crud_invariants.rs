@@ -17,9 +17,11 @@ struct TestMutationAuthority {
 impl RbacMutationAuthority for TestMutationAuthority {
     async fn prepare(&self) -> Result<(), RbacGraphqlRoleWriteError> {
         if let Some(db) = &self.rename_before_lock {
-            db.execute_unprepared("UPDATE roles SET slug = 'super_admin', is_system = TRUE WHERE slug = 'editor'")
-                .await
-                .map_err(|error| RbacGraphqlRoleWriteError::Internal(error.to_string()))?;
+            db.execute_unprepared(
+                "UPDATE roles SET slug = 'super_admin', is_system = TRUE WHERE slug = 'editor'",
+            )
+            .await
+            .map_err(|error| RbacGraphqlRoleWriteError::Internal(error.to_string()))?;
         }
         Ok(())
     }
@@ -909,10 +911,15 @@ async fn role_grant_edit_commits_generation_and_notifies_after_commit() {
 
     let clear = "mutation { updateRole(input: {slug: \"editor\", permissions: []}) { success } }";
     for expected in [7, 8] {
-        let response = schema.execute(async_graphql::Request::new(clear).data(writer.clone())).await;
+        let response = schema
+            .execute(async_graphql::Request::new(clear).data(writer.clone()))
+            .await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         assert!(editor_state(&db).await.1.is_empty());
-        assert_eq!(observations.lock().unwrap().last(), Some(&(expected, expected)));
+        assert_eq!(
+            observations.lock().unwrap().last(),
+            Some(&(expected, expected))
+        );
     }
 }
 
@@ -1012,7 +1019,9 @@ async fn suppressed_role_grant_insert_or_delete_rolls_back() {
     for event in ["INSERT", "DELETE"] {
         let db = setup_test_db().await;
         let schema = test_schema(
-            db.clone(), Uuid::new_v4(), Uuid::new_v4(),
+            db.clone(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
             vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
         );
         create_editor(&schema).await;
@@ -1023,8 +1032,16 @@ async fn suppressed_role_grant_insert_or_delete_rolls_back() {
             "mutation { updateRole(input: {slug: \"editor\", name: \"Must Roll Back\", permissions: [\"posts:update\"]}) { success } }",
         ).await;
         assert!(!response.errors.is_empty(), "{event}");
-        assert_eq!(editor_state(&db).await, ("Editor".to_string(), vec!["posts:read".to_string()]));
-        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 2);
+        assert_eq!(
+            editor_state(&db).await,
+            ("Editor".to_string(), vec!["posts:read".to_string()])
+        );
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            2
+        );
     }
 }
 
@@ -1515,7 +1532,10 @@ async fn stale_role_slug_cannot_mutate_or_delete_renamed_break_glass_role() {
             .execute(async_graphql::Request::new(mutation).data(authority))
             .await;
         assert!(
-            response.errors.iter().any(|error| error.message.contains("Role 'editor' not found")),
+            response
+                .errors
+                .iter()
+                .any(|error| error.message.contains("Role 'editor' not found")),
             "{mutation}: {:?}",
             response.errors
         );
@@ -1535,7 +1555,6 @@ async fn stale_role_slug_cannot_mutate_or_delete_renamed_break_glass_role() {
     }
 }
 
-
 /// Test adapter deliberately denies the second admission. The real host
 /// checks credentials; this owner fixture verifies that it is called again.
 struct DenyRetryAuthority {
@@ -1546,7 +1565,8 @@ struct DenyRetryAuthority {
 #[async_trait::async_trait]
 impl RbacMutationAuthority for DenyRetryAuthority {
     async fn prepare(&self) -> Result<(), RbacGraphqlRoleWriteError> {
-        self.attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.attempts
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 
@@ -1559,7 +1579,9 @@ impl RbacMutationAuthority for DenyRetryAuthority {
         _required: &[Permission],
     ) -> Result<RbacLockedMutationAuthority, RbacGraphqlRoleWriteError> {
         if self.locks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
-            return Err(RbacGraphqlRoleWriteError::Forbidden("credential revoked".into()));
+            return Err(RbacGraphqlRoleWriteError::Forbidden(
+                "credential revoked".into(),
+            ));
         }
         Ok(RbacLockedMutationAuthority {
             permissions: vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
@@ -1587,13 +1609,18 @@ async fn postgres_role_update_retries_authority_after_generation_conflict() {
     let admin = Database::connect(&url).await.unwrap();
     assert_eq!(admin.get_database_backend(), DbBackend::Postgres);
     let namespace = format!("rbac_graphql_retry_{}", Uuid::new_v4().simple());
-    admin.execute_unprepared(&format!("CREATE SCHEMA {namespace}")).await.unwrap();
+    admin
+        .execute_unprepared(&format!("CREATE SCHEMA {namespace}"))
+        .await
+        .unwrap();
     // One pooled connection keeps this isolated test schema's session search
     // path for both the preflight lookup and each new owner transaction.
     let mut options = ConnectOptions::new(url);
     options.max_connections(1).min_connections(1);
     let db = Database::connect(options).await.unwrap();
-    db.execute_unprepared(&format!("SET search_path TO {namespace}")).await.unwrap();
+    db.execute_unprepared(&format!("SET search_path TO {namespace}"))
+        .await
+        .unwrap();
     db.execute_unprepared(
         "CREATE TABLE roles (
             id UUID PRIMARY KEY, tenant_id UUID NOT NULL, name TEXT NOT NULL,
@@ -1616,33 +1643,39 @@ async fn postgres_role_update_retries_authority_after_generation_conflict() {
         CREATE TABLE rbac_invalidation_state (
             scope TEXT PRIMARY KEY, generation BIGINT NOT NULL, updated_at TIMESTAMPTZ NOT NULL
         );
-        INSERT INTO rbac_invalidation_state VALUES ('permissions', 0, CURRENT_TIMESTAMP)"
-    ).await.unwrap();
+        INSERT INTO rbac_invalidation_state VALUES ('permissions', 0, CURRENT_TIMESTAMP)",
+    )
+    .await
+    .unwrap();
     install_static_generation(&db).await;
 
     let schema = test_schema(
-        db.clone(), Uuid::new_v4(), Uuid::new_v4(),
+        db.clone(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
         vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
     );
     create_editor(&schema).await;
 
     let holder = admin.begin().await.unwrap();
-    holder.execute_unprepared(&format!(
-        "SELECT generation FROM {namespace}.rbac_invalidation_state FOR UPDATE"
-    )).await.unwrap();
+    holder
+        .execute_unprepared(&format!(
+            "SELECT generation FROM {namespace}.rbac_invalidation_state FOR UPDATE"
+        ))
+        .await
+        .unwrap();
 
     let authority = Arc::new(DenyRetryAuthority {
         attempts: std::sync::atomic::AtomicUsize::new(0),
         locks: std::sync::atomic::AtomicUsize::new(0),
     });
     let observations = Arc::new(Mutex::new(Vec::new()));
-    let writer = rustok_rbac::graphql::RbacGraphqlRoleWriterHandle(Arc::new(
-        RecordingGrantNotifier {
+    let writer =
+        rustok_rbac::graphql::RbacGraphqlRoleWriterHandle(Arc::new(RecordingGrantNotifier {
             db: db.clone(),
             observations: observations.clone(),
             fail: false,
-        },
-    ));
+        }));
     let response = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         schema.execute(async_graphql::Request::new(
@@ -1656,9 +1689,14 @@ async fn postgres_role_update_retries_authority_after_generation_conflict() {
     assert!(observations.lock().unwrap().is_empty());
     holder.rollback().await.unwrap();
 
-    let row = db.query_one_raw(sea_orm::Statement::from_string(
-        DbBackend::Postgres, "SELECT name FROM roles WHERE slug = 'editor'",
-    )).await.unwrap().unwrap();
+    let row = db
+        .query_one_raw(sea_orm::Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT name FROM roles WHERE slug = 'editor'",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(row.try_get::<String>("", "name").unwrap(), "Editor");
     let grants = db.query_all_raw(sea_orm::Statement::from_string(
         DbBackend::Postgres,
@@ -1666,7 +1704,12 @@ async fn postgres_role_update_retries_authority_after_generation_conflict() {
     )).await.unwrap();
     assert_eq!(grants.len(), 1);
     assert_eq!(grants[0].try_get::<String>("", "action").unwrap(), "read");
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 2);
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        2
+    );
 
     // With contention gone, the real deferred triggers must be flushed
     // before notifying the host, without a redundant explicit increment.
@@ -1677,10 +1720,18 @@ async fn postgres_role_update_retries_authority_after_generation_conflict() {
     )))).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(*observations.lock().unwrap(), vec![(4, 4)]);
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 4);
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        4
+    );
     drop(schema);
     db.close().await.unwrap();
-    admin.execute_unprepared(&format!("DROP SCHEMA {namespace} CASCADE")).await.unwrap();
+    admin
+        .execute_unprepared(&format!("DROP SCHEMA {namespace} CASCADE"))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -1691,29 +1742,52 @@ async fn role_overview_is_read_only_and_shared_by_graphql_and_native() {
     let tenant_id = Uuid::new_v4();
     let foreign_tenant = Uuid::new_v4();
     let schema = test_schema(
-        db.clone(), tenant_id, Uuid::new_v4(), vec![Permission::SETTINGS_READ],
+        db.clone(),
+        tenant_id,
+        Uuid::new_v4(),
+        vec![Permission::SETTINGS_READ],
     );
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
         "INSERT INTO tenants (id, name, slug) VALUES (?, 'Tenant', 'tenant')",
         vec![tenant_id.into()],
-    )).await.unwrap();
+    ))
+    .await
+    .unwrap();
 
-    let query = "{ roles { id slug displayName description isSystem permissions inactivePermissions } }";
+    let query =
+        "{ roles { id slug displayName description isSystem permissions inactivePermissions } }";
     let response = schema.execute(query).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
-    assert_eq!(response.data.into_json().unwrap()["roles"], serde_json::json!([]));
-    assert!(rustok_rbac::load_tenant_roles_overview_on(&db, tenant_id, None, Some("en"))
-        .await.unwrap().is_empty());
+    assert_eq!(
+        response.data.into_json().unwrap()["roles"],
+        serde_json::json!([])
+    );
+    assert!(
+        rustok_rbac::load_tenant_roles_overview_on(&db, tenant_id, None, Some("en"))
+            .await
+            .unwrap()
+            .is_empty()
+    );
     for table in ["roles", "permissions", "role_permissions"] {
-        let row = db.query_one_raw(Statement::from_string(
-            DbBackend::Sqlite, format!("SELECT COUNT(*) AS count FROM {table}"),
-        )).await.unwrap().unwrap();
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                format!("SELECT COUNT(*) AS count FROM {table}"),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "count").unwrap(), 0);
     }
-    let row = db.query_one_raw(Statement::from_string(
-        DbBackend::Sqlite, "SELECT generation FROM rbac_invalidation_state WHERE scope = 'permissions'",
-    )).await.unwrap().unwrap();
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT generation FROM rbac_invalidation_state WHERE scope = 'permissions'",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(row.try_get::<i64>("", "generation").unwrap(), 1);
 
     let empty_role = Uuid::new_v4();
@@ -1721,32 +1795,66 @@ async fn role_overview_is_read_only_and_shared_by_graphql_and_native() {
     let local_permission = Uuid::new_v4();
     let foreign_permission = Uuid::new_v4();
     for (sql, values) in [
-        ("INSERT INTO roles (id, tenant_id, name, slug) VALUES (?, ?, 'Empty', 'empty'), (?, ?, 'Granted', 'granted')",
-         vec![empty_role.into(), tenant_id.into(), granted_role.into(), tenant_id.into()]),
-        ("INSERT INTO permissions (id, tenant_id, resource, action) VALUES (?, ?, 'users', 'read'), (?, ?, 'users', 'manage')",
-         vec![local_permission.into(), tenant_id.into(), foreign_permission.into(), foreign_tenant.into()]),
-        ("INSERT INTO role_permissions (id, role_id, permission_id) VALUES (?, ?, ?), (?, ?, ?)",
-         vec![Uuid::new_v4().into(), granted_role.into(), local_permission.into(), Uuid::new_v4().into(), granted_role.into(), foreign_permission.into()]),
+        (
+            "INSERT INTO roles (id, tenant_id, name, slug) VALUES (?, ?, 'Empty', 'empty'), (?, ?, 'Granted', 'granted')",
+            vec![
+                empty_role.into(),
+                tenant_id.into(),
+                granted_role.into(),
+                tenant_id.into(),
+            ],
+        ),
+        (
+            "INSERT INTO permissions (id, tenant_id, resource, action) VALUES (?, ?, 'users', 'read'), (?, ?, 'users', 'manage')",
+            vec![
+                local_permission.into(),
+                tenant_id.into(),
+                foreign_permission.into(),
+                foreign_tenant.into(),
+            ],
+        ),
+        (
+            "INSERT INTO role_permissions (id, role_id, permission_id) VALUES (?, ?, ?), (?, ?, ?)",
+            vec![
+                Uuid::new_v4().into(),
+                granted_role.into(),
+                local_permission.into(),
+                Uuid::new_v4().into(),
+                granted_role.into(),
+                foreign_permission.into(),
+            ],
+        ),
     ] {
-        db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, sql, values))
-            .await.unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            sql,
+            values,
+        ))
+        .await
+        .unwrap();
     }
     let native = rustok_rbac::load_tenant_roles_overview_on(&db, tenant_id, None, Some("en"))
-        .await.unwrap();
+        .await
+        .unwrap();
     assert_eq!(native.len(), 2);
     assert!(native[0].permissions.is_empty());
     assert_eq!(native[1].permissions, vec!["users:read"]);
     let response = schema.execute(query).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let data = response.data.into_json().unwrap();
-    let expected = native.iter().map(|role| serde_json::json!({
-        "id": role.id.map(|id| id.to_string()),
-        "slug": role.slug,
-        "displayName": role.display_name,
-        "description": role.description,
-        "isSystem": role.is_system,
-        "permissions": role.permissions,
-        "inactivePermissions": role.inactive_permissions,
-    })).collect::<Vec<_>>();
+    let expected = native
+        .iter()
+        .map(|role| {
+            serde_json::json!({
+                "id": role.id.map(|id| id.to_string()),
+                "slug": role.slug,
+                "displayName": role.display_name,
+                "description": role.description,
+                "isSystem": role.is_system,
+                "permissions": role.permissions,
+                "inactivePermissions": role.inactive_permissions,
+            })
+        })
+        .collect::<Vec<_>>();
     assert_eq!(data["roles"], serde_json::json!(expected));
 }

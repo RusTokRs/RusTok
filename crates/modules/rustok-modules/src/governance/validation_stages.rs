@@ -382,8 +382,14 @@ impl SeaOrmModuleGovernanceService {
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
         let now = backend.lease_now_sql();
-        let fenced_request = lock_validation_request(&tx, backend, ValidationRequestLocator::ClaimId, &command.claim_id).await?
-            .ok_or(ModuleGovernanceError::RemoteValidationLeaseNotFound)?;
+        let fenced_request = lock_validation_request(
+            &tx,
+            backend,
+            ValidationRequestLocator::ClaimId,
+            &command.claim_id,
+        )
+        .await?
+        .ok_or(ModuleGovernanceError::RemoteValidationLeaseNotFound)?;
         let stage_lock = validation_child_lock(backend, ValidationRequestLocator::ClaimId);
         let row = tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(), format!(
             "SELECT s.id, s.stage_key, s.status, s.claimed_by, s.runner_kind, s.attempt_number, s.queue_reason, r.id AS request_id, r.revision AS request_revision, r.slug, r.version, r.status AS request_status \

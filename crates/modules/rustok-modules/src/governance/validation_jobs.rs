@@ -271,7 +271,14 @@ impl SeaOrmModuleGovernanceService {
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
         let now = backend.now_sql();
-        let Some(fenced_request) = lock_validation_request(&tx, backend, ValidationRequestLocator::JobId, &command.validation_job_id).await? else {
+        let Some(fenced_request) = lock_validation_request(
+            &tx,
+            backend,
+            ValidationRequestLocator::JobId,
+            &command.validation_job_id,
+        )
+        .await?
+        else {
             tx.rollback().await.map_err(store_error)?;
             return Ok(None);
         };

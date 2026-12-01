@@ -11,15 +11,16 @@ use rustok_core::{Error, Result};
 use rustok_events::{DomainEvent, EventEnvelope};
 use rustok_outbox::entity::{self, SysEventStatus};
 use rustok_outbox::{
-    OutboxConsumer, OutboxRelay, OutboxRelayPort, OutboxRelayRunOnceRequest, RelayConfig, SysEventsMigration,
+    OutboxConsumer, OutboxRelay, OutboxRelayPort, OutboxRelayRunOnceRequest, RelayConfig,
+    SysEventsMigration,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseBackend,
     DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set, Statement, TransactionTrait,
 };
 use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
-use tokio::sync::Semaphore;
 use tokio::sync::Mutex;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -105,12 +106,18 @@ impl EventTransport for AcceptedThenLocalFailure {
         let mut accepted = self.accepted.lock().await;
         accepted.push(envelope.id);
         if accepted.len() == 1 {
-            return Err(Error::Validation("local projection failed after primary acceptance".to_string()));
+            return Err(Error::Validation(
+                "local projection failed after primary acceptance".to_string(),
+            ));
         }
         Ok(())
     }
-    fn reliability_level(&self) -> ReliabilityLevel { ReliabilityLevel::Streaming }
-    fn as_any(&self) -> &dyn Any { self }
+    fn reliability_level(&self) -> ReliabilityLevel {
+        ReliabilityLevel::Streaming
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
 }
 
 async fn assert_event_envelope_integrity(db: &DatabaseConnection) -> TestResult<()> {
@@ -128,10 +135,18 @@ async fn assert_event_envelope_integrity(db: &DatabaseConnection) -> TestResult<
         claimed_at: Set(None),
         created_at: Set(Utc::now()),
         dispatched_at: Set(None),
-    }.insert(db).await;
-    assert!(invalid_insert.is_err(), "events must enter through the pristine pending state");
+    }
+    .insert(db)
+    .await;
+    assert!(
+        invalid_insert.is_err(),
+        "events must enter through the pristine pending state"
+    );
     let event = seed_event(db).await?;
-    let before = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
+    let before = entity::Entity::find_by_id(event.id)
+        .one(db)
+        .await?
+        .expect("event");
     for sql in [
         "UPDATE sys_events SET tenant_id = NULL",
         "UPDATE sys_events SET event_type = 'other.event'",
@@ -149,7 +164,8 @@ async fn assert_event_envelope_integrity(db: &DatabaseConnection) -> TestResult<
         assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
     }
     if db.get_database_backend() == DatabaseBackend::Sqlite {
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await?;
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await?;
         let changed = db.execute_unprepared(
             "INSERT OR REPLACE INTO sys_events (id, tenant_id, event_type, schema_version, payload, status, retry_count, next_attempt_at, last_error, claimed_by, claimed_at, created_at, dispatched_at) SELECT id, tenant_id, 'changed.event', schema_version, payload, status, retry_count, next_attempt_at, last_error, claimed_by, claimed_at, created_at, dispatched_at FROM sys_events"
         ).await?;
@@ -158,28 +174,52 @@ async fn assert_event_envelope_integrity(db: &DatabaseConnection) -> TestResult<
             "INSERT OR REPLACE INTO sys_events (id, tenant_id, event_type, schema_version, payload, status, retry_count, created_at) SELECT CASE WHEN typeof(id) = 'blob' THEN lower(hex(id)) ELSE X'{}' END, tenant_id, event_type, schema_version, payload, status, retry_count, created_at FROM sys_events",
             event.id.simple(),
         )).await.is_err());
-        assert!(db.execute_unprepared("UPDATE sys_events SET rowid = rowid + 100").await.is_err());
+        assert!(
+            db.execute_unprepared("UPDATE sys_events SET rowid = rowid + 100")
+                .await
+                .is_err()
+        );
         assert!(db.execute_unprepared(&format!(
             "INSERT OR REPLACE INTO sys_events (rowid, id, event_type, schema_version, payload, status, retry_count, created_at) SELECT rowid, '{}', event_type, schema_version, payload, status, retry_count, created_at FROM sys_events",
             Uuid::new_v4(),
         )).await.is_err());
     }
-    assert_eq!(entity::Entity::find_by_id(event.id).one(db).await?, Some(before.clone()));
+    assert_eq!(
+        entity::Entity::find_by_id(event.id).one(db).await?,
+        Some(before.clone())
+    );
     let consumer = rustok_outbox::OutboxConsumer::new(db.clone());
-    consumer.register_required_event_types("integrity.consumer", &[before.event_type.clone()]).await?;
+    consumer
+        .register_required_event_types("integrity.consumer", &[before.event_type.clone()])
+        .await?;
     let relay = OutboxRelay::new(db.clone(), Arc::new(MockTransport::default()));
     assert_eq!(relay.process_pending_once(None).await?, 1);
-    assert!(db.execute_unprepared("DELETE FROM sys_events").await.is_err());
-    consumer.acknowledge_existing("integrity.consumer", event.id).await?;
+    assert!(
+        db.execute_unprepared("DELETE FROM sys_events")
+            .await
+            .is_err()
+    );
+    consumer
+        .acknowledge_existing("integrity.consumer", event.id)
+        .await?;
     if db.get_database_backend() == DatabaseBackend::Sqlite {
-        let changed = db.execute_unprepared(
-            "INSERT OR REPLACE INTO sys_events SELECT * FROM sys_events"
-        ).await?;
+        let changed = db
+            .execute_unprepared("INSERT OR REPLACE INTO sys_events SELECT * FROM sys_events")
+            .await?;
         assert_eq!(changed.rows_affected(), 0);
-        for table in ["outbox_dispatch_attempts", "outbox_delivery_checkpoints", "sys_event_consumer_receipts"] {
-            let count: i64 = db.query_one_raw(Statement::from_string(
-                db.get_database_backend(), format!("SELECT COUNT(*) AS count FROM {table}"),
-            )).await?.expect("history count").try_get("", "count")?;
+        for table in [
+            "outbox_dispatch_attempts",
+            "outbox_delivery_checkpoints",
+            "sys_event_consumer_receipts",
+        ] {
+            let count: i64 = db
+                .query_one_raw(Statement::from_string(
+                    db.get_database_backend(),
+                    format!("SELECT COUNT(*) AS count FROM {table}"),
+                ))
+                .await?
+                .expect("history count")
+                .try_get("", "count")?;
             assert_eq!(count, 1, "{table}");
         }
     }
@@ -194,20 +234,35 @@ async fn assert_event_envelope_integrity(db: &DatabaseConnection) -> TestResult<
     }
     let retention = rustok_outbox::OutboxRetention::new(db.clone()).with_config(
         rustok_outbox::OutboxRetentionConfig {
-            retention: chrono::Duration::milliseconds(1), ..Default::default()
+            retention: chrono::Duration::milliseconds(1),
+            ..Default::default()
         },
     );
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     assert_eq!(retention.prune_once().await?.pruned, 1);
-    assert!(entity::Entity::find_by_id(event.id).one(db).await?.is_none());
+    assert!(
+        entity::Entity::find_by_id(event.id)
+            .one(db)
+            .await?
+            .is_none()
+    );
     let transport = rustok_outbox::OutboxTransport::new(db.clone());
-    assert!(transport.publish(event.clone()).await.is_err(), "pruned exact replay must not republish");
+    assert!(
+        transport.publish(event.clone()).await.is_err(),
+        "pruned exact replay must not republish"
+    );
     let mut changed = event.clone();
     changed.tenant_id = Uuid::new_v4();
-    assert!(transport.publish(changed).await.is_err(), "pruned identity cannot change tenant");
+    assert!(
+        transport.publish(changed).await.is_err(),
+        "pruned identity cannot change tenant"
+    );
     assert!(transport.acknowledge(event.id).await.is_err());
     let original: entity::ActiveModel = before.into();
-    assert!(original.insert(db).await.is_err(), "direct INSERT cannot resurrect a pruned UUID");
+    assert!(
+        original.insert(db).await.is_err(),
+        "direct INSERT cannot resurrect a pruned UUID"
+    );
     for sql in [
         "UPDATE outbox_event_identities SET event_id = event_id",
         "DELETE FROM outbox_event_identities",
@@ -216,27 +271,49 @@ async fn assert_event_envelope_integrity(db: &DatabaseConnection) -> TestResult<
     }
     if db.get_database_backend() == DatabaseBackend::Sqlite {
         assert!(db.execute_unprepared("INSERT OR REPLACE INTO outbox_event_identities SELECT * FROM outbox_event_identities").await.is_err());
-        for id in [format!("X'{}'", event.id.simple()), format!("'{}'", event.id.hyphenated())] {
+        for id in [
+            format!("X'{}'", event.id.simple()),
+            format!("'{}'", event.id.hyphenated()),
+        ] {
             assert!(db.execute_unprepared(&format!(
                 "INSERT OR REPLACE INTO sys_events (id, event_type, schema_version, payload, status, retry_count, created_at) VALUES ({id}, 'other.event', 1, '{{}}', 'pending', 0, CURRENT_TIMESTAMP)"
             )).await.is_err(), "UUID aliases cannot resurrect a reservation");
         }
     } else {
-        assert!(db.execute_unprepared("TRUNCATE outbox_event_identities").await.is_err());
+        assert!(
+            db.execute_unprepared("TRUNCATE outbox_event_identities")
+                .await
+                .is_err()
+        );
     }
-    let count: i64 = db.query_one_raw(Statement::from_string(db.get_database_backend(),
-        "SELECT COUNT(*) AS count FROM outbox_event_identities",
-    )).await?.expect("identity count").try_get("", "count")?;
+    let count: i64 = db
+        .query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT COUNT(*) AS count FROM outbox_event_identities",
+        ))
+        .await?
+        .expect("identity count")
+        .try_get("", "count")?;
     assert_eq!(count, 1);
 
     // A rolled-back owner append must not permanently consume its UUID.
-    let fresh = EventEnvelope::new(Uuid::new_v4(), None,
-        DomainEvent::UserAccountRegistered { user_id: Uuid::new_v4() });
+    let fresh = EventEnvelope::new(
+        Uuid::new_v4(),
+        None,
+        DomainEvent::UserAccountRegistered {
+            user_id: Uuid::new_v4(),
+        },
+    );
     let txn = db.begin().await?;
     transport.write_to_outbox(&txn, fresh.clone()).await?;
     txn.rollback().await?;
     transport.publish(fresh.clone()).await?;
-    assert!(entity::Entity::find_by_id(fresh.id).one(db).await?.is_some());
+    assert!(
+        entity::Entity::find_by_id(fresh.id)
+            .one(db)
+            .await?
+            .is_some()
+    );
     Ok(())
 }
 
@@ -244,13 +321,24 @@ async fn assert_durable_event_retention_policy(db: &DatabaseConnection) -> TestR
     let event = seed_event(db).await?;
     let relay = OutboxRelay::new(db.clone(), Arc::new(MockTransport::default()));
     assert_eq!(relay.process_pending_once(None).await?, 1);
-    assert!(db.execute_unprepared("DELETE FROM sys_events").await.is_err(), "unbound policy");
+    assert!(
+        db.execute_unprepared("DELETE FROM sys_events")
+            .await
+            .is_err(),
+        "unbound policy"
+    );
     let retention = rustok_outbox::OutboxRetention::new(db.clone());
     assert_eq!(retention.prune_once().await?.pruned, 0);
-    assert!(db.execute_unprepared("DELETE FROM sys_events").await.is_err(), "fresh event");
+    assert!(
+        db.execute_unprepared("DELETE FROM sys_events")
+            .await
+            .is_err(),
+        "fresh event"
+    );
     let changed = rustok_outbox::OutboxRetention::new(db.clone()).with_config(
         rustok_outbox::OutboxRetentionConfig {
-            retention: chrono::Duration::milliseconds(1), ..Default::default()
+            retention: chrono::Duration::milliseconds(1),
+            ..Default::default()
         },
     );
     assert!(changed.prune_once().await.is_err());
@@ -270,10 +358,17 @@ async fn assert_durable_event_retention_policy(db: &DatabaseConnection) -> TestR
             assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
         }
     } else {
-        assert!(db.execute_unprepared("TRUNCATE outbox_event_retention_policy").await.is_err());
+        assert!(
+            db.execute_unprepared("TRUNCATE outbox_event_retention_policy")
+                .await
+                .is_err()
+        );
     }
     // Coordinated maintenance changes the durable policy, not local config.
-    db.execute_unprepared("UPDATE outbox_event_retention_policy SET delivered_retention_ms = 1 WHERE id = 1").await?;
+    db.execute_unprepared(
+        "UPDATE outbox_event_retention_policy SET delivered_retention_ms = 1 WHERE id = 1",
+    )
+    .await?;
     assert!(retention.prune_once().await.is_err());
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     assert_eq!(changed.prune_once().await?.pruned, 1);
@@ -289,28 +384,50 @@ async fn sqlite_durable_event_retention_policy() -> TestResult<()> {
 #[tokio::test]
 async fn postgres_durable_event_retention_policy() -> TestResult<()> {
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()) };
-    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
     assert_durable_event_retention_policy(&db).await
 }
 
 #[tokio::test]
 async fn postgres_retention_policy_writer_fences_direct_delete_without_waiting() -> TestResult<()> {
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()) };
-    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
 
-    let schema = db.query_one_raw(Statement::from_string(
-        DatabaseBackend::Postgres, "SELECT current_schema() AS schema_name",
-    )).await?.expect("schema").try_get::<String>("", "schema_name")?;
+    let schema = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT current_schema() AS schema_name",
+        ))
+        .await?
+        .expect("schema")
+        .try_get::<String>("", "schema_name")?;
     assert!(schema.starts_with("rustok_outbox_test_"));
-    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    assert!(
+        schema
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    );
     let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))?;
     let mut options = ConnectOptions::new(database_url);
-    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
     let second = Database::connect(options).await?;
-    second.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#)).await?;
+    second
+        .execute_unprepared(&format!(r#"SET search_path TO "{schema}""#))
+        .await?;
 
     let event = seed_event(&db).await?;
     let relay = OutboxRelay::new(db.clone(), Arc::new(MockTransport::default()));
@@ -324,67 +441,115 @@ async fn postgres_retention_policy_writer_fences_direct_delete_without_waiting()
     let denied = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         second.execute_unprepared("DELETE FROM sys_events"),
-    ).await.expect("direct DELETE must not wait on the retention policy writer");
+    )
+    .await
+    .expect("direct DELETE must not wait on the retention policy writer");
     assert!(denied.is_err());
     writer.commit().await?;
-    assert!(second.execute_unprepared("DELETE FROM sys_events").await.is_err(),
-        "the committed sixty-day window still holds the fresh event");
-    assert!(retention.prune_once().await.is_err(), "old thirty-day configuration");
-    assert_eq!(rustok_outbox::OutboxRetention::new(second.clone()).with_config(
-        rustok_outbox::OutboxRetentionConfig {
-            retention: chrono::Duration::days(60), ..Default::default()
-        },
-    ).prune_once().await?.pruned, 0);
-    assert!(entity::Entity::find_by_id(event.id).one(&second).await?.is_some());
+    assert!(
+        second
+            .execute_unprepared("DELETE FROM sys_events")
+            .await
+            .is_err(),
+        "the committed sixty-day window still holds the fresh event"
+    );
+    assert!(
+        retention.prune_once().await.is_err(),
+        "old thirty-day configuration"
+    );
+    assert_eq!(
+        rustok_outbox::OutboxRetention::new(second.clone())
+            .with_config(rustok_outbox::OutboxRetentionConfig {
+                retention: chrono::Duration::days(60),
+                ..Default::default()
+            },)
+            .prune_once()
+            .await?
+            .pruned,
+        0
+    );
+    assert!(
+        entity::Entity::find_by_id(event.id)
+            .one(&second)
+            .await?
+            .is_some()
+    );
     Ok(())
 }
 
 #[tokio::test]
 async fn postgres_retention_skips_locked_delivered_and_failed_events() -> TestResult<()> {
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()) };
-    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
 
-    let schema = db.query_one_raw(Statement::from_string(
-        DatabaseBackend::Postgres, "SELECT current_schema() AS schema_name",
-    )).await?.expect("schema").try_get::<String>("", "schema_name")?;
+    let schema = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT current_schema() AS schema_name",
+        ))
+        .await?
+        .expect("schema")
+        .try_get::<String>("", "schema_name")?;
     assert!(schema.starts_with("rustok_outbox_test_"));
-    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    assert!(
+        schema
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    );
     let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))?;
     let mut options = ConnectOptions::new(database_url);
-    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
     let second = Database::connect(options).await?;
-    second.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#)).await?;
+    second
+        .execute_unprepared(&format!(r#"SET search_path TO "{schema}""#))
+        .await?;
 
     let target = Arc::new(MockTransport::default());
-    for _ in 0..2 { seed_event(&db).await?; }
+    for _ in 0..2 {
+        seed_event(&db).await?;
+    }
     for _ in 0..2 {
         let event = seed_event(&db).await?;
         target.fail_n_times_for(event.id, 1).await;
     }
     let relay = OutboxRelay::new(db.clone(), target).with_config(RelayConfig {
-        max_attempts: 1, ..Default::default()
+        max_attempts: 1,
+        ..Default::default()
     });
     assert_eq!(relay.process_pending_once(None).await?, 4);
     let delivered = entity::Entity::find()
         .filter(entity::Column::Status.eq(SysEventStatus::Dispatched))
-        .order_by_asc(entity::Column::DispatchedAt).order_by_asc(entity::Column::Id)
-        .all(&db).await?;
+        .order_by_asc(entity::Column::DispatchedAt)
+        .order_by_asc(entity::Column::Id)
+        .all(&db)
+        .await?;
     let failed = entity::Entity::find()
         .filter(entity::Column::Status.eq(SysEventStatus::Failed))
-        .order_by_asc(entity::Column::CreatedAt).order_by_asc(entity::Column::Id)
-        .all(&db).await?;
+        .order_by_asc(entity::Column::CreatedAt)
+        .order_by_asc(entity::Column::Id)
+        .all(&db)
+        .await?;
     assert_eq!(delivered.len(), 2);
     assert_eq!(failed.len(), 2);
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
     let locker = db.begin().await?;
-    locker.query_all_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Postgres,
-        "SELECT id FROM sys_events WHERE id IN ($1, $2) FOR UPDATE",
-        [delivered[0].id.into(), failed[0].id.into()],
-    )).await?;
+    locker
+        .query_all_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT id FROM sys_events WHERE id IN ($1, $2) FOR UPDATE",
+            [delivered[0].id.into(), failed[0].id.into()],
+        ))
+        .await?;
     let retention = rustok_outbox::OutboxRetention::new(second.clone()).with_config(
         rustok_outbox::OutboxRetentionConfig {
             retention: chrono::Duration::milliseconds(1),
@@ -393,19 +558,33 @@ async fn postgres_retention_skips_locked_delivered_and_failed_events() -> TestRe
             ..Default::default()
         },
     );
-    let result = tokio::time::timeout(std::time::Duration::from_secs(2), retention.prune_once()).await;
+    let result =
+        tokio::time::timeout(std::time::Duration::from_secs(2), retention.prune_once()).await;
     locker.rollback().await?;
-    let report = result.expect("retention must skip locked rows instead of holding shared fences")?;
+    let report =
+        result.expect("retention must skip locked rows instead of holding shared fences")?;
     assert_eq!((report.pruned, report.pruned_failed), (1, 1));
     for rows in [&delivered, &failed] {
-        assert!(entity::Entity::find_by_id(rows[0].id).one(&second).await?.is_some());
-        assert!(entity::Entity::find_by_id(rows[1].id).one(&second).await?.is_none());
+        assert!(
+            entity::Entity::find_by_id(rows[0].id)
+                .one(&second)
+                .await?
+                .is_some()
+        );
+        assert!(
+            entity::Entity::find_by_id(rows[1].id)
+                .one(&second)
+                .await?
+                .is_none()
+        );
     }
     // The remaining events have durable attempts and checkpoints. Add
     // consumer ACKs so all three cascading child relations are exercised.
     let consumer = OutboxConsumer::new(db.clone());
     let key = "retention.cascade";
-    consumer.register_required_event_types(key, &[delivered[0].event_type.clone()]).await?;
+    consumer
+        .register_required_event_types(key, &[delivered[0].event_type.clone()])
+        .await?;
     for event in [&delivered[0], &failed[0]] {
         consumer.acknowledge_existing(key, event.id).await?;
     }
@@ -421,34 +600,75 @@ async fn postgres_retention_skips_locked_delivered_and_failed_events() -> TestRe
         ("sys_event_consumer_receipts", "outbox_event_id"),
     ] {
         let locker = db.begin().await?;
-        let rows = locker.query_all_raw(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            format!("SELECT {parent_column} FROM {table} WHERE {parent_column} = $1 FOR UPDATE"),
-            [delivered[0].id.into()],
-        )).await?;
+        let rows = locker
+            .query_all_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                format!(
+                    "SELECT {parent_column} FROM {table} WHERE {parent_column} = $1 FOR UPDATE"
+                ),
+                [delivered[0].id.into()],
+            ))
+            .await?;
         assert!(!rows.is_empty(), "{table}");
-        let denied = tokio::time::timeout(std::time::Duration::from_secs(2), retention.prune_once()).await;
+        let denied =
+            tokio::time::timeout(std::time::Duration::from_secs(2), retention.prune_once()).await;
         let direct = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             second.execute_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Postgres, "DELETE FROM sys_events WHERE id = $1",
+                DatabaseBackend::Postgres,
+                "DELETE FROM sys_events WHERE id = $1",
                 [delivered[0].id.into()],
             )),
-        ).await;
+        )
+        .await;
         locker.rollback().await?;
-        assert!(denied.expect("retention must not wait on locked cascade rows").is_err(), "{table}");
-        assert!(direct.expect("direct DELETE must not wait on locked cascade rows").is_err(), "{table}");
+        assert!(
+            denied
+                .expect("retention must not wait on locked cascade rows")
+                .is_err(),
+            "{table}"
+        );
+        assert!(
+            direct
+                .expect("direct DELETE must not wait on locked cascade rows")
+                .is_err(),
+            "{table}"
+        );
         for event in [&delivered[0], &failed[0]] {
-            assert_eq!(entity::Entity::find_by_id(event.id).one(&second).await?.as_ref(), Some(event));
+            assert_eq!(
+                entity::Entity::find_by_id(event.id)
+                    .one(&second)
+                    .await?
+                    .as_ref(),
+                Some(event)
+            );
         }
     }
-    for table in ["sys_events", "outbox_dispatch_attempts", "outbox_delivery_checkpoints", "sys_event_consumer_receipts"] {
+    for table in [
+        "sys_events",
+        "outbox_dispatch_attempts",
+        "outbox_delivery_checkpoints",
+        "sys_event_consumer_receipts",
+    ] {
         let locker = db.begin().await?;
-        locker.execute_unprepared(&format!("LOCK TABLE {table} IN SHARE MODE")).await?;
-        let denied = tokio::time::timeout(std::time::Duration::from_secs(2), retention.prune_once()).await;
+        locker
+            .execute_unprepared(&format!("LOCK TABLE {table} IN SHARE MODE"))
+            .await?;
+        let denied =
+            tokio::time::timeout(std::time::Duration::from_secs(2), retention.prune_once()).await;
         locker.rollback().await?;
-        assert!(denied.expect("retention must not wait on cascade relation write admission").is_err(), "{table}");
-        assert!(entity::Entity::find_by_id(delivered[0].id).one(&second).await?.is_some());
+        assert!(
+            denied
+                .expect("retention must not wait on cascade relation write admission")
+                .is_err(),
+            "{table}"
+        );
+        assert!(
+            entity::Entity::find_by_id(delivered[0].id)
+                .one(&second)
+                .await?
+                .is_some()
+        );
     }
     // Direct DELETE can already own the source row while the earlier
     // retention policy relation or a later history relation is fenced.
@@ -466,23 +686,44 @@ async fn postgres_retention_skips_locked_delivered_and_failed_events() -> TestRe
         let denied = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             second.execute_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Postgres, "DELETE FROM sys_events WHERE id = $1",
+                DatabaseBackend::Postgres,
+                "DELETE FROM sys_events WHERE id = $1",
                 [delivered[0].id.into()],
             )),
-        ).await;
+        )
+        .await;
         locker.rollback().await?;
-        assert!(denied.expect("direct DELETE must not wait on a late relation").is_err(), "{sql}");
-        assert_eq!(entity::Entity::find_by_id(delivered[0].id).one(&second).await?.as_ref(), Some(&delivered[0]));
+        assert!(
+            denied
+                .expect("direct DELETE must not wait on a late relation")
+                .is_err(),
+            "{sql}"
+        );
+        assert_eq!(
+            entity::Entity::find_by_id(delivered[0].id)
+                .one(&second)
+                .await?
+                .as_ref(),
+            Some(&delivered[0])
+        );
     }
-    let removed = second.execute_raw(Statement::from_sql_and_values(
-        DatabaseBackend::Postgres, "DELETE FROM sys_events WHERE id = $1",
-        [delivered[0].id.into()],
-    )).await?;
+    let removed = second
+        .execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "DELETE FROM sys_events WHERE id = $1",
+            [delivered[0].id.into()],
+        ))
+        .await?;
     assert_eq!(removed.rows_affected(), 1);
     let report = retention.prune_once().await?;
     assert_eq!((report.pruned, report.pruned_failed), (0, 1));
     for event in [&delivered[0], &failed[0]] {
-        assert!(entity::Entity::find_by_id(event.id).one(&second).await?.is_none());
+        assert!(
+            entity::Entity::find_by_id(event.id)
+                .one(&second)
+                .await?
+                .is_none()
+        );
     }
     Ok(())
 }
@@ -491,35 +732,74 @@ async fn postgres_retention_skips_locked_delivered_and_failed_events() -> TestRe
 async fn postgres_owner_receipt_integrity_and_retention_lock_order() -> TestResult<()> {
     use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()) };
-    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
-    let schema = db.query_one_raw(Statement::from_string(
-        DatabaseBackend::Postgres, "SELECT current_schema() AS schema_name",
-    )).await?.expect("schema").try_get::<String>("", "schema_name")?;
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
+    let schema = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT current_schema() AS schema_name",
+        ))
+        .await?
+        .expect("schema")
+        .try_get::<String>("", "schema_name")?;
     assert!(schema.starts_with("rustok_outbox_test_"));
-    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    assert!(
+        schema
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    );
     let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))?;
     let mut options = ConnectOptions::new(database_url);
-    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
     let second = Database::connect(options).await?;
-    second.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#)).await?;
+    second
+        .execute_unprepared(&format!(r#"SET search_path TO "{schema}""#))
+        .await?;
 
     let scope = OwnerOperationScope::Tenant(Uuid::new_v4());
     let request = serde_json::json!({"request": true});
-    let lease = match idempotency::admit(&db, scope, "owner", "terminal", "write", &request).await.unwrap() {
+    let lease = match idempotency::admit(&db, scope, "owner", "terminal", "write", &request)
+        .await
+        .unwrap()
+    {
         Admission::Run(lease) => lease,
         _ => panic!("fresh receipt"),
     };
-    let pending = match idempotency::admit(&db, scope, "owner", "nonterminal", "write", &request).await.unwrap() {
+    let pending = match idempotency::admit(&db, scope, "owner", "nonterminal", "write", &request)
+        .await
+        .unwrap()
+    {
         Admission::Run(lease) => lease,
         _ => panic!("fresh receipt"),
     };
-    assert!(db.execute_unprepared("DELETE FROM owner_operation_receipts").await.is_err());
-    assert!(db.execute_unprepared("UPDATE owner_operation_receipts SET request_hash = repeat('a', 64)").await.is_err());
-    idempotency::complete(&db, lease, &serde_json::json!({"ok": true})).await.unwrap();
-    idempotency::release_retryable(&db, pending,
-        &rustok_api::PortError::unavailable("test.retry", "retry")).await.unwrap();
+    assert!(
+        db.execute_unprepared("DELETE FROM owner_operation_receipts")
+            .await
+            .is_err()
+    );
+    assert!(
+        db.execute_unprepared("UPDATE owner_operation_receipts SET request_hash = repeat('a', 64)")
+            .await
+            .is_err()
+    );
+    idempotency::complete(&db, lease, &serde_json::json!({"ok": true}))
+        .await
+        .unwrap();
+    idempotency::release_retryable(
+        &db,
+        pending,
+        &rustok_api::PortError::unavailable("test.retry", "retry"),
+    )
+    .await
+    .unwrap();
 
     for sql in [
         "UPDATE owner_operation_receipts SET response_json = '{}' WHERE status = 'completed'",
@@ -531,49 +811,102 @@ async fn postgres_owner_receipt_integrity_and_retention_lock_order() -> TestResu
     ] {
         assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
     }
-    idempotency::verify_receipt_retention_policy(&db, None).await.unwrap();
-    assert!(idempotency::prune_terminal_receipts(&db, chrono::Duration::days(1), 10).await.is_err());
-    assert!(db.execute_unprepared("DELETE FROM owner_operation_receipts WHERE status = 'completed'").await.is_err());
+    idempotency::verify_receipt_retention_policy(&db, None)
+        .await
+        .unwrap();
+    assert!(
+        idempotency::prune_terminal_receipts(&db, chrono::Duration::days(1), 10)
+            .await
+            .is_err()
+    );
+    assert!(
+        db.execute_unprepared("DELETE FROM owner_operation_receipts WHERE status = 'completed'")
+            .await
+            .is_err()
+    );
 
     // Simulate coordinated reconfiguration. The direct DELETE obtains the
     // receipt row before its trigger sees the policy; it must not wait.
     let writer = db.begin().await?;
-    writer.execute_unprepared(
-        "UPDATE outbox_owner_receipt_retention_policy SET retention_ms = 86400000 WHERE id = 1"
-    ).await?;
-    let denied = tokio::time::timeout(std::time::Duration::from_secs(2),
-        second.execute_unprepared("DELETE FROM owner_operation_receipts WHERE status = 'completed'")
-    ).await.expect("reverse-order direct DELETE must not wait");
+    writer
+        .execute_unprepared(
+            "UPDATE outbox_owner_receipt_retention_policy SET retention_ms = 86400000 WHERE id = 1",
+        )
+        .await?;
+    let denied = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        second
+            .execute_unprepared("DELETE FROM owner_operation_receipts WHERE status = 'completed'"),
+    )
+    .await
+    .expect("reverse-order direct DELETE must not wait");
     assert!(denied.is_err());
     writer.commit().await?;
-    assert!(second.execute_unprepared("DELETE FROM owner_operation_receipts WHERE status = 'completed'").await.is_err());
-    assert!(idempotency::verify_receipt_retention_policy(&second, None).await.is_err());
-    assert_eq!(idempotency::prune_terminal_receipts(&second, chrono::Duration::days(1), 10).await.unwrap(), 0);
-    assert!(matches!(idempotency::admit(&second, scope, "owner", "terminal", "write", &request).await.unwrap(),
-        Admission::Replay(value) if value == serde_json::json!({"ok": true})));
-    assert!(matches!(idempotency::admit(&second, scope, "owner", "nonterminal", "write", &request).await.unwrap(),
-        Admission::Run(next) if next.operation_id == pending.operation_id && next.token != pending.token));
+    assert!(
+        second
+            .execute_unprepared("DELETE FROM owner_operation_receipts WHERE status = 'completed'")
+            .await
+            .is_err()
+    );
+    assert!(
+        idempotency::verify_receipt_retention_policy(&second, None)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        idempotency::prune_terminal_receipts(&second, chrono::Duration::days(1), 10)
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(
+        matches!(idempotency::admit(&second, scope, "owner", "terminal", "write", &request).await.unwrap(),
+        Admission::Replay(value) if value == serde_json::json!({"ok": true}))
+    );
+    assert!(
+        matches!(idempotency::admit(&second, scope, "owner", "nonterminal", "write", &request).await.unwrap(),
+        Admission::Run(next) if next.operation_id == pending.operation_id && next.token != pending.token)
+    );
     Ok(())
 }
 
 #[tokio::test]
-async fn postgres_consumer_receipt_integrity_fences_direct_registry_and_receipt_dml() -> TestResult<()> {
+async fn postgres_consumer_receipt_integrity_fences_direct_registry_and_receipt_dml()
+-> TestResult<()> {
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()) };
-    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
 
     let event = seed_event(&db).await?;
     let consumer = OutboxConsumer::new(db.clone());
     let key = "consumer.database-guard";
-    consumer.register_required_event_types(key, &[event.event_type.clone()]).await?;
+    consumer
+        .register_required_event_types(key, &[event.event_type.clone()])
+        .await?;
 
-    assert!(db.execute_unprepared(
-        "UPDATE sys_event_consumers SET created_at = CURRENT_TIMESTAMP"
-    ).await.is_err(), "registry identity/history cannot be rewritten");
-    assert!(db.execute_unprepared(&format!(
-        "DELETE FROM sys_event_consumers WHERE consumer_key = '{key}'"
-    )).await.is_err(), "raw SQL cannot retire an unacknowledged consumer");
-    assert!(db.execute_unprepared("TRUNCATE sys_event_consumers").await.is_err());
+    assert!(
+        db.execute_unprepared("UPDATE sys_event_consumers SET created_at = CURRENT_TIMESTAMP")
+            .await
+            .is_err(),
+        "registry identity/history cannot be rewritten"
+    );
+    assert!(
+        db.execute_unprepared(&format!(
+            "DELETE FROM sys_event_consumers WHERE consumer_key = '{key}'"
+        ))
+        .await
+        .is_err(),
+        "raw SQL cannot retire an unacknowledged consumer"
+    );
+    assert!(
+        db.execute_unprepared("TRUNCATE sys_event_consumers")
+            .await
+            .is_err()
+    );
 
     let forged_unregistered = format!(
         "INSERT INTO sys_event_consumer_receipts (outbox_event_id, consumer_key, event_type, acknowledged_at) VALUES ('{}', 'unregistered.consumer', '{}', CURRENT_TIMESTAMP)",
@@ -587,23 +920,46 @@ async fn postgres_consumer_receipt_integrity_fences_direct_registry_and_receipt_
     assert!(db.execute_unprepared(&forged_wrong_type).await.is_err());
 
     consumer.acknowledge_existing(key, event.id).await?;
-    assert!(db.execute_unprepared(
-        "UPDATE sys_event_consumer_receipts SET event_type = 'wrong.event'"
-    ).await.is_err(), "terminal ACK identity is immutable");
-    assert!(db.execute_unprepared(
-        "DELETE FROM sys_event_consumer_receipts"
-    ).await.is_err(), "receipt deletion is reserved for source-event retention");
-    assert!(db.execute_unprepared("TRUNCATE sys_event_consumer_receipts").await.is_err());
+    assert!(
+        db.execute_unprepared("UPDATE sys_event_consumer_receipts SET event_type = 'wrong.event'")
+            .await
+            .is_err(),
+        "terminal ACK identity is immutable"
+    );
+    assert!(
+        db.execute_unprepared("DELETE FROM sys_event_consumer_receipts")
+            .await
+            .is_err(),
+        "receipt deletion is reserved for source-event retention"
+    );
+    assert!(
+        db.execute_unprepared("TRUNCATE sys_event_consumer_receipts")
+            .await
+            .is_err()
+    );
 
-    let retired = db.execute_unprepared(&format!(
-        "DELETE FROM sys_event_consumers WHERE consumer_key = '{key}'"
-    )).await?;
-    assert_eq!(retired.rows_affected(), 1, "a fully drained registration may retire");
-    let count = db.query_one_raw(Statement::from_string(
-        DatabaseBackend::Postgres,
-        "SELECT COUNT(*) AS count FROM sys_event_consumer_receipts",
-    )).await?.expect("receipt count").try_get::<i64>("", "count")?;
-    assert_eq!(count, 1, "retirement preserves historical terminal receipts");
+    let retired = db
+        .execute_unprepared(&format!(
+            "DELETE FROM sys_event_consumers WHERE consumer_key = '{key}'"
+        ))
+        .await?;
+    assert_eq!(
+        retired.rows_affected(),
+        1,
+        "a fully drained registration may retire"
+    );
+    let count = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT COUNT(*) AS count FROM sys_event_consumer_receipts",
+        ))
+        .await?
+        .expect("receipt count")
+        .try_get::<i64>("", "count")?;
+    assert_eq!(
+        count, 1,
+        "retirement preserves historical terminal receipts"
+    );
     Ok(())
 }
 
@@ -616,8 +972,12 @@ async fn sqlite_event_envelope_and_consumer_hold_are_immutable() -> TestResult<(
 #[tokio::test]
 async fn postgres_event_envelope_and_consumer_hold_are_immutable() -> TestResult<()> {
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()) };
-    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
     assert_event_envelope_integrity(&db).await
 }
 
@@ -630,14 +990,20 @@ async fn post_acceptance_validation_failure_retries_original_identity() -> TestR
 #[tokio::test]
 async fn postgres_dispatch_attempt_history_and_retention() -> TestResult<()> {
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()) };
-    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
     assert_dispatch_attempt_history(&db).await
 }
 
 async fn assert_dispatch_attempt_history(db: &DatabaseConnection) -> TestResult<()> {
     let event = seed_event(db).await?;
-    let transport = Arc::new(AcceptedThenLocalFailure { accepted: Mutex::new(Vec::new()) });
+    let transport = Arc::new(AcceptedThenLocalFailure {
+        accepted: Mutex::new(Vec::new()),
+    });
     let relay = OutboxRelay::new(db.clone(), transport.clone()).with_config(RelayConfig {
         max_attempts: 3,
         backoff_base: std::time::Duration::from_millis(1),
@@ -645,24 +1011,37 @@ async fn assert_dispatch_attempt_history(db: &DatabaseConnection) -> TestResult<
         ..Default::default()
     });
     assert_eq!(relay.process_pending_once(None).await?, 1);
-    let row = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
+    let row = entity::Entity::find_by_id(event.id)
+        .one(db)
+        .await?
+        .expect("event");
     assert_eq!(row.status, SysEventStatus::Pending);
     assert_eq!(row.retry_count, 1);
     assert_eq!(relay.metrics().dlq_total, 0);
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     assert_eq!(relay.process_pending_once(None).await?, 1);
-    let row = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
+    let row = entity::Entity::find_by_id(event.id)
+        .one(db)
+        .await?
+        .expect("event");
     assert_eq!(row.status, SysEventStatus::Dispatched);
     assert_eq!(*transport.accepted.lock().await, vec![event.id, event.id]);
     async fn count_state(db: &DatabaseConnection, state: &str) -> TestResult<i64> {
         let sql = match state {
-            "confirmed" => "SELECT COUNT(*) AS count FROM outbox_dispatch_attempts WHERE state = 'confirmed'",
-            "uncertain" => "SELECT COUNT(*) AS count FROM outbox_dispatch_attempts WHERE state = 'uncertain'",
+            "confirmed" => {
+                "SELECT COUNT(*) AS count FROM outbox_dispatch_attempts WHERE state = 'confirmed'"
+            }
+            "uncertain" => {
+                "SELECT COUNT(*) AS count FROM outbox_dispatch_attempts WHERE state = 'uncertain'"
+            }
             "open" => "SELECT COUNT(*) AS count FROM outbox_dispatch_attempts WHERE state = 'open'",
             _ => unreachable!(),
         };
-        Ok(db.query_one_raw(Statement::from_string(db.get_database_backend(), sql))
-            .await?.expect("attempt count").try_get("", "count")?)
+        Ok(db
+            .query_one_raw(Statement::from_string(db.get_database_backend(), sql))
+            .await?
+            .expect("attempt count")
+            .try_get("", "count")?)
     }
     assert_eq!(count_state(db, "confirmed").await?, 1);
     assert_eq!(count_state(db, "uncertain").await?, 1);
@@ -678,11 +1057,16 @@ async fn assert_dispatch_attempt_history(db: &DatabaseConnection) -> TestResult<
         assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
     }
     if db.get_database_backend() == DatabaseBackend::Postgres {
-        for sql in ["TRUNCATE outbox_dispatch_attempts", "TRUNCATE outbox_delivery_checkpoints", "TRUNCATE sys_events CASCADE"] {
+        for sql in [
+            "TRUNCATE outbox_dispatch_attempts",
+            "TRUNCATE outbox_delivery_checkpoints",
+            "TRUNCATE sys_events CASCADE",
+        ] {
             assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
         }
     } else {
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await?;
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await?;
         for sql in [
             "INSERT OR REPLACE INTO outbox_dispatch_attempts SELECT * FROM outbox_dispatch_attempts",
             "INSERT OR REPLACE INTO outbox_delivery_checkpoints SELECT * FROM outbox_delivery_checkpoints",
@@ -694,7 +1078,8 @@ async fn assert_dispatch_attempt_history(db: &DatabaseConnection) -> TestResult<
     assert_eq!(count_state(db, "uncertain").await?, 1);
     let retention = rustok_outbox::OutboxRetention::new(db.clone()).with_config(
         rustok_outbox::OutboxRetentionConfig {
-            retention: chrono::Duration::milliseconds(1), ..Default::default()
+            retention: chrono::Duration::milliseconds(1),
+            ..Default::default()
         },
     );
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -707,31 +1092,62 @@ async fn assert_dispatch_attempt_history(db: &DatabaseConnection) -> TestResult<
 #[tokio::test]
 async fn postgres_direct_child_writes_reject_late_relation_locks() -> TestResult<()> {
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()) };
-    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
 
-    let schema = db.query_one_raw(Statement::from_string(
-        DatabaseBackend::Postgres, "SELECT current_schema() AS schema_name",
-    )).await?.expect("schema").try_get::<String>("", "schema_name")?;
+    let schema = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT current_schema() AS schema_name",
+        ))
+        .await?
+        .expect("schema")
+        .try_get::<String>("", "schema_name")?;
     assert!(schema.starts_with("rustok_outbox_test_"));
-    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    assert!(
+        schema
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    );
     let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))?;
     let mut options = ConnectOptions::new(database_url);
-    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
     let second = Database::connect(options).await?;
-    second.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#)).await?;
+    second
+        .execute_unprepared(&format!(r#"SET search_path TO "{schema}""#))
+        .await?;
 
-    async fn denied(db: &DatabaseConnection, second: &DatabaseConnection, lock: &str, write: &str) -> TestResult<()> {
+    async fn denied(
+        db: &DatabaseConnection,
+        second: &DatabaseConnection,
+        lock: &str,
+        write: &str,
+    ) -> TestResult<()> {
         let blocker = db.begin().await?;
         blocker.execute_unprepared(lock).await?;
         let result = tokio::time::timeout(
-            std::time::Duration::from_secs(2), second.execute_unprepared(write),
-        ).await;
+            std::time::Duration::from_secs(2),
+            second.execute_unprepared(write),
+        )
+        .await;
         blocker.rollback().await?;
-        let error = result.expect("late relation acquisition must not wait")
+        let error = result
+            .expect("late relation acquisition must not wait")
             .expect_err("late relation acquisition must fail");
-        assert!(error.to_string().contains("could not obtain lock on relation"), "{write}: {error}");
+        assert!(
+            error
+                .to_string()
+                .contains("could not obtain lock on relation"),
+            "{write}: {error}"
+        );
         Ok(())
     }
 
@@ -740,61 +1156,127 @@ async fn postgres_direct_child_writes_reject_late_relation_locks() -> TestResult
     rustok_outbox::migration::drop_outbox_relation_lock_fences(&manager).await?;
     rustok_outbox::migration::create_outbox_relation_lock_fences(&manager).await?;
     rustok_outbox::migration::create_outbox_relation_lock_fences(&manager).await?;
-    RelayConfig::default().verify_execution_admission(&db).await?;
+    RelayConfig::default()
+        .verify_execution_admission(&db)
+        .await?;
     db.execute_unprepared(&format!(
         "UPDATE sys_events SET claimed_by = 'raw-worker', claimed_at = clock_timestamp() WHERE id = '{}'", event.id,
     )).await?;
 
     let parent = "LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE";
     let checkpoint = format!(
-        "INSERT INTO outbox_delivery_checkpoints (event_id, route_key) VALUES ('{}', 'raw-route')", event.id,
+        "INSERT INTO outbox_delivery_checkpoints (event_id, route_key) VALUES ('{}', 'raw-route')",
+        event.id,
     );
     denied(&db, &second, parent, &checkpoint).await?;
-    assert_eq!(second.execute_unprepared(&checkpoint).await?.rows_affected(), 1);
+    assert_eq!(
+        second
+            .execute_unprepared(&checkpoint)
+            .await?
+            .rows_affected(),
+        1
+    );
     let attempt = format!(
         "INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) VALUES ('{}', '{}', 'raw-worker', clock_timestamp(), 'open')",
-        Uuid::new_v4(), event.id,
+        Uuid::new_v4(),
+        event.id,
     );
     denied(&db, &second, parent, &attempt).await?;
-    denied(&db, &second, "LOCK TABLE outbox_delivery_checkpoints IN ACCESS EXCLUSIVE MODE", &attempt).await?;
-    assert_eq!(second.execute_unprepared(&attempt).await?.rows_affected(), 1);
-    let topology = format!("UPDATE outbox_delivery_checkpoints SET local_required = false WHERE event_id = '{}'", event.id);
+    denied(
+        &db,
+        &second,
+        "LOCK TABLE outbox_delivery_checkpoints IN ACCESS EXCLUSIVE MODE",
+        &attempt,
+    )
+    .await?;
+    assert_eq!(
+        second.execute_unprepared(&attempt).await?.rows_affected(),
+        1
+    );
+    let topology = format!(
+        "UPDATE outbox_delivery_checkpoints SET local_required = false WHERE event_id = '{}'",
+        event.id
+    );
     denied(&db, &second, parent, &topology).await?;
-    denied(&db, &second, "LOCK TABLE outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE", &topology).await?;
-    assert_eq!(second.execute_unprepared(&topology).await?.rows_affected(), 1);
+    denied(
+        &db,
+        &second,
+        "LOCK TABLE outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE",
+        &topology,
+    )
+    .await?;
+    assert_eq!(
+        second.execute_unprepared(&topology).await?.rows_affected(),
+        1
+    );
 
     let consumer = OutboxConsumer::new(db.clone());
     let key = "consumer.raw-relation";
-    consumer.register_required_event_types(key, &[event.event_type.clone()]).await?;
+    consumer
+        .register_required_event_types(key, &[event.event_type.clone()])
+        .await?;
     let ack = format!(
         "INSERT INTO sys_event_consumer_receipts (outbox_event_id, consumer_key, event_type, acknowledged_at) VALUES ('{}', '{key}', '{}', clock_timestamp())",
         event.id, event.event_type,
     );
     denied(&db, &second, parent, &ack).await?;
-    denied(&db, &second, "LOCK TABLE sys_event_consumers IN ACCESS EXCLUSIVE MODE", &ack).await?;
+    denied(
+        &db,
+        &second,
+        "LOCK TABLE sys_event_consumers IN ACCESS EXCLUSIVE MODE",
+        &ack,
+    )
+    .await?;
     assert_eq!(second.execute_unprepared(&ack).await?.rows_affected(), 1);
     let retire = format!("DELETE FROM sys_event_consumers WHERE consumer_key = '{key}'");
-    denied(&db, &second, "LOCK TABLE sys_event_consumer_receipts IN ACCESS EXCLUSIVE MODE", &retire).await?;
+    denied(
+        &db,
+        &second,
+        "LOCK TABLE sys_event_consumer_receipts IN ACCESS EXCLUSIVE MODE",
+        &retire,
+    )
+    .await?;
     assert_eq!(second.execute_unprepared(&retire).await?.rows_affected(), 1);
 
-    let identity = format!("INSERT INTO outbox_event_identities (event_id) VALUES ('{}')", event.id);
+    let identity = format!(
+        "INSERT INTO outbox_event_identities (event_id) VALUES ('{}')",
+        event.id
+    );
     denied(&db, &second, parent, &identity).await?;
-    assert!(second.execute_unprepared(&identity).await.is_err(), "identity remains unique");
+    assert!(
+        second.execute_unprepared(&identity).await.is_err(),
+        "identity remains unique"
+    );
     // The source INSERT must not wait while reserving its permanent UUID.
     let blocker = db.begin().await?;
-    blocker.execute_unprepared("LOCK TABLE outbox_event_identities IN SHARE MODE").await?;
+    blocker
+        .execute_unprepared("LOCK TABLE outbox_event_identities IN SHARE MODE")
+        .await?;
     let result = tokio::time::timeout(std::time::Duration::from_secs(2), seed_event(&second)).await;
     blocker.rollback().await?;
-    assert!(result.expect("source INSERT must not wait on identity relation").is_err());
-    let count = db.query_one_raw(Statement::from_string(
-        DatabaseBackend::Postgres, "SELECT COUNT(*) AS count FROM sys_events",
-    )).await?.expect("source count").try_get::<i64>("", "count")?;
+    assert!(
+        result
+            .expect("source INSERT must not wait on identity relation")
+            .is_err()
+    );
+    let count = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT COUNT(*) AS count FROM sys_events",
+        ))
+        .await?
+        .expect("source count")
+        .try_get::<i64>("", "count")?;
     assert_eq!(count, 1, "failed reservation rolls back source INSERT");
     seed_event(&second).await?;
 
     // Late parent admission on invalid child deletes also fails promptly;
     // without contention the original immutability guards still reject them.
-    for table in ["outbox_dispatch_attempts", "outbox_delivery_checkpoints", "sys_event_consumer_receipts"] {
+    for table in [
+        "outbox_dispatch_attempts",
+        "outbox_delivery_checkpoints",
+        "sys_event_consumer_receipts",
+    ] {
         let delete = format!("DELETE FROM {table}");
         denied(&db, &second, parent, &delete).await?;
         assert!(second.execute_unprepared(&delete).await.is_err(), "{table}");
@@ -806,29 +1288,56 @@ async fn postgres_direct_child_writes_reject_late_relation_locks() -> TestResult
 async fn postgres_late_owner_and_consumer_admission_reject_table_contention() -> TestResult<()> {
     use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()) };
-    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
 
-    let schema = db.query_one_raw(Statement::from_string(
-        DatabaseBackend::Postgres, "SELECT current_schema() AS schema_name",
-    )).await?.expect("schema").try_get::<String>("", "schema_name")?;
+    let schema = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT current_schema() AS schema_name",
+        ))
+        .await?
+        .expect("schema")
+        .try_get::<String>("", "schema_name")?;
     assert!(schema.starts_with("rustok_outbox_test_"));
-    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    assert!(
+        schema
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    );
     let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))?;
     let mut options = ConnectOptions::new(database_url);
-    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
     let second = Database::connect(options).await?;
-    second.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#)).await?;
+    second
+        .execute_unprepared(&format!(r#"SET search_path TO "{schema}""#))
+        .await?;
 
     let event = seed_event(&db).await?;
     let consumer = OutboxConsumer::new(db.clone());
     let key = "consumer.table-fence";
-    consumer.register_required_event_types(key, &[event.event_type.clone()]).await?;
+    consumer
+        .register_required_event_types(key, &[event.event_type.clone()])
+        .await?;
     let lease = match idempotency::admit(
-        &db, OwnerOperationScope::Tenant(Uuid::new_v4()),
-        "owner", "table-fence", "write", &serde_json::json!({"request": true}),
-    ).await.unwrap() {
+        &db,
+        OwnerOperationScope::Tenant(Uuid::new_v4()),
+        "owner",
+        "table-fence",
+        "write",
+        &serde_json::json!({"request": true}),
+    )
+    .await
+    .unwrap()
+    {
         Admission::Run(lease) => lease,
         _ => panic!("fresh receipt"),
     };
@@ -844,9 +1353,15 @@ async fn postgres_late_owner_and_consumer_admission_reject_table_contention() ->
         let denied = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             OutboxConsumer::reserve_effect_in_transaction(&txn, key, event.id, &event.event_type),
-        ).await;
+        )
+        .await;
         blocker.rollback().await?;
-        assert!(denied.expect("late consumer ACK must not wait on a table fence").is_err(), "{sql}");
+        assert!(
+            denied
+                .expect("late consumer ACK must not wait on a table fence")
+                .is_err(),
+            "{sql}"
+        );
         txn.rollback().await?;
     }
 
@@ -860,19 +1375,38 @@ async fn postgres_late_owner_and_consumer_admission_reject_table_contention() ->
         let denied = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             idempotency::lock_current(&txn, lease),
-        ).await;
+        )
+        .await;
         blocker.rollback().await?;
-        assert!(denied.expect("late owner receipt must not wait on a table fence").is_err(), "{sql}");
+        assert!(
+            denied
+                .expect("late owner receipt must not wait on a table fence")
+                .is_err(),
+            "{sql}"
+        );
         txn.rollback().await?;
     }
 
     let txn = second.begin().await?;
     idempotency::lock_current(&txn, lease).await.unwrap();
-    assert!(OutboxConsumer::reserve_effect_in_transaction(&txn, key, event.id, &event.event_type).await?);
-    idempotency::complete(&txn, lease, &serde_json::json!({"ok": true})).await.unwrap();
+    assert!(
+        OutboxConsumer::reserve_effect_in_transaction(&txn, key, event.id, &event.event_type)
+            .await?
+    );
+    idempotency::complete(&txn, lease, &serde_json::json!({"ok": true}))
+        .await
+        .unwrap();
     txn.commit().await?;
     let duplicate = second.begin().await?;
-    assert!(!OutboxConsumer::reserve_effect_in_transaction(&duplicate, key, event.id, &event.event_type).await?);
+    assert!(
+        !OutboxConsumer::reserve_effect_in_transaction(
+            &duplicate,
+            key,
+            event.id,
+            &event.event_type
+        )
+        .await?
+    );
     duplicate.rollback().await?;
     Ok(())
 }
@@ -880,20 +1414,38 @@ async fn postgres_late_owner_and_consumer_admission_reject_table_contention() ->
 #[tokio::test]
 async fn postgres_dispatch_admission_refuses_child_table_contention() -> TestResult<()> {
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()) };
-    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
 
-    let schema = db.query_one_raw(Statement::from_string(
-        DatabaseBackend::Postgres, "SELECT current_schema() AS schema_name",
-    )).await?.expect("schema").try_get::<String>("", "schema_name")?;
+    let schema = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT current_schema() AS schema_name",
+        ))
+        .await?
+        .expect("schema")
+        .try_get::<String>("", "schema_name")?;
     assert!(schema.starts_with("rustok_outbox_test_"));
-    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    assert!(
+        schema
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    );
     let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))?;
     let mut options = ConnectOptions::new(database_url);
-    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
     let second = Database::connect(options).await?;
-    second.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#)).await?;
+    second
+        .execute_unprepared(&format!(r#"SET search_path TO "{schema}""#))
+        .await?;
 
     let target = Arc::new(MockTransport::default());
     let relay = OutboxRelay::new(second.clone(), target.clone());
@@ -907,18 +1459,32 @@ async fn postgres_dispatch_admission_refuses_child_table_contention() -> TestRes
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             relay.process_pending_once(Some(1)),
-        ).await;
+        )
+        .await;
         blocker.rollback().await?;
-        assert!(result.expect("dispatch admission must not wait on child table locks").is_err(), "{sql}");
+        assert!(
+            result
+                .expect("dispatch admission must not wait on child table locks")
+                .is_err(),
+            "{sql}"
+        );
         assert!(target.delivered().await.is_empty());
-        let row = entity::Entity::find_by_id(event.id).one(&db).await?.expect("event");
+        let row = entity::Entity::find_by_id(event.id)
+            .one(&db)
+            .await?
+            .expect("event");
         assert_eq!(row.status, SysEventStatus::Pending);
         assert_eq!(row.retry_count, 0);
         assert!(row.claimed_by.is_some());
         for table in ["outbox_dispatch_attempts", "outbox_delivery_checkpoints"] {
-            let count = db.query_one_raw(Statement::from_string(
-                DatabaseBackend::Postgres, format!("SELECT COUNT(*) AS count FROM {table}"),
-            )).await?.expect("history count").try_get::<i64>("", "count")?;
+            let count = db
+                .query_one_raw(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    format!("SELECT COUNT(*) AS count FROM {table}"),
+                ))
+                .await?
+                .expect("history count")
+                .try_get::<i64>("", "count")?;
             assert_eq!(count, 0, "{table}");
         }
     }
@@ -939,36 +1505,64 @@ async fn concurrent_consumer_ack_retries_without_waiting_for_the_source_row() ->
         return Ok(());
     }
 
-    let schema = db.query_one_raw(Statement::from_string(
-        DatabaseBackend::Postgres,
-        "SELECT current_schema() AS schema_name",
-    )).await?.expect("schema").try_get::<String>("", "schema_name")?;
+    let schema = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT current_schema() AS schema_name",
+        ))
+        .await?
+        .expect("schema")
+        .try_get::<String>("", "schema_name")?;
     assert!(schema.starts_with("rustok_outbox_test_"));
-    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    assert!(
+        schema
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    );
     let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))?;
     let mut options = ConnectOptions::new(database_url);
-    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
     let second = Database::connect(options).await?;
-    second.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#)).await?;
+    second
+        .execute_unprepared(&format!(r#"SET search_path TO "{schema}""#))
+        .await?;
 
     let envelope = seed_event(&db).await?;
     let consumer = rustok_outbox::OutboxConsumer::new(db.clone());
     let types = [envelope.event_type.clone()];
-    consumer.register_required_event_types("consumer.first", &types).await?;
-    consumer.register_required_event_types("consumer.second", &types).await?;
+    consumer
+        .register_required_event_types("consumer.first", &types)
+        .await?;
+    consumer
+        .register_required_event_types("consumer.second", &types)
+        .await?;
     let first_txn = db.begin().await?;
-    assert!(rustok_outbox::OutboxConsumer::reserve_effect_in_transaction(
-        &first_txn, "consumer.first", envelope.id, &envelope.event_type,
-    ).await?);
+    assert!(
+        rustok_outbox::OutboxConsumer::reserve_effect_in_transaction(
+            &first_txn,
+            "consumer.first",
+            envelope.id,
+            &envelope.event_type,
+        )
+        .await?
+    );
 
     let second_txn = second.begin().await?;
     let blocked = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         rustok_outbox::OutboxConsumer::acknowledge_in_transaction(
-            &second_txn, "consumer.second", envelope.id, &envelope.event_type,
+            &second_txn,
+            "consumer.second",
+            envelope.id,
+            &envelope.event_type,
         ),
-    ).await.expect("late ACK must return without waiting on the source row");
+    )
+    .await
+    .expect("late ACK must return without waiting on the source row");
     assert!(blocked.is_err());
     second_txn.rollback().await?;
 
@@ -978,26 +1572,45 @@ async fn concurrent_consumer_ack_retries_without_waiting_for_the_source_row() ->
     let blocked = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         transport.acknowledge(envelope.id),
-    ).await.expect("transport ACK must return without waiting on the source row");
+    )
+    .await
+    .expect("transport ACK must return without waiting on the source row");
     assert!(blocked.is_err());
     first_txn.commit().await?;
 
     let retry_txn = second.begin().await?;
     rustok_outbox::OutboxConsumer::acknowledge_in_transaction(
-        &retry_txn, "consumer.second", envelope.id, &envelope.event_type,
-    ).await?;
+        &retry_txn,
+        "consumer.second",
+        envelope.id,
+        &envelope.event_type,
+    )
+    .await?;
     retry_txn.commit().await?;
     let duplicate = second.begin().await?;
-    assert!(!rustok_outbox::OutboxConsumer::reserve_effect_in_transaction(
-        &duplicate, "consumer.first", envelope.id, &envelope.event_type,
-    ).await?);
+    assert!(
+        !rustok_outbox::OutboxConsumer::reserve_effect_in_transaction(
+            &duplicate,
+            "consumer.first",
+            envelope.id,
+            &envelope.event_type,
+        )
+        .await?
+    );
     duplicate.commit().await?;
-    let receipts = db.query_one_raw(Statement::from_string(
-        DatabaseBackend::Postgres,
-        "SELECT COUNT(*) AS count FROM sys_event_consumer_receipts",
-    )).await?.expect("receipt count").try_get::<i64>("", "count")?;
+    let receipts = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT COUNT(*) AS count FROM sys_event_consumer_receipts",
+        ))
+        .await?
+        .expect("receipt count")
+        .try_get::<i64>("", "count")?;
     assert_eq!(receipts, 2);
-    let pending = entity::Entity::find_by_id(envelope.id).one(&db).await?.expect("event");
+    let pending = entity::Entity::find_by_id(envelope.id)
+        .one(&db)
+        .await?
+        .expect("event");
     assert_eq!(pending.status, SysEventStatus::Pending);
     for sql in [
         "LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE",
@@ -1011,18 +1624,39 @@ async fn concurrent_consumer_ack_retries_without_waiting_for_the_source_row() ->
         let denied = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             transport.acknowledge(envelope.id),
-        ).await;
+        )
+        .await;
         blocker.rollback().await?;
-        assert!(denied.expect("transport ACK must not wait on a relation fence").is_err(), "{sql}");
-        assert_eq!(entity::Entity::find_by_id(envelope.id).one(&db).await?.as_ref(), Some(&pending));
+        assert!(
+            denied
+                .expect("transport ACK must not wait on a relation fence")
+                .is_err(),
+            "{sql}"
+        );
+        assert_eq!(
+            entity::Entity::find_by_id(envelope.id)
+                .one(&db)
+                .await?
+                .as_ref(),
+            Some(&pending)
+        );
     }
     let after_owner = rustok_outbox_storage::database_now(&second).await?;
     transport.acknowledge(envelope.id).await?;
-    let dispatched = entity::Entity::find_by_id(envelope.id).one(&second).await?.expect("event");
+    let dispatched = entity::Entity::find_by_id(envelope.id)
+        .one(&second)
+        .await?
+        .expect("event");
     assert_eq!(dispatched.status, SysEventStatus::Dispatched);
     assert!(dispatched.dispatched_at.is_some_and(|at| at >= after_owner));
     transport.acknowledge(envelope.id).await?;
-    assert_eq!(entity::Entity::find_by_id(envelope.id).one(&second).await?.as_ref(), Some(&dispatched));
+    assert_eq!(
+        entity::Entity::find_by_id(envelope.id)
+            .one(&second)
+            .await?
+            .as_ref(),
+        Some(&dispatched)
+    );
     Ok(())
 }
 
@@ -1134,20 +1768,27 @@ async fn relay_moves_to_dlq_on_max_retry() -> TestResult<()> {
 }
 
 async fn assert_execution_policy_integrity(db: &DatabaseConnection) -> TestResult<()> {
-    db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 1 WHERE id = 1").await?;
+    db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 1 WHERE id = 1")
+        .await?;
     let first = seed_event(db).await?;
     let second = seed_event(db).await?;
     async fn claim(db: &DatabaseConnection, id: Uuid) -> TestResult<()> {
         let mut row: entity::ActiveModel = entity::Entity::find_by_id(id)
-            .one(db).await?.expect("event").into();
+            .one(db)
+            .await?
+            .expect("event")
+            .into();
         row.claimed_by = Set(Some(format!("test-worker:{}", Uuid::new_v4())));
         row.claimed_at = Set(Some(rustok_outbox_storage::database_now(db).await?));
         row.update(db).await?;
         Ok(())
     }
     assert!(claim(db, first.id).await.is_err(), "unbound policy");
-    RelayConfig::default().verify_execution_admission(db).await?;
-    db.execute_unprepared("UPDATE outbox_execution_policy SET claim_ttl_ms = 5 WHERE id = 1").await?;
+    RelayConfig::default()
+        .verify_execution_admission(db)
+        .await?;
+    db.execute_unprepared("UPDATE outbox_execution_policy SET claim_ttl_ms = 5 WHERE id = 1")
+        .await?;
     let short_lease = RelayConfig {
         claim_ttl: std::time::Duration::from_millis(5),
         publish_timeout: std::time::Duration::from_millis(1),
@@ -1170,29 +1811,67 @@ async fn assert_execution_policy_integrity(db: &DatabaseConnection) -> TestResul
             assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
         }
     } else {
-        assert!(db.execute_unprepared("TRUNCATE outbox_execution_policy").await.is_err());
+        assert!(
+            db.execute_unprepared("TRUNCATE outbox_execution_policy")
+                .await
+                .is_err()
+        );
     }
 
     claim(db, first.id).await?;
-    let mut backdated: entity::ActiveModel = entity::Entity::find_by_id(first.id)
-        .one(db).await?.expect("claimed event").into();
-    backdated.claimed_at = Set(Some(
-        backdated.claimed_at.clone().expect("claim timestamp") - chrono::Duration::seconds(1)
-    ));
-    assert!(backdated.update(db).await.is_err(), "a live claim cannot be backdated");
+    let claimed = entity::Entity::find_by_id(first.id)
+        .one(db)
+        .await?
+        .expect("claimed event");
+    let claimed_at = claimed.claimed_at.expect("claim timestamp");
+    let mut backdated: entity::ActiveModel = claimed.into();
+    backdated.claimed_at = Set(Some(claimed_at - chrono::Duration::seconds(1)));
+    assert!(
+        backdated.update(db).await.is_err(),
+        "a live claim cannot be backdated"
+    );
     assert!(claim(db, second.id).await.is_err(), "live capacity");
-    assert!(db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 2").await.is_err());
-    assert!(db.execute_unprepared("UPDATE outbox_execution_policy SET claim_ttl_ms = 120000").await.is_err());
+    assert!(
+        db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 2")
+            .await
+            .is_err()
+    );
+    assert!(
+        db.execute_unprepared("UPDATE outbox_execution_policy SET claim_ttl_ms = 120000")
+            .await
+            .is_err()
+    );
 
     // Let the first lease expire naturally; never forge a backdated claim.
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     claim(db, second.id).await?;
-    assert!(claim(db, first.id).await.is_err(), "second live claim occupies capacity");
-    assert!(db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 2").await.is_err());
-    db.execute_unprepared("UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL").await?;
-    db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 2, claim_ttl_ms = 120000").await?;
-    assert!(RelayConfig::default().verify_execution_admission(db).await.is_err());
-    RelayConfig { claim_ttl: std::time::Duration::from_secs(120), ..Default::default() }.verify_execution_admission(db).await?;
+    assert!(
+        claim(db, first.id).await.is_err(),
+        "second live claim occupies capacity"
+    );
+    assert!(
+        db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 2")
+            .await
+            .is_err()
+    );
+    db.execute_unprepared("UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL")
+        .await?;
+    db.execute_unprepared(
+        "UPDATE outbox_execution_policy SET max_in_flight = 2, claim_ttl_ms = 120000",
+    )
+    .await?;
+    assert!(
+        RelayConfig::default()
+            .verify_execution_admission(db)
+            .await
+            .is_err()
+    );
+    RelayConfig {
+        claim_ttl: std::time::Duration::from_secs(120),
+        ..Default::default()
+    }
+    .verify_execution_admission(db)
+    .await?;
     claim(db, first.id).await?;
     claim(db, second.id).await?;
     Ok(())
@@ -1207,7 +1886,9 @@ async fn sqlite_execution_policy_integrity_rejects_reset_and_overbooking() -> Te
 #[tokio::test]
 async fn postgres_execution_policy_integrity_rejects_reset_and_overbooking() -> TestResult<()> {
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()) };
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
     if db.get_database_backend() != DatabaseBackend::Postgres {
         return Ok(());
     }
@@ -1234,7 +1915,8 @@ async fn relay_reclaims_stale_claims() -> TestResult<()> {
     claimed.update(&db).await?;
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
-    let relay = OutboxRelay::new(db.clone(), Arc::new(MockTransport::default())).with_config(config);
+    let relay =
+        OutboxRelay::new(db.clone(), Arc::new(MockTransport::default())).with_config(config);
 
     assert_eq!(relay.process_pending_once(None).await?, 1);
     let record = entity::Entity::find_by_id(envelope.id)
@@ -1278,14 +1960,23 @@ impl EventTransport for GatedTransport {
         Ok(())
     }
 
-    fn reliability_level(&self) -> ReliabilityLevel { ReliabilityLevel::Outbox }
-    fn as_any(&self) -> &dyn Any { self }
+    fn reliability_level(&self) -> ReliabilityLevel {
+        ReliabilityLevel::Outbox
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
 }
 
 fn relay_context() -> rustok_api::PortContext {
     rustok_api::PortContext::new(
-        "tenant-1", rustok_api::PortActor::service("outbox-test"), "en", "outbox-test",
-    ).with_idempotency_key("relay-pass").with_deadline(std::time::Duration::from_secs(10))
+        "tenant-1",
+        rustok_api::PortActor::service("outbox-test"),
+        "en",
+        "outbox-test",
+    )
+    .with_idempotency_key("relay-pass")
+    .with_deadline(std::time::Duration::from_secs(10))
 }
 
 #[tokio::test]
@@ -1299,27 +1990,62 @@ async fn relay_claims_only_available_slots_and_reports_each_clone_pass() -> Test
         release: Semaphore::new(0),
     });
     let relay = OutboxRelay::new(db.clone(), target.clone()).with_config(RelayConfig {
-        batch_size: 4, max_concurrency: 2, ..Default::default()
+        batch_size: 4,
+        max_concurrency: 2,
+        ..Default::default()
     });
     let clone = relay.clone();
     let first = tokio::spawn(async move {
-        OutboxRelayPort::process_pending_once(&relay, relay_context(),
-            OutboxRelayRunOnceRequest { max_batch_hint: Some(4) }).await
+        OutboxRelayPort::process_pending_once(
+            &relay,
+            relay_context(),
+            OutboxRelayRunOnceRequest {
+                max_batch_hint: Some(4),
+            },
+        )
+        .await
     });
-    tokio::time::timeout(std::time::Duration::from_secs(5), target.entered.acquire_many(2))
-        .await?.expect("gate open").forget();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        target.entered.acquire_many(2),
+    )
+    .await?
+    .expect("gate open")
+    .forget();
     let second = tokio::spawn(async move {
-        OutboxRelayPort::process_pending_once(&clone, relay_context(),
-            OutboxRelayRunOnceRequest { max_batch_hint: Some(4) }).await
+        OutboxRelayPort::process_pending_once(
+            &clone,
+            relay_context(),
+            OutboxRelayRunOnceRequest {
+                max_batch_hint: Some(4),
+            },
+        )
+        .await
     });
     let claimed = entity::Entity::find()
-        .filter(entity::Column::ClaimedBy.is_not_null()).all(&db).await?;
+        .filter(entity::Column::ClaimedBy.is_not_null())
+        .all(&db)
+        .await?;
     assert_eq!(claimed.len(), 2);
     target.release.add_permits(6);
     let first = first.await??;
     let second = second.await??;
-    assert_eq!((first.claimed_count, first.success_total, first.processed_total), (4, 4, 4));
-    assert_eq!((second.claimed_count, second.success_total, second.processed_total), (2, 2, 2));
+    assert_eq!(
+        (
+            first.claimed_count,
+            first.success_total,
+            first.processed_total
+        ),
+        (4, 4, 4)
+    );
+    assert_eq!(
+        (
+            second.claimed_count,
+            second.success_total,
+            second.processed_total
+        ),
+        (2, 2, 2)
+    );
     assert_eq!(first.failure_total + second.failure_total, 0);
     Ok(())
 }
@@ -1332,22 +2058,42 @@ async fn assert_durable_retry_policy(db: &DatabaseConnection) -> TestResult<()> 
         ..Default::default()
     };
     // An upgraded, TTL-bound schema still binds the complete retry tuple.
-    db.execute_unprepared("UPDATE outbox_execution_policy SET claim_ttl_ms = 60000 WHERE id = 1").await?;
-    assert!(db.execute_unprepared("UPDATE outbox_execution_policy SET retry_max_attempts = 3").await.is_err());
+    db.execute_unprepared("UPDATE outbox_execution_policy SET claim_ttl_ms = 60000 WHERE id = 1")
+        .await?;
+    assert!(
+        db.execute_unprepared("UPDATE outbox_execution_policy SET retry_max_attempts = 3")
+            .await
+            .is_err()
+    );
     config.verify_execution_admission(db).await?;
     let event = seed_event(db).await?;
-    let row = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
+    let row = entity::Entity::find_by_id(event.id)
+        .one(db)
+        .await?
+        .expect("event");
     for mismatch in [
-        RelayConfig { max_attempts: 1, ..config.clone() },
-        RelayConfig { backoff_base: std::time::Duration::from_millis(20), ..config.clone() },
-        RelayConfig { backoff_max: std::time::Duration::from_millis(200), ..config.clone() },
+        RelayConfig {
+            max_attempts: 1,
+            ..config.clone()
+        },
+        RelayConfig {
+            backoff_base: std::time::Duration::from_millis(20),
+            ..config.clone()
+        },
+        RelayConfig {
+            backoff_max: std::time::Duration::from_millis(200),
+            ..config.clone()
+        },
     ] {
         assert!(mismatch.verify_execution_admission(db).await.is_err());
         let target = Arc::new(MockTransport::default());
         let relay = OutboxRelay::new(db.clone(), target.clone()).with_config(mismatch);
         assert!(relay.process_pending_once(None).await.is_err());
         assert!(target.delivered().await.is_empty());
-        assert_eq!(entity::Entity::find_by_id(event.id).one(db).await?.as_ref(), Some(&row));
+        assert_eq!(
+            entity::Entity::find_by_id(event.id).one(db).await?.as_ref(),
+            Some(&row)
+        );
     }
     let mut claimed: entity::ActiveModel = row.into();
     claimed.claimed_by = Set(Some("retry-policy-test".into()));
@@ -1373,13 +2119,24 @@ async fn assert_durable_retry_policy(db: &DatabaseConnection) -> TestResult<()> 
         assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
     }
     if db.get_database_backend() == DatabaseBackend::Sqlite {
-        assert!(db.execute_unprepared("UPDATE outbox_execution_policy SET retry_backoff_base_ms = 10.5").await.is_err());
+        assert!(
+            db.execute_unprepared(
+                "UPDATE outbox_execution_policy SET retry_backoff_base_ms = 10.5"
+            )
+            .await
+            .is_err()
+        );
     }
-    db.execute_unprepared("UPDATE outbox_execution_policy SET retry_max_attempts = 4").await?;
+    db.execute_unprepared("UPDATE outbox_execution_policy SET retry_max_attempts = 4")
+        .await?;
     assert!(config.verify_execution_admission(db).await.is_err());
-    let changed = RelayConfig { max_attempts: 4, ..config };
+    let changed = RelayConfig {
+        max_attempts: 4,
+        ..config
+    };
     changed.verify_execution_admission(db).await?;
-    let relay = OutboxRelay::new(db.clone(), Arc::new(MockTransport::default())).with_config(changed);
+    let relay =
+        OutboxRelay::new(db.clone(), Arc::new(MockTransport::default())).with_config(changed);
     assert_eq!(relay.process_pending_once(None).await?, 1);
     Ok(())
 }
@@ -1392,33 +2149,59 @@ async fn sqlite_durable_retry_policy_rejects_replica_drift() -> TestResult<()> {
 #[tokio::test]
 async fn postgres_durable_retry_policy_rejects_replica_drift() -> TestResult<()> {
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()) };
-    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
     assert_durable_retry_policy(&db).await
 }
 
 #[tokio::test]
 async fn independent_relays_share_durable_capacity_and_ttl() -> TestResult<()> {
     let db = setup_sqlite_db().await?;
-    db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 2 WHERE id = 1").await?;
-    for _ in 0..4 { seed_event(&db).await?; }
-    let target = Arc::new(GatedTransport { entered: Semaphore::new(0), release: Semaphore::new(0) });
-    let config = RelayConfig { batch_size: 4, max_concurrency: 2, ..Default::default() };
-    let first = OutboxRelay::new(db.clone(), target.clone()).with_config(config.clone());
-    let other = OutboxRelay::new(db.clone(), Arc::new(MockTransport::default())).with_config(config.clone());
-    let mismatched = OutboxRelay::new(db.clone(), Arc::new(MockTransport::default())).with_config(RelayConfig {
-        claim_ttl: std::time::Duration::from_secs(120), ..config
+    db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 2 WHERE id = 1")
+        .await?;
+    for _ in 0..4 {
+        seed_event(&db).await?;
+    }
+    let target = Arc::new(GatedTransport {
+        entered: Semaphore::new(0),
+        release: Semaphore::new(0),
     });
+    let config = RelayConfig {
+        batch_size: 4,
+        max_concurrency: 2,
+        ..Default::default()
+    };
+    let first = OutboxRelay::new(db.clone(), target.clone()).with_config(config.clone());
+    let other = OutboxRelay::new(db.clone(), Arc::new(MockTransport::default()))
+        .with_config(config.clone());
+    let mismatched =
+        OutboxRelay::new(db.clone(), Arc::new(MockTransport::default())).with_config(RelayConfig {
+            claim_ttl: std::time::Duration::from_secs(120),
+            ..config
+        });
     let pass = tokio::spawn(async move { first.process_pending_once(None).await });
-    tokio::time::timeout(std::time::Duration::from_secs(5), target.entered.acquire_many(2))
-        .await?.expect("gate open").forget();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        target.entered.acquire_many(2),
+    )
+    .await?
+    .expect("gate open")
+    .forget();
     assert_eq!(other.process_pending_once(None).await?, 0);
     assert!(mismatched.process_pending_once(None).await.is_err());
     target.release.add_permits(1);
     tokio::time::timeout(std::time::Duration::from_secs(5), target.entered.acquire())
-        .await?.expect("sliding-window refill").forget();
+        .await?
+        .expect("sliding-window refill")
+        .forget();
     let claimed = entity::Entity::find()
-        .filter(entity::Column::ClaimedBy.is_not_null()).all(&db).await?;
+        .filter(entity::Column::ClaimedBy.is_not_null())
+        .all(&db)
+        .await?;
     assert_eq!(claimed.len(), 2);
     target.release.add_permits(3);
     assert_eq!(pass.await??, 4);

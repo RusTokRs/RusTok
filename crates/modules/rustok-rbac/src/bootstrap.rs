@@ -277,7 +277,8 @@ where
         let ensured_role = self.ensure_role(tenant_id, &role).await?;
         // The role must precede shared permission keys. A caller may already
         // own a wider ordered role set, so never wait on a late role fence.
-        self.lock_assignment_role(tenant_id, &role, ensured_role.id).await?;
+        self.lock_assignment_role(tenant_id, &role, ensured_role.id)
+            .await?;
 
         if reconcile_existing_role || ensured_role.created {
             self.reconcile_role_permissions(ensured_role.id, tenant_id, &role)
@@ -299,7 +300,12 @@ where
         // Use the same (resource, action) order as control-plane grant writes.
         let defaults = Rbac::permissions_for_role(role);
         let mut ordered = defaults.iter().collect::<Vec<_>>();
-        ordered.sort_by_cached_key(|permission| (permission.resource.to_string(), permission.action.to_string()));
+        ordered.sort_by_cached_key(|permission| {
+            (
+                permission.resource.to_string(),
+                permission.action.to_string(),
+            )
+        });
         for permission in ordered {
             let permission_id = self.ensure_permission(tenant_id, permission).await?;
             self.ensure_role_permission(role_id, permission_id).await?;
@@ -738,9 +744,10 @@ mod tests {
             PostgresTransactionConflict, rollback_for_transaction_retry,
         };
 
-        let db = sea_orm::Database::connect(
-            std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap(),
-        ).await.unwrap();
+        let db =
+            sea_orm::Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+                .await
+                .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("rbac_assignment_retry_{}", Uuid::new_v4().simple());
         let tenant = Uuid::new_v4();
@@ -750,19 +757,28 @@ mod tests {
              CREATE TABLE {schema}.roles (id UUID PRIMARY KEY, tenant_id UUID NOT NULL,
                  slug TEXT NOT NULL, is_system BOOLEAN NOT NULL);
              INSERT INTO {schema}.roles VALUES ('{role}', '{tenant}', 'admin', TRUE)"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
 
         let holder = db.begin().await.unwrap();
-        holder.execute_unprepared(&format!("SELECT id FROM {schema}.roles FOR UPDATE"))
-            .await.unwrap();
+        holder
+            .execute_unprepared(&format!("SELECT id FROM {schema}.roles FOR UPDATE"))
+            .await
+            .unwrap();
         let contender = db.begin().await.unwrap();
-        contender.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
-            .await.unwrap();
+        contender
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         let writer = ConnectionRoleAssignmentWriter { db: &contender };
         let error = tokio::time::timeout(
             std::time::Duration::from_secs(3),
             writer.lock_assignment_role(tenant, &UserRole::Admin, role),
-        ).await.expect("late assignment fence must not wait").unwrap_err();
+        )
+        .await
+        .expect("late assignment fence must not wait")
+        .unwrap_err();
         let RbacRoleAssignmentError::Statement(error) = error else {
             panic!("driver failure must retain its original type");
         };
@@ -770,16 +786,26 @@ mod tests {
             PostgresTransactionConflict::classify(DbBackend::Postgres, &error),
             Some(PostgresTransactionConflict::LockUnavailable)
         );
-        assert!(rollback_for_transaction_retry(contender, &error, 1).await.unwrap());
+        assert!(
+            rollback_for_transaction_retry(contender, &error, 1)
+                .await
+                .unwrap()
+        );
         holder.rollback().await.unwrap();
 
         let retry = db.begin().await.unwrap();
-        retry.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
-            .await.unwrap();
+        retry
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         ConnectionRoleAssignmentWriter { db: &retry }
-            .lock_assignment_role(tenant, &UserRole::Admin, role).await.unwrap();
+            .lock_assignment_role(tenant, &UserRole::Admin, role)
+            .await
+            .unwrap();
         retry.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

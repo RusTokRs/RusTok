@@ -206,7 +206,7 @@ mod serialization_tests {
 }
 
 mod partitioning_tests {
-    use rustok_iggy::partitioning::{tenant_partition_index, partition_key};
+    use rustok_iggy::partitioning::{partition_key, tenant_partition_index};
     use uuid::Uuid;
 
     #[test]

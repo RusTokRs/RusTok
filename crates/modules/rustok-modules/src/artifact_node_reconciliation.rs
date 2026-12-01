@@ -1297,7 +1297,9 @@ where
         if topology.topology_digest != command.topology_digest {
             return Err(ModuleArtifactNodeReconciliationError::TopologyDigestMismatch);
         }
-        let transaction = crate::backend::begin_fenced_transaction(&self.db).await.map_err(store_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
@@ -1315,8 +1317,13 @@ where
             return replay_request(&operation);
         }
         lock_installation_slugs(
-            &transaction, topology.assignments.iter().map(|target| target.installation_id),
-        ).await?;
+            &transaction,
+            topology
+                .assignments
+                .iter()
+                .map(|target| target.installation_id),
+        )
+        .await?;
         let state = load_state(&transaction, true).await?;
         if state.revision != command.expected_reconciliation_state_revision {
             return Err(ModuleArtifactNodeReconciliationError::RevisionConflict {
@@ -1662,7 +1669,8 @@ where
             && phase_counts.prepared + phase_counts.healthy == target_assignments
         {
             if phase_counts.healthy == target_assignments {
-                validate_reconciliation_installation_identities(&transaction, &reconciliation).await?;
+                validate_reconciliation_installation_identities(&transaction, &reconciliation)
+                    .await?;
                 activate_healthy_assignments(&transaction, command.reconciliation_id).await?;
                 next_status = ModuleArtifactNodeReconciliationStatus::Converged;
                 observed_reconciliation_id = Some(reconciliation.reconciliation_id);
@@ -2203,8 +2211,12 @@ async fn lock_installation_slugs(
     let slugs: BTreeSet<_> = locators.values().cloned().collect();
     for slug in slugs {
         crate::installation::acquire_artifact_activation_lock(
-            tx, &crate::ModuleInstallationScope::Platform, &slug,
-        ).await.map_err(store_error)?;
+            tx,
+            &crate::ModuleInstallationScope::Platform,
+            &slug,
+        )
+        .await
+        .map_err(store_error)?;
     }
     for (id, slug) in locators {
         if installation_slug(tx, id).await? != slug {
@@ -2219,11 +2231,18 @@ async fn installation_slug(
     id: Uuid,
 ) -> Result<String, ModuleArtifactNodeReconciliationError> {
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
-    let row = tx.query_one_raw(Statement::from_sql_and_values(
-        backend.db_backend(),
-        format!("SELECT slug FROM module_artifact_installations WHERE installation_id = {}", backend.placeholder(1)),
-        vec![backend.uuid_value(id)],
-    )).await.map_err(store_error)?.ok_or(ModuleArtifactNodeReconciliationError::StaleReconciliation)?;
+    let row = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT slug FROM module_artifact_installations WHERE installation_id = {}",
+                backend.placeholder(1)
+            ),
+            vec![backend.uuid_value(id)],
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or(ModuleArtifactNodeReconciliationError::StaleReconciliation)?;
     let slug: String = row.try_get("", "slug").map_err(store_error)?;
     if !rustok_api::is_valid_module_slug(&slug) {
         return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
@@ -2235,14 +2254,18 @@ async fn desired_installation_ids(
     tx: &DatabaseTransaction,
     desired_id: Option<Uuid>,
 ) -> Result<BTreeSet<Uuid>, ModuleArtifactNodeReconciliationError> {
-    let Some(desired_id) = desired_id else { return Ok(BTreeSet::new()); };
+    let Some(desired_id) = desired_id else {
+        return Ok(BTreeSet::new());
+    };
     let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
     let rows = tx.query_all_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!("SELECT DISTINCT installation_id FROM module_artifact_node_reconciliation_assignments WHERE reconciliation_id = {} LIMIT {}", backend.placeholder(1), MAX_TARGET_ASSIGNMENTS + 1),
         vec![backend.uuid_value(desired_id)],
     )).await.map_err(store_error)?;
-    let ids = rows.iter().map(|row| uuid_from_row(row, "installation_id", backend).map_err(store_error))
+    let ids = rows
+        .iter()
+        .map(|row| uuid_from_row(row, "installation_id", backend).map_err(store_error))
         .collect::<Result<BTreeSet<_>, _>>()?;
     if ids.is_empty() || ids.len() > MAX_TARGET_ASSIGNMENTS {
         return Err(ModuleArtifactNodeReconciliationError::StaleReconciliation);
@@ -3986,12 +4009,19 @@ mod tests {
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_reconciliation_waits_for_slug_before_state_and_allows_fk_reads() {
         use std::time::Duration;
-        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("reconciliation_lock_order_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        setup.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        setup
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         setup.execute_unprepared(
             "CREATE TABLE module_artifact_activation_locks (scope_kind TEXT NOT NULL, scope_tenant_key TEXT NOT NULL, slug TEXT NOT NULL, PRIMARY KEY (scope_kind, scope_tenant_key, slug));
              CREATE TABLE module_artifact_installations (installation_id UUID PRIMARY KEY, slug TEXT NOT NULL, scope_kind TEXT NOT NULL, manifest_digest TEXT NOT NULL, payload_digest TEXT NOT NULL, payload_kind TEXT NOT NULL, dependency_graph_revision BIGINT NOT NULL, dependency_graph_digest TEXT NOT NULL, capability_grant_revision BIGINT NOT NULL, runtime_abi TEXT NOT NULL);
@@ -4013,40 +4043,70 @@ mod tests {
         setup.commit().await.unwrap();
 
         let effect = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        effect.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        effect
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         lock_installation_slugs(&effect, [id]).await.unwrap();
         let worker_db = db.clone();
         let worker_schema = schema.clone();
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let mut worker = tokio::spawn(async move {
-            let tx = crate::backend::begin_fenced_transaction(&worker_db).await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {worker_schema}")).await.unwrap();
+            let tx = crate::backend::begin_fenced_transaction(&worker_db)
+                .await
+                .unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {worker_schema}"))
+                .await
+                .unwrap();
             ready_tx.send(()).unwrap();
             let result = lock_desired_state_after_slugs(&tx).await;
             tx.rollback().await.unwrap();
             result
         });
         ready_rx.await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(150), &mut worker).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut worker)
+                .await
+                .is_err()
+        );
         // If reconciliation owned the state first, this would form a cycle.
-        tokio::time::timeout(Duration::from_secs(3), load_state_with_lock(&effect, StateLock::Shared))
-            .await.expect("slug waiter must not hold the state row").unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            load_state_with_lock(&effect, StateLock::Shared),
+        )
+        .await
+        .expect("slug waiter must not hold the state row")
+        .unwrap();
         effect.commit().await.unwrap();
         worker.await.unwrap().unwrap();
 
         let writer = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        writer
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         lock_desired_state_after_slugs(&writer).await.unwrap();
-        load_current_installation_identity(&writer, id, true).await.unwrap();
+        load_current_installation_identity(&writer, id, true)
+            .await
+            .unwrap();
         let child = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        child.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        child
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         // FK KEY SHARE must remain compatible with read-only identity locks.
-        tokio::time::timeout(Duration::from_secs(3), child.execute_unprepared(
-            &format!("INSERT INTO child_effect VALUES ('{id}')"),
-        )).await.expect("FK must not wait on read-only identity evidence").unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            child.execute_unprepared(&format!("INSERT INTO child_effect VALUES ('{id}')")),
+        )
+        .await
+        .expect("FK must not wait on read-only identity evidence")
+        .unwrap();
         child.commit().await.unwrap();
         writer.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -4060,49 +4120,128 @@ mod tests {
         insert_installation(&db, second).await;
         db.execute_unprepared(&format!("UPDATE module_artifact_installations SET slug = 'other_module' WHERE installation_id = '{second}'")).await.unwrap();
         let mut targets = vec![
-            ModuleArtifactNodeAssignmentTarget { node_id: node_a, installation_id: first },
-            ModuleArtifactNodeAssignmentTarget { node_id: node_b, installation_id: second },
+            ModuleArtifactNodeAssignmentTarget {
+                node_id: node_a,
+                installation_id: first,
+            },
+            ModuleArtifactNodeAssignmentTarget {
+                node_id: node_b,
+                installation_id: second,
+            },
         ];
         targets.sort_by_key(assignment_sort_key);
-        let topology_digest = module_artifact_node_topology_digest("topology:two-nodes", &targets).unwrap();
+        let topology_digest =
+            module_artifact_node_topology_digest("topology:two-nodes", &targets).unwrap();
         let service = SeaOrmModuleArtifactNodeReconciliationService::with_infrastructure(
-            db.clone(), AllowAuthorizer, FixedTopology(ModuleArtifactNodeTopologySnapshot {
-                topology_reference: "topology:two-nodes".into(), topology_digest: topology_digest.clone(), assignments: targets,
+            db.clone(),
+            AllowAuthorizer,
+            FixedTopology(ModuleArtifactNodeTopologySnapshot {
+                topology_reference: "topology:two-nodes".into(),
+                topology_digest: topology_digest.clone(),
+                assignments: targets,
             }),
             ControlPlaneInfrastructure::default()
                 .with_transactional_event_writer(Arc::new(CapturingEventWriter::default())),
         );
-        let created = service.request(ModuleArtifactNodeReconciliationRequest {
-            expected_reconciliation_state_revision: 0,
-            policy_revision: digest('a'), topology_digest,
-            context: ModuleCommandContext {
-                actor_id: Uuid::new_v4(), tenant_id: None, trace_id: "test:stale-other-member".into(),
-                correlation_id: Uuid::new_v4(), idempotency_key: Uuid::new_v4(),
-            },
-        }).await.unwrap();
+        let created = service
+            .request(ModuleArtifactNodeReconciliationRequest {
+                expected_reconciliation_state_revision: 0,
+                policy_revision: digest('a'),
+                topology_digest,
+                context: ModuleCommandContext {
+                    actor_id: Uuid::new_v4(),
+                    tenant_id: None,
+                    trace_id: "test:stale-other-member".into(),
+                    correlation_id: Uuid::new_v4(),
+                    idempotency_key: Uuid::new_v4(),
+                },
+            })
+            .await
+            .unwrap();
         for node_id in [node_a, node_b] {
-            let work = service.claim_assignment(ModuleArtifactNodeAssignmentClaimCommand {
-                node_id, agent_id: "node-agent-a".into(),
-            }).await.unwrap().unwrap();
-            service.report(report_from_work(&work, ModuleReconciliationPhase::Prepared, None, None, Uuid::new_v4())).await.unwrap();
+            let work = service
+                .claim_assignment(ModuleArtifactNodeAssignmentClaimCommand {
+                    node_id,
+                    agent_id: "node-agent-a".into(),
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            service
+                .report(report_from_work(
+                    &work,
+                    ModuleReconciliationPhase::Prepared,
+                    None,
+                    None,
+                    Uuid::new_v4(),
+                ))
+                .await
+                .unwrap();
         }
-        let evidence = || Some(ModuleReconciliationEvidence { reference: "evidence:node".into(), digest: digest('e') });
-        let work_a = service.claim_assignment(ModuleArtifactNodeAssignmentClaimCommand {
-            node_id: node_a, agent_id: "node-agent-a".into(),
-        }).await.unwrap().unwrap();
-        service.report(report_from_work(&work_a, ModuleReconciliationPhase::Healthy, evidence(), None, Uuid::new_v4())).await.unwrap();
-        let work_b = service.claim_assignment(ModuleArtifactNodeAssignmentClaimCommand {
-            node_id: node_b, agent_id: "node-agent-a".into(),
-        }).await.unwrap().unwrap();
-        db.execute_unprepared(&format!("UPDATE module_artifact_admissions SET revision = 2 WHERE installation_id = '{first}'")).await.unwrap();
+        let evidence = || {
+            Some(ModuleReconciliationEvidence {
+                reference: "evidence:node".into(),
+                digest: digest('e'),
+            })
+        };
+        let work_a = service
+            .claim_assignment(ModuleArtifactNodeAssignmentClaimCommand {
+                node_id: node_a,
+                agent_id: "node-agent-a".into(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        service
+            .report(report_from_work(
+                &work_a,
+                ModuleReconciliationPhase::Healthy,
+                evidence(),
+                None,
+                Uuid::new_v4(),
+            ))
+            .await
+            .unwrap();
+        let work_b = service
+            .claim_assignment(ModuleArtifactNodeAssignmentClaimCommand {
+                node_id: node_b,
+                agent_id: "node-agent-a".into(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        db.execute_unprepared(&format!(
+            "UPDATE module_artifact_admissions SET revision = 2 WHERE installation_id = '{first}'"
+        ))
+        .await
+        .unwrap();
         assert!(matches!(
-            service.report(report_from_work(&work_b, ModuleReconciliationPhase::Healthy, evidence(), None, Uuid::new_v4())).await,
+            service
+                .report(report_from_work(
+                    &work_b,
+                    ModuleReconciliationPhase::Healthy,
+                    evidence(),
+                    None,
+                    Uuid::new_v4()
+                ))
+                .await,
             Err(ModuleArtifactNodeReconciliationError::StaleReconciliation)
         ));
         assert!(service.state().await.unwrap().converged_id().is_none());
         let current = service.get(created.reconciliation_id).await.unwrap();
-        assert_eq!(current.status, ModuleArtifactNodeReconciliationStatus::Activating);
-        assert_eq!(current.assignments.iter().find(|a| a.node_id == node_b).unwrap().phase, ModuleReconciliationPhase::Prepared);
+        assert_eq!(
+            current.status,
+            ModuleArtifactNodeReconciliationStatus::Activating
+        );
+        assert_eq!(
+            current
+                .assignments
+                .iter()
+                .find(|a| a.node_id == node_b)
+                .unwrap()
+                .phase,
+            ModuleReconciliationPhase::Prepared
+        );
     }
 
     #[tokio::test]

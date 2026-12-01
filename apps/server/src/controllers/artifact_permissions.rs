@@ -298,13 +298,11 @@ fn map_assignment_error(error: ArtifactPermissionAssignmentError) -> Error {
                 "The original operation receipt is no longer available; the key cannot be reused",
             ))
         }
-        ArtifactPermissionAssignmentError::OperationBusy => {
-            http_error(rustok_web::HttpError::new(
-                StatusCode::CONFLICT,
-                "idempotency_in_progress",
-                "Artifact permission operation is in progress; retry with the same key",
-            ))
-        }
+        ArtifactPermissionAssignmentError::OperationBusy => http_error(rustok_web::HttpError::new(
+            StatusCode::CONFLICT,
+            "idempotency_in_progress",
+            "Artifact permission operation is in progress; retry with the same key",
+        )),
         ArtifactPermissionAssignmentError::Database(_error) => {
             tracing::error!(
                 error_code = "artifact_permission_assignment_database_failed",
@@ -496,7 +494,8 @@ mod tests {
         assert!(matches!(conflict, Error::Http(ref e) if e.status == StatusCode::CONFLICT));
         let busy = super::map_assignment_error(ArtifactPermissionAssignmentError::OperationBusy);
         assert!(matches!(busy, Error::Http(ref e) if e.status == StatusCode::CONFLICT));
-        let retired = super::map_assignment_error(ArtifactPermissionAssignmentError::OperationRetired);
+        let retired =
+            super::map_assignment_error(ArtifactPermissionAssignmentError::OperationRetired);
         assert!(matches!(retired, Error::Http(ref e) if e.status == StatusCode::CONFLICT));
     }
 }

@@ -676,13 +676,10 @@ where
 
         let (transaction, guard) = match (self.effect_authorizer.as_ref(), call) {
             (Some(authorizer), Some(call)) => {
-                let (transaction, guard) = begin_artifact_capability_effect(
-                    &self.db,
-                    call,
-                    authorizer.as_ref(),
-                )
-                .await
-                .map_err(|_| ArtifactSecretError::PolicyDenied)?;
+                let (transaction, guard) =
+                    begin_artifact_capability_effect(&self.db, call, authorizer.as_ref())
+                        .await
+                        .map_err(|_| ArtifactSecretError::PolicyDenied)?;
                 (transaction, Some(guard))
             }
             _ => (self.db.begin().await.map_err(storage_error)?, None),
@@ -730,9 +727,13 @@ where
             .await
             .map_err(storage_error)?;
         if let Some(guard) = guard {
-            commit_artifact_capability_effect(transaction, guard, &CapabilityName::new("platform.secrets").expect("static capability name"))
-                .await
-                .map_err(|_| ArtifactSecretError::PolicyDenied)?;
+            commit_artifact_capability_effect(
+                transaction,
+                guard,
+                &CapabilityName::new("platform.secrets").expect("static capability name"),
+            )
+            .await
+            .map_err(|_| ArtifactSecretError::PolicyDenied)?;
         } else {
             transaction.commit().await.map_err(storage_error)?;
         }
@@ -907,10 +908,8 @@ where
                 .ok_or(ArtifactSecretError::HandleUnavailable)?;
             let current_resolver: String =
                 row.try_get("", "resolver_alias").map_err(storage_error)?;
-            let current_key: String =
-                row.try_get("", "resolver_key").map_err(storage_error)?;
-            let current_revision: i64 =
-                row.try_get("", "revision").map_err(storage_error)?;
+            let current_key: String = row.try_get("", "resolver_key").map_err(storage_error)?;
+            let current_revision: i64 = row.try_get("", "revision").map_err(storage_error)?;
             if current_resolver != resolver
                 || current_key != key
                 || positive_receipt_revision(current_revision)? != revision
@@ -998,15 +997,18 @@ where
         let reference = capability_reference(call)?;
         let handle = self
             .handles
-            .acquire_handle_for_call(ArtifactSecretHandleRequest {
-                scope: self.scope.clone(),
-                reference: reference.to_string(),
-                execution_id: call.execution_id,
-                subject: call.subject.clone(),
-                phase: call.context.phase,
-                actor_id: call.context.actor_id.clone(),
-                trace_id: call.context.trace_id.clone(),
-            }, call)
+            .acquire_handle_for_call(
+                ArtifactSecretHandleRequest {
+                    scope: self.scope.clone(),
+                    reference: reference.to_string(),
+                    execution_id: call.execution_id,
+                    subject: call.subject.clone(),
+                    phase: call.context.phase,
+                    actor_id: call.context.actor_id.clone(),
+                    trace_id: call.context.trace_id.clone(),
+                },
+                call,
+            )
             .await
             .map_err(|error| secret_capability_error(&call.capability, error))?;
         Ok(CapabilityResponse {
@@ -1069,9 +1071,7 @@ where
             scope,
         );
         let broker = match self.effect_authorizer.as_ref() {
-            Some(authorizer) => {
-                broker.with_sql_effect_authorizer(Arc::clone(authorizer))
-            }
+            Some(authorizer) => broker.with_sql_effect_authorizer(Arc::clone(authorizer)),
             None => return Err(SandboxError::CapabilityDenied(capability.clone())),
         };
         Ok(Arc::new(broker))

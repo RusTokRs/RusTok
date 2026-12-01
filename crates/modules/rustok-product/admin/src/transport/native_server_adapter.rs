@@ -6,9 +6,8 @@ use crate::model::{
     BindCategoryAttributeDraft, BindSchemaAttributeDraft, CatalogCategoryDraft,
     CatalogCategoryList, CategoryAttributeGroupDraft, ProductAttributeDraft, ProductAttributeList,
     ProductAttributeOptionDraft, ProductAttributeSchemaDraft, ProductAttributeSchemaGroupDraft,
-    ProductAttributeSchemaList, ProductAttributeValueItem,
-    ProductAttributeValuePatchDraft, ProductCatalogSearchOptions, ProductEffectiveForm,
-    SetCategorySchemaModeDraft,
+    ProductAttributeSchemaList, ProductAttributeValueItem, ProductAttributeValuePatchDraft,
+    ProductCatalogSearchOptions, ProductEffectiveForm, SetCategorySchemaModeDraft,
 };
 #[cfg(feature = "ssr")]
 use crate::model::{
@@ -592,11 +591,10 @@ fn service_from_context(
         .shared_get::<rustok_outbox::TransactionalEventBus>()
         .ok_or_else(map_product_internal_error)?;
     let taxonomy_port = product_taxonomy_port_from_context(runtime_ctx)?;
-    Ok(rustok_product::ProductCatalogSchemaService::new(
-        runtime_ctx.db_clone(),
-        event_bus,
+    Ok(
+        rustok_product::ProductCatalogSchemaService::new(runtime_ctx.db_clone(), event_bus)
+            .with_taxonomy_port(taxonomy_port),
     )
-    .with_taxonomy_port(taxonomy_port))
 }
 
 #[cfg(feature = "ssr")]
@@ -1838,7 +1836,6 @@ mod filterable_search_option_tests {
     }
 }
 
-
 #[cfg(all(test, feature = "ssr"))]
 mod taxonomy_factory_tests {
     use super::product_taxonomy_port_from_context;
@@ -1846,9 +1843,7 @@ mod taxonomy_factory_tests {
         NoopProductTaxonomyPort, ProductTaxonomyPortFactory, SharedProductTaxonomyPort,
     };
 
-    fn noop_taxonomy_port(
-        _db: sea_orm::DatabaseConnection,
-    ) -> SharedProductTaxonomyPort {
+    fn noop_taxonomy_port(_db: sea_orm::DatabaseConnection) -> SharedProductTaxonomyPort {
         std::sync::Arc::new(NoopProductTaxonomyPort)
     }
 

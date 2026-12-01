@@ -156,17 +156,18 @@ impl ServerAuthLifecycleProvider {
     ) -> Result<(uuid::Uuid, rustok_auth::CredentialAuthority), AuthLifecycleMutationError> {
         let user_id = Self::require_direct_user_id(context)?;
         let session_id = Self::require_direct_session_id(context)?;
-        let authority = crate::services::rbac_request_scope::credential_for(
-            &context.tenant_id, &user_id,
-        )
-        .flatten()
-        .and_then(|evidence| evidence.typed())
-        .filter(|authority| matches!(
-            authority,
-            rustok_auth::CredentialAuthority::DirectSession { session_id: admitted, .. }
-                if *admitted == session_id
-        ))
-        .ok_or(AuthLifecycleMutationError::Unauthorized)?;
+        let authority =
+            crate::services::rbac_request_scope::credential_for(&context.tenant_id, &user_id)
+                .flatten()
+                .and_then(|evidence| evidence.typed())
+                .filter(|authority| {
+                    matches!(
+                        authority,
+                        rustok_auth::CredentialAuthority::DirectSession { session_id: admitted, .. }
+                            if *admitted == session_id
+                    )
+                })
+                .ok_or(AuthLifecycleMutationError::Unauthorized)?;
         Ok((user_id, authority))
     }
 

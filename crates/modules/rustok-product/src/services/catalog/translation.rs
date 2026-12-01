@@ -289,10 +289,8 @@ impl CatalogService {
             });
         }
 
-        let handle = product_translation_handle(
-            request.target.handle.as_deref(),
-            &request.target.title,
-        );
+        let handle =
+            product_translation_handle(request.target.handle.as_deref(), &request.target.title);
 
         if let Some(existing) = target.cloned() {
             let mut active: entities::product_translation::ActiveModel = existing.into();

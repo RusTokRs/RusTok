@@ -208,9 +208,11 @@ mod tests {
         let connection = http.admit_websocket().expect("upgrade admitted");
         let clone = super::HttpShutdown::ensure(&ctx.clone());
         let mut waiting = Box::pin(clone.wait());
-        assert!(tokio::time::timeout(Duration::from_millis(1), waiting.as_mut())
-            .await
-            .is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1), waiting.as_mut())
+                .await
+                .is_err()
+        );
         http.begin().await;
         tokio::time::timeout(Duration::from_secs(1), waiting)
             .await

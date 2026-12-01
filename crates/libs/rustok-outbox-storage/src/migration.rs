@@ -93,14 +93,20 @@ pub async fn create_outbox_delete_lock_fence(manager: &SchemaManager<'_>) -> Res
     match db.get_database_backend() {
         DbBackend::Postgres => {
             let txn = db.begin().await?;
-            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT")
+                .await?;
             txn.execute_unprepared(POSTGRES_DELETE_LOCK_FENCE).await?;
-            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_00_delete_lock_fence ON sys_events").await?;
+            txn.execute_unprepared(
+                "DROP TRIGGER IF EXISTS outbox_00_delete_lock_fence ON sys_events",
+            )
+            .await?;
             txn.execute_unprepared("CREATE TRIGGER outbox_00_delete_lock_fence BEFORE DELETE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_delete_locks()").await?;
             txn.commit().await
         }
         DbBackend::Sqlite => Ok(()),
-        _ => Err(DbErr::Migration("unsupported outbox delete lock fence backend".into())),
+        _ => Err(DbErr::Migration(
+            "unsupported outbox delete lock fence backend".into(),
+        )),
     }
 }
 
@@ -109,13 +115,20 @@ pub async fn drop_outbox_delete_lock_fence(manager: &SchemaManager<'_>) -> Resul
     match db.get_database_backend() {
         DbBackend::Postgres => {
             let txn = db.begin().await?;
-            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
-            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_00_delete_lock_fence ON sys_events").await?;
-            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_delete_locks()").await?;
+            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT")
+                .await?;
+            txn.execute_unprepared(
+                "DROP TRIGGER IF EXISTS outbox_00_delete_lock_fence ON sys_events",
+            )
+            .await?;
+            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_delete_locks()")
+                .await?;
             txn.commit().await
         }
         DbBackend::Sqlite => Ok(()),
-        _ => Err(DbErr::Migration("unsupported outbox delete lock fence backend".into())),
+        _ => Err(DbErr::Migration(
+            "unsupported outbox delete lock fence backend".into(),
+        )),
     }
 }
 
@@ -124,7 +137,9 @@ pub struct OutboxDeleteLockFenceMigration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for OutboxDeleteLockFenceMigration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         create_outbox_delete_lock_fence(manager).await
@@ -177,13 +192,22 @@ END $body$;
 const OUTBOX_RELATION_LOCK_TRIGGERS: &[(&str, &str)] = &[
     ("sys_events", "AFTER INSERT"),
     ("sys_event_consumers", "BEFORE DELETE"),
-    ("outbox_dispatch_attempts", "BEFORE INSERT OR UPDATE OR DELETE"),
-    ("outbox_delivery_checkpoints", "BEFORE INSERT OR UPDATE OR DELETE"),
+    (
+        "outbox_dispatch_attempts",
+        "BEFORE INSERT OR UPDATE OR DELETE",
+    ),
+    (
+        "outbox_delivery_checkpoints",
+        "BEFORE INSERT OR UPDATE OR DELETE",
+    ),
     ("sys_event_consumer_receipts", "BEFORE INSERT OR DELETE"),
     ("outbox_event_identities", "BEFORE INSERT"),
 ];
 
-async fn set_outbox_relation_lock_fences(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+async fn set_outbox_relation_lock_fences(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
     let db = manager.get_connection();
     match db.get_database_backend() {
         DbBackend::Postgres => {
@@ -192,10 +216,14 @@ async fn set_outbox_relation_lock_fences(manager: &SchemaManager<'_>, install: b
                 "LOCK TABLE sys_event_consumers, sys_events, outbox_dispatch_attempts, outbox_delivery_checkpoints, sys_event_consumer_receipts, outbox_event_identities IN ACCESS EXCLUSIVE MODE NOWAIT",
             ).await?;
             if install {
-                txn.execute_unprepared(POSTGRES_RELATION_LOCK_FENCES).await?;
+                txn.execute_unprepared(POSTGRES_RELATION_LOCK_FENCES)
+                    .await?;
             }
             for (table, timing) in OUTBOX_RELATION_LOCK_TRIGGERS {
-                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS outbox_00_relation_lock_fence ON {table}")).await?;
+                txn.execute_unprepared(&format!(
+                    "DROP TRIGGER IF EXISTS outbox_00_relation_lock_fence ON {table}"
+                ))
+                .await?;
                 if install {
                     txn.execute_unprepared(&format!(
                         "CREATE TRIGGER outbox_00_relation_lock_fence {timing} ON {table} FOR EACH ROW EXECUTE FUNCTION outbox_guard_relation_locks()"
@@ -203,12 +231,15 @@ async fn set_outbox_relation_lock_fences(manager: &SchemaManager<'_>, install: b
                 }
             }
             if !install {
-                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_relation_locks()").await?;
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_relation_locks()")
+                    .await?;
             }
             txn.commit().await
         }
         DbBackend::Sqlite => Ok(()),
-        _ => Err(DbErr::Migration("unsupported outbox relation lock fence backend".into())),
+        _ => Err(DbErr::Migration(
+            "unsupported outbox relation lock fence backend".into(),
+        )),
     }
 }
 
@@ -225,7 +256,9 @@ pub struct OutboxRelationLockFencesMigration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for OutboxRelationLockFencesMigration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         create_outbox_relation_lock_fences(manager).await
@@ -900,7 +933,10 @@ pub async fn drop_outbox_temporal_clock(manager: &SchemaManager<'_>) -> Result<(
     if manager.has_table("outbox_temporal_clock").await? {
         drop_outbox_temporal_clock_integrity(manager).await?;
     }
-    manager.get_connection().execute_unprepared("DROP TABLE IF EXISTS outbox_temporal_clock").await?;
+    manager
+        .get_connection()
+        .execute_unprepared("DROP TABLE IF EXISTS outbox_temporal_clock")
+        .await?;
     Ok(())
 }
 
@@ -943,8 +979,10 @@ pub async fn drop_outbox_execution_policy(manager: &SchemaManager<'_>) -> Result
         drop_outbox_execution_policy_integrity(manager).await?;
     }
     let db = manager.get_connection();
-    db.execute_unprepared("DROP INDEX IF EXISTS idx_sys_events_execution_claims").await?;
-    db.execute_unprepared("DROP TABLE IF EXISTS outbox_execution_policy").await?;
+    db.execute_unprepared("DROP INDEX IF EXISTS idx_sys_events_execution_claims")
+        .await?;
+    db.execute_unprepared("DROP TABLE IF EXISTS outbox_execution_policy")
+        .await?;
     Ok(())
 }
 
@@ -1112,21 +1150,32 @@ async fn install_execution_policy_integrity(manager: &SchemaManager<'_>) -> Resu
     let backend = manager.get_database_backend();
     let integer_guard = match backend {
         DbBackend::Postgres => {
-            db.execute_unprepared("LOCK TABLE outbox_execution_policy IN ACCESS EXCLUSIVE MODE").await?;
-            db.execute_unprepared("LOCK TABLE sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+            db.execute_unprepared("LOCK TABLE outbox_execution_policy IN ACCESS EXCLUSIVE MODE")
+                .await?;
+            db.execute_unprepared("LOCK TABLE sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+                .await?;
             ""
         }
         DbBackend::Sqlite => {
-            db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = max_in_flight WHERE id = 1").await?;
+            db.execute_unprepared(
+                "UPDATE outbox_execution_policy SET max_in_flight = max_in_flight WHERE id = 1",
+            )
+            .await?;
             " AND typeof(max_in_flight) = 'integer' AND (claim_ttl_ms IS NULL OR typeof(claim_ttl_ms) = 'integer')"
         }
-        _ => return Err(DbErr::Migration("unsupported outbox execution policy backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox execution policy backend".into(),
+            ));
+        }
     };
     let row = db.query_one_raw(Statement::from_string(backend, format!(
         "SELECT COUNT(*) AS total, COUNT(CASE WHEN id = 1 AND max_in_flight BETWEEN 1 AND 1024 AND (claim_ttl_ms IS NULL OR claim_ttl_ms BETWEEN 2 AND 315360000000){integer_guard} THEN 1 END) AS valid FROM outbox_execution_policy"
     ))).await?.ok_or_else(|| DbErr::Migration("outbox execution policy validation unavailable".into()))?;
     if row.try_get::<i64>("", "total")? != 1 || row.try_get::<i64>("", "valid")? != 1 {
-        return Err(DbErr::Migration("invalid outbox execution policy singleton; offline recovery required".into()));
+        return Err(DbErr::Migration(
+            "invalid outbox execution policy singleton; offline recovery required".into(),
+        ));
     }
     if db.query_one_raw(Statement::from_string(backend,
         "SELECT 1 FROM sys_events WHERE claimed_by IS NOT NULL OR claimed_at IS NOT NULL LIMIT 1",
@@ -1149,7 +1198,11 @@ async fn install_execution_policy_integrity(manager: &SchemaManager<'_>) -> Resu
             SQLITE_EXECUTION_CLAIM_INSERT,
             SQLITE_EXECUTION_CLAIM_UPDATE,
         ],
-        _ => return Err(DbErr::Migration("unsupported outbox execution policy backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox execution policy backend".into(),
+            ));
+        }
     };
     for sql in statements {
         db.execute_unprepared(sql).await?;
@@ -1176,7 +1229,11 @@ pub async fn drop_outbox_execution_policy_integrity(
             "DROP TRIGGER IF EXISTS outbox_execution_policy_no_delete",
             "DROP TRIGGER IF EXISTS outbox_execution_policy_guard",
         ],
-        _ => return Err(DbErr::Migration("unsupported outbox execution policy backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox execution policy backend".into(),
+            ));
+        }
     };
     for sql in statements {
         db.execute_unprepared(sql).await?;
@@ -1201,7 +1258,6 @@ impl MigrationTrait for OutboxExecutionPolicyIntegrityMigration {
         drop_outbox_execution_policy_integrity(manager).await
     }
 }
-
 
 const POSTGRES_RETRY_POLICY_GUARD: &str = r#"
 CREATE OR REPLACE FUNCTION outbox_guard_retry_policy() RETURNS TRIGGER LANGUAGE plpgsql AS $
@@ -1247,27 +1303,44 @@ BEGIN SELECT RAISE(ABORT, 'invalid or undrained outbox retry policy change'); EN
 /// Extend the existing execution singleton rather than introduce a second
 /// global lock. Leave upgraded policy unbound until the first new relay
 /// presents its complete settings. Migration and reconfiguration are offline.
-pub async fn create_outbox_retry_policy_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_retry_policy_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let nested = SchemaManager::new(&txn);
     let backend = nested.get_database_backend();
     match backend {
         DbBackend::Postgres => {
-            txn.execute_unprepared("LOCK TABLE outbox_execution_policy IN ACCESS EXCLUSIVE MODE").await?;
-            txn.execute_unprepared("LOCK TABLE sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared("LOCK TABLE outbox_execution_policy IN ACCESS EXCLUSIVE MODE")
+                .await?;
+            txn.execute_unprepared("LOCK TABLE sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+                .await?;
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = max_in_flight WHERE 1 = 0").await?;
+            txn.execute_unprepared(
+                "UPDATE outbox_execution_policy SET max_in_flight = max_in_flight WHERE 1 = 0",
+            )
+            .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox retry policy backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox retry policy backend".into(),
+            ));
+        }
     }
     let claims = txn.query_one_raw(Statement::from_string(backend,
         "SELECT COUNT(*) AS total FROM sys_events WHERE claimed_by IS NOT NULL OR claimed_at IS NOT NULL",
     )).await?.ok_or_else(|| DbErr::Migration("outbox retry policy claim check unavailable".into()))?;
     if claims.try_get::<i64>("", "total")? != 0 {
-        return Err(DbErr::Migration("outbox retry policy migration requires drained claims".into()));
+        return Err(DbErr::Migration(
+            "outbox retry policy migration requires drained claims".into(),
+        ));
     }
-    let columns = ["retry_max_attempts", "retry_backoff_base_ms", "retry_backoff_max_ms"];
+    let columns = [
+        "retry_max_attempts",
+        "retry_backoff_base_ms",
+        "retry_backoff_max_ms",
+    ];
     let mut existing = 0;
     for column in columns {
         if nested.has_column("outbox_execution_policy", column).await? {
@@ -1276,19 +1349,28 @@ pub async fn create_outbox_retry_policy_integrity(manager: &SchemaManager<'_>) -
     }
     if existing == 0 {
         for column in columns {
-            txn.execute_unprepared(&format!("ALTER TABLE outbox_execution_policy ADD COLUMN {column} BIGINT")).await?;
+            txn.execute_unprepared(&format!(
+                "ALTER TABLE outbox_execution_policy ADD COLUMN {column} BIGINT"
+            ))
+            .await?;
         }
     } else if existing != columns.len() {
-        return Err(DbErr::Migration("partial outbox retry policy schema; offline recovery required".into()));
+        return Err(DbErr::Migration(
+            "partial outbox retry policy schema; offline recovery required".into(),
+        ));
     }
     let integer_guard = if backend == DbBackend::Sqlite {
         " AND typeof(retry_max_attempts) = 'integer' AND typeof(retry_backoff_base_ms) = 'integer' AND typeof(retry_backoff_max_ms) = 'integer'"
-    } else { "" };
+    } else {
+        ""
+    };
     let row = txn.query_one_raw(Statement::from_string(backend, format!(
         "SELECT COUNT(*) AS total, COUNT(CASE WHEN id = 1 AND ((retry_max_attempts IS NULL AND retry_backoff_base_ms IS NULL AND retry_backoff_max_ms IS NULL) OR (retry_max_attempts BETWEEN 1 AND 2147483647 AND retry_backoff_base_ms BETWEEN 1 AND 315360000000 AND retry_backoff_max_ms BETWEEN retry_backoff_base_ms AND 315360000000{integer_guard})) THEN 1 END) AS valid FROM outbox_execution_policy"
     ))).await?.ok_or_else(|| DbErr::Migration("outbox retry policy validation unavailable".into()))?;
     if row.try_get::<i64>("", "total")? != 1 || row.try_get::<i64>("", "valid")? != 1 {
-        return Err(DbErr::Migration("invalid outbox retry policy; offline recovery required".into()));
+        return Err(DbErr::Migration(
+            "invalid outbox retry policy; offline recovery required".into(),
+        ));
     }
     drop_outbox_retry_policy_integrity(&nested).await?;
     match backend {
@@ -1296,8 +1378,14 @@ pub async fn create_outbox_retry_policy_integrity(manager: &SchemaManager<'_>) -
             txn.execute_unprepared(POSTGRES_RETRY_POLICY_GUARD).await?;
             txn.execute_unprepared("CREATE TRIGGER outbox_retry_policy_guard BEFORE UPDATE ON outbox_execution_policy FOR EACH ROW EXECUTE FUNCTION outbox_guard_retry_policy()").await?;
         }
-        DbBackend::Sqlite => { txn.execute_unprepared(SQLITE_RETRY_POLICY_GUARD).await?; }
-        _ => return Err(DbErr::Migration("unsupported outbox retry policy backend".into())),
+        DbBackend::Sqlite => {
+            txn.execute_unprepared(SQLITE_RETRY_POLICY_GUARD).await?;
+        }
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox retry policy backend".into(),
+            ));
+        }
     }
     txn.commit().await
 }
@@ -1306,11 +1394,22 @@ async fn drop_outbox_retry_policy_integrity(manager: &SchemaManager<'_>) -> Resu
     let db = manager.get_connection();
     match manager.get_database_backend() {
         DbBackend::Postgres => {
-            db.execute_unprepared("DROP TRIGGER IF EXISTS outbox_retry_policy_guard ON outbox_execution_policy").await?;
-            db.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_retry_policy()").await?;
+            db.execute_unprepared(
+                "DROP TRIGGER IF EXISTS outbox_retry_policy_guard ON outbox_execution_policy",
+            )
+            .await?;
+            db.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_retry_policy()")
+                .await?;
         }
-        DbBackend::Sqlite => { db.execute_unprepared("DROP TRIGGER IF EXISTS outbox_retry_policy_guard").await?; }
-        _ => return Err(DbErr::Migration("unsupported outbox retry policy backend".into())),
+        DbBackend::Sqlite => {
+            db.execute_unprepared("DROP TRIGGER IF EXISTS outbox_retry_policy_guard")
+                .await?;
+        }
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox retry policy backend".into(),
+            ));
+        }
     }
     Ok(())
 }
@@ -1360,20 +1459,30 @@ async fn install_temporal_clock_integrity(manager: &SchemaManager<'_>) -> Result
     let backend = manager.get_database_backend();
     let integer_guard = match backend {
         DbBackend::Postgres => {
-            db.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS EXCLUSIVE MODE").await?;
+            db.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS EXCLUSIVE MODE")
+                .await?;
             ""
         }
         DbBackend::Sqlite => {
-            db.execute_unprepared("UPDATE outbox_temporal_clock SET high_water_ms = high_water_ms WHERE id = 1").await?;
+            db.execute_unprepared(
+                "UPDATE outbox_temporal_clock SET high_water_ms = high_water_ms WHERE id = 1",
+            )
+            .await?;
             " AND typeof(high_water_ms) = 'integer'"
         }
-        _ => return Err(DbErr::Migration("unsupported outbox temporal clock backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox temporal clock backend".into(),
+            ));
+        }
     };
     let row = db.query_one_raw(Statement::from_string(backend, format!(
         "SELECT COUNT(*) AS total, COUNT(CASE WHEN id = 1 AND high_water_ms >= 0{integer_guard} THEN 1 END) AS valid FROM outbox_temporal_clock"
     ))).await?.ok_or_else(|| DbErr::Migration("outbox temporal clock validation unavailable".into()))?;
     if row.try_get::<i64>("", "total")? != 1 || row.try_get::<i64>("", "valid")? != 1 {
-        return Err(DbErr::Migration("invalid outbox temporal clock singleton; offline recovery required".into()));
+        return Err(DbErr::Migration(
+            "invalid outbox temporal clock singleton; offline recovery required".into(),
+        ));
     }
     drop_outbox_temporal_clock_integrity(manager).await?;
     let statements: &[&str] = match backend {
@@ -1387,7 +1496,11 @@ async fn install_temporal_clock_integrity(manager: &SchemaManager<'_>) -> Result
             "CREATE TRIGGER outbox_temporal_clock_no_delete BEFORE DELETE ON outbox_temporal_clock BEGIN SELECT RAISE(ABORT, 'outbox temporal clock singleton cannot be removed'); END",
             SQLITE_TEMPORAL_CLOCK_GUARD,
         ],
-        _ => return Err(DbErr::Migration("unsupported outbox temporal clock backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox temporal clock backend".into(),
+            ));
+        }
     };
     for sql in statements {
         db.execute_unprepared(sql).await?;
@@ -1410,7 +1523,11 @@ pub async fn drop_outbox_temporal_clock_integrity(
             "DROP TRIGGER IF EXISTS outbox_temporal_clock_no_insert",
             "DROP TRIGGER IF EXISTS outbox_temporal_clock_no_delete",
         ],
-        _ => return Err(DbErr::Migration("unsupported outbox temporal clock backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox temporal clock backend".into(),
+            ));
+        }
     };
     for sql in statements {
         db.execute_unprepared(sql).await?;
@@ -1460,7 +1577,10 @@ pub async fn create_outbox_dispatch_attempts(manager: &SchemaManager<'_>) -> Res
 }
 
 pub async fn drop_outbox_dispatch_attempts(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    manager.get_connection().execute_unprepared("DROP TABLE IF EXISTS outbox_dispatch_attempts").await?;
+    manager
+        .get_connection()
+        .execute_unprepared("DROP TABLE IF EXISTS outbox_dispatch_attempts")
+        .await?;
     Ok(())
 }
 
@@ -1469,7 +1589,9 @@ pub struct OutboxDispatchAttemptsMigration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for OutboxDispatchAttemptsMigration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         create_outbox_dispatch_attempts(manager).await
@@ -1481,20 +1603,26 @@ impl MigrationTrait for OutboxDispatchAttemptsMigration {
 }
 
 pub async fn create_outbox_delivery_checkpoints(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    manager.get_connection().execute_unprepared(
-        "CREATE TABLE IF NOT EXISTS outbox_delivery_checkpoints (
+    manager
+        .get_connection()
+        .execute_unprepared(
+            "CREATE TABLE IF NOT EXISTS outbox_delivery_checkpoints (
             event_id UUID NOT NULL PRIMARY KEY REFERENCES sys_events(id) ON DELETE CASCADE,
             route_key VARCHAR(128) NOT NULL,
             local_required BOOLEAN,
             primary_confirmed_at TIMESTAMP WITH TIME ZONE,
             CHECK (primary_confirmed_at IS NULL OR local_required IS NOT NULL)
         )",
-    ).await?;
+        )
+        .await?;
     Ok(())
 }
 
 pub async fn drop_outbox_delivery_checkpoints(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    manager.get_connection().execute_unprepared("DROP TABLE IF EXISTS outbox_delivery_checkpoints").await?;
+    manager
+        .get_connection()
+        .execute_unprepared("DROP TABLE IF EXISTS outbox_delivery_checkpoints")
+        .await?;
     Ok(())
 }
 
@@ -1503,7 +1631,9 @@ pub struct OutboxDeliveryCheckpointsMigration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for OutboxDeliveryCheckpointsMigration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         create_outbox_delivery_checkpoints(manager).await
@@ -1663,7 +1793,9 @@ BEGIN SELECT RAISE(ABORT, 'outbox event has unresolved dispatch evidence'); END;
 
 /// One installer for the standalone and platform migration paths. Existing
 /// history is preserved; old attempts predating checkpoints are not fabricated.
-pub async fn create_outbox_delivery_history_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_delivery_history_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let nested = SchemaManager::new(&txn);
     let manager = &nested;
@@ -1674,14 +1806,20 @@ pub async fn create_outbox_delivery_history_integrity(manager: &SchemaManager<'_
             db.execute_unprepared("LOCK TABLE sys_events, outbox_delivery_checkpoints, outbox_dispatch_attempts IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
         }
         DbBackend::Sqlite => {
-            db.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            db.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox delivery history backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox delivery history backend".into(),
+            ));
+        }
     }
     drop_outbox_delivery_history_integrity(manager).await?;
     match backend {
         DbBackend::Postgres => {
-            db.execute_unprepared(POSTGRES_DELIVERY_HISTORY_GUARDS).await?;
+            db.execute_unprepared(POSTGRES_DELIVERY_HISTORY_GUARDS)
+                .await?;
             for sql in [
                 "CREATE TRIGGER outbox_attempt_guard BEFORE INSERT OR UPDATE OR DELETE ON outbox_dispatch_attempts FOR EACH ROW EXECUTE FUNCTION outbox_guard_dispatch_attempt()",
                 "CREATE TRIGGER outbox_attempt_no_truncate BEFORE TRUNCATE ON outbox_dispatch_attempts FOR EACH STATEMENT EXECUTE FUNCTION outbox_guard_dispatch_attempt()",
@@ -1689,10 +1827,19 @@ pub async fn create_outbox_delivery_history_integrity(manager: &SchemaManager<'_
                 "CREATE TRIGGER outbox_checkpoint_no_truncate BEFORE TRUNCATE ON outbox_delivery_checkpoints FOR EACH STATEMENT EXECUTE FUNCTION outbox_guard_delivery_checkpoint()",
                 "CREATE TRIGGER outbox_history_parent_delete_guard BEFORE DELETE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_history_parent()",
                 "CREATE TRIGGER outbox_history_parent_no_truncate BEFORE TRUNCATE ON sys_events FOR EACH STATEMENT EXECUTE FUNCTION outbox_guard_history_parent()",
-            ] { db.execute_unprepared(sql).await?; }
+            ] {
+                db.execute_unprepared(sql).await?;
+            }
         }
-        DbBackend::Sqlite => { db.execute_unprepared(SQLITE_DELIVERY_HISTORY_GUARDS).await?; }
-        _ => return Err(DbErr::Migration("unsupported outbox delivery history backend".into())),
+        DbBackend::Sqlite => {
+            db.execute_unprepared(SQLITE_DELIVERY_HISTORY_GUARDS)
+                .await?;
+        }
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox delivery history backend".into(),
+            ));
+        }
     }
     txn.commit().await
 }
@@ -1721,9 +1868,15 @@ async fn drop_outbox_delivery_history_integrity(manager: &SchemaManager<'_>) -> 
             "DROP TRIGGER IF EXISTS outbox_checkpoint_delete_guard",
             "DROP TRIGGER IF EXISTS outbox_history_parent_delete_guard",
         ],
-        _ => return Err(DbErr::Migration("unsupported outbox delivery history backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox delivery history backend".into(),
+            ));
+        }
     };
-    for sql in statements { db.execute_unprepared(sql).await?; }
+    for sql in statements {
+        db.execute_unprepared(sql).await?;
+    }
     Ok(())
 }
 
@@ -2049,7 +2202,9 @@ BEGIN SELECT RAISE(ABORT, 'invalid outbox event state transition'); END;
 
 /// Protect the canonical event identity, including SQLite implicit REPLACE.
 /// This is deliberately independent of the configurable retention age window.
-pub async fn create_outbox_event_envelope_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_event_envelope_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let nested = SchemaManager::new(&txn);
     let manager = &nested;
@@ -2058,17 +2213,25 @@ pub async fn create_outbox_event_envelope_integrity(manager: &SchemaManager<'_>)
         DbBackend::Postgres => {
             // The same registry -> event order as retention. Fail fast if
             // deployment did not drain all relevant transactions.
-            db.execute_unprepared("LOCK TABLE sys_event_consumers, sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+            db.execute_unprepared(
+                "LOCK TABLE sys_event_consumers, sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
             drop_outbox_event_envelope_integrity(manager).await?;
             db.execute_unprepared(POSTGRES_EVENT_ENVELOPE_GUARD).await?;
             db.execute_unprepared("CREATE TRIGGER outbox_event_envelope_guard BEFORE UPDATE OR DELETE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_event_envelope()").await?;
         }
         DbBackend::Sqlite => {
-            db.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            db.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
             drop_outbox_event_envelope_integrity(manager).await?;
             db.execute_unprepared(SQLITE_EVENT_ENVELOPE_GUARDS).await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox envelope backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox envelope backend".into(),
+            ));
+        }
     }
     txn.commit().await
 }
@@ -2083,17 +2246,23 @@ pub async fn create_outbox_event_state_integrity(manager: &SchemaManager<'_>) ->
         DbBackend::Postgres => {
             // Event writers own the parent before reading or closing attempt
             // history. Drain them without waiting in a reverse lock order.
-            db.execute_unprepared("LOCK TABLE sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+            db.execute_unprepared("LOCK TABLE sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+                .await?;
             drop_outbox_event_state_integrity(manager).await?;
             db.execute_unprepared(POSTGRES_EVENT_STATE_GUARD).await?;
             db.execute_unprepared("CREATE TRIGGER outbox_event_state_guard BEFORE INSERT OR UPDATE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_event_state()").await?;
         }
         DbBackend::Sqlite => {
-            db.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            db.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
             drop_outbox_event_state_integrity(manager).await?;
             db.execute_unprepared(SQLITE_EVENT_STATE_GUARDS).await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox event state backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox event state backend".into(),
+            ));
+        }
     }
     txn.commit().await
 }
@@ -2108,9 +2277,15 @@ async fn drop_outbox_event_state_integrity(manager: &SchemaManager<'_>) -> Resul
             "DROP TRIGGER IF EXISTS outbox_event_state_insert_guard",
             "DROP TRIGGER IF EXISTS outbox_event_state_update_guard",
         ],
-        _ => return Err(DbErr::Migration("unsupported outbox event state backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox event state backend".into(),
+            ));
+        }
     };
-    for sql in statements { manager.get_connection().execute_unprepared(sql).await?; }
+    for sql in statements {
+        manager.get_connection().execute_unprepared(sql).await?;
+    }
     Ok(())
 }
 
@@ -2118,7 +2293,7 @@ async fn drop_outbox_event_envelope_integrity(manager: &SchemaManager<'_>) -> Re
     let statements: &[&str] = match manager.get_database_backend() {
         DbBackend::Postgres => &[
             "DROP TRIGGER IF EXISTS outbox_event_envelope_guard ON sys_events",
-            "DROP FUNCTION IF EXISTS outbox_guard_event_envelope()"
+            "DROP FUNCTION IF EXISTS outbox_guard_event_envelope()",
         ],
         DbBackend::Sqlite => &[
             "DROP TRIGGER IF EXISTS outbox_event_insert_identity_guard",
@@ -2126,12 +2301,17 @@ async fn drop_outbox_event_envelope_integrity(manager: &SchemaManager<'_>) -> Re
             "DROP TRIGGER IF EXISTS outbox_event_retention_guard",
             "DROP INDEX IF EXISTS uq_sys_events_uuid_identity",
         ],
-        _ => return Err(DbErr::Migration("unsupported outbox envelope backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox envelope backend".into(),
+            ));
+        }
     };
-    for sql in statements { manager.get_connection().execute_unprepared(sql).await?; }
+    for sql in statements {
+        manager.get_connection().execute_unprepared(sql).await?;
+    }
     Ok(())
 }
-
 
 const POSTGRES_EVENT_IDENTITY_AUTHORITY: &str = r#"
 CREATE OR REPLACE FUNCTION outbox_guard_reserved_identity() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
@@ -2216,51 +2396,70 @@ BEGIN SELECT RAISE(ABORT, 'outbox event identity reservation is missing'); END;
 
 /// Permanent UUID-only evidence. No foreign key/cascade to the retained
 /// source row: the reservation must survive lawful source pruning.
-pub async fn create_outbox_event_identity_authority(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_event_identity_authority(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let nested = SchemaManager::new(&txn);
     let backend = nested.get_database_backend();
     match backend {
         DbBackend::Postgres => {
-            txn.execute_unprepared("LOCK TABLE sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared("LOCK TABLE sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+                .await?;
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox identity authority backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox identity authority backend".into(),
+            ));
+        }
     }
     let key = match backend {
         DbBackend::Postgres => "id",
-        DbBackend::Sqlite => "replace(replace(replace(replace(lower(CASE WHEN typeof(id) = 'blob' THEN hex(id) ELSE CAST(id AS TEXT) END), 'urn:uuid:', ''), '{', ''), '}', ''), '-', '')",
+        DbBackend::Sqlite => {
+            "replace(replace(replace(replace(lower(CASE WHEN typeof(id) = 'blob' THEN hex(id) ELSE CAST(id AS TEXT) END), 'urn:uuid:', ''), '{', ''), '}', ''), '-', '')"
+        }
         _ => unreachable!(),
     };
     if !nested.has_table("outbox_event_identities").await? {
         let ddl = match backend {
-            DbBackend::Postgres => "CREATE TABLE outbox_event_identities (event_id UUID PRIMARY KEY CHECK (event_id <> '00000000-0000-0000-0000-000000000000'::uuid))",
-            DbBackend::Sqlite => "CREATE TABLE outbox_event_identities (event_id TEXT PRIMARY KEY NOT NULL CHECK (typeof(event_id) = 'text' AND length(event_id) = 32 AND event_id NOT GLOB '*[^0-9a-f]*' AND event_id <> '00000000000000000000000000000000')) WITHOUT ROWID",
+            DbBackend::Postgres => {
+                "CREATE TABLE outbox_event_identities (event_id UUID PRIMARY KEY CHECK (event_id <> '00000000-0000-0000-0000-000000000000'::uuid))"
+            }
+            DbBackend::Sqlite => {
+                "CREATE TABLE outbox_event_identities (event_id TEXT PRIMARY KEY NOT NULL CHECK (typeof(event_id) = 'text' AND length(event_id) = 32 AND event_id NOT GLOB '*[^0-9a-f]*' AND event_id <> '00000000000000000000000000000000')) WITHOUT ROWID"
+            }
             _ => unreachable!(),
         };
         txn.execute_unprepared(ddl).await?;
         // Historical rows still present are reserved atomically. Previously
         // pruned identities are unknowable; never invent missing history.
-        txn.execute_unprepared(&format!("INSERT INTO outbox_event_identities (event_id) SELECT {key} FROM sys_events")).await?;
+        txn.execute_unprepared(&format!(
+            "INSERT INTO outbox_event_identities (event_id) SELECT {key} FROM sys_events"
+        ))
+        .await?;
     }
     // Reinstallation must not silently recreate missing live reservations.
     let row = txn.query_one_raw(Statement::from_string(backend, format!(
         "SELECT COUNT(*) AS missing FROM sys_events WHERE NOT EXISTS (SELECT 1 FROM outbox_event_identities a WHERE a.event_id = {key})"
     ))).await?.ok_or_else(|| DbErr::Migration("outbox identity authority validation unavailable".into()))?;
     if row.try_get::<i64>("", "missing")? != 0 {
-        return Err(DbErr::Migration("missing live outbox identity reservation; offline recovery required".into()));
+        return Err(DbErr::Migration(
+            "missing live outbox identity reservation; offline recovery required".into(),
+        ));
     }
     drop_outbox_event_identity_guards(&nested).await?;
     txn.execute_unprepared(match backend {
         DbBackend::Postgres => POSTGRES_EVENT_IDENTITY_AUTHORITY,
         DbBackend::Sqlite => SQLITE_EVENT_IDENTITY_AUTHORITY,
         _ => unreachable!(),
-    }).await?;
+    })
+    .await?;
     txn.commit().await
 }
-
 
 const POSTGRES_REPLAY_GENERATION_GUARD: &str = r#"
 CREATE OR REPLACE FUNCTION outbox_guard_replay_generation() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
@@ -2305,18 +2504,26 @@ BEGIN SELECT RAISE(ABORT, 'invalid outbox replay generation transition'); END;
 /// Independent from the resettable retry counter. A replay consumes one
 /// generation in the source row; permanent event UUID reservations prevent
 /// reusing that source identity after retention.
-pub async fn create_outbox_replay_generation_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_replay_generation_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let nested = SchemaManager::new(&txn);
     let backend = nested.get_database_backend();
     match backend {
         DbBackend::Postgres => {
-            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT")
+                .await?;
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox replay generation backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox replay generation backend".into(),
+            ));
+        }
     }
     if !nested.has_column("sys_events", "replay_generation").await? {
         // Establish the initial generation for existing live rows. Historical
@@ -2328,7 +2535,8 @@ pub async fn create_outbox_replay_generation_integrity(manager: &SchemaManager<'
         DbBackend::Postgres => POSTGRES_REPLAY_GENERATION_GUARD,
         DbBackend::Sqlite => SQLITE_REPLAY_GENERATION_GUARDS,
         _ => unreachable!(),
-    }).await?;
+    })
+    .await?;
     txn.commit().await
 }
 
@@ -2343,12 +2551,17 @@ async fn drop_outbox_replay_generation_integrity(manager: &SchemaManager<'_>) ->
             "DROP TRIGGER IF EXISTS outbox_replay_generation_insert_guard",
             "DROP TRIGGER IF EXISTS outbox_replay_generation_update_guard",
         ],
-        _ => return Err(DbErr::Migration("unsupported outbox replay generation backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox replay generation backend".into(),
+            ));
+        }
     };
-    for sql in statements { db.execute_unprepared(sql).await?; }
+    for sql in statements {
+        db.execute_unprepared(sql).await?;
+    }
     Ok(())
 }
-
 
 const POSTGRES_DLQ_REPLAY_AUDIT_GUARD: &str = r#"
 CREATE OR REPLACE FUNCTION outbox_guard_dlq_replay_audit() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
@@ -2412,18 +2625,29 @@ pub async fn create_outbox_dlq_replay_audit(manager: &SchemaManager<'_>) -> Resu
             txn.execute_unprepared("LOCK TABLE owner_operation_receipts, sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox replay audit backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox replay audit backend".into(),
+            ));
+        }
     }
     let uuid_check = |column: &str| match backend {
-        DbBackend::Postgres => format!("{column} ~ '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$' AND {column} <> '00000000-0000-0000-0000-000000000000'"),
-        DbBackend::Sqlite => format!("typeof({column}) = 'text' AND length({column}) = 36 AND substr({column},9,1) = '-' AND substr({column},14,1) = '-' AND substr({column},19,1) = '-' AND substr({column},24,1) = '-' AND length(replace({column},'-','')) = 32 AND replace({column},'-','') NOT GLOB '*[^0-9a-f]*' AND {column} <> '00000000-0000-0000-0000-000000000000'"),
+        DbBackend::Postgres => format!(
+            "{column} ~ '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$' AND {column} <> '00000000-0000-0000-0000-000000000000'"
+        ),
+        DbBackend::Sqlite => format!(
+            "typeof({column}) = 'text' AND length({column}) = 36 AND substr({column},9,1) = '-' AND substr({column},14,1) = '-' AND substr({column},19,1) = '-' AND substr({column},24,1) = '-' AND length(replace({column},'-','')) = 32 AND replace({column},'-','') NOT GLOB '*[^0-9a-f]*' AND {column} <> '00000000-0000-0000-0000-000000000000'"
+        ),
         _ => unreachable!(),
     };
     let integer_check = if backend == DbBackend::Sqlite {
         " AND typeof(replay_generation) = 'integer' AND typeof(recorded_at_ms) = 'integer'"
-    } else { "" };
+    } else {
+        ""
+    };
     txn.execute_unprepared(&format!(
         "CREATE TABLE IF NOT EXISTS outbox_dlq_replay_audit (
             operation_id TEXT PRIMARY KEY NOT NULL CHECK ({}),
@@ -2445,7 +2669,8 @@ pub async fn create_outbox_dlq_replay_audit(manager: &SchemaManager<'_>) -> Resu
         DbBackend::Postgres => POSTGRES_DLQ_REPLAY_AUDIT_GUARD,
         DbBackend::Sqlite => SQLITE_DLQ_REPLAY_AUDIT_GUARDS,
         _ => unreachable!(),
-    }).await?;
+    })
+    .await?;
     txn.commit().await
 }
 
@@ -2461,16 +2686,25 @@ async fn drop_outbox_dlq_replay_audit_guards(manager: &SchemaManager<'_>) -> Res
             "DROP TRIGGER IF EXISTS outbox_dlq_replay_audit_no_delete",
             "DROP TRIGGER IF EXISTS outbox_dlq_replay_audit_insert_guard",
         ],
-        _ => return Err(DbErr::Migration("unsupported outbox replay audit backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox replay audit backend".into(),
+            ));
+        }
     };
-    for sql in statements { manager.get_connection().execute_unprepared(sql).await?; }
+    for sql in statements {
+        manager.get_connection().execute_unprepared(sql).await?;
+    }
     Ok(())
 }
 
 async fn drop_outbox_dlq_replay_audit(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     if manager.has_table("outbox_dlq_replay_audit").await? {
         drop_outbox_dlq_replay_audit_guards(manager).await?;
-        manager.get_connection().execute_unprepared("DROP TABLE outbox_dlq_replay_audit").await?;
+        manager
+            .get_connection()
+            .execute_unprepared("DROP TABLE outbox_dlq_replay_audit")
+            .await?;
     }
     Ok(())
 }
@@ -2493,16 +2727,25 @@ async fn drop_outbox_event_identity_guards(manager: &SchemaManager<'_>) -> Resul
             "DROP TRIGGER IF EXISTS outbox_event_identity_no_update",
             "DROP TRIGGER IF EXISTS outbox_event_identity_no_delete",
         ],
-        _ => return Err(DbErr::Migration("unsupported outbox identity authority backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox identity authority backend".into(),
+            ));
+        }
     };
-    for sql in statements { manager.get_connection().execute_unprepared(sql).await?; }
+    for sql in statements {
+        manager.get_connection().execute_unprepared(sql).await?;
+    }
     Ok(())
 }
 
 async fn drop_outbox_event_identity_authority(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     if manager.has_table("outbox_event_identities").await? {
         drop_outbox_event_identity_guards(manager).await?;
-        manager.get_connection().execute_unprepared("DROP TABLE outbox_event_identities").await?;
+        manager
+            .get_connection()
+            .execute_unprepared("DROP TABLE outbox_event_identities")
+            .await?;
     }
     Ok(())
 }
@@ -2579,7 +2822,9 @@ BEGIN SELECT RAISE(ABORT, 'outbox event retention age or clock authority is inva
 /// Durable event-retention configuration. NULL delivered window means no
 /// pruner has bound the database yet; NULL failed window means DLQ is retained.
 /// Existing bindings are never reseeded by standalone schema setup.
-pub async fn create_outbox_event_retention_policy(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_event_retention_policy(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let nested = SchemaManager::new(&txn);
     let manager = &nested;
@@ -2594,7 +2839,8 @@ pub async fn create_outbox_event_retention_policy(manager: &SchemaManager<'_>) -
                 CHECK (delivered_retention_ms IS NOT NULL OR failed_retention_ms IS NULL)
             )",
         ).await?;
-        db.execute_unprepared("INSERT INTO outbox_event_retention_policy (id) VALUES (1)").await?;
+        db.execute_unprepared("INSERT INTO outbox_event_retention_policy (id) VALUES (1)")
+            .await?;
     }
     match backend {
         DbBackend::Postgres => {
@@ -2603,29 +2849,47 @@ pub async fn create_outbox_event_retention_policy(manager: &SchemaManager<'_>) -
         DbBackend::Sqlite => {
             db.execute_unprepared("UPDATE outbox_event_retention_policy SET delivered_retention_ms = delivered_retention_ms WHERE id = 1").await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox retention backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox retention backend".into(),
+            ));
+        }
     }
     let integer_guard = if backend == DbBackend::Sqlite {
         " AND (delivered_retention_ms IS NULL OR typeof(delivered_retention_ms) = 'integer') AND (failed_retention_ms IS NULL OR typeof(failed_retention_ms) = 'integer')"
-    } else { "" };
+    } else {
+        ""
+    };
     let row = db.query_one_raw(Statement::from_string(backend, format!(
         "SELECT COUNT(*) AS total, COUNT(CASE WHEN id = 1 AND (delivered_retention_ms IS NULL OR delivered_retention_ms BETWEEN 1 AND 315360000000) AND (failed_retention_ms IS NULL OR failed_retention_ms BETWEEN 1 AND 315360000000) AND (delivered_retention_ms IS NOT NULL OR failed_retention_ms IS NULL){integer_guard} THEN 1 END) AS valid FROM outbox_event_retention_policy"
     ))).await?.ok_or_else(|| DbErr::Migration("outbox retention policy validation unavailable".into()))?;
     if row.try_get::<i64>("", "total")? != 1 || row.try_get::<i64>("", "valid")? != 1 {
-        return Err(DbErr::Migration("invalid outbox event retention policy singleton; offline recovery required".into()));
+        return Err(DbErr::Migration(
+            "invalid outbox event retention policy singleton; offline recovery required".into(),
+        ));
     }
     drop_outbox_event_retention_guards(manager).await?;
     match backend {
         DbBackend::Postgres => {
-            db.execute_unprepared(POSTGRES_RETENTION_POLICY_GUARDS).await?;
+            db.execute_unprepared(POSTGRES_RETENTION_POLICY_GUARDS)
+                .await?;
             for sql in [
                 "CREATE TRIGGER outbox_event_retention_policy_guard BEFORE INSERT OR UPDATE OR DELETE ON outbox_event_retention_policy FOR EACH ROW EXECUTE FUNCTION outbox_guard_event_retention_policy()",
                 "CREATE TRIGGER outbox_event_retention_policy_no_truncate BEFORE TRUNCATE ON outbox_event_retention_policy FOR EACH STATEMENT EXECUTE FUNCTION outbox_guard_event_retention_policy()",
                 "CREATE TRIGGER outbox_event_retention_age_guard BEFORE DELETE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_event_retention_age()",
-            ] { db.execute_unprepared(sql).await?; }
+            ] {
+                db.execute_unprepared(sql).await?;
+            }
         }
-        DbBackend::Sqlite => db.execute_unprepared(SQLITE_RETENTION_POLICY_GUARDS).await.map(|_| ())?,
-        _ => return Err(DbErr::Migration("unsupported outbox retention backend".into())),
+        DbBackend::Sqlite => db
+            .execute_unprepared(SQLITE_RETENTION_POLICY_GUARDS)
+            .await
+            .map(|_| ())?,
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox retention backend".into(),
+            ));
+        }
     }
     txn.commit().await
 }
@@ -2645,16 +2909,25 @@ async fn drop_outbox_event_retention_guards(manager: &SchemaManager<'_>) -> Resu
             "DROP TRIGGER IF EXISTS outbox_event_retention_policy_no_insert",
             "DROP TRIGGER IF EXISTS outbox_event_retention_policy_no_delete",
         ],
-        _ => return Err(DbErr::Migration("unsupported outbox retention backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox retention backend".into(),
+            ));
+        }
     };
-    for sql in statements { manager.get_connection().execute_unprepared(sql).await?; }
+    for sql in statements {
+        manager.get_connection().execute_unprepared(sql).await?;
+    }
     Ok(())
 }
 
 async fn drop_outbox_event_retention_policy(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     if manager.has_table("outbox_event_retention_policy").await? {
         drop_outbox_event_retention_guards(manager).await?;
-        manager.get_connection().execute_unprepared("DROP TABLE outbox_event_retention_policy").await?;
+        manager
+            .get_connection()
+            .execute_unprepared("DROP TABLE outbox_event_retention_policy")
+            .await?;
     }
     Ok(())
 }
@@ -2826,14 +3099,28 @@ pub async fn create_outbox_consumer_receipt_integrity(
 
     match backend {
         DbBackend::Postgres => {
-            db.execute_unprepared("LOCK TABLE sys_event_consumers IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
-            db.execute_unprepared("LOCK TABLE sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
-            db.execute_unprepared("LOCK TABLE sys_event_consumer_receipts IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+            db.execute_unprepared(
+                "LOCK TABLE sys_event_consumers IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
+            db.execute_unprepared("LOCK TABLE sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+                .await?;
+            db.execute_unprepared(
+                "LOCK TABLE sys_event_consumer_receipts IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
         }
         DbBackend::Sqlite => {
-            db.execute_unprepared("UPDATE sys_event_consumers SET consumer_key = consumer_key WHERE 1 = 0").await?;
+            db.execute_unprepared(
+                "UPDATE sys_event_consumers SET consumer_key = consumer_key WHERE 1 = 0",
+            )
+            .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox consumer integrity backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox consumer integrity backend".into(),
+            ));
+        }
     }
 
     let invalid = if backend == DbBackend::Postgres {
@@ -2857,18 +3144,24 @@ pub async fn create_outbox_consumer_receipt_integrity(
                 OR typeof(r.consumer_key) <> 'text' OR instr(r.consumer_key, char(0)) <> 0 OR length(CAST(r.consumer_key AS BLOB)) NOT BETWEEN 1 AND 128 OR r.consumer_key <> trim(r.consumer_key, char(9) || char(10) || char(11) || char(12) || char(13) || char(32) || char(133) || char(160) || char(5760) || char(8192) || char(8193) || char(8194) || char(8195) || char(8196) || char(8197) || char(8198) || char(8199) || char(8200) || char(8201) || char(8202) || char(8232) || char(8233) || char(8239) || char(8287) || char(12288))
                 OR typeof(r.event_type) <> 'text' OR instr(r.event_type, char(0)) <> 0 OR length(CAST(r.event_type AS BLOB)) NOT BETWEEN 1 AND 255 OR r.event_type <> trim(r.event_type, char(9) || char(10) || char(11) || char(12) || char(13) || char(32) || char(133) || char(160) || char(5760) || char(8192) || char(8193) || char(8194) || char(8195) || char(8196) || char(8197) || char(8198) || char(8199) || char(8200) || char(8201) || char(8202) || char(8232) || char(8233) || char(8239) || char(8287) || char(12288))) AS invalid"
     };
-    let row = db.query_one_raw(Statement::from_string(backend, invalid.to_string()))
-        .await?.ok_or_else(|| DbErr::Migration("outbox consumer integrity validation unavailable".into()))?;
+    let row = db
+        .query_one_raw(Statement::from_string(backend, invalid.to_string()))
+        .await?
+        .ok_or_else(|| {
+            DbErr::Migration("outbox consumer integrity validation unavailable".into())
+        })?;
     if row.try_get::<i64>("", "invalid")? != 0 {
         return Err(DbErr::Migration(
-            "invalid outbox consumer registrations or receipts; offline reconciliation required".into(),
+            "invalid outbox consumer registrations or receipts; offline reconciliation required"
+                .into(),
         ));
     }
 
     drop_outbox_consumer_receipt_integrity(manager).await?;
     match backend {
         DbBackend::Postgres => {
-            db.execute_unprepared(POSTGRES_CONSUMER_RECEIPT_GUARDS).await?;
+            db.execute_unprepared(POSTGRES_CONSUMER_RECEIPT_GUARDS)
+                .await?;
             db.execute_unprepared(
                 "CREATE TRIGGER outbox_consumer_registry_guard BEFORE INSERT OR UPDATE OR DELETE ON sys_event_consumers FOR EACH ROW EXECUTE FUNCTION outbox_guard_consumer_registry()"
             ).await?;
@@ -2883,9 +3176,14 @@ pub async fn create_outbox_consumer_receipt_integrity(
             ).await?;
         }
         DbBackend::Sqlite => {
-            db.execute_unprepared(SQLITE_CONSUMER_RECEIPT_GUARDS).await?;
+            db.execute_unprepared(SQLITE_CONSUMER_RECEIPT_GUARDS)
+                .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox consumer integrity backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox consumer integrity backend".into(),
+            ));
+        }
     }
     txn.commit().await
 }
@@ -2901,16 +3199,26 @@ pub async fn drop_outbox_consumer_receipt_integrity(
                 for sql in [
                     "DROP TRIGGER IF EXISTS outbox_consumer_receipt_guard ON sys_event_consumer_receipts",
                     "DROP TRIGGER IF EXISTS outbox_consumer_receipt_no_truncate ON sys_event_consumer_receipts",
-                ] { manager.get_connection().execute_unprepared(sql).await?; }
+                ] {
+                    manager.get_connection().execute_unprepared(sql).await?;
+                }
             }
             if manager.has_table("sys_event_consumers").await? {
                 for sql in [
                     "DROP TRIGGER IF EXISTS outbox_consumer_registry_guard ON sys_event_consumers",
                     "DROP TRIGGER IF EXISTS outbox_consumer_registry_no_truncate ON sys_event_consumers",
-                ] { manager.get_connection().execute_unprepared(sql).await?; }
+                ] {
+                    manager.get_connection().execute_unprepared(sql).await?;
+                }
             }
-            manager.get_connection().execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_consumer_receipt()").await?;
-            manager.get_connection().execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_consumer_registry()").await?;
+            manager
+                .get_connection()
+                .execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_consumer_receipt()")
+                .await?;
+            manager
+                .get_connection()
+                .execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_consumer_registry()")
+                .await?;
         }
         DbBackend::Sqlite => {
             for sql in [
@@ -2920,9 +3228,15 @@ pub async fn drop_outbox_consumer_receipt_integrity(
                 "DROP TRIGGER IF EXISTS outbox_consumer_receipt_insert_guard",
                 "DROP TRIGGER IF EXISTS outbox_consumer_receipt_update_guard",
                 "DROP TRIGGER IF EXISTS outbox_consumer_receipt_delete_guard",
-            ] { manager.get_connection().execute_unprepared(sql).await?; }
+            ] {
+                manager.get_connection().execute_unprepared(sql).await?;
+            }
         }
-        _ => return Err(DbErr::Migration("unsupported outbox consumer integrity backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox consumer integrity backend".into(),
+            ));
+        }
     }
     Ok(())
 }
@@ -3139,20 +3453,31 @@ BEGIN SELECT RAISE(ABORT, 'invalid owner receipt retention policy'); END;
 
 /// Immutable receipt request/terminal state and a separate durable retention
 /// singleton. Existing data is validated, never repaired or deleted.
-pub async fn create_outbox_owner_receipt_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_owner_receipt_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let nested = SchemaManager::new(&txn);
     let manager = &nested;
     let db = manager.get_connection();
     let backend = manager.get_database_backend();
-    if !manager.has_table("outbox_owner_receipt_retention_policy").await? {
-        db.execute_unprepared("CREATE TABLE outbox_owner_receipt_retention_policy (
+    if !manager
+        .has_table("outbox_owner_receipt_retention_policy")
+        .await?
+    {
+        db.execute_unprepared(
+            "CREATE TABLE outbox_owner_receipt_retention_policy (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             bound INTEGER NOT NULL CHECK (bound IN (0, 1)),
             retention_ms BIGINT CHECK (retention_ms BETWEEN 1 AND 315360000000),
             CHECK (bound = 1 OR retention_ms IS NULL)
-        )").await?;
-        db.execute_unprepared("INSERT INTO outbox_owner_receipt_retention_policy (id, bound) VALUES (1, 0)").await?;
+        )",
+        )
+        .await?;
+        db.execute_unprepared(
+            "INSERT INTO outbox_owner_receipt_retention_policy (id, bound) VALUES (1, 0)",
+        )
+        .await?;
     }
     let validation = match backend {
         DbBackend::Postgres => {
@@ -3174,7 +3499,10 @@ pub async fn create_outbox_owner_receipt_integrity(manager: &SchemaManager<'_>) 
           AND r.completed_at IS NOT NULL AND r.completed_at = r.updated_at))), false) LIMIT 1"#
         }
         DbBackend::Sqlite => {
-            db.execute_unprepared("UPDATE outbox_owner_receipt_retention_policy SET bound = bound WHERE 1 = 0").await?;
+            db.execute_unprepared(
+                "UPDATE outbox_owner_receipt_retention_policy SET bound = bound WHERE 1 = 0",
+            )
+            .await?;
             r#"SELECT 1 FROM owner_operation_receipts r WHERE NOT COALESCE((length(replace(replace(replace(replace(lower(CASE WHEN typeof(r.id) = 'blob' THEN hex(r.id) ELSE CAST(r.id AS TEXT) END), 'urn:uuid:', ''), '{', ''), '}', ''), '-', '')) = 32 AND replace(replace(replace(replace(lower(CASE WHEN typeof(r.id) = 'blob' THEN hex(r.id) ELSE CAST(r.id AS TEXT) END), 'urn:uuid:', ''), '{', ''), '}', ''), '-', '') NOT GLOB '*[^0-9a-f]*'
     AND replace(replace(replace(replace(lower(CASE WHEN typeof(r.id) = 'blob' THEN hex(r.id) ELSE CAST(r.id AS TEXT) END), 'urn:uuid:', ''), '{', ''), '}', ''), '-', '') <> '00000000000000000000000000000000'
     AND length(replace(replace(replace(replace(lower(CASE WHEN typeof(r.lease_token) = 'blob' THEN hex(r.lease_token) ELSE CAST(r.lease_token AS TEXT) END), 'urn:uuid:', ''), '{', ''), '}', ''), '-', '')) = 32 AND replace(replace(replace(replace(lower(CASE WHEN typeof(r.lease_token) = 'blob' THEN hex(r.lease_token) ELSE CAST(r.lease_token AS TEXT) END), 'urn:uuid:', ''), '{', ''), '}', ''), '-', '') NOT GLOB '*[^0-9a-f]*'
@@ -3199,16 +3527,28 @@ pub async fn create_outbox_owner_receipt_integrity(manager: &SchemaManager<'_>) 
       OR (r.status = 'failed' AND r.response_json IS NULL AND r.error_json IS NOT NULL
           AND r.completed_at IS NOT NULL AND r.completed_at IS r.updated_at))), 0) LIMIT 1"#
         }
-        _ => return Err(DbErr::Migration("unsupported owner receipt integrity backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported owner receipt integrity backend".into(),
+            ));
+        }
     };
-    if db.query_one_raw(Statement::from_string(backend, validation)).await?.is_some() {
-        return Err(DbErr::Migration("invalid owner receipt history; offline reconciliation required".into()));
+    if db
+        .query_one_raw(Statement::from_string(backend, validation))
+        .await?
+        .is_some()
+    {
+        return Err(DbErr::Migration(
+            "invalid owner receipt history; offline reconciliation required".into(),
+        ));
     }
     let policy = db.query_one_raw(Statement::from_string(backend,
         "SELECT COUNT(*) AS total, COUNT(CASE WHEN id = 1 AND bound IN (0, 1) AND (retention_ms IS NULL OR (bound = 1 AND retention_ms BETWEEN 1 AND 315360000000)) THEN 1 END) AS valid FROM outbox_owner_receipt_retention_policy"
     )).await?.ok_or_else(|| DbErr::Migration("owner receipt retention policy validation unavailable".into()))?;
     if policy.try_get::<i64>("", "total")? != 1 || policy.try_get::<i64>("", "valid")? != 1 {
-        return Err(DbErr::Migration("invalid owner receipt retention singleton; offline reconciliation required".into()));
+        return Err(DbErr::Migration(
+            "invalid owner receipt retention singleton; offline reconciliation required".into(),
+        ));
     }
     // Match the bounded terminal scan and deterministic cursor order.
     db.execute_unprepared("CREATE INDEX IF NOT EXISTS idx_owner_receipt_terminal_retention ON owner_operation_receipts (completed_at, id) WHERE status IN ('completed', 'failed') AND completed_at IS NOT NULL").await?;
@@ -3224,33 +3564,63 @@ pub async fn create_outbox_owner_receipt_integrity(manager: &SchemaManager<'_>) 
                 "CREATE TRIGGER outbox_owner_receipt_no_truncate BEFORE TRUNCATE ON owner_operation_receipts FOR EACH STATEMENT EXECUTE FUNCTION outbox_guard_owner_receipt()",
                 "CREATE TRIGGER outbox_owner_receipt_policy_guard BEFORE INSERT OR UPDATE OR DELETE ON outbox_owner_receipt_retention_policy FOR EACH ROW EXECUTE FUNCTION outbox_guard_owner_receipt_retention_policy()",
                 "CREATE TRIGGER outbox_owner_receipt_policy_no_truncate BEFORE TRUNCATE ON outbox_owner_receipt_retention_policy FOR EACH STATEMENT EXECUTE FUNCTION outbox_guard_owner_receipt_retention_policy()",
-            ] { db.execute_unprepared(sql).await?; }
+            ] {
+                db.execute_unprepared(sql).await?;
+            }
         }
         DbBackend::Sqlite => {
-            for name in ["outbox_owner_receipt_insert_guard", "outbox_owner_receipt_update_guard",
-                "outbox_owner_receipt_delete_guard", "outbox_owner_receipt_policy_no_insert",
-                "outbox_owner_receipt_policy_no_delete", "outbox_owner_receipt_policy_update_guard"] {
-                db.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {name}")).await?;
+            for name in [
+                "outbox_owner_receipt_insert_guard",
+                "outbox_owner_receipt_update_guard",
+                "outbox_owner_receipt_delete_guard",
+                "outbox_owner_receipt_policy_no_insert",
+                "outbox_owner_receipt_policy_no_delete",
+                "outbox_owner_receipt_policy_update_guard",
+            ] {
+                db.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {name}"))
+                    .await?;
             }
             db.execute_unprepared(SQLITE_OWNER_RECEIPT_GUARDS).await?;
         }
-        _ => return Err(DbErr::Migration("unsupported owner receipt integrity backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported owner receipt integrity backend".into(),
+            ));
+        }
     }
     txn.commit().await
 }
 
 async fn drop_outbox_owner_receipt_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    if !manager.has_table("outbox_owner_receipt_retention_policy").await? { return Ok(()); }
+    if !manager
+        .has_table("outbox_owner_receipt_retention_policy")
+        .await?
+    {
+        return Ok(());
+    }
     let db = manager.get_connection();
     if manager.get_database_backend() == DbBackend::Postgres {
-        db.execute_unprepared("DROP TRIGGER IF EXISTS outbox_owner_receipt_guard ON owner_operation_receipts").await?;
-        db.execute_unprepared("DROP TRIGGER IF EXISTS outbox_owner_receipt_no_truncate ON owner_operation_receipts").await?;
-        db.execute_unprepared("DROP TABLE outbox_owner_receipt_retention_policy").await?;
-        db.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_owner_receipt()").await?;
-        db.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_owner_receipt_retention_policy()").await?;
+        db.execute_unprepared(
+            "DROP TRIGGER IF EXISTS outbox_owner_receipt_guard ON owner_operation_receipts",
+        )
+        .await?;
+        db.execute_unprepared(
+            "DROP TRIGGER IF EXISTS outbox_owner_receipt_no_truncate ON owner_operation_receipts",
+        )
+        .await?;
+        db.execute_unprepared("DROP TABLE outbox_owner_receipt_retention_policy")
+            .await?;
+        db.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_owner_receipt()")
+            .await?;
+        db.execute_unprepared(
+            "DROP FUNCTION IF EXISTS outbox_guard_owner_receipt_retention_policy()",
+        )
+        .await?;
     } else {
-        db.execute_unprepared("DROP TRIGGER IF EXISTS outbox_owner_receipt_delete_guard").await?;
-        db.execute_unprepared("DROP TABLE outbox_owner_receipt_retention_policy").await?;
+        db.execute_unprepared("DROP TRIGGER IF EXISTS outbox_owner_receipt_delete_guard")
+            .await?;
+        db.execute_unprepared("DROP TABLE outbox_owner_receipt_retention_policy")
+            .await?;
     }
     Ok(())
 }

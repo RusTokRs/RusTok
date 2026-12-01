@@ -184,11 +184,8 @@ mod env_value_tests {
             None
         );
         assert_eq!(
-            env_value(
-                "SUPERADMIN_EMAIL",
-                Err(std::env::VarError::NotPresent)
-            )
-            .expect("missing is absent"),
+            env_value("SUPERADMIN_EMAIL", Err(std::env::VarError::NotPresent))
+                .expect("missing is absent"),
             None
         );
         assert_eq!(

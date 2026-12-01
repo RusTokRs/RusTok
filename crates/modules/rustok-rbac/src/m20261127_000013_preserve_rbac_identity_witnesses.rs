@@ -126,12 +126,14 @@ impl MigrationTrait for Migration {
                          FOR EACH ROW EXECUTE FUNCTION rbac_claim_identity_witness();
                          CREATE TRIGGER rbac_authority_id_guard BEFORE UPDATE OF id ON {table}
                          FOR EACH ROW EXECUTE FUNCTION rbac_guard_authority_identity();"
-                    )).await?;
+                    ))
+                    .await?;
                 }
             }
             DatabaseBackend::Sqlite => {
                 // Freeze the SQLite writer before creating and seeding witnesses.
-                db.execute_unprepared("UPDATE users SET id = id WHERE 0").await?;
+                db.execute_unprepared("UPDATE users SET id = id WHERE 0")
+                    .await?;
                 db.execute_unprepared(SQLITE_SETUP).await?;
                 for table in OWNERS {
                     // Plain insert fails the migration on malformed or aliased
@@ -161,7 +163,9 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("RBAC identity witnesses cannot be discarded safely".into()))
+        Err(DbErr::Migration(
+            "RBAC identity witnesses cannot be discarded safely".into(),
+        ))
     }
 }
 
@@ -182,19 +186,29 @@ mod tests {
              INSERT INTO users VALUES ('{A}', 'old');
              INSERT INTO roles VALUES ('{A}', 'old');
              INSERT INTO permissions VALUES ('{A}', 'old');"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
     }
 
     async fn witnesses(db: &impl ConnectionTrait) -> i64 {
-        db.query_one_raw(Statement::from_string(db.get_database_backend(),
-            "SELECT COUNT(*) AS count FROM rbac_identity_witnesses"))
-            .await.unwrap().unwrap().try_get("", "count").unwrap()
+        db.query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT COUNT(*) AS count FROM rbac_identity_witnesses",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap()
     }
 
     #[tokio::test]
     async fn sqlite_identity_births_survive_delete_and_reject_replace_without_recursive_triggers() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
         setup(&db).await;
         let tx = db.begin().await.unwrap();
         Migration.up(&SchemaManager::new(&tx)).await.unwrap();
@@ -204,7 +218,9 @@ mod tests {
             // A natural-key conflict that actually does nothing consumes nothing.
             db.execute_unprepared(&format!(
                 "INSERT INTO {table} VALUES ('{B}', 'old') ON CONFLICT(natural_key) DO NOTHING"
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
             assert_eq!(witnesses(&db).await, 3 + index as i64);
             for sql in [
                 format!("INSERT OR REPLACE INTO {table} VALUES ('{A}', 'new')"),
@@ -212,39 +228,73 @@ mod tests {
             ] {
                 assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
             }
-            db.execute_unprepared(&format!("DELETE FROM {table} WHERE id = '{A}'")).await.unwrap();
+            db.execute_unprepared(&format!("DELETE FROM {table} WHERE id = '{A}'"))
+                .await
+                .unwrap();
             for id in [A.to_owned(), A.replace('-', ""), A.to_uppercase()] {
-                assert!(db.execute_unprepared(&format!("INSERT OR IGNORE INTO {table} VALUES ('{id}', 'old')")).await.is_err());
+                assert!(
+                    db.execute_unprepared(&format!(
+                        "INSERT OR IGNORE INTO {table} VALUES ('{id}', 'old')"
+                    ))
+                    .await
+                    .is_err()
+                );
             }
             let simple = A.replace('-', "");
-            assert!(db.execute_unprepared(&format!("INSERT INTO {table} VALUES (X'{simple}', 'old')")).await.is_err());
+            assert!(
+                db.execute_unprepared(&format!("INSERT INTO {table} VALUES (X'{simple}', 'old')"))
+                    .await
+                    .is_err()
+            );
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("INSERT INTO {table} VALUES ('{B}', 'fresh')")).await.unwrap();
+            tx.execute_unprepared(&format!("INSERT INTO {table} VALUES ('{B}', 'fresh')"))
+                .await
+                .unwrap();
             tx.rollback().await.unwrap();
-            db.execute_unprepared(&format!("INSERT INTO {table} VALUES ('{B}', 'fresh')")).await.unwrap();
+            db.execute_unprepared(&format!("INSERT INTO {table} VALUES ('{B}', 'fresh')"))
+                .await
+                .unwrap();
         }
         assert_eq!(witnesses(&db).await, 6);
         for sql in [
             "DELETE FROM rbac_identity_witnesses".to_owned(),
             "UPDATE rbac_identity_witnesses SET id = id".to_owned(),
-            format!("INSERT OR REPLACE INTO rbac_identity_witnesses VALUES ('users', '{}')", A.replace('-', "")),
-            format!("INSERT OR REPLACE INTO rbac_identity_witnesses (rowid, kind, id) VALUES (1, 'users', '{}')", C.replace('-', "")),
-            format!("INSERT OR REPLACE INTO rbac_identity_witnesses (_rowid_, kind, id) VALUES (1, 'users', '{}')", C.replace('-', "")),
-            format!("INSERT OR REPLACE INTO rbac_identity_witnesses (oid, kind, id) VALUES (1, 'users', '{}')", C.replace('-', "")),
+            format!(
+                "INSERT OR REPLACE INTO rbac_identity_witnesses VALUES ('users', '{}')",
+                A.replace('-', "")
+            ),
+            format!(
+                "INSERT OR REPLACE INTO rbac_identity_witnesses (rowid, kind, id) VALUES (1, 'users', '{}')",
+                C.replace('-', "")
+            ),
+            format!(
+                "INSERT OR REPLACE INTO rbac_identity_witnesses (_rowid_, kind, id) VALUES (1, 'users', '{}')",
+                C.replace('-', "")
+            ),
+            format!(
+                "INSERT OR REPLACE INTO rbac_identity_witnesses (oid, kind, id) VALUES (1, 'users', '{}')",
+                C.replace('-', "")
+            ),
             format!("INSERT OR IGNORE INTO users VALUES ('not-a-uuid', 'invalid')"),
         ] {
             assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
         }
         assert_eq!(witnesses(&db).await, 6);
-        db.execute_unprepared(&format!("INSERT INTO users VALUES ('{C}', 'fresh-2')")).await.unwrap();
+        db.execute_unprepared(&format!("INSERT INTO users VALUES ('{C}', 'fresh-2')"))
+            .await
+            .unwrap();
         assert_eq!(witnesses(&db).await, 7);
     }
 
     #[tokio::test]
     async fn sqlite_cascades_cannot_discard_identity_or_revive_old_revisions() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("PRAGMA foreign_keys = ON").await.unwrap();
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
+        db.execute_unprepared("PRAGMA foreign_keys = ON")
+            .await
+            .unwrap();
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
         let tenant = "20000000-0000-0000-0000-000000000001";
         let new_tenant = "20000000-0000-0000-0000-000000000002";
         db.execute_unprepared(&format!(
@@ -261,32 +311,60 @@ mod tests {
         )).await.unwrap();
         let tx = db.begin().await.unwrap();
         let manager = SchemaManager::new(&tx);
-        crate::m20261127_000001_create_rbac_membership_revision::Migration.up(&manager).await.unwrap();
-        crate::m20261127_000003_create_rbac_role_grant_revision::Migration.up(&manager).await.unwrap();
+        crate::m20261127_000001_create_rbac_membership_revision::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::m20261127_000003_create_rbac_role_grant_revision::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         Migration.up(&manager).await.unwrap();
         tx.execute_unprepared(&format!(
             "INSERT INTO user_roles VALUES ('{A}', '{A}', '{B}');
              INSERT INTO role_permissions VALUES ('{B}', '{B}', '{C}');"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
 
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("DELETE FROM tenants WHERE id = '{tenant}'")).await.unwrap();
+        tx.execute_unprepared(&format!("DELETE FROM tenants WHERE id = '{tenant}'"))
+            .await
+            .unwrap();
         assert_eq!(witnesses(&tx).await, 3);
         tx.rollback().await.unwrap();
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("DELETE FROM tenants WHERE id = '{tenant}'")).await.unwrap();
+        tx.execute_unprepared(&format!("DELETE FROM tenants WHERE id = '{tenant}'"))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(witnesses(&db).await, 3);
-        for table in ["users", "roles", "permissions", "user_roles", "role_permissions"] {
-            let row = db.query_one_raw(Statement::from_string(DatabaseBackend::Sqlite,
-                format!("SELECT COUNT(*) AS count FROM {table}"))).await.unwrap().unwrap();
+        for table in [
+            "users",
+            "roles",
+            "permissions",
+            "user_roles",
+            "role_permissions",
+        ] {
+            let row = db
+                .query_one_raw(Statement::from_string(
+                    DatabaseBackend::Sqlite,
+                    format!("SELECT COUNT(*) AS count FROM {table}"),
+                ))
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(row.try_get::<i64>("", "count").unwrap(), 0);
         }
         // Recreating the same authority UUID in another tenant is also denied.
         for sql in [
-            format!("INSERT INTO users (id, tenant_id, rbac_membership_revision) VALUES ('{A}', '{new_tenant}', 1)"),
-            format!("INSERT INTO roles (id, tenant_id, slug, is_system, grant_revision) VALUES ('{B}', '{new_tenant}', 'manager', TRUE, 1)"),
+            format!(
+                "INSERT INTO users (id, tenant_id, rbac_membership_revision) VALUES ('{A}', '{new_tenant}', 1)"
+            ),
+            format!(
+                "INSERT INTO roles (id, tenant_id, slug, is_system, grant_revision) VALUES ('{B}', '{new_tenant}', 'manager', TRUE, 1)"
+            ),
             format!("INSERT INTO permissions VALUES ('{C}', '{new_tenant}', 'users', 'read')"),
         ] {
             assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
@@ -298,63 +376,114 @@ mod tests {
     async fn sqlite_backfill_rejects_aliases_and_rolls_back() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         setup(&db).await;
-        db.execute_unprepared(&format!("INSERT INTO users VALUES ('{}', 'alias')", A.replace('-', ""))).await.unwrap();
+        db.execute_unprepared(&format!(
+            "INSERT INTO users VALUES ('{}', 'alias')",
+            A.replace('-', "")
+        ))
+        .await
+        .unwrap();
         let tx = db.begin().await.unwrap();
         assert!(Migration.up(&SchemaManager::new(&tx)).await.is_err());
         tx.rollback().await.unwrap();
-        assert!(!SchemaManager::new(&db).has_table("rbac_identity_witnesses").await.unwrap());
+        assert!(
+            !SchemaManager::new(&db)
+                .has_table("rbac_identity_witnesses")
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_identity_witness_is_permanent_and_nonwaiting() {
         use std::time::Duration;
-        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("rbac_identity_{}", uuid::Uuid::new_v4().simple());
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
+        ))
+        .await
+        .unwrap();
         setup(&tx).await;
         Migration.up(&SchemaManager::new(&tx)).await.unwrap();
         assert_eq!(witnesses(&tx).await, 3);
         tx.commit().await.unwrap();
 
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         for table in OWNERS {
-            tx.execute_unprepared(&format!("DELETE FROM {table} WHERE id = '{A}'")).await.unwrap();
+            tx.execute_unprepared(&format!("DELETE FROM {table} WHERE id = '{A}'"))
+                .await
+                .unwrap();
         }
         tx.commit().await.unwrap();
         for table in OWNERS {
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-            assert!(tx.execute_unprepared(&format!("INSERT INTO {table} VALUES ('{A}', 'old')")).await.is_err());
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
+            assert!(
+                tx.execute_unprepared(&format!("INSERT INTO {table} VALUES ('{A}', 'old')"))
+                    .await
+                    .is_err()
+            );
             tx.rollback().await.unwrap();
         }
 
         let holder = db.begin().await.unwrap();
         holder.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; INSERT INTO rbac_identity_witnesses VALUES ('users', '{B}')")).await.unwrap();
         let contender = db.begin().await.unwrap();
-        contender.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-        let result = tokio::time::timeout(Duration::from_secs(3),
-            contender.execute_unprepared(&format!("INSERT INTO users VALUES ('{B}', 'new')")))
-            .await.expect("late witness must not wait");
+        contender
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            contender.execute_unprepared(&format!("INSERT INTO users VALUES ('{B}', 'new')")),
+        )
+        .await
+        .expect("late witness must not wait");
         let error = result.expect_err("competing witness must reject the birth");
-        assert!(error.to_string().contains("RBAC identity witness busy"), "{error}");
+        assert!(
+            error.to_string().contains("RBAC identity witness busy"),
+            "{error}"
+        );
         contender.rollback().await.unwrap();
         holder.rollback().await.unwrap();
 
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; INSERT INTO users VALUES ('{B}', 'new')")).await.unwrap();
-        tx.execute_unprepared(&format!("INSERT INTO users VALUES ('{C}', 'new') ON CONFLICT(natural_key) DO NOTHING")).await.unwrap();
+        tx.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; INSERT INTO users VALUES ('{B}', 'new')"
+        ))
+        .await
+        .unwrap();
+        tx.execute_unprepared(&format!(
+            "INSERT INTO users VALUES ('{C}', 'new') ON CONFLICT(natural_key) DO NOTHING"
+        ))
+        .await
+        .unwrap();
         assert_eq!(witnesses(&tx).await, 4);
         tx.commit().await.unwrap();
-        for sql in ["DELETE FROM rbac_identity_witnesses", "UPDATE rbac_identity_witnesses SET id = id", "TRUNCATE rbac_identity_witnesses"] {
+        for sql in [
+            "DELETE FROM rbac_identity_witnesses",
+            "UPDATE rbac_identity_witnesses SET id = id",
+            "TRUNCATE rbac_identity_witnesses",
+        ] {
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             assert!(tx.execute_unprepared(sql).await.is_err(), "{sql}");
             tx.rollback().await.unwrap();
         }
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

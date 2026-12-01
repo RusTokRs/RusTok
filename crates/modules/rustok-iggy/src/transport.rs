@@ -85,13 +85,12 @@ impl IggyTransport {
     }
 
     fn route_from_identity(config: &IggyConfig, observed: &str) -> String {
-        use sha2::{Digest, Sha256};
         let evidence = serde_json::json!({
             "tenant_partition_algorithm": rustok_iggy_connector::TENANT_PARTITION_ALGORITHM,
             "configured": config.outbox_route_fingerprint(),
             "observed": observed,
         });
-        format!("{:x}", Sha256::digest(evidence.to_string().as_bytes()))
+        crate::config::sha256_hex(evidence.to_string().as_bytes())
     }
 
     /// Includes admitted topic/partition incarnations, unlike configuration alone.
@@ -101,10 +100,15 @@ impl IggyTransport {
 
     /// Also required when an existing checkpoint skips primary publication.
     pub async fn verify_admitted_route(&self) -> Result<()> {
-        let observed = self.connector.verify_topology_identity().await
+        let observed = self
+            .connector
+            .verify_topology_identity()
+            .await
             .map_err(|error| rustok_core::Error::External(error.to_string()))?;
         if Self::route_from_identity(&self.config, &observed) != self.admitted_route {
-            return Err(rustok_core::Error::External("Iggy admitted route changed".into()));
+            return Err(rustok_core::Error::External(
+                "Iggy admitted route changed".into(),
+            ));
         }
         Ok(())
     }
@@ -291,12 +295,24 @@ mod route_identity_tests {
 
     #[test]
     fn observed_route_changes_when_broker_incarnation_changes() {
-        let mut config = IggyConfig { mode: IggyMode::External, ..Default::default() };
+        let mut config = IggyConfig {
+            mode: IggyMode::External,
+            ..Default::default()
+        };
         let before = IggyTransport::route_from_identity(&config, "topic-incarnation-a");
         config.external.password = "rotated".into();
-        assert_eq!(before, IggyTransport::route_from_identity(&config, "topic-incarnation-a"));
-        assert_ne!(before, IggyTransport::route_from_identity(&config, "topic-incarnation-b"));
+        assert_eq!(
+            before,
+            IggyTransport::route_from_identity(&config, "topic-incarnation-a")
+        );
+        assert_ne!(
+            before,
+            IggyTransport::route_from_identity(&config, "topic-incarnation-b")
+        );
         config.topology.domain_partitions += 1;
-        assert_ne!(before, IggyTransport::route_from_identity(&config, "topic-incarnation-a"));
+        assert_ne!(
+            before,
+            IggyTransport::route_from_identity(&config, "topic-incarnation-a")
+        );
     }
 }

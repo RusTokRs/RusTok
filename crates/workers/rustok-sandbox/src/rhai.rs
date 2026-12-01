@@ -315,7 +315,15 @@ fn register_http_get_functions(
     let get_host = host.clone();
     let get_context = context.clone();
     engine.register_fn("http_get", move |url: &str| {
-        invoke_http(&get_host, &get_context, "GET", url, Value::Null, Map::new(), None)
+        invoke_http(
+            &get_host,
+            &get_context,
+            "GET",
+            url,
+            Value::Null,
+            Map::new(),
+            None,
+        )
     });
 
     engine.register_fn("http_get", move |url: &str, headers: Map| {
@@ -411,13 +419,7 @@ fn invoke_http(
     if let Some(idempotency_key) = idempotency_key {
         input["idempotency_key"] = json!(idempotency_key);
     }
-    let response = invoke_capability(
-        host,
-        context,
-        "platform.http",
-        "request",
-        input,
-    );
+    let response = invoke_capability(host, context, "platform.http", "request", input);
     format_http_response(response)
 }
 

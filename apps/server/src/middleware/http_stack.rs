@@ -5,11 +5,11 @@ use axum::extract::{MatchedPath, Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use tower::ServiceBuilder;
 use http_body::{Body as HttpBody, Frame, SizeHint};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tower::ServiceBuilder;
 use tower_http::compression::CompressionLayer;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
@@ -675,24 +675,39 @@ mod tests {
     #[tokio::test]
     async fn edge_authority_guard_precedes_downstream_handlers() {
         let app = apply_http_edge_stack(
-            Router::new().route("/", get(|headers: axum::http::HeaderMap| async move {
-                headers.get(header::HOST).unwrap().to_str().unwrap().to_owned()
-            })),
-            false, None, 10,
+            Router::new().route(
+                "/",
+                get(|headers: axum::http::HeaderMap| async move {
+                    headers
+                        .get(header::HOST)
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .to_owned()
+                }),
+            ),
+            false,
+            None,
+            10,
         );
         let valid = Request::builder()
             .version(axum::http::Version::HTTP_2)
             .uri("https://tenant.test/")
-            .body(Body::empty()).unwrap();
+            .body(Body::empty())
+            .unwrap();
         let response = app.clone().oneshot(valid).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(&to_bytes(response.into_body(), 128).await.unwrap()[..], b"tenant.test");
+        assert_eq!(
+            &to_bytes(response.into_body(), 128).await.unwrap()[..],
+            b"tenant.test"
+        );
 
         let conflict = Request::builder()
             .version(axum::http::Version::HTTP_2)
             .uri("https://tenant.test/")
             .header(header::HOST, "other.test")
-            .body(Body::empty()).unwrap();
+            .body(Body::empty())
+            .unwrap();
         let response = app.oneshot(conflict).await.unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = to_bytes(response.into_body(), 4096).await.unwrap();
@@ -963,13 +978,10 @@ mod tests {
         assert_eq!(blocked.status(), StatusCode::GATEWAY_TIMEOUT);
 
         drop(stream);
-        let next = tokio::time::timeout(
-            Duration::from_secs(1),
-            app.oneshot(request("/next")),
-        )
-        .await
-        .expect("dropping stream releases permit")
-        .unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(1), app.oneshot(request("/next")))
+            .await
+            .expect("dropping stream releases permit")
+            .unwrap();
         assert_eq!(&to_bytes(next.into_body(), 16).await.unwrap()[..], b"next");
     }
 

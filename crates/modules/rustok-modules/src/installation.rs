@@ -1875,10 +1875,18 @@ impl SeaOrmArtifactInstallationStore {
             vec![backend.uuid_value(request.installation_id), scope_kind.into(), backend.optional_uuid_value(tenant_id)],
         )).await.map_err(|error| ModuleInstallationError::Store(error.to_string()))?
             .ok_or_else(|| ModuleInstallationError::AdmissionRevisionConflict("migration checkpoint installation is absent or outside its scope".into()))?;
-        let slug: String = locator.try_get("", "slug").map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-        acquire_artifact_activation_lock(&transaction, &ModuleInstallationScope::Platform, &slug).await?;
+        let slug: String = locator
+            .try_get("", "slug")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        acquire_artifact_activation_lock(&transaction, &ModuleInstallationScope::Platform, &slug)
+            .await?;
         if let Some(tenant_id) = tenant_id {
-            acquire_artifact_activation_lock(&transaction, &ModuleInstallationScope::Tenant { tenant_id }, &slug).await?;
+            acquire_artifact_activation_lock(
+                &transaction,
+                &ModuleInstallationScope::Tenant { tenant_id },
+                &slug,
+            )
+            .await?;
         }
         // Check the locator again without following a changed identity while
         // holding the old fence. Do not use the serving journal guard here:
@@ -1889,8 +1897,14 @@ impl SeaOrmArtifactInstallationStore {
             vec![backend.uuid_value(request.installation_id), scope_kind.into(), backend.optional_uuid_value(tenant_id)],
         )).await.map_err(|error| ModuleInstallationError::Store(error.to_string()))?
             .ok_or_else(|| ModuleInstallationError::AdmissionRevisionConflict("migration checkpoint installation disappeared".into()))?;
-        if current.try_get::<String>("", "slug").map_err(|error| ModuleInstallationError::Store(error.to_string()))? != slug {
-            return Err(ModuleInstallationError::AdmissionRevisionConflict("migration checkpoint installation identity changed".into()));
+        if current
+            .try_get::<String>("", "slug")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+            != slug
+        {
+            return Err(ModuleInstallationError::AdmissionRevisionConflict(
+                "migration checkpoint installation identity changed".into(),
+            ));
         }
         let existing = transaction
             .query_one_raw(Statement::from_sql_and_values(
@@ -2324,9 +2338,11 @@ impl SeaOrmArtifactInstallationStore {
         // A governed activation retains the epoch from before the first
         // serving-domain write through the selection/checkpoint commit.
         let governed_security_registry = if governed.is_some() {
-            Some(SeaOrmSecurityEpochStore::load_registry_for_commit(&transaction)
-                .await
-                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?)
+            Some(
+                SeaOrmSecurityEpochStore::load_registry_for_commit(&transaction)
+                    .await
+                    .map_err(|error| ModuleInstallationError::Store(error.to_string()))?,
+            )
         } else {
             None
         };
@@ -2552,7 +2568,9 @@ impl SeaOrmArtifactInstallationStore {
                     )));
                 }
                 let security_registry = governed_security_registry.as_ref().ok_or_else(|| {
-                    ModuleInstallationError::Store("governed activation has no retained security epoch".into())
+                    ModuleInstallationError::Store(
+                        "governed activation has no retained security epoch".into(),
+                    )
                 })?;
                 let mut coordinator = ModuleTransitionCoordinator::new(checkpoint);
                 if let (Some(payload_digest), Some(manifest_digest)) =
@@ -7358,7 +7376,9 @@ pub(crate) async fn acquire_artifact_activation_lock<C: ConnectionTrait>(
         // our slug gate. Also avoid waiting on an explicit tuple lock
         // acquired outside the canonical slug-first protocol.
         connection
-            .execute_unprepared("LOCK TABLE module_artifact_activation_locks IN ROW EXCLUSIVE MODE NOWAIT")
+            .execute_unprepared(
+                "LOCK TABLE module_artifact_activation_locks IN ROW EXCLUSIVE MODE NOWAIT",
+            )
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         let visibility = connection
@@ -7369,10 +7389,13 @@ pub(crate) async fn acquire_artifact_activation_lock<C: ConnectionTrait>(
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
             .ok_or_else(|| ModuleInstallationError::Store("artifact activation fence visibility unavailable".into()))?;
-        if visibility.try_get::<bool>("", "restricted")
+        if visibility
+            .try_get::<bool>("", "restricted")
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
         {
-            return Err(ModuleInstallationError::Store("artifact activation fence visibility incomplete".into()));
+            return Err(ModuleInstallationError::Store(
+                "artifact activation fence visibility incomplete".into(),
+            ));
         }
         connection
             .query_one_raw(Statement::from_sql_and_values(
@@ -7384,22 +7407,30 @@ pub(crate) async fn acquire_artifact_activation_lock<C: ConnectionTrait>(
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
     }
     let sql = match backend {
-        SupportedBackend::Postgres => "INSERT INTO module_artifact_activation_locks \
+        SupportedBackend::Postgres => {
+            "INSERT INTO module_artifact_activation_locks \
             (scope_kind, scope_tenant_key, slug) VALUES ($1,$2,$3) \
-            ON CONFLICT (scope_kind, scope_tenant_key, slug) DO UPDATE SET slug = EXCLUDED.slug",
+            ON CONFLICT (scope_kind, scope_tenant_key, slug) DO UPDATE SET slug = EXCLUDED.slug"
+        }
         // The INSERT statement reserves the SQLite writer even when the
         // permanent row already exists. Avoid a conflicting INSERT so the
         // database can distinguish new identity from REPLACE/reset attempts.
-        SupportedBackend::Sqlite => "INSERT INTO module_artifact_activation_locks \
+        SupportedBackend::Sqlite => {
+            "INSERT INTO module_artifact_activation_locks \
             (scope_kind, scope_tenant_key, slug) SELECT ?1,?2,?3 WHERE NOT EXISTS \
             (SELECT 1 FROM module_artifact_activation_locks \
-             WHERE scope_kind = ?1 AND scope_tenant_key = ?2 AND slug = ?3)",
+             WHERE scope_kind = ?1 AND scope_tenant_key = ?2 AND slug = ?3)"
+        }
     };
     let result = connection
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             sql,
-            vec![scope_kind.into(), scope_tenant_key.clone().into(), slug.into()],
+            vec![
+                scope_kind.into(),
+                scope_tenant_key.clone().into(),
+                slug.into(),
+            ],
         ))
         .await
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
@@ -7408,21 +7439,28 @@ pub(crate) async fn acquire_artifact_activation_lock<C: ConnectionTrait>(
         (SupportedBackend::Sqlite, 0) => {
             // Zero is legitimate only when the exact fence already exists.
             // A suppressed first insert must never authorize a missing fence.
-            let existing = connection.query_one_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                "SELECT 1 AS present FROM module_artifact_activation_locks \
+            let existing = connection
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    "SELECT 1 AS present FROM module_artifact_activation_locks \
                  WHERE scope_kind = ?1 AND scope_tenant_key = ?2 AND slug = ?3",
-                vec![scope_kind.into(), scope_tenant_key.into(), slug.into()],
-            )).await.map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+                    vec![scope_kind.into(), scope_tenant_key.into(), slug.into()],
+                ))
+                .await
+                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
             if existing.is_some() {
                 Ok(())
             } else {
-                Err(ModuleInstallationError::Store("artifact activation fence was not created".into()))
+                Err(ModuleInstallationError::Store(
+                    "artifact activation fence was not created".into(),
+                ))
             }
         }
         // PostgreSQL's UPSERT must insert or update exactly one row. A
         // suppressed UPDATE is not equivalent to successful reservation.
-        _ => Err(ModuleInstallationError::Store("artifact activation fence was not acquired".into())),
+        _ => Err(ModuleInstallationError::Store(
+            "artifact activation fence was not acquired".into(),
+        )),
     }
 }
 
@@ -12502,6 +12540,11 @@ mod tests {
             package.reference.repository = format!("modules/{slug}");
             package.reference.digest = format!("sha256:{}", marker.to_string().repeat(64));
             package.descriptor.slug = slug.to_string();
+            let release = ArtifactReleaseRef {
+                slug: package.descriptor.slug.clone(),
+                version: package.descriptor.version.clone(),
+                digest: package.reference.digest.clone(),
+            };
             let mut command =
                 admission_command(package.reference.clone(), ModuleInstallationScope::Platform);
             command.sandbox_policy.grants = vec![CapabilityGrant {
@@ -12524,13 +12567,9 @@ mod tests {
                 "UPDATE module_artifact_admissions SET status = 'active' WHERE installation_id = ?1",
                 vec![installation.installation_id.to_string().into()],
             )).await.unwrap();
-            let item = crate::ArtifactInstallationResolver::resolve(
-                &store,
-                &installation.release,
-                tenant_id,
-            )
-            .await
-            .unwrap();
+            let item = crate::ArtifactInstallationResolver::resolve(&store, &release, tenant_id)
+                .await
+                .unwrap();
             catalog
                 .insert(crate::ModuleDefinition::from_artifact_descriptor(
                     &item.descriptor,

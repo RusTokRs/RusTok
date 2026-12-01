@@ -159,18 +159,26 @@ impl MigrationTrait for Migration {
             SupportedBackend::Sqlite => {
                 // Existing SQLite INTEGER affinity alone permits REAL storage.
                 // Never silently repair a potentially rolled-back authority witness.
-                let invalid = db.query_one_raw(Statement::from_string(
-                    sea_orm::DbBackend::Sqlite,
-                    "SELECT 1 AS invalid FROM registry_release_authority_revisions
+                let invalid = db
+                    .query_one_raw(Statement::from_string(
+                        sea_orm::DbBackend::Sqlite,
+                        "SELECT 1 AS invalid FROM registry_release_authority_revisions
                      WHERE typeof(revision) <> 'integer' OR revision < 1 LIMIT 1",
-                )).await?;
+                    ))
+                    .await?;
                 if invalid.is_some() {
-                    return Err(DbErr::Migration("invalid registry authority witness storage".into()));
+                    return Err(DbErr::Migration(
+                        "invalid registry authority witness storage".into(),
+                    ));
                 }
                 db.execute_unprepared(SQLITE_GUARDS).await?;
                 for (event, row, predicate) in [
                     ("INSERT", "NEW", ""),
-                    ("UPDATE", "NEW", "WHEN NEW.status IS NOT OLD.status OR NEW.checksum_sha256 IS NOT OLD.checksum_sha256"),
+                    (
+                        "UPDATE",
+                        "NEW",
+                        "WHEN NEW.status IS NOT OLD.status OR NEW.checksum_sha256 IS NOT OLD.checksum_sha256",
+                    ),
                     ("DELETE", "OLD", ""),
                 ] {
                     db.execute_unprepared(&format!(
@@ -199,7 +207,9 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("registry authority witness integrity cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "registry authority witness integrity cannot be downgraded safely".into(),
+        ))
     }
 }
 
@@ -222,18 +232,34 @@ mod tests {
         WHERE slug = 'witness_sample' AND version = '1.0.0'";
 
     async fn setup(manager: &SchemaManager<'_>) {
-        manager.get_connection().execute_unprepared(SCHEMA).await.unwrap();
+        manager
+            .get_connection()
+            .execute_unprepared(SCHEMA)
+            .await
+            .unwrap();
         super::super::m20261127_000096_registry_release_authority::Migration
-            .up(manager).await.unwrap();
+            .up(manager)
+            .await
+            .unwrap();
         super::super::m20261127_000098_registry_platform_lock_order::Migration
-            .up(manager).await.unwrap();
-        manager.get_connection().execute_unprepared(RELEASE).await.unwrap();
+            .up(manager)
+            .await
+            .unwrap();
+        manager
+            .get_connection()
+            .execute_unprepared(RELEASE)
+            .await
+            .unwrap();
         Migration.up(manager).await.unwrap();
     }
 
     async fn revision(db: &impl ConnectionTrait) -> i64 {
         db.query_one_raw(Statement::from_string(db.get_database_backend(), WITNESS))
-            .await.unwrap().unwrap().try_get("", "revision").unwrap()
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "revision")
+            .unwrap()
     }
 
     #[tokio::test]
@@ -242,8 +268,12 @@ mod tests {
         setup(&SchemaManager::new(&db)).await;
         // SQLite REPLACE otherwise deletes a conflicting row without firing
         // DELETE triggers when recursive_triggers is disabled.
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
-        db.execute_unprepared("DELETE FROM registry_module_releases").await.unwrap();
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
+        db.execute_unprepared("DELETE FROM registry_module_releases")
+            .await
+            .unwrap();
         assert_eq!(revision(&db).await, 2);
         for sql in [
             "DELETE FROM registry_release_authority_revisions",
@@ -260,10 +290,14 @@ mod tests {
         }
         db.execute_unprepared(RELEASE).await.unwrap();
         assert_eq!(revision(&db).await, 3);
-        db.execute_unprepared("UPDATE registry_module_releases SET metadata = 'changed'").await.unwrap();
+        db.execute_unprepared("UPDATE registry_module_releases SET metadata = 'changed'")
+            .await
+            .unwrap();
         assert_eq!(revision(&db).await, 3);
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared("UPDATE registry_module_releases SET status = 'yanked'").await.unwrap();
+        tx.execute_unprepared("UPDATE registry_module_releases SET status = 'yanked'")
+            .await
+            .unwrap();
         assert_eq!(revision(&tx).await, 4);
         tx.rollback().await.unwrap();
         assert_eq!(revision(&db).await, 3);
@@ -273,16 +307,22 @@ mod tests {
     async fn sqlite_release_replace_cannot_displace_another_release_or_its_receipts() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         setup(&SchemaManager::new(&db)).await;
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
-        db.execute_unprepared("PRAGMA foreign_keys = ON").await.unwrap();
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
+        db.execute_unprepared("PRAGMA foreign_keys = ON")
+            .await
+            .unwrap();
         db.execute_unprepared(
             "CREATE TABLE release_receipts (
                 id TEXT PRIMARY KEY, release_id TEXT NOT NULL
                 REFERENCES registry_module_releases(id) ON DELETE CASCADE);
              INSERT INTO release_receipts VALUES ('receipt', 'release');
              INSERT INTO registry_module_releases
-             VALUES ('other', 'other_sample', '2.0.0', 'active', 'other_digest', NULL);"
-        ).await.unwrap();
+             VALUES ('other', 'other_sample', '2.0.0', 'active', 'other_digest', NULL);",
+        )
+        .await
+        .unwrap();
 
         for sql in [
             "INSERT OR REPLACE INTO registry_module_releases
@@ -311,11 +351,15 @@ mod tests {
             assert_eq!(row.try_get::<i64>("", "witnesses").unwrap(), 2);
         }
 
-        db.execute_unprepared("UPDATE registry_module_releases SET status = 'yanked' WHERE id = 'release'")
-            .await.unwrap();
+        db.execute_unprepared(
+            "UPDATE registry_module_releases SET status = 'yanked' WHERE id = 'release'",
+        )
+        .await
+        .unwrap();
         assert_eq!(revision(&db).await, 2);
         db.execute_unprepared("DELETE FROM registry_module_releases WHERE id = 'release'")
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(revision(&db).await, 3);
         db.execute_unprepared(RELEASE).await.unwrap();
         assert_eq!(revision(&db).await, 4);
@@ -323,32 +367,51 @@ mod tests {
 
     async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = crate::backend::begin_fenced_transaction(db).await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_witness_is_permanent_and_late_row_or_table_locks_fail_without_waiting() {
-        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("registry_witness_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let initial = transaction(&db, &schema).await;
         setup(&SchemaManager::new(&initial)).await;
         initial.commit().await.unwrap();
 
         for (lock, diagnostic) in [
-            ("LOCK TABLE module_artifact_activation_locks IN SHARE MODE", "Registry release platform fence busy"),
-            ("LOCK TABLE registry_release_authority_revisions IN SHARE MODE", "Registry release authority witness busy"),
-            ("SELECT revision FROM registry_release_authority_revisions FOR UPDATE", "Registry release authority witness busy"),
+            (
+                "LOCK TABLE module_artifact_activation_locks IN SHARE MODE",
+                "Registry release platform fence busy",
+            ),
+            (
+                "LOCK TABLE registry_release_authority_revisions IN SHARE MODE",
+                "Registry release authority witness busy",
+            ),
+            (
+                "SELECT revision FROM registry_release_authority_revisions FOR UPDATE",
+                "Registry release authority witness busy",
+            ),
         ] {
             let holder = transaction(&db, &schema).await;
             holder.execute_unprepared(lock).await.unwrap();
             let writer = transaction(&db, &schema).await;
-            let error = tokio::time::timeout(Duration::from_secs(3),
-                writer.execute_unprepared("UPDATE registry_module_releases SET status = 'yanked'")
-            ).await.expect("late lock must not wait").unwrap_err();
+            let error = tokio::time::timeout(
+                Duration::from_secs(3),
+                writer.execute_unprepared("UPDATE registry_module_releases SET status = 'yanked'"),
+            )
+            .await
+            .expect("late lock must not wait")
+            .unwrap_err();
             assert!(error.to_string().contains(diagnostic), "{error}");
             writer.rollback().await.unwrap();
             holder.rollback().await.unwrap();
@@ -367,11 +430,16 @@ mod tests {
         }
         let writer = transaction(&db, &schema).await;
         assert_eq!(revision(&writer).await, 1);
-        writer.execute_unprepared("DELETE FROM registry_module_releases").await.unwrap();
+        writer
+            .execute_unprepared("DELETE FROM registry_module_releases")
+            .await
+            .unwrap();
         assert_eq!(revision(&writer).await, 2);
         writer.execute_unprepared(RELEASE).await.unwrap();
         assert_eq!(revision(&writer).await, 3);
         writer.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

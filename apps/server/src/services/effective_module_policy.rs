@@ -198,7 +198,10 @@ impl EffectiveModulePolicyService {
         registry: &ModuleRegistry,
         tenant_id: uuid::Uuid,
         initialize: bool,
-    ) -> Result<(ModulePolicyAuthorityRevision, EffectiveModulePolicySnapshot), PlatformCompositionError> {
+    ) -> Result<
+        (ModulePolicyAuthorityRevision, EffectiveModulePolicySnapshot),
+        PlatformCompositionError,
+    > {
         let owner = ModuleControlPlane::new(db.clone()).composition();
         let composition = if initialize {
             PlatformCompositionService::active_snapshot(db).await?
@@ -207,11 +210,15 @@ impl EffectiveModulePolicyService {
         };
         let cursor_owner = SeaOrmModulePolicyRevisionConsumer::new(db.clone());
         let observe_cursor = || async {
-            cursor_owner.observe_lifecycle_cursor(tenant_id).await
+            cursor_owner
+                .observe_lifecycle_cursor(tenant_id)
+                .await
                 .map_err(|error| PlatformCompositionError::EffectivePolicy(error.to_string()))
         };
         let observe_intent = || async {
-            cursor_owner.observe_static_intent_generation(tenant_id).await
+            cursor_owner
+                .observe_static_intent_generation(tenant_id)
+                .await
                 .map_err(|error| PlatformCompositionError::EffectivePolicy(error.to_string()))
         };
         let revision = ModulePolicyAuthorityRevision {

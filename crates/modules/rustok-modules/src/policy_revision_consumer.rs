@@ -310,7 +310,9 @@ impl SeaOrmModulePolicyRevisionConsumer {
     ) -> Result<u64, ModulePolicyRevisionConsumerError> {
         validate_request(tenant_id, "module.lifecycle")?;
         let tx = self.db.begin().await.map_err(storage_error)?;
-        configure_tenant_scope(&tx, tenant_id).await.map_err(storage_error)?;
+        configure_tenant_scope(&tx, tenant_id)
+            .await
+            .map_err(storage_error)?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(storage_error)?;
         let (sql, key) = match backend {
             SupportedBackend::Postgres => (
@@ -322,9 +324,14 @@ impl SeaOrmModulePolicyRevisionConsumer {
                 tenant_id.simple().to_string().into(),
             ),
         };
-        let row = tx.query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(), sql, vec![key],
-        )).await.map_err(storage_error)?;
+        let row = tx
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                sql,
+                vec![key],
+            ))
+            .await
+            .map_err(storage_error)?;
         let generation = match row {
             Some(row) => {
                 let value: i64 = row.try_get("", "generation").map_err(storage_error)?;
@@ -707,7 +714,10 @@ mod invite_policy_epoch_tests {
             Some(restored.clone())
         );
         assert_eq!(
-            owner.observe_lifecycle_cursor(Uuid::new_v4()).await.unwrap(),
+            owner
+                .observe_lifecycle_cursor(Uuid::new_v4())
+                .await
+                .unwrap(),
             None
         );
         let tx = db.begin().await.unwrap();

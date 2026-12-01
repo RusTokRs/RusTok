@@ -536,7 +536,6 @@ fn sandbox_object_data_adapter_keeps_list_continuations_inside_the_prefix() {
     assert!(decode_object_data_capability_call(&call).is_err());
 }
 
-
 struct TestObjectEffectFence {
     deny_on_lock: usize,
     locks: Arc<std::sync::atomic::AtomicUsize>,
@@ -555,10 +554,7 @@ impl crate::ArtifactSqlEffectFence for TestObjectEffectFence {
         tx.execute_unprepared("INSERT INTO test_effect_authority (marker) VALUES (1)")
             .await
             .expect("transaction-local object authority marker");
-        let lock = self
-            .locks
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            + 1;
+        let lock = self.locks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         Ok(Box::new(TestObjectEffectGuard {
             deny_commit: lock == self.deny_on_lock,
         }))
@@ -586,9 +582,7 @@ impl crate::ArtifactSqlEffectCommitGuard for TestObjectEffectGuard {
     }
 }
 
-fn test_object_effect_fence(
-    deny_on_lock: usize,
-) -> Arc<dyn crate::ArtifactSqlEffectFence> {
+fn test_object_effect_fence(deny_on_lock: usize) -> Arc<dyn crate::ArtifactSqlEffectFence> {
     Arc::new(TestObjectEffectFence {
         deny_on_lock,
         locks: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -606,8 +600,7 @@ impl crate::ArtifactSqlEffectAuthorizer for TestObjectEffectAuthorizer {
         call: &CapabilityCall,
     ) -> SandboxResult<Box<dyn crate::ArtifactSqlEffectFence>> {
         assert_eq!(call.capability.as_str(), "platform.data.objects");
-        self.calls
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(Box::new(TestObjectEffectFence {
             deny_on_lock: 1,
             locks: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -1011,7 +1004,6 @@ async fn upload_completion_and_begin_replay_use_the_idempotency_key() {
             .expect("remove upload replay test storage");
     }
 }
-
 
 #[tokio::test]
 async fn upload_chunk_replay_does_not_acknowledge_a_purged_namespace() {

@@ -97,14 +97,17 @@ impl MigrationTrait for Migration {
                 "CREATE TRIGGER registry_request_parent_fence
                  BEFORE INSERT OR UPDATE OF request_id ON {table}
                  FOR EACH ROW EXECUTE FUNCTION registry_fence_request_child_parents()"
-            )).await?;
+            ))
+            .await?;
         }
         Ok(())
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         if SupportedBackend::new(manager.get_database_backend())? == SupportedBackend::Postgres {
-            return Err(DbErr::Migration("registry request FK lock order cannot be downgraded safely".into()));
+            return Err(DbErr::Migration(
+                "registry request FK lock order cannot be downgraded safely".into(),
+            ));
         }
         Ok(())
     }
@@ -118,14 +121,17 @@ mod tests {
 
     async fn tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = crate::backend::begin_fenced_transaction(db).await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx
     }
 
     async fn reject_busy(db: &DatabaseConnection, schema: &str, sql: &str, message: &str) {
         let writer = tx(db, schema).await;
         let error = tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(sql))
-            .await.expect("late FK admission must not wait")
+            .await
+            .expect("late FK admission must not wait")
             .expect_err("contended FK parent must reject the write");
         assert!(error.to_string().contains(message), "{error}");
         writer.rollback().await.unwrap();
@@ -134,19 +140,26 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_registry_request_child_parent_guards_cover_receipts_and_staging() {
-        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("registry_request_fk_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = tx(&db, &schema).await;
-        setup.execute_unprepared(
-            "CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);
+        setup
+            .execute_unprepared(
+                "CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);
              CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
              CREATE TABLE registry_module_owners (slug TEXT PRIMARY KEY);
              INSERT INTO registry_publish_requests VALUES ('a'), ('b');
              INSERT INTO registry_module_releases VALUES ('release');
-             INSERT INTO registry_module_owners VALUES ('owner');"
-        ).await.unwrap();
+             INSERT INTO registry_module_owners VALUES ('owner');",
+            )
+            .await
+            .unwrap();
         for table in REQUEST_CHILDREN {
             setup.execute_unprepared(&format!(
                 "CREATE TABLE {table} (id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES registry_publish_requests(id), detail TEXT);
@@ -167,36 +180,88 @@ mod tests {
         setup.commit().await.unwrap();
 
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared("SELECT id FROM registry_publish_requests WHERE id = 'b' FOR UPDATE").await.unwrap();
+        owner
+            .execute_unprepared(
+                "SELECT id FROM registry_publish_requests WHERE id = 'b' FOR UPDATE",
+            )
+            .await
+            .unwrap();
         for table in REQUEST_CHILDREN {
-            reject_busy(&db, &schema, &format!("INSERT INTO {table} VALUES ('new', 'b', NULL)"),
-                "Registry request child parent fence busy").await;
-            reject_busy(&db, &schema, &format!("UPDATE {table} SET request_id = 'b' WHERE id = 'existing'"),
-                "Registry request child parent fence busy").await;
+            reject_busy(
+                &db,
+                &schema,
+                &format!("INSERT INTO {table} VALUES ('new', 'b', NULL)"),
+                "Registry request child parent fence busy",
+            )
+            .await;
+            reject_busy(
+                &db,
+                &schema,
+                &format!("UPDATE {table} SET request_id = 'b' WHERE id = 'existing'"),
+                "Registry request child parent fence busy",
+            )
+            .await;
         }
         reject_busy(&db, &schema, "INSERT INTO registry_author_signature_evidence_operations VALUES ('op', 'b', 'existing')", "Registry request child parent fence busy").await;
-        reject_busy(&db, &schema, "INSERT INTO registry_module_release_artifacts VALUES ('artifact', 'b', 'release')", "Registry request child parent fence busy").await;
-        owner.execute_unprepared("INSERT INTO registry_validation_jobs VALUES ('canonical', 'b', NULL)").await.unwrap();
+        reject_busy(
+            &db,
+            &schema,
+            "INSERT INTO registry_module_release_artifacts VALUES ('artifact', 'b', 'release')",
+            "Registry request child parent fence busy",
+        )
+        .await;
+        owner
+            .execute_unprepared(
+                "INSERT INTO registry_validation_jobs VALUES ('canonical', 'b', NULL)",
+            )
+            .await
+            .unwrap();
         owner.commit().await.unwrap();
 
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared(
-            "SELECT id FROM registry_publication_evidence WHERE id = 'existing' FOR UPDATE;
+        owner
+            .execute_unprepared(
+                "SELECT id FROM registry_publication_evidence WHERE id = 'existing' FOR UPDATE;
              SELECT id FROM registry_module_releases WHERE id = 'release' FOR UPDATE;
-             SELECT slug FROM registry_module_owners WHERE slug = 'owner' FOR UPDATE"
-        ).await.unwrap();
+             SELECT slug FROM registry_module_owners WHERE slug = 'owner' FOR UPDATE",
+            )
+            .await
+            .unwrap();
         reject_busy(&db, &schema, "INSERT INTO registry_author_signature_evidence_operations VALUES ('op', 'a', 'existing')", "Registry request child parent fence busy").await;
-        reject_busy(&db, &schema, "INSERT INTO registry_module_release_artifacts VALUES ('artifact', 'a', 'release')", "Registry request child parent fence busy").await;
-        reject_busy(&db, &schema, "INSERT INTO registry_owner_transfer_operations VALUES ('transfer', 'owner')", "Registry owner receipt parent fence busy").await;
+        reject_busy(
+            &db,
+            &schema,
+            "INSERT INTO registry_module_release_artifacts VALUES ('artifact', 'a', 'release')",
+            "Registry request child parent fence busy",
+        )
+        .await;
+        reject_busy(
+            &db,
+            &schema,
+            "INSERT INTO registry_owner_transfer_operations VALUES ('transfer', 'owner')",
+            "Registry owner receipt parent fence busy",
+        )
+        .await;
         owner.rollback().await.unwrap();
 
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared("SELECT id FROM registry_publish_requests WHERE id = 'a' FOR UPDATE").await.unwrap();
+        owner
+            .execute_unprepared(
+                "SELECT id FROM registry_publish_requests WHERE id = 'a' FOR UPDATE",
+            )
+            .await
+            .unwrap();
         // A heartbeat-like metadata write must not introduce a parent edge.
         let writer = tx(&db, &schema).await;
-        tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(
-            "UPDATE registry_validation_stages SET detail = 'heartbeat' WHERE id = 'existing'"
-        )).await.unwrap().unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            writer.execute_unprepared(
+                "UPDATE registry_validation_stages SET detail = 'heartbeat' WHERE id = 'existing'",
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         writer.commit().await.unwrap();
         owner.rollback().await.unwrap();
 
@@ -209,9 +274,21 @@ mod tests {
         writer.commit().await.unwrap();
 
         let missing = tx(&db, &schema).await;
-        let error = missing.execute_unprepared("INSERT INTO registry_validation_jobs VALUES ('missing', 'absent', NULL)").await.unwrap_err();
-        assert!(error.to_string().contains("Registry request child parent missing or invisible"), "{error}");
+        let error = missing
+            .execute_unprepared(
+                "INSERT INTO registry_validation_jobs VALUES ('missing', 'absent', NULL)",
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Registry request child parent missing or invisible"),
+            "{error}"
+        );
         missing.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

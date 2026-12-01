@@ -26,7 +26,9 @@ fn stopped_requests_report_abort_before_suppressing_late_rejections() {
         .find("async postIntent(input, requestOptions = {})")
         .expect("postIntent implementation");
     let body = &SOURCE[post_intent..];
-    let catch = body.find("    } catch (error) {").expect("postIntent catch");
+    let catch = body
+        .find("    } catch (error) {")
+        .expect("postIntent catch");
     let body = &body[catch..];
     let abort = body
         .find("if (controller.signal.aborted) {")

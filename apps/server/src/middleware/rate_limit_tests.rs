@@ -128,10 +128,18 @@ fn memory_capacity_never_evicts_live_counters_and_reclaims_at_fixed_deadline() {
     let b = [2; 32];
     let c = [3; 32];
     assert_eq!(state.charge(a, start, window).unwrap().count, 1);
-    assert_eq!(state.charge(b, start + Duration::from_secs(1), window).unwrap().count, 1);
+    assert_eq!(
+        state
+            .charge(b, start + Duration::from_secs(1), window)
+            .unwrap()
+            .count,
+        1
+    );
     let before_deadline = start + window - Duration::from_nanos(1);
-    assert!(matches!(state.charge(c, before_deadline, window),
-        Err(RateLimitCheckError::BackendUnavailable(_))));
+    assert!(matches!(
+        state.charge(c, before_deadline, window),
+        Err(RateLimitCheckError::BackendUnavailable(_))
+    ));
     assert_eq!(state.charge(a, before_deadline, window).unwrap().count, 2);
     assert_eq!(state.requests.len(), 2);
     assert_eq!(state.deadlines.len(), 2);
@@ -139,9 +147,17 @@ fn memory_capacity_never_evicts_live_counters_and_reclaims_at_fixed_deadline() {
     assert_eq!(state.charge(c, start + window, window).unwrap().count, 1);
     assert!(!state.requests.contains_key(&a));
     assert_eq!(state.charge(b, start + window, window).unwrap().count, 2);
-    assert!(matches!(state.charge(a, start + window, window),
-        Err(RateLimitCheckError::BackendUnavailable(_))));
-    assert_eq!(state.charge(a, start + window + Duration::from_secs(1), window).unwrap().count, 1);
+    assert!(matches!(
+        state.charge(a, start + window, window),
+        Err(RateLimitCheckError::BackendUnavailable(_))
+    ));
+    assert_eq!(
+        state
+            .charge(a, start + window + Duration::from_secs(1), window)
+            .unwrap()
+            .count,
+        1
+    );
     assert_eq!(state.deadlines.len(), 2);
 }
 
@@ -156,11 +172,15 @@ async fn memory_saturation_denies_new_identity_without_resetting_existing_quota(
     };
     assert!(limiter.check_rate_limit("existing").await.is_ok());
     for i in 0..32 {
-        assert!(matches!(limiter.check_rate_limit(&format!("new-{i}")).await,
-            Err(RateLimitCheckError::BackendUnavailable(_))));
+        assert!(matches!(
+            limiter.check_rate_limit(&format!("new-{i}")).await,
+            Err(RateLimitCheckError::BackendUnavailable(_))
+        ));
     }
-    assert!(matches!(limiter.clone().check_rate_limit("existing").await,
-        Err(RateLimitCheckError::Exceeded(_))));
+    assert!(matches!(
+        limiter.clone().check_rate_limit("existing").await,
+        Err(RateLimitCheckError::Exceeded(_))
+    ));
     assert_eq!(limiter.get_stats().await.active_clients, 1);
 }
 
@@ -232,8 +252,7 @@ fn build_rate_limit_key(
     request_trust: &RequestTrustSettings,
 ) -> String {
     let ip_key = extract_client_id_for_request(headers, request, request_trust);
-    scoped_rate_limit_key(&ip_key, headers, auth_config, trusted_auth_dimensions)
-        .unwrap_or(ip_key)
+    scoped_rate_limit_key(&ip_key, headers, auth_config, trusted_auth_dimensions).unwrap_or(ip_key)
 }
 
 #[tokio::test]
@@ -244,59 +263,95 @@ async fn both_http_entrypoints_share_ip_quota_with_deferred_operations() {
     let config = test_auth_config();
     let tenant = Uuid::new_v4();
     let direct = encode_access_token(
-        &config, Uuid::new_v4(), tenant, UserRole::Admin, Uuid::new_v4(),
-    ).unwrap();
+        &config,
+        Uuid::new_v4(),
+        tenant,
+        UserRole::Admin,
+        Uuid::new_v4(),
+    )
+    .unwrap();
     let oauth = encode_oauth_access_token(
-        &config, Uuid::new_v4(), Uuid::new_v4(), UserRole::Customer,
-        Uuid::new_v4(), &["catalog:read".to_string()], "client_credentials",
-        3600, Uuid::new_v4(),
-    ).unwrap();
+        &config,
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        UserRole::Customer,
+        Uuid::new_v4(),
+        &["catalog:read".to_string()],
+        "client_credentials",
+        3600,
+        Uuid::new_v4(),
+    )
+    .unwrap();
 
     for path_aware in [false, true] {
         let limiter = Arc::new(RateLimiter::new_with_namespace(
-            RateLimitConfig::new(4, 60), "api",
+            RateLimitConfig::new(4, 60),
+            "api",
         ));
         let app = Router::new().route("/api/test", get(|| async { StatusCode::OK }));
         let app = if path_aware {
-            app.layer(from_fn_with_state(PathRateLimitMiddlewareState {
-                policies: Arc::new(vec![PathRateLimitPolicy {
-                    limiter: limiter.clone(),
-                    prefixes: Arc::new(vec!["/api/"]),
-                }]),
-                auth_config: Some(config.clone()),
-                trusted_auth_dimensions: true,
-                request_trust: RequestTrustSettings::default(),
-            }, super::rate_limit_for_paths))
+            app.layer(from_fn_with_state(
+                PathRateLimitMiddlewareState {
+                    policies: Arc::new(vec![PathRateLimitPolicy {
+                        limiter: limiter.clone(),
+                        prefixes: Arc::new(vec!["/api/"]),
+                    }]),
+                    auth_config: Some(config.clone()),
+                    trusted_auth_dimensions: true,
+                    request_trust: RequestTrustSettings::default(),
+                },
+                super::rate_limit_for_paths,
+            ))
         } else {
-            app.layer(from_fn_with_state(RateLimitMiddlewareState {
-                limiter: limiter.clone(),
-                auth_config: Some(config.clone()),
-                trusted_auth_dimensions: true,
-            }, super::rate_limit_middleware))
+            app.layer(from_fn_with_state(
+                RateLimitMiddlewareState {
+                    limiter: limiter.clone(),
+                    auth_config: Some(config.clone()),
+                    trusted_auth_dimensions: true,
+                },
+                super::rate_limit_middleware,
+            ))
         };
         let request = |token: Option<&str>, ip: [u8; 4]| {
             let mut request = request_with_peer_ip(IpAddr::V4(Ipv4Addr::from(ip)));
             if let Some(token) = token {
-                request.headers_mut().insert(header::AUTHORIZATION,
-                    HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+                request.headers_mut().insert(
+                    header::AUTHORIZATION,
+                    HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+                );
             }
             request
         };
         let peer = [192, 0, 2, 1];
-        for (index, token) in [None, Some(direct.as_str()), Some(oauth.as_str())].into_iter().enumerate() {
+        for (index, token) in [None, Some(direct.as_str()), Some(oauth.as_str())]
+            .into_iter()
+            .enumerate()
+        {
             let response = app.clone().oneshot(request(token, peer)).await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
-            assert_eq!(response.headers()["x-ratelimit-remaining"].to_str().unwrap(),
-                (3 - index).to_string());
+            assert_eq!(
+                response.headers()["x-ratelimit-remaining"]
+                    .to_str()
+                    .unwrap(),
+                (3 - index).to_string()
+            );
         }
 
         // Deferred WebSocket start/subscribe uses this same canonical key.
         limiter.check_rate_limit("ip:192.0.2.1").await.unwrap();
-        for token in [None, Some(direct.as_str()), Some(oauth.as_str()), Some("invalid")] {
+        for token in [
+            None,
+            Some(direct.as_str()),
+            Some(oauth.as_str()),
+            Some("invalid"),
+        ] {
             let response = app.clone().oneshot(request(token, peer)).await.unwrap();
             assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
         }
-        let response = app.oneshot(request(Some(&direct), [192, 0, 2, 2])).await.unwrap();
+        let response = app
+            .oneshot(request(Some(&direct), [192, 0, 2, 2]))
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
     }
 }
@@ -306,39 +361,72 @@ async fn secondary_denial_does_not_refund_parent_or_charge_after_parent_denial()
     let config = test_auth_config();
     let tenant = Uuid::new_v4();
     let token = encode_access_token(
-        &config, Uuid::new_v4(), tenant, UserRole::Admin, Uuid::new_v4(),
-    ).unwrap();
+        &config,
+        Uuid::new_v4(),
+        tenant,
+        UserRole::Admin,
+        Uuid::new_v4(),
+    )
+    .unwrap();
     let mut headers = HeaderMap::new();
-    headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+    headers.insert(
+        header::AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+    );
     let limiter = RateLimiter::new_with_namespace(RateLimitConfig::new(1, 60), "api");
     let ip = "ip:192.0.2.1";
     let leaf = scoped_rate_limit_key(ip, &headers, Some(&config), true).unwrap();
     // Legacy leaf counter (e.g. Redis state from a previous deployment).
     limiter.check_rate_limit(&leaf).await.unwrap();
-    assert!(matches!(check_http_rate_limit(&limiter, ip, &headers, Some(&config), true).await,
-        Err(RateLimitCheckError::Exceeded(_))));
-    assert!(matches!(limiter.check_rate_limit(ip).await, Err(RateLimitCheckError::Exceeded(_))));
+    assert!(matches!(
+        check_http_rate_limit(&limiter, ip, &headers, Some(&config), true).await,
+        Err(RateLimitCheckError::Exceeded(_))
+    ));
+    assert!(matches!(
+        limiter.check_rate_limit(ip).await,
+        Err(RateLimitCheckError::Exceeded(_))
+    ));
     let other_ip = "ip:192.0.2.2";
     limiter.check_rate_limit(other_ip).await.unwrap();
     let before = limiter.get_stats().await.active_clients;
-    assert!(matches!(check_http_rate_limit(&limiter, other_ip, &headers, Some(&config), true).await,
-        Err(RateLimitCheckError::Exceeded(_))));
-    assert_eq!(limiter.get_stats().await.active_clients, before,
-        "an exhausted parent must not create another scoped counter");
+    assert!(matches!(
+        check_http_rate_limit(&limiter, other_ip, &headers, Some(&config), true).await,
+        Err(RateLimitCheckError::Exceeded(_))
+    ));
+    assert_eq!(
+        limiter.get_stats().await.active_clients,
+        before,
+        "an exhausted parent must not create another scoped counter"
+    );
 }
 
 #[tokio::test]
 async fn auth_namespace_and_disabled_dimensions_charge_only_once() {
     let config = test_auth_config();
     let token = encode_access_token(
-        &config, Uuid::new_v4(), Uuid::new_v4(), UserRole::Admin, Uuid::new_v4(),
-    ).unwrap();
+        &config,
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        UserRole::Admin,
+        Uuid::new_v4(),
+    )
+    .unwrap();
     let mut headers = HeaderMap::new();
-    headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+    headers.insert(
+        header::AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+    );
     for (namespace, dimensions) in [("auth", true), ("api", false)] {
         let limiter = RateLimiter::new_with_namespace(RateLimitConfig::new(2, 60), namespace);
-        let info = check_http_rate_limit(&limiter, "ip:192.0.2.1", &headers, Some(&config), dimensions)
-            .await.unwrap();
+        let info = check_http_rate_limit(
+            &limiter,
+            "ip:192.0.2.1",
+            &headers,
+            Some(&config),
+            dimensions,
+        )
+        .await
+        .unwrap();
         assert_eq!(info.remaining, 1);
         assert_eq!(limiter.get_stats().await.active_clients, 1);
     }
@@ -539,9 +627,14 @@ fn mapped_ipv4_cannot_partition_http_or_websocket_ip_quota() {
     let v4: IpAddr = "192.0.2.1".parse().unwrap();
     let mapped: IpAddr = "::ffff:192.0.2.1".parse().unwrap();
     let request = request_with_peer_ip(mapped);
-    assert_eq!(extract_client_id_for_request(&headers, &request, &settings), "ip:192.0.2.1");
-    assert_eq!(rate_limit_ip_key(&headers, Some(mapped), &settings),
-        rate_limit_ip_key(&headers, Some(v4), &settings));
+    assert_eq!(
+        extract_client_id_for_request(&headers, &request, &settings),
+        "ip:192.0.2.1"
+    );
+    assert_eq!(
+        rate_limit_ip_key(&headers, Some(mapped), &settings),
+        rate_limit_ip_key(&headers, Some(v4), &settings)
+    );
 }
 
 #[test]
@@ -634,7 +727,10 @@ fn redis_rate_limit_result_rejects_invalid_counters_and_expiry() {
         ));
     }
     assert_eq!(decode_redis_rate_limit_result(1, 0, 2000).unwrap(), (1, 0));
-    assert_eq!(decode_redis_rate_limit_result(2, 1501, 2000).unwrap(), (2, 2));
+    assert_eq!(
+        decode_redis_rate_limit_result(2, 1501, 2000).unwrap(),
+        (2, 2)
+    );
 }
 
 #[test]
@@ -703,23 +799,37 @@ async fn real_redis_rate_limit_preserves_precision_and_rejects_corrupt_counters(
     // A longer configured window from another writer must not be silently
     // shortened, renewed, or charged under the local policy.
     let _: () = redis::cmd("SET")
-        .arg(&key).arg(2).arg("PX").arg(120_000)
-        .query_async(&mut connection).await.unwrap();
+        .arg(&key)
+        .arg(2)
+        .arg("PX")
+        .arg(120_000)
+        .query_async(&mut connection)
+        .await
+        .unwrap();
     assert!(matches!(
         limiter.check_rate_limit("client").await,
         Err(RateLimitCheckError::BackendUnavailable(_))
     ));
-    let stored: i64 = redis::cmd("GET").arg(&key)
-        .query_async(&mut connection).await.unwrap();
+    let stored: i64 = redis::cmd("GET")
+        .arg(&key)
+        .query_async(&mut connection)
+        .await
+        .unwrap();
     assert_eq!(stored, 2);
-    let ttl: i64 = redis::cmd("PTTL").arg(&key)
-        .query_async(&mut connection).await.unwrap();
+    let ttl: i64 = redis::cmd("PTTL")
+        .arg(&key)
+        .query_async(&mut connection)
+        .await
+        .unwrap();
     assert!(ttl > 60_000 && ttl <= 120_000);
 
     // Probe exercises real writes without charging the existing user key.
     limiter.check_backend_health().await.unwrap();
-    let stored: i64 = redis::cmd("GET").arg(&key)
-        .query_async(&mut connection).await.unwrap();
+    let stored: i64 = redis::cmd("GET")
+        .arg(&key)
+        .query_async(&mut connection)
+        .await
+        .unwrap();
     assert_eq!(stored, 2);
 
     // Overflow must not leave persistent counters blocked indefinitely.

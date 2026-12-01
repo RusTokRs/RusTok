@@ -55,13 +55,15 @@ fn http_effect_receipt_key(
             reason: "mutating HTTP calls require a stable execution idempotency key".to_string(),
         })?;
     let installation_id = match &call.subject {
-        SandboxSubject::ModuleArtifact { installation_id, .. } if !installation_id.is_nil() => {
-            *installation_id
-        }
+        SandboxSubject::ModuleArtifact {
+            installation_id, ..
+        } if !installation_id.is_nil() => *installation_id,
         _ => return Err(SandboxError::CapabilityDenied(call.capability.clone())),
     };
-    let request_digest = crate::idempotency::semantic_request_digest(&call.input)
-        .map_err(|_| SandboxError::InvalidRequest("HTTP request could not be fingerprinted".to_string()))?;
+    let request_digest =
+        crate::idempotency::semantic_request_digest(&call.input).map_err(|_| {
+            SandboxError::InvalidRequest("HTTP request could not be fingerprinted".to_string())
+        })?;
     let request_idempotency_key = match input.get("idempotency_key") {
         None => deterministic_http_request_key(&request_digest).ok_or_else(|| {
             SandboxError::InvalidRequest("HTTP request identity could not be derived".to_string())
@@ -205,8 +207,7 @@ impl ArtifactHttpCapabilityBroker {
 
     async fn authorize_dispatch(&self, call: &CapabilityCall) -> SandboxResult<()> {
         let (db, authorizer) = self.effect_dependencies(call)?;
-        let (transaction, guard) =
-            begin_artifact_capability_effect(db, call, authorizer).await?;
+        let (transaction, guard) = begin_artifact_capability_effect(db, call, authorizer).await?;
         commit_artifact_capability_effect(transaction, guard, &call.capability).await
     }
 
@@ -216,8 +217,7 @@ impl ArtifactHttpCapabilityBroker {
         key: &HttpEffectReceiptKey,
     ) -> SandboxResult<Option<Value>> {
         let (db, authorizer) = self.effect_dependencies(call)?;
-        let (transaction, guard) =
-            begin_artifact_capability_effect(db, call, authorizer).await?;
+        let (transaction, guard) = begin_artifact_capability_effect(db, call, authorizer).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|_| http_host_error(call, "HTTP receipt backend is unavailable"))?;
         let inserted = transaction
@@ -266,7 +266,10 @@ impl ArtifactHttpCapabilityBroker {
             .map_err(|_| http_host_error(call, "HTTP effect receipt could not be read"))?;
         commit_artifact_capability_effect(transaction, guard, &call.capability).await?;
         let row = row.ok_or_else(|| {
-            http_host_error(call, "HTTP effect receipt disappeared during idempotency claim")
+            http_host_error(
+                call,
+                "HTTP effect receipt disappeared during idempotency claim",
+            )
         })?;
         let stored_digest: String = row
             .try_get("", "request_digest")
@@ -301,8 +304,7 @@ impl ArtifactHttpCapabilityBroker {
         output: &Value,
     ) -> SandboxResult<()> {
         let (db, authorizer) = self.effect_dependencies(call)?;
-        let (transaction, guard) =
-            begin_artifact_capability_effect(db, call, authorizer).await?;
+        let (transaction, guard) = begin_artifact_capability_effect(db, call, authorizer).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|_| http_host_error(call, "HTTP receipt backend is unavailable"))?;
         let completed = transaction
@@ -335,7 +337,10 @@ impl ArtifactHttpCapabilityBroker {
             .await
             .map_err(|_| http_host_error(call, "HTTP effect receipt could not be completed"))?;
         if completed.rows_affected() != 1 {
-            return Err(http_host_error(call, "HTTP effect receipt is no longer dispatchable"));
+            return Err(http_host_error(
+                call,
+                "HTTP effect receipt is no longer dispatchable",
+            ));
         }
         commit_artifact_capability_effect(transaction, guard, &call.capability).await
     }
@@ -348,8 +353,7 @@ impl ArtifactHttpCapabilityBroker {
         let Ok((db, authorizer)) = self.effect_dependencies(call) else {
             return;
         };
-        let Ok((transaction, guard)) =
-            begin_artifact_capability_effect(db, call, authorizer).await
+        let Ok((transaction, guard)) = begin_artifact_capability_effect(db, call, authorizer).await
         else {
             return;
         };
@@ -517,9 +521,7 @@ fn remaining_request_timeout(
 }
 
 fn response_body_len_within_limit(current: usize, chunk: usize, limit: usize) -> bool {
-    current
-        .checked_add(chunk)
-        .is_some_and(|next| next <= limit)
+    current.checked_add(chunk).is_some_and(|next| next <= limit)
 }
 
 /// Validates the destination and, for hostnames, resolves it exactly once so
@@ -625,7 +627,11 @@ impl CapabilityBroker for ArtifactHttpCapabilityBroker {
             "DELETE" => Method::DELETE,
             "HEAD" => Method::HEAD,
             "OPTIONS" => Method::OPTIONS,
-            _ => return Err(SandboxError::InvalidRequest("HTTP method is unsupported".into())),
+            _ => {
+                return Err(SandboxError::InvalidRequest(
+                    "HTTP method is unsupported".into(),
+                ));
+            }
         };
         let mutating = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
         let receipt_key = if mutating {
@@ -638,15 +644,16 @@ impl CapabilityBroker for ArtifactHttpCapabilityBroker {
         // complete request before claiming a durable receipt, so malformed
         // headers or body encoding never leave a false dispatch in progress.
         let started_at = Instant::now();
-        let target =
-            resolve_public_target(&parsed_url, &call.capability, self.timeout).await?;
+        let target = resolve_public_target(&parsed_url, &call.capability, self.timeout).await?;
         let remaining_timeout =
             remaining_request_timeout(started_at, self.timeout, &call.capability)?;
         let client = match target {
             Some((host, addr)) => restricted_http_client_builder(remaining_timeout)
                 .resolve(&host, addr)
                 .build()
-                .map_err(|_| http_host_error(call, "pinned HTTP client could not be constructed"))?,
+                .map_err(|_| {
+                    http_host_error(call, "pinned HTTP client could not be constructed")
+                })?,
             None => self.client.clone(),
         };
         let body = input.get("body").filter(|body| !body.is_null());
@@ -654,14 +661,23 @@ impl CapabilityBroker for ArtifactHttpCapabilityBroker {
             let body_size = match body.as_str() {
                 Some(body) => body.len(),
                 None => serde_json::to_vec(body)
-                    .map_err(|_| SandboxError::InvalidRequest("HTTP request body could not be encoded".into()))?
+                    .map_err(|_| {
+                        SandboxError::InvalidRequest(
+                            "HTTP request body could not be encoded".into(),
+                        )
+                    })?
                     .len(),
             };
             if body_size > self.max_request_bytes {
-                return Err(http_host_error(call, "HTTP request body exceeds the configured limit"));
+                return Err(http_host_error(
+                    call,
+                    "HTTP request body exceeds the configured limit",
+                ));
             }
         }
-        let mut request_builder = client.request(method.clone(), url_str).timeout(remaining_timeout);
+        let mut request_builder = client
+            .request(method.clone(), url_str)
+            .timeout(remaining_timeout);
         if let Some(headers_obj) = input.get("headers") {
             let headers = headers_obj.as_object().ok_or_else(|| {
                 SandboxError::InvalidRequest("HTTP headers must be an object".to_string())
@@ -762,11 +778,7 @@ impl CapabilityBroker for ArtifactHttpCapabilityBroker {
                     ));
                 }
             };
-            if !response_body_len_within_limit(
-                bytes.len(),
-                chunk.len(),
-                self.max_response_bytes,
-            ) {
+            if !response_body_len_within_limit(bytes.len(), chunk.len(), self.max_response_bytes) {
                 if let Some(key) = receipt_key.as_ref() {
                     self.mark_effect_receipt_ambiguous(call, key).await;
                 }
@@ -878,8 +890,7 @@ mod tests {
     fn dns_and_request_share_one_nonzero_deadline() {
         let capability = CapabilityName::new("platform.http").expect("capability");
         assert!(
-            remaining_request_timeout(Instant::now(), Duration::from_secs(1), &capability)
-                .is_ok()
+            remaining_request_timeout(Instant::now(), Duration::from_secs(1), &capability).is_ok()
         );
         let expired = Instant::now() - Duration::from_secs(2);
         assert!(matches!(
@@ -895,8 +906,6 @@ mod tests {
         assert!(!response_body_len_within_limit(8, 3, 10));
         assert!(!response_body_len_within_limit(usize::MAX, 1, usize::MAX));
     }
-
-
 
     #[derive(Clone)]
     struct AllowHttpEffectAuthorizer;
@@ -1012,7 +1021,13 @@ mod tests {
         );
         let key = http_effect_receipt_key(&call, call.input.as_object().expect("input"))
             .expect("receipt key");
-        assert!(broker.claim_effect_receipt(&call, &key).await.unwrap().is_none());
+        assert!(
+            broker
+                .claim_effect_receipt(&call, &key)
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert!(broker.claim_effect_receipt(&call, &key).await.is_err());
         broker.mark_effect_receipt_ambiguous(&call, &key).await;
         assert!(broker.claim_effect_receipt(&call, &key).await.is_err());
@@ -1034,7 +1049,13 @@ mod tests {
         );
         let key = http_effect_receipt_key(&call, call.input.as_object().expect("input"))
             .expect("receipt key");
-        assert!(broker.claim_effect_receipt(&call, &key).await.unwrap().is_none());
+        assert!(
+            broker
+                .claim_effect_receipt(&call, &key)
+                .await
+                .unwrap()
+                .is_none()
+        );
         let response = json!({ "status": 201, "headers": {}, "body": "created" });
         broker
             .complete_effect_receipt(&call, &key, &response)

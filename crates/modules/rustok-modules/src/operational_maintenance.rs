@@ -9,8 +9,8 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::{ModuleCommandContext, ModuleEffectivePolicyMaintenanceInput};
 use crate::backend::{SupportedBackend, begin_fenced_transaction, set_platform_scope};
+use crate::{ModuleCommandContext, ModuleEffectivePolicyMaintenanceInput};
 
 const MAX_SCOPES: usize = 1024;
 const MAX_STATE_BYTES: usize = 256 * 1024;
@@ -114,15 +114,21 @@ impl<A: OperationalMaintenanceAuthorizer> OperationalMaintenanceService<A> {
             return Err(OperationalMaintenanceError::InvalidCommand);
         }
         command.scopes = normalize_scopes(command.scopes)?;
-        let tx = begin_fenced_transaction(&self.db).await.map_err(store_error)?;
+        let tx = begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         set_platform_scope(&tx).await.map_err(store_error)?;
         self.authorizer.authorize_replace(&tx, &command).await?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         reserve_sqlite_writer(&tx, backend).await?;
-        let current = load_state(&tx, match backend {
-            SupportedBackend::Postgres => " FOR UPDATE",
-            SupportedBackend::Sqlite => "",
-        }).await?;
+        let current = load_state(
+            &tx,
+            match backend {
+                SupportedBackend::Postgres => " FOR UPDATE",
+                SupportedBackend::Sqlite => "",
+            },
+        )
+        .await?;
         if current.revision != command.expected_revision {
             return Err(OperationalMaintenanceError::RevisionConflict);
         }
@@ -130,7 +136,8 @@ impl<A: OperationalMaintenanceAuthorizer> OperationalMaintenanceService<A> {
             tx.commit().await.map_err(store_error)?;
             return Ok(current);
         }
-        let revision = i64::try_from(current.revision).ok()
+        let revision = i64::try_from(current.revision)
+            .ok()
             .and_then(|revision| revision.checked_add(1))
             .ok_or(OperationalMaintenanceError::Exhausted)?;
         let scopes = serde_json::to_string(&command.scopes).map_err(store_error)?;
@@ -151,17 +158,25 @@ impl<A: OperationalMaintenanceAuthorizer> OperationalMaintenanceService<A> {
             vec![revision.into(), scopes.into(), context.into(), command.reason.into()],
         )).await.map_err(store_error)?;
         tx.commit().await.map_err(store_error)?;
-        Ok(OperationalMaintenanceState { revision: revision as u64, scopes: command.scopes })
+        Ok(OperationalMaintenanceState {
+            revision: revision as u64,
+            scopes: command.scopes,
+        })
     }
 }
 
 fn normalize_scopes(
     mut scopes: Vec<OperationalMaintenanceScope>,
 ) -> Result<Vec<OperationalMaintenanceScope>, OperationalMaintenanceError> {
-    if scopes.len() > MAX_SCOPES || scopes.iter().any(|scope|
-        scope.tenant_id.is_some_and(|id| id.is_nil()) ||
-        scope.module_slug.as_ref().is_some_and(|slug| !is_valid_module_slug(slug))
-    ) {
+    if scopes.len() > MAX_SCOPES
+        || scopes.iter().any(|scope| {
+            scope.tenant_id.is_some_and(|id| id.is_nil())
+                || scope
+                    .module_slug
+                    .as_ref()
+                    .is_some_and(|slug| !is_valid_module_slug(slug))
+        })
+    {
         return Err(OperationalMaintenanceError::InvalidCommand);
     }
     scopes.sort();
@@ -176,20 +191,28 @@ async fn load_state(
     db: &impl ConnectionTrait,
     lock: &str,
 ) -> Result<OperationalMaintenanceState, OperationalMaintenanceError> {
-    let row = db.query_one_raw(Statement::from_string(
-        db.get_database_backend(), format!("{READ_STATE}{lock}"),
-    )).await.map_err(store_error)?
+    let row = db
+        .query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            format!("{READ_STATE}{lock}"),
+        ))
+        .await
+        .map_err(store_error)?
         .ok_or_else(|| store_error("maintenance state missing"))?;
     let revision: i64 = row.try_get("", "revision").map_err(store_error)?;
     let raw: String = row.try_get("", "scopes").map_err(store_error)?;
     if revision <= 0 || raw.len() > MAX_STATE_BYTES {
         return Err(store_error("maintenance state invalid"));
     }
-    let scopes: Vec<OperationalMaintenanceScope> = serde_json::from_str(&raw).map_err(store_error)?;
+    let scopes: Vec<OperationalMaintenanceScope> =
+        serde_json::from_str(&raw).map_err(store_error)?;
     if normalize_scopes(scopes.clone())? != scopes {
         return Err(store_error("maintenance scopes are not canonical"));
     }
-    Ok(OperationalMaintenanceState { revision: revision as u64, scopes })
+    Ok(OperationalMaintenanceState {
+        revision: revision as u64,
+        scopes,
+    })
 }
 
 async fn reserve_sqlite_writer(
@@ -236,7 +259,9 @@ impl OperationalMaintenanceAuthority {
                 continue;
             }
             match &scope.module_slug {
-                Some(slug) => { affected.insert(slug.clone()); }
+                Some(slug) => {
+                    affected.insert(slug.clone());
+                }
                 None => all = true,
             }
         }
@@ -248,16 +273,27 @@ impl OperationalMaintenanceAuthority {
             maintenance_revision: format!("sha256:{}", hex::encode(hash.finalize())),
             active: all || !affected.is_empty(),
             reason_code: "operational_maintenance".into(),
-            affected_modules: if all { None } else { Some(affected.into_iter().collect()) },
+            affected_modules: if all {
+                None
+            } else {
+                Some(affected.into_iter().collect())
+            },
         };
-        Self { tenant_id, revision: state.revision, input }
+        Self {
+            tenant_id,
+            revision: state.revision,
+            input,
+        }
     }
 
     pub fn input(&self) -> &ModuleEffectivePolicyMaintenanceInput {
         &self.input
     }
 
-    pub async fn is_current(&self, db: &DatabaseConnection) -> Result<bool, OperationalMaintenanceError> {
+    pub async fn is_current(
+        &self,
+        db: &DatabaseConnection,
+    ) -> Result<bool, OperationalMaintenanceError> {
         Ok(Self::capture(db, self.tenant_id).await? == *self)
     }
 
@@ -269,10 +305,14 @@ impl OperationalMaintenanceAuthority {
     ) -> Result<(), OperationalMaintenanceError> {
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         reserve_sqlite_writer(tx, backend).await?;
-        let current = load_state(tx, match backend {
-            SupportedBackend::Postgres => " FOR SHARE",
-            SupportedBackend::Sqlite => "",
-        }).await?;
+        let current = load_state(
+            tx,
+            match backend {
+                SupportedBackend::Postgres => " FOR SHARE",
+                SupportedBackend::Sqlite => "",
+            },
+        )
+        .await?;
         if Self::from_state(self.tenant_id, &current) != *self {
             return Err(OperationalMaintenanceError::RevisionConflict);
         }
@@ -289,7 +329,9 @@ mod tests {
     async fn fixture() -> DatabaseConnection {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         crate::migrations::m20261127_000097_operational_maintenance_authority::Migration
-            .up(&SchemaManager::new(&db)).await.unwrap();
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         db
     }
 
@@ -297,26 +339,50 @@ mod tests {
     async fn operational_maintenance_authority_rejects_aba_and_missing_state() {
         let db = fixture().await;
         let tenant = Uuid::new_v4();
-        let original = OperationalMaintenanceAuthority::capture(&db, tenant).await.unwrap();
+        let original = OperationalMaintenanceAuthority::capture(&db, tenant)
+            .await
+            .unwrap();
         assert!(!original.input().active);
         db.execute_unprepared("UPDATE module_operational_maintenance_state SET revision = 2, scopes = '[{\"tenant_id\":null,\"module_slug\":null}]'").await.unwrap();
-        let blocked = OperationalMaintenanceAuthority::capture(&db, tenant).await.unwrap();
+        let blocked = OperationalMaintenanceAuthority::capture(&db, tenant)
+            .await
+            .unwrap();
         assert!(blocked.input().active);
         assert!(blocked.input().affected_modules.is_none());
-        db.execute_unprepared("UPDATE module_operational_maintenance_state SET revision = 3, scopes = '[]'").await.unwrap();
+        db.execute_unprepared(
+            "UPDATE module_operational_maintenance_state SET revision = 3, scopes = '[]'",
+        )
+        .await
+        .unwrap();
         assert!(!original.is_current(&db).await.unwrap());
         let tx = begin_fenced_transaction(&db).await.unwrap();
         assert!(original.require_current_on(&tx).await.is_err());
         tx.rollback().await.unwrap();
-        let fresh = OperationalMaintenanceAuthority::capture(&db, tenant).await.unwrap();
+        let fresh = OperationalMaintenanceAuthority::capture(&db, tenant)
+            .await
+            .unwrap();
         let tx = begin_fenced_transaction(&db).await.unwrap();
         fresh.require_current_on(&tx).await.unwrap();
         tx.commit().await.unwrap();
-        assert!(db.execute_unprepared("UPDATE module_operational_maintenance_state SET revision = 1").await.is_err());
-        assert!(db.execute_unprepared("DELETE FROM module_operational_maintenance_state").await.is_err());
+        assert!(
+            db.execute_unprepared("UPDATE module_operational_maintenance_state SET revision = 1")
+                .await
+                .is_err()
+        );
+        assert!(
+            db.execute_unprepared("DELETE FROM module_operational_maintenance_state")
+                .await
+                .is_err()
+        );
         assert!(db.execute_unprepared("INSERT OR REPLACE INTO module_operational_maintenance_state VALUES ('current', 1, '[]')").await.is_err());
-        db.execute_unprepared("DROP TABLE module_operational_maintenance_state").await.unwrap();
-        assert!(OperationalMaintenanceAuthority::capture(&db, tenant).await.is_err());
+        db.execute_unprepared("DROP TABLE module_operational_maintenance_state")
+            .await
+            .unwrap();
+        assert!(
+            OperationalMaintenanceAuthority::capture(&db, tenant)
+                .await
+                .is_err()
+        );
     }
 
     struct TestAuthorizer(bool);
@@ -328,11 +394,18 @@ mod tests {
             _: &DatabaseTransaction,
             _: &ReplaceOperationalMaintenanceCommand,
         ) -> Result<(), OperationalMaintenanceError> {
-            if self.0 { Ok(()) } else { Err(OperationalMaintenanceError::Denied) }
+            if self.0 {
+                Ok(())
+            } else {
+                Err(OperationalMaintenanceError::Denied)
+            }
         }
     }
 
-    fn command(expected_revision: u64, scopes: Vec<OperationalMaintenanceScope>) -> ReplaceOperationalMaintenanceCommand {
+    fn command(
+        expected_revision: u64,
+        scopes: Vec<OperationalMaintenanceScope>,
+    ) -> ReplaceOperationalMaintenanceCommand {
         let key = Uuid::new_v4();
         ReplaceOperationalMaintenanceCommand {
             expected_revision,
@@ -351,41 +424,83 @@ mod tests {
     #[tokio::test]
     async fn operational_maintenance_authorizes_before_cas_and_history_is_atomic() {
         let db = fixture().await;
-        let scopes = vec![OperationalMaintenanceScope { tenant_id: None, module_slug: None }];
+        let scopes = vec![OperationalMaintenanceScope {
+            tenant_id: None,
+            module_slug: None,
+        }];
         let denied = OperationalMaintenanceService::new(db.clone(), TestAuthorizer(false));
-        assert!(matches!(denied.replace(command(1, scopes.clone())).await, Err(OperationalMaintenanceError::Denied)));
+        assert!(matches!(
+            denied.replace(command(1, scopes.clone())).await,
+            Err(OperationalMaintenanceError::Denied)
+        ));
         let owner = OperationalMaintenanceService::new(db.clone(), TestAuthorizer(true));
         assert_eq!(owner.state().await.unwrap().revision(), 1);
-        assert_eq!(owner.replace(command(1, scopes.clone())).await.unwrap().revision(), 2);
-        assert!(matches!(owner.replace(command(1, Vec::new())).await, Err(OperationalMaintenanceError::RevisionConflict)));
-        assert_eq!(owner.replace(command(2, scopes)).await.unwrap().revision(), 2);
-        assert_eq!(owner.replace(command(2, Vec::new())).await.unwrap().revision(), 3);
-        let row = db.query_one_raw(Statement::from_string(
-            db.get_database_backend(), "SELECT COUNT(*) AS count FROM module_operational_maintenance_history".to_string(),
-        )).await.unwrap().unwrap();
+        assert_eq!(
+            owner
+                .replace(command(1, scopes.clone()))
+                .await
+                .unwrap()
+                .revision(),
+            2
+        );
+        assert!(matches!(
+            owner.replace(command(1, Vec::new())).await,
+            Err(OperationalMaintenanceError::RevisionConflict)
+        ));
+        assert_eq!(
+            owner.replace(command(2, scopes)).await.unwrap().revision(),
+            2
+        );
+        assert_eq!(
+            owner
+                .replace(command(2, Vec::new()))
+                .await
+                .unwrap()
+                .revision(),
+            3
+        );
+        let row = db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS count FROM module_operational_maintenance_history".to_string(),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "count").unwrap(), 2);
     }
 
     async fn postgres_transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = begin_fenced_transaction(db).await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn operational_maintenance_postgres_writer_and_effect_serialize() {
-        use std::time::Duration;
         use sea_orm::DbBackend;
-        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        use std::time::Duration;
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("maintenance_authority_test_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = postgres_transaction(&db, &schema).await;
         crate::migrations::m20261127_000097_operational_maintenance_authority::Migration
-            .up(&SchemaManager::new(&setup)).await.unwrap();
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
         let tenant = Uuid::new_v4();
-        let proof = OperationalMaintenanceAuthority::from_state(tenant, &load_state(&setup, "").await.unwrap());
+        let proof = OperationalMaintenanceAuthority::from_state(
+            tenant,
+            &load_state(&setup, "").await.unwrap(),
+        );
         setup.commit().await.unwrap();
 
         let writer = postgres_transaction(&db, &schema).await;
@@ -401,12 +516,19 @@ mod tests {
             result
         });
         ready_rx.await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(150), &mut worker).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut worker)
+                .await
+                .is_err()
+        );
         writer.commit().await.unwrap();
         assert!(worker.await.unwrap().is_err());
 
         let effect = postgres_transaction(&db, &schema).await;
-        let proof = OperationalMaintenanceAuthority::from_state(tenant, &load_state(&effect, "").await.unwrap());
+        let proof = OperationalMaintenanceAuthority::from_state(
+            tenant,
+            &load_state(&effect, "").await.unwrap(),
+        );
         proof.require_current_on(&effect).await.unwrap();
         let worker_db = db.clone();
         let worker_schema = schema.clone();
@@ -414,14 +536,24 @@ mod tests {
         let mut writer = tokio::spawn(async move {
             let tx = postgres_transaction(&worker_db, &worker_schema).await;
             ready_tx.send(()).unwrap();
-            tx.execute_unprepared("UPDATE module_operational_maintenance_state SET revision = 3, scopes = '[]'").await.unwrap();
+            tx.execute_unprepared(
+                "UPDATE module_operational_maintenance_state SET revision = 3, scopes = '[]'",
+            )
+            .await
+            .unwrap();
             tx.commit().await.unwrap();
         });
         ready_rx.await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(150), &mut writer).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut writer)
+                .await
+                .is_err()
+        );
         effect.commit().await.unwrap();
         writer.await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[test]
@@ -431,13 +563,26 @@ mod tests {
         let state = OperationalMaintenanceState {
             revision: 2,
             scopes: normalize_scopes(vec![
-                OperationalMaintenanceScope { tenant_id: None, module_slug: Some("blog".into()) },
-                OperationalMaintenanceScope { tenant_id: Some(tenant), module_slug: Some("forum".into()) },
-                OperationalMaintenanceScope { tenant_id: Some(other), module_slug: None },
-            ]).unwrap(),
+                OperationalMaintenanceScope {
+                    tenant_id: None,
+                    module_slug: Some("blog".into()),
+                },
+                OperationalMaintenanceScope {
+                    tenant_id: Some(tenant),
+                    module_slug: Some("forum".into()),
+                },
+                OperationalMaintenanceScope {
+                    tenant_id: Some(other),
+                    module_slug: None,
+                },
+            ])
+            .unwrap(),
         };
         let a = OperationalMaintenanceAuthority::from_state(tenant, &state);
-        assert_eq!(a.input().affected_modules, Some(vec!["blog".into(), "forum".into()]));
+        assert_eq!(
+            a.input().affected_modules,
+            Some(vec!["blog".into(), "forum".into()])
+        );
         let b = OperationalMaintenanceAuthority::from_state(other, &state);
         assert!(b.input().active && b.input().affected_modules.is_none());
         let c = OperationalMaintenanceAuthority::from_state(Uuid::new_v4(), &state);

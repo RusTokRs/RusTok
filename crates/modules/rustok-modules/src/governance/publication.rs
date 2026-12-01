@@ -19,7 +19,8 @@ impl SeaOrmModuleGovernanceService {
     ) -> Result<(), ModuleGovernanceError> {
         command.validate()?;
         let tx = crate::backend::begin_fenced_transaction(&self.db)
-            .await.map_err(store_error)?;
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&tx)
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
@@ -33,21 +34,38 @@ impl SeaOrmModuleGovernanceService {
         };
         // Discover the immutable slug without locking the request row first.
         // Re-read it under the request lock after taking the platform fence.
-        let slug_query = |lock: &str| Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!("SELECT slug FROM registry_publish_requests WHERE id = {}{lock}", mark(1)),
-            vec![command.request_id.clone().into()],
-        );
-        let row = tx.query_one_raw(slug_query("")).await.map_err(store_error)?
+        let slug_query = |lock: &str| {
+            Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT slug FROM registry_publish_requests WHERE id = {}{lock}",
+                    mark(1)
+                ),
+                vec![command.request_id.clone().into()],
+            )
+        };
+        let row = tx
+            .query_one_raw(slug_query(""))
+            .await
+            .map_err(store_error)?
             .ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
         let fenced_slug: String = required_column(&row, "slug")?;
         crate::installation::acquire_artifact_activation_lock(
-            &tx, &crate::ModuleInstallationScope::Platform, &fenced_slug,
-        ).await.map_err(store_error)?;
-        let row = tx.query_one_raw(slug_query(request_lock)).await.map_err(store_error)?
+            &tx,
+            &crate::ModuleInstallationScope::Platform,
+            &fenced_slug,
+        )
+        .await
+        .map_err(store_error)?;
+        let row = tx
+            .query_one_raw(slug_query(request_lock))
+            .await
+            .map_err(store_error)?
             .ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
         if required_column::<String>(&row, "slug")? != fenced_slug {
-            return Err(ModuleGovernanceError::Store("registry publication slug changed during fence acquisition".into()));
+            return Err(ModuleGovernanceError::Store(
+                "registry publication slug changed during fence acquisition".into(),
+            ));
         }
         let command_approval_override = command
             .approval_override

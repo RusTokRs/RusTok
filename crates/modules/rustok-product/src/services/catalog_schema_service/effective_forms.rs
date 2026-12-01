@@ -504,10 +504,7 @@ impl ProductCatalogSchemaService {
 
 const TAXONOMY_CATEGORY_READ_BATCH_SIZE: usize = 500;
 
-async fn load_product_category_ids<C>(
-    connection: &C,
-    tenant_id: Uuid,
-) -> CommerceResult<Vec<Uuid>>
+async fn load_product_category_ids<C>(connection: &C, tenant_id: Uuid) -> CommerceResult<Vec<Uuid>>
 where
     C: ConnectionTrait,
 {
@@ -559,7 +556,10 @@ where
                 fallback_locale,
             )
             .await?;
-        if batch_owners.iter().any(|owner| !batch_ids.contains(&owner.id)) {
+        if batch_owners
+            .iter()
+            .any(|owner| !batch_ids.contains(&owner.id))
+        {
             return Err(super::taxonomy_projection_error(
                 "Product category Taxonomy read returned an unrequested owner",
             ));
@@ -577,7 +577,10 @@ fn taxonomy_category_parent_map(
     expected_category_ids: &[Uuid],
     owners: Vec<ProductTaxonomyCategorySnapshot>,
 ) -> CommerceResult<HashMap<Uuid, Option<Uuid>>> {
-    let expected_ids = expected_category_ids.iter().copied().collect::<HashSet<_>>();
+    let expected_ids = expected_category_ids
+        .iter()
+        .copied()
+        .collect::<HashSet<_>>();
     if expected_ids.len() != expected_category_ids.len() {
         return Err(super::taxonomy_projection_error(
             "Product category projection contains duplicate identities",
@@ -609,7 +612,9 @@ fn taxonomy_category_parent_map(
     }
 
     if parent_map.len() != expected_ids.len()
-        || expected_ids.iter().any(|category_id| !parent_map.contains_key(category_id))
+        || expected_ids
+            .iter()
+            .any(|category_id| !parent_map.contains_key(category_id))
     {
         return Err(super::taxonomy_projection_error(
             "Product category is missing its Taxonomy owner projection",
@@ -798,7 +803,6 @@ mod tests {
         let mut invalid_scope = taxonomy_category_snapshot(id, None);
         invalid_scope.scope_value = Some("forum".to_string());
         assert!(taxonomy_category_parent_map(&[id], vec![invalid_scope]).is_err());
-
     }
 
     #[test]

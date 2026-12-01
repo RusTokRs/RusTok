@@ -86,7 +86,9 @@ impl HttpCapabilityConstraints {
                 reason: "HTTP url must not contain userinfo credentials".to_string(),
             });
         }
-        let port = url.port_or_known_default().unwrap_or(if scheme == "https" { 443 } else { 80 });
+        let port = url
+            .port_or_known_default()
+            .unwrap_or(if scheme == "https" { 443 } else { 80 });
         let port_allowed = if self.ports.is_empty() {
             port == if scheme == "https" { 443 } else { 80 }
         } else {
@@ -162,33 +164,35 @@ fn validate_http_request_shape(call: &CapabilityCall, method: &str) -> SandboxRe
             capability: call.capability.clone(),
             reason: "HTTP input must be an object".to_string(),
         })?;
-    if input
-        .keys()
-        .any(|field| !matches!(field.as_str(), "method" | "url" | "headers" | "body" | "idempotency_key"))
-    {
+    if input.keys().any(|field| {
+        !matches!(
+            field.as_str(),
+            "method" | "url" | "headers" | "body" | "idempotency_key"
+        )
+    }) {
         return Err(SandboxError::CapabilityConstraintDenied {
             capability: call.capability.clone(),
             reason: "HTTP input contains an unsupported field".to_string(),
         });
     }
-    if input
-        .get("headers")
-        .is_some_and(|headers| {
-            headers.as_object().is_none_or(|headers| {
-                headers.iter().any(|(name, value)| {
-                    name.eq_ignore_ascii_case("idempotency-key") || !value.is_string()
-                })
+    if input.get("headers").is_some_and(|headers| {
+        headers.as_object().is_none_or(|headers| {
+            headers.iter().any(|(name, value)| {
+                name.eq_ignore_ascii_case("idempotency-key") || !value.is_string()
             })
         })
-    {
+    }) {
         return Err(SandboxError::CapabilityConstraintDenied {
             capability: call.capability.clone(),
-            reason: "HTTP headers must be string values and must not set Idempotency-Key".to_string(),
+            reason: "HTTP headers must be string values and must not set Idempotency-Key"
+                .to_string(),
         });
     }
 
-    if matches!(method.to_ascii_uppercase().as_str(), "POST" | "PUT" | "PATCH" | "DELETE")
-        && call.context.idempotency_key.is_none_or(|key| key.is_nil())
+    if matches!(
+        method.to_ascii_uppercase().as_str(),
+        "POST" | "PUT" | "PATCH" | "DELETE"
+    ) && call.context.idempotency_key.is_none_or(|key| key.is_nil())
     {
         return Err(SandboxError::CapabilityConstraintDenied {
             capability: call.capability.clone(),
@@ -196,7 +200,8 @@ fn validate_http_request_shape(call: &CapabilityCall, method: &str) -> SandboxRe
         });
     }
     if input.get("idempotency_key").is_some_and(|value| {
-        value.as_str()
+        value
+            .as_str()
             .and_then(|key| uuid::Uuid::parse_str(key).ok())
             .is_none_or(|key| key.is_nil())
     }) {
@@ -234,7 +239,6 @@ fn parse_http_call_inputs(call: &CapabilityCall) -> SandboxResult<(&str, Url)> {
     })?;
     Ok((method, url))
 }
-
 
 #[cfg(test)]
 mod tests {

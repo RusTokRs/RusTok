@@ -115,11 +115,18 @@ impl MigrationTrait for Migration {
         let backend = manager.get_database_backend();
         let storage_guard = match backend {
             DatabaseBackend::Postgres => {
-                db.execute_unprepared("LOCK TABLE rbac_artifact_role_permissions IN SHARE ROW EXCLUSIVE MODE").await?;
+                db.execute_unprepared(
+                    "LOCK TABLE rbac_artifact_role_permissions IN SHARE ROW EXCLUSIVE MODE",
+                )
+                .await?;
                 ""
             }
             DatabaseBackend::Sqlite => " AND typeof(generation) = 'integer'",
-            _ => return Err(DbErr::Migration("unsupported artifact grant generation backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported artifact grant generation backend".into(),
+                ));
+            }
         };
         // Invalidate pre-cutover receipts once; do not reconstruct historical
         // changes or reseed a missing/exhausted watermark.
@@ -129,45 +136,67 @@ impl MigrationTrait for Migration {
                 WHERE scope = 'permissions' AND generation >= 0 AND generation < 9223372036854775807{storage_guard}"),
         )).await?;
         if result.rows_affected() != 1 {
-            return Err(DbErr::Migration("RBAC artifact generation cutover requires a valid watermark".into()));
+            return Err(DbErr::Migration(
+                "RBAC artifact generation cutover requires a valid watermark".into(),
+            ));
         }
         match backend {
-            DatabaseBackend::Postgres => { db.execute_unprepared(POSTGRES).await?; }
+            DatabaseBackend::Postgres => {
+                db.execute_unprepared(POSTGRES).await?;
+            }
             DatabaseBackend::Sqlite => {
                 db.execute_unprepared(SQLITE_IDENTITY).await?;
                 for (event, predicate) in [
                     ("INSERT", ""),
                     ("DELETE", ""),
-                    ("UPDATE", "WHEN NEW.tenant_id IS NOT OLD.tenant_id OR NEW.role_id IS NOT OLD.role_id OR NEW.artifact_permission_id IS NOT OLD.artifact_permission_id OR NEW.permission_scope_key IS NOT OLD.permission_scope_key"),
+                    (
+                        "UPDATE",
+                        "WHEN NEW.tenant_id IS NOT OLD.tenant_id OR NEW.role_id IS NOT OLD.role_id OR NEW.artifact_permission_id IS NOT OLD.artifact_permission_id OR NEW.permission_scope_key IS NOT OLD.permission_scope_key",
+                    ),
                 ] {
                     db.execute_unprepared(&format!(
                         "CREATE TRIGGER rbac_artifact_grant_generation_{event}
                          AFTER {event} ON rbac_artifact_role_permissions {predicate}
                          BEGIN {SQLITE_ADVANCE} END"
-                    )).await?;
+                    ))
+                    .await?;
                 }
             }
-            _ => return Err(DbErr::Migration("unsupported artifact grant generation backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported artifact grant generation backend".into(),
+                ));
+            }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("artifact grant generation coupling cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "artifact grant generation coupling cannot be downgraded safely".into(),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, IsolationLevel, TransactionTrait};
+    use sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, IsolationLevel, TransactionTrait,
+    };
     use std::time::Duration;
     use uuid::Uuid;
 
     async fn tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
-        let tx = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; SET LOCAL statement_timeout = '3s'"))
-            .await.unwrap();
+        let tx = db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await
+            .unwrap();
+        tx.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; SET LOCAL statement_timeout = '3s'"
+        ))
+        .await
+        .unwrap();
         tx
     }
 
@@ -183,27 +212,60 @@ mod tests {
         Migration.up(&SchemaManager::new(&db)).await.unwrap();
         db.execute_unprepared(
             "CREATE TRIGGER suppress_watermark_update BEFORE UPDATE ON rbac_invalidation_state
-             BEGIN SELECT RAISE(IGNORE); END"
-        ).await.unwrap();
-        let error = db.execute_unprepared("DELETE FROM rbac_artifact_role_permissions").await.unwrap_err();
-        assert!(error.to_string().contains("RBAC invalidation watermark update failed"), "{error}");
-        assert_eq!(crate::read_permission_invalidation_generation(&db).await.unwrap(), 1);
-        let row = db.query_one_raw(Statement::from_string(
-            DatabaseBackend::Sqlite, "SELECT COUNT(*) AS total FROM rbac_artifact_role_permissions",
-        )).await.unwrap().unwrap();
+             BEGIN SELECT RAISE(IGNORE); END",
+        )
+        .await
+        .unwrap();
+        let error = db
+            .execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("RBAC invalidation watermark update failed"),
+            "{error}"
+        );
+        assert_eq!(
+            crate::read_permission_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            1
+        );
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT COUNT(*) AS total FROM rbac_artifact_role_permissions",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "total").unwrap(), 1);
-        db.execute_unprepared("DROP TRIGGER suppress_watermark_update").await.unwrap();
-        db.execute_unprepared("DELETE FROM rbac_artifact_role_permissions").await.unwrap();
-        assert_eq!(crate::read_permission_invalidation_generation(&db).await.unwrap(), 2);
+        db.execute_unprepared("DROP TRIGGER suppress_watermark_update")
+            .await
+            .unwrap();
+        db.execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::read_permission_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            2
+        );
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_artifact_grant_generation_is_deferred_and_direct_delete_fenced() {
-        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("rbac_artifact_generation_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = tx(&db, &schema).await;
         let role = Uuid::new_v4();
         let tenant = Uuid::new_v4();
@@ -223,71 +285,172 @@ mod tests {
         setup.commit().await.unwrap();
 
         let holder = tx(&db, &schema).await;
-        holder.execute_unprepared("SELECT 1 FROM roles FOR UPDATE").await.unwrap();
+        holder
+            .execute_unprepared("SELECT 1 FROM roles FOR UPDATE")
+            .await
+            .unwrap();
         let writer = tx(&db, &schema).await;
-        let error = tokio::time::timeout(Duration::from_secs(5),
-            writer.execute_unprepared("DELETE FROM rbac_artifact_role_permissions"))
-            .await.expect("late role fence must not wait").unwrap_err();
-        assert!(error.to_string().contains("Artifact grant role fence busy"), "{error}");
+        let error = tokio::time::timeout(
+            Duration::from_secs(5),
+            writer.execute_unprepared("DELETE FROM rbac_artifact_role_permissions"),
+        )
+        .await
+        .expect("late role fence must not wait")
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("Artifact grant role fence busy"),
+            "{error}"
+        );
         writer.rollback().await.unwrap();
         holder.rollback().await.unwrap();
 
         let holder = tx(&db, &schema).await;
-        holder.execute_unprepared("SELECT 1 FROM rbac_invalidation_state FOR UPDATE").await.unwrap();
+        holder
+            .execute_unprepared("SELECT 1 FROM rbac_invalidation_state FOR UPDATE")
+            .await
+            .unwrap();
         let writer = tx(&db, &schema).await;
-        writer.execute_unprepared("DELETE FROM rbac_artifact_role_permissions").await.unwrap();
-        assert_eq!(crate::read_permission_invalidation_generation(&writer).await.unwrap(), 1);
+        writer
+            .execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::read_permission_invalidation_generation(&writer)
+                .await
+                .unwrap(),
+            1
+        );
         let error = tokio::time::timeout(Duration::from_secs(5), writer.commit())
-            .await.expect("late watermark must not wait").unwrap_err();
-        assert!(error.to_string().contains("Artifact grant invalidation watermark busy"), "{error}");
+            .await
+            .expect("late watermark must not wait")
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Artifact grant invalidation watermark busy"),
+            "{error}"
+        );
         holder.rollback().await.unwrap();
 
         let holder = tx(&db, &schema).await;
-        holder.execute_unprepared("LOCK TABLE rbac_invalidation_state IN SHARE MODE").await.unwrap();
+        holder
+            .execute_unprepared("LOCK TABLE rbac_invalidation_state IN SHARE MODE")
+            .await
+            .unwrap();
         let writer = tx(&db, &schema).await;
-        writer.execute_unprepared("DELETE FROM rbac_artifact_role_permissions").await.unwrap();
+        writer
+            .execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+            .await
+            .unwrap();
         let error = tokio::time::timeout(Duration::from_secs(2), writer.commit())
-            .await.expect("late watermark table fence must not wait").unwrap_err();
-        assert!(error.to_string().contains("Artifact grant invalidation watermark busy"), "{error}");
+            .await
+            .expect("late watermark table fence must not wait")
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Artifact grant invalidation watermark busy"),
+            "{error}"
+        );
         holder.rollback().await.unwrap();
 
         // A suppressed UPDATE must not witness a committed grant deletion.
         let setup = tx(&db, &schema).await;
-        setup.execute_unprepared(
-            "CREATE FUNCTION suppress_watermark_update() RETURNS trigger LANGUAGE plpgsql AS $
+        setup
+            .execute_unprepared(
+                "CREATE FUNCTION suppress_watermark_update() RETURNS trigger LANGUAGE plpgsql AS $
              BEGIN RETURN NULL; END; $;
              CREATE TRIGGER suppress_watermark_update BEFORE UPDATE ON rbac_invalidation_state
-             FOR EACH ROW EXECUTE FUNCTION suppress_watermark_update()"
-        ).await.unwrap();
+             FOR EACH ROW EXECUTE FUNCTION suppress_watermark_update()",
+            )
+            .await
+            .unwrap();
         setup.commit().await.unwrap();
         let writer = tx(&db, &schema).await;
-        writer.execute_unprepared("DELETE FROM rbac_artifact_role_permissions").await.unwrap();
+        writer
+            .execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+            .await
+            .unwrap();
         let error = writer.commit().await.unwrap_err();
-        assert!(error.to_string().contains("RBAC invalidation watermark update failed"), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("RBAC invalidation watermark update failed"),
+            "{error}"
+        );
         let verify = tx(&db, &schema).await;
-        assert_eq!(crate::read_permission_invalidation_generation(&verify).await.unwrap(), 1);
-        let row = verify.query_one_raw(Statement::from_string(
-            DatabaseBackend::Postgres, "SELECT COUNT(*) AS total FROM rbac_artifact_role_permissions",
-        )).await.unwrap().unwrap();
+        assert_eq!(
+            crate::read_permission_invalidation_generation(&verify)
+                .await
+                .unwrap(),
+            1
+        );
+        let row = verify
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Postgres,
+                "SELECT COUNT(*) AS total FROM rbac_artifact_role_permissions",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "total").unwrap(), 1);
         verify.execute_unprepared("DROP TRIGGER suppress_watermark_update ON rbac_invalidation_state; DROP FUNCTION suppress_watermark_update()").await.unwrap();
         verify.commit().await.unwrap();
 
         let writer = tx(&db, &schema).await;
-        assert_eq!(writer.execute_unprepared("DELETE FROM rbac_artifact_role_permissions").await.unwrap().rows_affected(), 1);
-        assert_eq!(crate::read_permission_invalidation_generation(&writer).await.unwrap(), 1);
+        assert_eq!(
+            writer
+                .execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+                .await
+                .unwrap()
+                .rows_affected(),
+            1
+        );
+        assert_eq!(
+            crate::read_permission_invalidation_generation(&writer)
+                .await
+                .unwrap(),
+            1
+        );
         writer.rollback().await.unwrap();
         let writer = tx(&db, &schema).await;
-        writer.execute_unprepared("UPDATE rbac_artifact_role_permissions SET role_id = role_id").await.unwrap();
+        writer
+            .execute_unprepared("UPDATE rbac_artifact_role_permissions SET role_id = role_id")
+            .await
+            .unwrap();
         writer.commit().await.unwrap();
         let writer = tx(&db, &schema).await;
-        assert_eq!(crate::read_permission_invalidation_generation(&writer).await.unwrap(), 1);
-        assert_eq!(writer.execute_unprepared("DELETE FROM rbac_artifact_role_permissions").await.unwrap().rows_affected(), 1);
+        assert_eq!(
+            crate::read_permission_invalidation_generation(&writer)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            writer
+                .execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+                .await
+                .unwrap()
+                .rows_affected(),
+            1
+        );
         writer.commit().await.unwrap();
         let check = tx(&db, &schema).await;
-        assert_eq!(crate::read_permission_invalidation_generation(&check).await.unwrap(), 2);
-        assert!(check.execute_unprepared("TRUNCATE rbac_artifact_role_permissions").await.is_err());
+        assert_eq!(
+            crate::read_permission_invalidation_generation(&check)
+                .await
+                .unwrap(),
+            2
+        );
+        assert!(
+            check
+                .execute_unprepared("TRUNCATE rbac_artifact_role_permissions")
+                .await
+                .is_err()
+        );
         check.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

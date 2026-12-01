@@ -82,7 +82,9 @@ FOR EACH ROW EXECUTE FUNCTION rbac_claim_artifact_operation_witness();
 // Canonicalize SQLite UUID encodings. WITHOUT ROWID prevents a hidden
 // rowid conflict from replacing a permanent claim.
 fn sqlite_uuid(column: &str) -> String {
-    format!("CASE typeof({column}) WHEN 'blob' THEN lower(hex({column})) WHEN 'text' THEN lower(replace({column}, '-', '')) END")
+    format!(
+        "CASE typeof({column}) WHEN 'blob' THEN lower(hex({column})) WHEN 'text' THEN lower(replace({column}, '-', '')) END"
+    )
 }
 
 async fn sqlite_up(db: &impl ConnectionTrait) -> Result<(), DbErr> {
@@ -98,7 +100,8 @@ async fn sqlite_up(db: &impl ConnectionTrait) -> Result<(), DbErr> {
         "INSERT INTO rbac_artifact_operation_witnesses SELECT {}, idempotency_key FROM rbac_artifact_role_permission_operations",
         sqlite_uuid("tenant_id"),
     )).await?;
-    db.execute_unprepared(&format!(r#"
+    db.execute_unprepared(&format!(
+        r#"
 CREATE TRIGGER rbac_artifact_operation_witness_guard
 BEFORE INSERT ON rbac_artifact_operation_witnesses
 WHEN NEW.tenant_id IS NULL OR typeof(NEW.tenant_id) <> 'text'
@@ -131,26 +134,39 @@ BEGIN
     INSERT INTO rbac_artifact_operation_witnesses (tenant_id, idempotency_key)
         VALUES (({tenant}), NEW.idempotency_key);
 END;
-"#, tenant=sqlite_uuid("NEW.tenant_id"))).await?;
+"#,
+        tenant = sqlite_uuid("NEW.tenant_id")
+    ))
+    .await?;
     Ok(())
 }
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         match manager.get_database_backend() {
-            DatabaseBackend::Postgres => { db.execute_unprepared(POSTGRES).await?; }
+            DatabaseBackend::Postgres => {
+                db.execute_unprepared(POSTGRES).await?;
+            }
             DatabaseBackend::Sqlite => sqlite_up(db).await?,
-            _ => return Err(DbErr::Migration("unsupported artifact operation witness backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported artifact operation witness backend".into(),
+                ));
+            }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("artifact operation witnesses cannot be discarded safely".into()))
+        Err(DbErr::Migration(
+            "artifact operation witnesses cannot be discarded safely".into(),
+        ))
     }
 }
 
@@ -169,45 +185,69 @@ mod tests {
         use uuid::Uuid;
 
         async fn tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
-            let tx = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            let tx = db
+                .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                .await
+                .unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             tx
         }
-        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("rbac_receipt_witness_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = tx(&db, &schema).await;
-        setup.execute_unprepared(&format!(
-            "CREATE TABLE rbac_artifact_role_permission_operations (
+        setup
+            .execute_unprepared(&format!(
+                "CREATE TABLE rbac_artifact_role_permission_operations (
                 id UUID PRIMARY KEY, tenant_id UUID NOT NULL, idempotency_key TEXT NOT NULL,
                 UNIQUE (tenant_id, idempotency_key));
              INSERT INTO rbac_artifact_role_permission_operations VALUES ('{}', '{T}', 'used')",
-            Uuid::new_v4(),
-        )).await.unwrap();
+                Uuid::new_v4(),
+            ))
+            .await
+            .unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         setup.commit().await.unwrap();
 
         let holder = tx(&db, &schema).await;
-        holder.execute_unprepared(&format!(
-            "SELECT rbac_try_artifact_operation_key('{T}', 'used')"
-        )).await.unwrap();
+        holder
+            .execute_unprepared(&format!(
+                "SELECT rbac_try_artifact_operation_key('{T}', 'used')"
+            ))
+            .await
+            .unwrap();
         let contender = tx(&db, &schema).await;
         let error = tokio::time::timeout(Duration::from_secs(3),
             contender.execute_unprepared("DELETE FROM rbac_artifact_role_permission_operations WHERE idempotency_key = 'used'"))
             .await.expect("receipt cleanup must not wait on a held key").unwrap_err();
         assert_eq!(
-            rustok_core::resilience::retry::PostgresTransactionConflict::classify(DatabaseBackend::Postgres, &error),
+            rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                DatabaseBackend::Postgres,
+                &error
+            ),
             Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
         );
         contender.rollback().await.unwrap();
         holder.rollback().await.unwrap();
 
         let cleanup = tx(&db, &schema).await;
-        cleanup.execute_unprepared("DELETE FROM rbac_artifact_role_permission_operations").await.unwrap();
+        cleanup
+            .execute_unprepared("DELETE FROM rbac_artifact_role_permission_operations")
+            .await
+            .unwrap();
         cleanup.commit().await.unwrap();
         for sql in [
-            format!("INSERT INTO rbac_artifact_role_permission_operations VALUES ('{}', '{T}', 'used') ON CONFLICT DO NOTHING", Uuid::new_v4()),
+            format!(
+                "INSERT INTO rbac_artifact_role_permission_operations VALUES ('{}', '{T}', 'used') ON CONFLICT DO NOTHING",
+                Uuid::new_v4()
+            ),
             "DELETE FROM rbac_artifact_operation_witnesses".into(),
             "UPDATE rbac_artifact_operation_witnesses SET idempotency_key = 'other'".into(),
             "TRUNCATE rbac_artifact_operation_witnesses".into(),
@@ -219,18 +259,29 @@ mod tests {
         }
 
         let holder = tx(&db, &schema).await;
-        holder.execute_unprepared(&format!(
-            "SELECT rbac_try_artifact_operation_key('{T}', 'fresh')"
-        )).await.unwrap();
+        holder
+            .execute_unprepared(&format!(
+                "SELECT rbac_try_artifact_operation_key('{T}', 'fresh')"
+            ))
+            .await
+            .unwrap();
         let contender = tx(&db, &schema).await;
         let insert = format!(
             "INSERT INTO rbac_artifact_role_permission_operations VALUES ('{}', '{T}', 'fresh')",
             Uuid::new_v4(),
         );
-        let error = tokio::time::timeout(Duration::from_secs(3), contender.execute_unprepared(&insert))
-            .await.expect("raw insertion must not wait on a held key").unwrap_err();
+        let error = tokio::time::timeout(
+            Duration::from_secs(3),
+            contender.execute_unprepared(&insert),
+        )
+        .await
+        .expect("raw insertion must not wait on a held key")
+        .unwrap_err();
         assert_eq!(
-            rustok_core::resilience::retry::PostgresTransactionConflict::classify(DatabaseBackend::Postgres, &error),
+            rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                DatabaseBackend::Postgres,
+                &error
+            ),
             Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
         );
         contender.rollback().await.unwrap();
@@ -241,7 +292,9 @@ mod tests {
         let fresh = tx(&db, &schema).await;
         fresh.execute_unprepared(&insert).await.unwrap();
         fresh.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -252,10 +305,20 @@ mod tests {
                 id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,
                 UNIQUE (tenant_id, idempotency_key));
              INSERT INTO rbac_artifact_role_permission_operations VALUES ('old', '{T}', 'used')"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         Migration.up(&SchemaManager::new(&db)).await.unwrap();
-        assert!(db.execute_unprepared("UPDATE rbac_artifact_role_permission_operations SET idempotency_key = 'other'").await.is_err());
-        db.execute_unprepared("DELETE FROM rbac_artifact_role_permission_operations").await.unwrap();
+        assert!(
+            db.execute_unprepared(
+                "UPDATE rbac_artifact_role_permission_operations SET idempotency_key = 'other'"
+            )
+            .await
+            .is_err()
+        );
+        db.execute_unprepared("DELETE FROM rbac_artifact_role_permission_operations")
+            .await
+            .unwrap();
         for verb in ["INSERT", "INSERT OR REPLACE", "INSERT OR IGNORE"] {
             assert!(db.execute_unprepared(&format!(
                 "{verb} INTO rbac_artifact_role_permission_operations VALUES ('new', '{T}', 'used')"
@@ -264,11 +327,23 @@ mod tests {
         assert!(db.execute_unprepared(
             "INSERT INTO rbac_artifact_role_permission_operations VALUES ('new', X'10000000000000000000000000000001', 'used')"
         ).await.is_err());
-        assert!(db.execute_unprepared("DELETE FROM rbac_artifact_operation_witnesses").await.is_err());
-        assert!(db.execute_unprepared("UPDATE rbac_artifact_operation_witnesses SET idempotency_key = 'other'").await.is_err());
+        assert!(
+            db.execute_unprepared("DELETE FROM rbac_artifact_operation_witnesses")
+                .await
+                .is_err()
+        );
+        assert!(
+            db.execute_unprepared(
+                "UPDATE rbac_artifact_operation_witnesses SET idempotency_key = 'other'"
+            )
+            .await
+            .is_err()
+        );
         assert!(db.execute_unprepared("INSERT OR REPLACE INTO rbac_artifact_operation_witnesses VALUES ('10000000000000000000000000000001', 'used')").await.is_err());
         let tx = db.begin().await.unwrap();
-        let insert = format!("INSERT INTO rbac_artifact_role_permission_operations VALUES ('fresh', '{T}', 'fresh')");
+        let insert = format!(
+            "INSERT INTO rbac_artifact_role_permission_operations VALUES ('fresh', '{T}', 'fresh')"
+        );
         tx.execute_unprepared(&insert).await.unwrap();
         tx.rollback().await.unwrap();
         db.execute_unprepared(&insert).await.unwrap();

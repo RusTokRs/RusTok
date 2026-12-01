@@ -1632,10 +1632,12 @@ impl RootMutation {
         reason: String,
         idempotency_key: Uuid,
     ) -> Result<ArtifactDataPurgeReceipt> {
-        let auth = ctx.data::<AuthContext>()
+        let auth = ctx
+            .data::<AuthContext>()
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
         let tenant = ctx.data::<TenantContext>()?;
-        let principal = ctx.data::<AuthPrincipalContext>()
+        let principal = ctx
+            .data::<AuthPrincipalContext>()
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
         require_direct_control_plane_user(
             RbacControlPlanePrincipal {
@@ -1643,9 +1645,12 @@ impl RootMutation {
                 principal_kind: principal.kind,
             },
             tenant.id,
-        ).map_err(|_| <FieldError as GraphQLError>::permission_denied(
-            "Artifact data purge requires a direct tenant session",
-        ))?;
+        )
+        .map_err(|_| {
+            <FieldError as GraphQLError>::permission_denied(
+                "Artifact data purge requires a direct tenant session",
+            )
+        })?;
         if !rustok_api::has_effective_permission(&auth.permissions, &Permission::MODULES_MANAGE) {
             return Err(<FieldError as GraphQLError>::permission_denied(
                 "Permission denied: modules:manage required",
@@ -1662,10 +1667,13 @@ impl RootMutation {
         let authority = ctx
             .data_opt::<rustok_rbac::graphql::RbacMutationAuthorityHandle>()
             .cloned()
-            .ok_or_else(|| <FieldError as GraphQLError>::internal_error(
-                "Artifact data purge authority is unavailable",
-            ))?;
-        let service = control_plane.artifact_data_purge(ServerArtifactDataPurgeAuthorizer(authority));
+            .ok_or_else(|| {
+                <FieldError as GraphQLError>::internal_error(
+                    "Artifact data purge authority is unavailable",
+                )
+            })?;
+        let service =
+            control_plane.artifact_data_purge(ServerArtifactDataPurgeAuthorizer(authority));
 
         let result = service
             .purge(ArtifactDataPurgeRequest {

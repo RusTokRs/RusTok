@@ -17457,6 +17457,7 @@ dependencies = [
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-leptos",
+ "sea-orm",
  "serde",
  "serde_json",
  "tracing",

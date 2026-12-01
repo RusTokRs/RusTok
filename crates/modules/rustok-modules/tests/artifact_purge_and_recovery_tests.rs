@@ -134,7 +134,9 @@ impl ArtifactDataPurgeAuthorizer for PurgeFixturePolicy {
         _transaction: &sea_orm::DatabaseTransaction,
         request: &ArtifactDataPurgeRequest,
     ) -> Result<Self::LockedAuthority, ArtifactDataError> {
-        if self.deny_admission.load(std::sync::atomic::Ordering::SeqCst)
+        if self
+            .deny_admission
+            .load(std::sync::atomic::Ordering::SeqCst)
             || request.context.tenant_id != Some(self.owner.tenant_id)
             || request.context.actor_id != self.owner.actor_id
             || request.installation_id != self.owner.installation_id
@@ -875,11 +877,19 @@ async fn test_separate_settings_and_data_purge_lifecycle() {
         data_purge_service.purge(data_purge_req.clone()).await,
         Err(ArtifactDataError::PolicyDenied)
     );
-    let after_expiry = data_preview_service.preview(tenant_id, installation_id).await
+    let after_expiry = data_preview_service
+        .preview(tenant_id, installation_id)
+        .await
         .expect("expired authority must roll back destructive work");
     assert!(after_expiry.can_purge);
-    assert_eq!(after_expiry.namespace_revision, retired_data_preview.namespace_revision);
-    assert_eq!(after_expiry.records_to_purge, retired_data_preview.records_to_purge);
+    assert_eq!(
+        after_expiry.namespace_revision,
+        retired_data_preview.namespace_revision
+    );
+    assert_eq!(
+        after_expiry.records_to_purge,
+        retired_data_preview.records_to_purge
+    );
     deny_purge_commit.store(false, std::sync::atomic::Ordering::SeqCst);
     let data_purge_res = data_purge_service
         .purge(data_purge_req.clone())

@@ -92,7 +92,9 @@ END; $$;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         match manager.get_database_backend() {
@@ -101,18 +103,23 @@ impl MigrationTrait for Migration {
                 // Drain relation writers before replacing the existing guards.
                 // A busy cutover must be retried after quiescing writers.
                 db.execute_unprepared(
-                    "LOCK TABLE user_roles, role_permissions IN SHARE ROW EXCLUSIVE MODE NOWAIT"
-                ).await?;
+                    "LOCK TABLE user_roles, role_permissions IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
                 db.execute_unprepared(POSTGRES).await?;
                 Ok(())
             }
             // SQLite already serializes writes.
             DatabaseBackend::Sqlite => Ok(()),
-            _ => Err(DbErr::Migration("unsupported RBAC revision fence backend".into())),
+            _ => Err(DbErr::Migration(
+                "unsupported RBAC revision fence backend".into(),
+            )),
         }
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("RBAC revision write fences cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "RBAC revision write fences cannot be downgraded safely".into(),
+        ))
     }
 }

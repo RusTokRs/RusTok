@@ -462,16 +462,25 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         .await
         .expect("passed validation stage fixtures");
 
-    assert!(unlisted.is_current(&database).await.unwrap(), "failed publication must not advance authority");
+    assert!(
+        unlisted.is_current(&database).await.unwrap(),
+        "failed publication must not advance authority"
+    );
     service
         .publish_request(command.clone())
         .await
         .expect("publish request");
     assert!(!unlisted.is_current(&database).await.unwrap());
-    let published = crate::ArtifactRegistryExecutionAuthority::capture(&database, &ArtifactReleaseRef {
-        slug: "sample_module".into(), version: "1.0.0".into(),
-        digest: format!("sha256:{}", "a".repeat(64)),
-    }).await.unwrap();
+    let published = crate::ArtifactRegistryExecutionAuthority::capture(
+        &database,
+        &ArtifactReleaseRef {
+            slug: "sample_module".into(),
+            version: "1.0.0".into(),
+            digest: format!("sha256:{}", "a".repeat(64)),
+        },
+    )
+    .await
+    .unwrap();
     service
         .publish_request(command.clone())
         .await

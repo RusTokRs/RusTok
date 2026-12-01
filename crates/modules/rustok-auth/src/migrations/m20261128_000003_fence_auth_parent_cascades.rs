@@ -77,28 +77,39 @@ FOR EACH ROW EXECUTE FUNCTION rustok_auth_fence_parent_cascade();
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         match manager.get_database_backend() {
             DatabaseBackend::Postgres => {
-                manager.get_connection().execute_unprepared(POSTGRES).await?;
+                manager
+                    .get_connection()
+                    .execute_unprepared(POSTGRES)
+                    .await?;
                 Ok(())
             }
             DatabaseBackend::Sqlite => Ok(()), // one writer; existing FK actions
-            _ => Err(DbErr::Migration("unsupported Auth cascade fence database".into())),
+            _ => Err(DbErr::Migration(
+                "unsupported Auth cascade fence database".into(),
+            )),
         }
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Auth parent cascade fence cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "Auth parent cascade fence cannot be downgraded safely".into(),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm_migration::sea_orm::{Database, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait};
+    use sea_orm_migration::sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait,
+    };
     use std::time::Duration;
     use uuid::Uuid;
 
@@ -114,7 +125,9 @@ mod tests {
 
     async fn tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx
     }
 
@@ -122,18 +135,28 @@ mod tests {
         tx.query_one_raw(Statement::from_string(
             DatabaseBackend::Postgres,
             format!("SELECT COUNT(*) AS count FROM {table} WHERE {condition}"),
-        )).await.unwrap().unwrap().try_get("", "count").unwrap()
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap()
     }
 
     async fn reject_busy(db: &DatabaseConnection, schema: &str, lock: &str, deletion: &str) {
         let owner = tx(db, schema).await;
         owner.execute_unprepared(lock).await.unwrap();
         let writer = tx(db, schema).await;
-        let error = tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(deletion))
-            .await.expect("cascade child fence must not wait")
-            .expect_err("busy exact child must reject deletion");
+        let error =
+            tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(deletion))
+                .await
+                .expect("cascade child fence must not wait")
+                .expect_err("busy exact child must reject deletion");
         assert_eq!(
-            rustok_core::resilience::retry::PostgresTransactionConflict::classify(DatabaseBackend::Postgres, &error),
+            rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                DatabaseBackend::Postgres,
+                &error
+            ),
             Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
         );
         writer.rollback().await.unwrap();
@@ -143,10 +166,14 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_auth_parent_cascades_reject_busy_exact_children() {
-        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("auth_cascade_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = tx(&db, &schema).await;
         setup.execute_unprepared(&format!(
             "CREATE TABLE tenants (id UUID PRIMARY KEY);
@@ -190,24 +217,62 @@ mod tests {
              INSERT INTO oauth_app_translations VALUES ('{R}','{T}','{A}'), ('{X}','{T}','{B}');"
         )).await.unwrap();
         super::super::m20261127_000007_fence_auth_credential_parents::Migration
-            .up(&SchemaManager::new(&setup)).await.unwrap();
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         setup.commit().await.unwrap();
 
         let delete_user = format!("DELETE FROM users WHERE id = '{U}'");
         let delete_app = format!("DELETE FROM oauth_apps WHERE id = '{A}'");
         let delete_session = format!("DELETE FROM sessions WHERE id = '{R}'");
-        for table in ["sessions", "auth_invites", "auth_invite_consumptions",
-            "auth_email_change_requests", "oauth_tokens", "oauth_authorization_codes", "oauth_consents"] {
-            reject_busy(&db, &schema, &format!("SELECT id FROM {table} WHERE id = '{R}' FOR UPDATE"), &delete_user).await;
+        for table in [
+            "sessions",
+            "auth_invites",
+            "auth_invite_consumptions",
+            "auth_email_change_requests",
+            "oauth_tokens",
+            "oauth_authorization_codes",
+            "oauth_consents",
+        ] {
+            reject_busy(
+                &db,
+                &schema,
+                &format!("SELECT id FROM {table} WHERE id = '{R}' FOR UPDATE"),
+                &delete_user,
+            )
+            .await;
         }
-        for table in ["oauth_tokens", "oauth_authorization_codes", "oauth_consents", "oauth_app_translations"] {
-            reject_busy(&db, &schema, &format!("SELECT id FROM {table} WHERE id = '{R}' FOR UPDATE"), &delete_app).await;
-            reject_busy(&db, &schema, &format!("LOCK TABLE {table} IN SHARE MODE"), &delete_app).await;
+        for table in [
+            "oauth_tokens",
+            "oauth_authorization_codes",
+            "oauth_consents",
+            "oauth_app_translations",
+        ] {
+            reject_busy(
+                &db,
+                &schema,
+                &format!("SELECT id FROM {table} WHERE id = '{R}' FOR UPDATE"),
+                &delete_app,
+            )
+            .await;
+            reject_busy(
+                &db,
+                &schema,
+                &format!("LOCK TABLE {table} IN SHARE MODE"),
+                &delete_app,
+            )
+            .await;
         }
         for deletion in [&delete_user, &delete_session] {
             reject_busy(&db, &schema, "SELECT token_hash FROM session_refresh_history WHERE token_hash = 'target' FOR UPDATE", deletion).await;
-            reject_busy(&db, &schema, "LOCK TABLE session_refresh_history IN SHARE MODE", deletion).await;
+            reject_busy(
+                &db,
+                &schema,
+                "LOCK TABLE session_refresh_history IN SHARE MODE",
+                deletion,
+            )
+            .await;
         }
 
         // Failed attempts and an explicit rollback keep the complete graph.
@@ -222,27 +287,58 @@ mod tests {
         // An unrelated subject and the same app's service credential must
         // neither block nor be deleted by the user cascade.
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared(&format!("SELECT id FROM oauth_tokens WHERE id IN ('{X}','{SERVICE}') FOR UPDATE")).await.unwrap();
+        owner
+            .execute_unprepared(&format!(
+                "SELECT id FROM oauth_tokens WHERE id IN ('{X}','{SERVICE}') FOR UPDATE"
+            ))
+            .await
+            .unwrap();
         let writer = tx(&db, &schema).await;
-        tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(&delete_user))
-            .await.expect("unrelated rows must not block user deletion").unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            writer.execute_unprepared(&delete_user),
+        )
+        .await
+        .expect("unrelated rows must not block user deletion")
+        .unwrap();
         assert_eq!(count(&writer, "auth_invites", "issued_by IS NULL").await, 1);
-        assert_eq!(count(&writer, "auth_invite_consumptions", "user_id IS NULL").await, 1);
-        assert_eq!(count(&writer, "auth_email_change_requests", "TRUE").await, 0);
+        assert_eq!(
+            count(&writer, "auth_invite_consumptions", "user_id IS NULL").await,
+            1
+        );
+        assert_eq!(
+            count(&writer, "auth_email_change_requests", "TRUE").await,
+            0
+        );
         writer.commit().await.unwrap();
         owner.rollback().await.unwrap();
 
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared(&format!("SELECT id FROM oauth_tokens WHERE id = '{X}' FOR UPDATE")).await.unwrap();
+        owner
+            .execute_unprepared(&format!(
+                "SELECT id FROM oauth_tokens WHERE id = '{X}' FOR UPDATE"
+            ))
+            .await
+            .unwrap();
         let writer = tx(&db, &schema).await;
-        tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(&delete_app))
-            .await.expect("unrelated app must not block deletion").unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            writer.execute_unprepared(&delete_app),
+        )
+        .await
+        .expect("unrelated app must not block deletion")
+        .unwrap();
         assert_eq!(count(&writer, "oauth_tokens", "TRUE").await, 1);
         assert_eq!(count(&writer, "oauth_app_translations", "TRUE").await, 1);
         assert_eq!(count(&writer, "sessions", "TRUE").await, 1);
-        assert_eq!(count(&writer, "session_refresh_history", "token_hash = 'other'").await, 1);
+        assert_eq!(
+            count(&writer, "session_refresh_history", "token_hash = 'other'").await,
+            1
+        );
         writer.commit().await.unwrap();
         owner.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

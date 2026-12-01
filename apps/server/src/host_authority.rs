@@ -131,7 +131,8 @@ impl HostAuthorityPolicy {
         let mut matched = None;
         for credential in &self.credentials {
             if bool::from(presented_hash.ct_eq(&credential.token_sha256)) {
-                matched = HostAuthorityContext::for_actor(credential.authority, credential.actor_id);
+                matched =
+                    HostAuthorityContext::for_actor(credential.authority, credential.actor_id);
             }
         }
         matched

@@ -3,9 +3,9 @@ use crate::role_grant_revision::{
     decode_static_actor_authority_revision, read_optional_static_actor_authority_revision_on,
 };
 use crate::services::permission_normalization::normalize_permissions;
-use std::sync::Arc;
 use rustok_api::Permission;
 use sea_orm::ConnectionTrait;
+use std::sync::Arc;
 
 const MAX_PERMISSION_CACHE_RESOLUTION_ATTEMPTS: usize = 4;
 
@@ -90,14 +90,21 @@ impl<C: ConnectionTrait> ConnectionRelationPermissionStore<'_, C> {
                         CAST(json_extract(value, '$.action') AS TEXT) COLLATE BINARY AS action \
                  FROM json_each(?)",
             ),
-            _ => return Err(sea_orm::DbErr::Custom(
-                "RBAC relation reader requires PostgreSQL or SQLite".to_string(),
-            )),
+            _ => {
+                return Err(sea_orm::DbErr::Custom(
+                    "RBAC relation reader requires PostgreSQL or SQLite".to_string(),
+                ));
+            }
         };
-        let expected = permissions.iter().map(|permission| serde_json::json!({
-            "resource": permission.resource.to_string(),
-            "action": permission.action.to_string(),
-        })).collect::<Vec<_>>();
+        let expected = permissions
+            .iter()
+            .map(|permission| {
+                serde_json::json!({
+                    "resource": permission.resource.to_string(),
+                    "action": permission.action.to_string(),
+                })
+            })
+            .collect::<Vec<_>>();
         let mut sql = format!(
             "WITH persisted AS ({PERSISTED_GRANTS_SQL}), \
              current_grants AS (SELECT CAST(resource AS TEXT) COLLATE {collation} AS resource, \
@@ -139,9 +146,13 @@ impl<C: ConnectionTrait> ConnectionRelationPermissionStore<'_, C> {
                 .await;
         }
         sql.push_str(" SELECT grants_match FROM checks");
-        let row = self.db.query_one_raw(self.statement(&sql, values)?).await?.ok_or_else(|| {
-            sea_orm::DbErr::Custom("RBAC cache validation returned no result".to_string())
-        })?;
+        let row = self
+            .db
+            .query_one_raw(self.statement(&sql, values)?)
+            .await?
+            .ok_or_else(|| {
+                sea_orm::DbErr::Custom("RBAC cache validation returned no result".to_string())
+            })?;
         let matches: bool = row.try_get("", "grants_match")?;
         if matches {
             return Ok(true);
@@ -149,8 +160,10 @@ impl<C: ConnectionTrait> ConnectionRelationPermissionStore<'_, C> {
         // Unbound candidates must use the same canonical parser as bound
         // candidates. A raw spelling mismatch is not necessarily a grant
         // change; a fresh typed read also propagates malformed vocabulary.
-        Ok(normalize_permissions(self.load_permissions_for_user(tenant_id, user_id).await?)
-            == permissions)
+        Ok(
+            normalize_permissions(self.load_permissions_for_user(tenant_id, user_id).await?)
+                == permissions,
+        )
     }
 
     async fn typed_grants_match_revision(
@@ -160,7 +173,9 @@ impl<C: ConnectionTrait> ConnectionRelationPermissionStore<'_, C> {
         permissions: &[Permission],
         revision: &StaticActorAuthorityRevision,
     ) -> Result<bool, sea_orm::DbErr> {
-        let (current, grants) = self.read_typed_grants_and_revision(tenant_id, user_id).await?;
+        let (current, grants) = self
+            .read_typed_grants_and_revision(tenant_id, user_id)
+            .await?;
         Ok(current.as_ref() == Some(revision) && grants == permissions)
     }
 
@@ -179,17 +194,29 @@ impl<C: ConnectionTrait> ConnectionRelationPermissionStore<'_, C> {
              UNION ALL \
              SELECT 1 AS row_kind, NULL, NULL, NULL, resource, action FROM persisted"
         );
-        let rows = self.db.query_all_raw(self.statement(
-            &sql,
-            vec![(*tenant_id).into(), (*user_id).into(), (*tenant_id).into(), (*user_id).into()],
-        )?).await?;
+        let rows = self
+            .db
+            .query_all_raw(self.statement(
+                &sql,
+                vec![
+                    (*tenant_id).into(),
+                    (*user_id).into(),
+                    (*tenant_id).into(),
+                    (*user_id).into(),
+                ],
+            )?)
+            .await?;
         let mut revision_rows = Vec::new();
         let mut grants = Vec::new();
         for row in rows {
             match row.try_get::<i32>("", "row_kind")? {
                 0 => revision_rows.push(row),
                 1 => grants.push(decode_permission(&row)?),
-                _ => return Err(sea_orm::DbErr::Custom("invalid RBAC snapshot row kind".into())),
+                _ => {
+                    return Err(sea_orm::DbErr::Custom(
+                        "invalid RBAC snapshot row kind".into(),
+                    ));
+                }
             }
         }
         let current = decode_static_actor_authority_revision(&revision_rows)?;
@@ -201,12 +228,12 @@ fn decode_permission(row: &sea_orm::QueryResult) -> Result<Permission, sea_orm::
     let resource: String = row.try_get("", "resource")?;
     let action: String = row.try_get("", "action")?;
     Ok(Permission::new(
-        resource.parse().map_err(|err: rustok_api::ResourceParseError| {
-            sea_orm::DbErr::Type(err.to_string())
-        })?,
-        action.parse().map_err(|err: rustok_api::ActionParseError| {
-            sea_orm::DbErr::Type(err.to_string())
-        })?,
+        resource
+            .parse()
+            .map_err(|err: rustok_api::ResourceParseError| sea_orm::DbErr::Type(err.to_string()))?,
+        action
+            .parse()
+            .map_err(|err: rustok_api::ActionParseError| sea_orm::DbErr::Type(err.to_string()))?,
     ))
 }
 
@@ -220,10 +247,13 @@ impl<C: ConnectionTrait> RelationPermissionStore for ConnectionRelationPermissio
         user_id: &uuid::Uuid,
     ) -> Result<Vec<Permission>, Self::Error> {
         // One statement observes membership and grants at the same database snapshot.
-        let rows = self.db.query_all_raw(self.statement(
-            PERSISTED_GRANTS_SQL,
-            vec![(*tenant_id).into(), (*user_id).into()],
-        )?).await?;
+        let rows = self
+            .db
+            .query_all_raw(self.statement(
+                PERSISTED_GRANTS_SQL,
+                vec![(*tenant_id).into(), (*user_id).into()],
+            )?)
+            .await?;
         rows.iter().map(decode_permission).collect()
     }
 }
@@ -366,9 +396,9 @@ pub async fn static_actor_authority_covers_on<C: ConnectionTrait>(
         .read_typed_grants_and_revision(tenant_id, user_id)
         .await?;
     Ok(current.as_ref() == Some(revision)
-        && admitted.iter().all(|permission| {
-            crate::has_effective_permission_in_set(&grants, permission)
-        }))
+        && admitted
+            .iter()
+            .all(|permission| crate::has_effective_permission_in_set(&grants, permission)))
 }
 
 /// Evaluate current persisted grants through the canonical tenant policy engine,
@@ -412,7 +442,10 @@ pub trait RelationPermissionStore {
     where
         Self: Sync,
     {
-        Ok(normalize_permissions(self.load_permissions_for_user(tenant_id, user_id).await?) == permissions)
+        Ok(
+            normalize_permissions(self.load_permissions_for_user(tenant_id, user_id).await?)
+                == permissions,
+        )
     }
 
     /// Optional durable static relation observation. Legacy stores retain
@@ -537,7 +570,8 @@ pub trait PermissionCache {
         permissions: Vec<Permission>,
         _revision: Option<Arc<StaticActorAuthorityRevision>>,
     ) -> bool {
-        self.insert_if_current(tenant_id, user_id, token, permissions).await
+        self.insert_if_current(tenant_id, user_id, token, permissions)
+            .await
     }
 }
 
@@ -591,14 +625,24 @@ where
     );
     let revision_aware = cache.supports_static_revisions();
     for _ in 0..MAX_PERMISSION_CACHE_RESOLUTION_ATTEMPTS {
-        let PermissionCacheLookup { permissions: cached_permissions, token, revision } =
-            cache.lookup(tenant_id, user_id).await;
+        let PermissionCacheLookup {
+            permissions: cached_permissions,
+            token,
+            revision,
+        } = cache.lookup(tenant_id, user_id).await;
         if let Some(cached_permissions) = cached_permissions {
             let permissions = normalize_permissions(cached_permissions);
             let matches = match revision.as_deref() {
-                Some(revision) => store
-                    .cached_permissions_match_revision(tenant_id, user_id, &permissions, revision)
-                    .await,
+                Some(revision) => {
+                    store
+                        .cached_permissions_match_revision(
+                            tenant_id,
+                            user_id,
+                            &permissions,
+                            revision,
+                        )
+                        .await
+                }
                 // An opted-in cache must not downgrade a nonempty hit to
                 // legacy exact-set validation when its revision is missing.
                 // Refill through the same revision-bound path as a miss.
@@ -607,16 +651,26 @@ where
                     // Only a genuinely absent subject may have a reusable
                     // unbound empty entry. An existing subject needs a revision
                     // even when it currently has no grants.
-                    if store.read_static_revision(tenant_id, user_id).await
-                        .map_err(PermissionCacheResolutionError::Store)?.is_some()
+                    if store
+                        .read_static_revision(tenant_id, user_id)
+                        .await
+                        .map_err(PermissionCacheResolutionError::Store)?
+                        .is_some()
                     {
                         Ok(false)
                     } else {
-                        store.cached_permissions_are_current(tenant_id, user_id, &permissions).await
+                        store
+                            .cached_permissions_are_current(tenant_id, user_id, &permissions)
+                            .await
                     }
                 }
-                None => store.cached_permissions_are_current(tenant_id, user_id, &permissions).await,
-            }.map_err(PermissionCacheResolutionError::Store)?;
+                None => {
+                    store
+                        .cached_permissions_are_current(tenant_id, user_id, &permissions)
+                        .await
+                }
+            }
+            .map_err(PermissionCacheResolutionError::Store)?;
             if matches {
                 if cache.is_lookup_current(tenant_id, user_id, token).await {
                     return Ok(crate::PermissionResolution {
@@ -632,7 +686,9 @@ where
         }
 
         let revision = if revision_aware {
-            store.read_static_revision(tenant_id, user_id).await
+            store
+                .read_static_revision(tenant_id, user_id)
+                .await
                 .map_err(PermissionCacheResolutionError::Store)?
                 .map(Arc::new)
         } else {
@@ -649,7 +705,13 @@ where
             continue;
         }
         if cache
-            .insert_bound_if_current(tenant_id, user_id, token, resolved_permissions.clone(), revision.clone())
+            .insert_bound_if_current(
+                tenant_id,
+                user_id,
+                token,
+                resolved_permissions.clone(),
+                revision.clone(),
+            )
             .await
         {
             // A successful local publication is not proof of persisted
@@ -658,7 +720,10 @@ where
             let matches = match revision.as_deref() {
                 Some(revision) => store
                     .cached_permissions_match_revision(
-                        tenant_id, user_id, &resolved_permissions, revision,
+                        tenant_id,
+                        user_id,
+                        &resolved_permissions,
+                        revision,
                     )
                     .await
                     .map_err(PermissionCacheResolutionError::Store)?,
@@ -830,9 +895,13 @@ mod tests {
                 vec![role_id.into(), foreign_permission_id.into()],
             ),
         ] {
-            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, sql, values))
-                .await
-                .expect("foreign grant fixture");
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                sql,
+                values,
+            ))
+            .await
+            .expect("foreign grant fixture");
         }
         let store = super::SeaOrmRelationPermissionStore::new(db.clone());
         let cache = StubCache::default();
@@ -842,7 +911,8 @@ mod tests {
         assert_eq!(local.permissions, vec![Permission::MODULES_MANAGE]);
         assert!(!local.cache_hit);
         let hit = resolve_permissions_with_cache(&store, &cache, &tenant_id, &user_id)
-            .await.expect("validate warm cache");
+            .await
+            .expect("validate warm cache");
         assert!(hit.cache_hit);
         assert_eq!(hit.permissions, vec![Permission::MODULES_MANAGE]);
 
@@ -852,18 +922,24 @@ mod tests {
             DbBackend::Sqlite,
             "DELETE FROM role_permissions WHERE permission_id = ?1",
             vec![permission_id.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         let grant_revoked = resolve_permissions_with_cache(&store, &cache, &tenant_id, &user_id)
-            .await.expect("refresh after direct grant removal");
+            .await
+            .expect("refresh after direct grant removal");
         assert!(!grant_revoked.cache_hit);
         assert!(grant_revoked.permissions.is_empty());
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "INSERT INTO role_permissions VALUES (?1, ?2)",
             vec![role_id.into(), permission_id.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         let grant_restored = resolve_permissions_with_cache(&store, &cache, &tenant_id, &user_id)
-            .await.expect("refresh after direct grant insertion");
+            .await
+            .expect("refresh after direct grant insertion");
         assert!(!grant_restored.cache_hit);
         assert_eq!(grant_restored.permissions, vec![Permission::MODULES_MANAGE]);
 
@@ -873,9 +949,12 @@ mod tests {
             DbBackend::Sqlite,
             "UPDATE permissions SET resource = ' modules ', action = ' manage ' WHERE id = ?1",
             vec![permission_id.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         let equivalent = resolve_permissions_with_cache(&store, &cache, &tenant_id, &user_id)
-            .await.expect("typed fallback for an unbound cache hit");
+            .await
+            .expect("typed fallback for an unbound cache hit");
         assert!(equivalent.cache_hit);
         assert_eq!(equivalent.permissions, vec![Permission::MODULES_MANAGE]);
 
@@ -884,7 +963,9 @@ mod tests {
             DbBackend::Sqlite,
             "UPDATE permissions SET action = 'invalid-action' WHERE id = ?1",
             vec![permission_id.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         assert!(matches!(
             resolve_permissions_with_cache(&store, &cache, &tenant_id, &user_id).await,
             Err(PermissionCacheResolutionError::Store(_))
@@ -893,7 +974,9 @@ mod tests {
             DbBackend::Sqlite,
             "UPDATE permissions SET resource = 'modules', action = 'manage' WHERE id = ?1",
             vec![permission_id.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
 
         for (tenant, user) in [
             (tenant_id, foreign_user_id),
@@ -961,15 +1044,20 @@ mod tests {
         .expect("revoke membership");
         assert!(!check().await.expect("revoked decision").allowed);
         let revoked = resolve_permissions_with_cache(&store, &cache, &tenant_id, &user_id)
-            .await.expect("refresh after direct SQL without invalidation");
+            .await
+            .expect("refresh after direct SQL without invalidation");
         assert!(!revoked.cache_hit);
         assert!(revoked.permissions.is_empty());
         db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite, "INSERT INTO user_roles VALUES (?1, ?2)",
+            DbBackend::Sqlite,
+            "INSERT INTO user_roles VALUES (?1, ?2)",
             vec![user_id.into(), role_id.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         let restored = resolve_permissions_with_cache(&store, &cache, &tenant_id, &user_id)
-            .await.expect("empty cache is not authority either");
+            .await
+            .expect("empty cache is not authority either");
         assert!(!restored.cache_hit);
         assert_eq!(restored.permissions, vec![Permission::MODULES_MANAGE]);
         db.execute_raw(Statement::from_string(
@@ -979,10 +1067,13 @@ mod tests {
         .await
         .expect("remove relation availability");
         assert!(check().await.is_err());
-        assert!(matches!(
-            resolve_permissions_with_cache(&store, &cache, &tenant_id, &user_id).await,
-            Err(PermissionCacheResolutionError::Store(_))
-        ), "a warm cache must not hide unavailable persisted authority");
+        assert!(
+            matches!(
+                resolve_permissions_with_cache(&store, &cache, &tenant_id, &user_id).await,
+                Err(PermissionCacheResolutionError::Store(_))
+            ),
+            "a warm cache must not hide unavailable persisted authority"
+        );
     }
 
     #[tokio::test]
@@ -1001,35 +1092,87 @@ mod tests {
         let role = uuid::Uuid::new_v4();
         let permission = uuid::Uuid::new_v4();
         for (sql, values) in [
-            ("INSERT INTO users VALUES (?1, ?2, 7)", vec![user.into(), tenant.into()]),
-            ("INSERT INTO roles VALUES (?1, ?2, 9)", vec![role.into(), tenant.into()]),
-            ("INSERT INTO permissions VALUES (?1, ?2, 'users', 'manage')", vec![permission.into(), tenant.into()]),
-            ("INSERT INTO user_roles VALUES (?1, ?2)", vec![user.into(), role.into()]),
-            ("INSERT INTO role_permissions VALUES (?1, ?2)", vec![role.into(), permission.into()]),
+            (
+                "INSERT INTO users VALUES (?1, ?2, 7)",
+                vec![user.into(), tenant.into()],
+            ),
+            (
+                "INSERT INTO roles VALUES (?1, ?2, 9)",
+                vec![role.into(), tenant.into()],
+            ),
+            (
+                "INSERT INTO permissions VALUES (?1, ?2, 'users', 'manage')",
+                vec![permission.into(), tenant.into()],
+            ),
+            (
+                "INSERT INTO user_roles VALUES (?1, ?2)",
+                vec![user.into(), role.into()],
+            ),
+            (
+                "INSERT INTO role_permissions VALUES (?1, ?2)",
+                vec![role.into(), permission.into()],
+            ),
         ] {
-            db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, sql, values))
-                .await.unwrap();
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                sql,
+                values,
+            ))
+            .await
+            .unwrap();
         }
-        let revision = crate::read_static_actor_authority_revision_on(&db, tenant, user).await.unwrap();
+        let revision = crate::read_static_actor_authority_revision_on(&db, tenant, user)
+            .await
+            .unwrap();
         let admitted = [Permission::USERS_READ];
-        let covers = || super::static_actor_authority_covers_on(&db, &tenant, &user, &admitted, &revision);
+        let covers =
+            || super::static_actor_authority_covers_on(&db, &tenant, &user, &admitted, &revision);
         // A delegated scope can be narrower than the persisted manage grant.
         assert!(covers().await.unwrap());
-        assert!(!super::static_actor_authority_covers_on(
-            &db, &uuid::Uuid::new_v4(), &user, &[], &revision,
-        ).await.unwrap());
+        assert!(
+            !super::static_actor_authority_covers_on(
+                &db,
+                &uuid::Uuid::new_v4(),
+                &user,
+                &[],
+                &revision,
+            )
+            .await
+            .unwrap()
+        );
         // Trigger-free fixture models restored content with reused revisions.
-        db.execute_unprepared("UPDATE permissions SET action = 'update'").await.unwrap();
-        assert_eq!(crate::read_static_actor_authority_revision_on(&db, tenant, user).await.unwrap(), revision);
+        db.execute_unprepared("UPDATE permissions SET action = 'update'")
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::read_static_actor_authority_revision_on(&db, tenant, user)
+                .await
+                .unwrap(),
+            revision
+        );
         assert!(!covers().await.unwrap());
-        db.execute_unprepared("UPDATE permissions SET action = 'read'").await.unwrap();
+        db.execute_unprepared("UPDATE permissions SET action = 'read'")
+            .await
+            .unwrap();
         assert!(covers().await.unwrap());
-        assert!(!super::static_actor_authority_covers_on(
-            &db, &tenant, &user, &[Permission::USERS_MANAGE], &revision,
-        ).await.unwrap());
-        db.execute_unprepared("UPDATE roles SET grant_revision = 10").await.unwrap();
+        assert!(
+            !super::static_actor_authority_covers_on(
+                &db,
+                &tenant,
+                &user,
+                &[Permission::USERS_MANAGE],
+                &revision,
+            )
+            .await
+            .unwrap()
+        );
+        db.execute_unprepared("UPDATE roles SET grant_revision = 10")
+            .await
+            .unwrap();
         assert!(!covers().await.unwrap());
-        db.execute_unprepared("DROP TABLE role_permissions").await.unwrap();
+        db.execute_unprepared("DROP TABLE role_permissions")
+            .await
+            .unwrap();
         assert!(covers().await.is_err());
     }
 
@@ -1038,12 +1181,16 @@ mod tests {
     async fn postgres_cached_grant_equivalence_observes_raw_writes_and_cascades() {
         use sea_orm::{ConnectionTrait, Database, DbBackend, TransactionTrait};
         let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let tx = db.begin().await.unwrap();
         let schema = format!("rbac_cache_equivalence_{}", uuid::Uuid::new_v4().simple());
-        tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"))
-            .await.unwrap();
+        tx.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
+        ))
+        .await
+        .unwrap();
         tx.execute_unprepared(
             "CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, rbac_membership_revision BIGINT NOT NULL);
              CREATE TABLE roles (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, grant_revision BIGINT NOT NULL);
@@ -1061,56 +1208,157 @@ mod tests {
              INSERT INTO permissions VALUES ('{permission}', '{tenant}', 'modules', 'manage');
              INSERT INTO user_roles VALUES ('{user}', '{role}');
              INSERT INTO role_permissions VALUES ('{role}', '{permission}')"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         let store = super::ConnectionRelationPermissionStore { db: &tx };
         let expected = [Permission::MODULES_MANAGE];
-        assert!(store.cached_grants_match(&tenant, &user, &expected, None).await.unwrap());
-        assert!(!store.cached_grants_match(&tenant, &user, &[], None).await.unwrap());
-        assert!(!store.cached_grants_match(&tenant, &user, &[Permission::USERS_READ], None).await.unwrap());
-        assert!(!store.cached_grants_match(&uuid::Uuid::new_v4(), &user, &expected, None).await.unwrap());
+        assert!(
+            store
+                .cached_grants_match(&tenant, &user, &expected, None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .cached_grants_match(&tenant, &user, &[], None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .cached_grants_match(&tenant, &user, &[Permission::USERS_READ], None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .cached_grants_match(&uuid::Uuid::new_v4(), &user, &expected, None)
+                .await
+                .unwrap()
+        );
 
         // Keep the revision counters constant in this trigger-free fixture
         // to exercise same-revision replacement and the typed SQL fallback.
-        let revision = crate::role_grant_revision::read_static_actor_authority_revision_on(
-            &tx, tenant, user,
-        ).await.unwrap();
-        assert!(store.cached_grants_match(&tenant, &user, &expected, Some(&revision)).await.unwrap());
-        assert!(super::static_actor_authority_covers_on(
-            &tx, &tenant, &user, &expected, &revision,
-        ).await.unwrap());
-        tx.execute_unprepared(&format!("UPDATE permissions SET action = '*' WHERE id = '{permission}'"))
-            .await.unwrap();
-        assert!(store.cached_grants_match(&tenant, &user, &expected, Some(&revision)).await.unwrap());
-        assert!(!store.cached_grants_match(&tenant, &user, &[], Some(&revision)).await.unwrap());
-        tx.execute_unprepared(&format!("UPDATE permissions SET action = 'invalid' WHERE id = '{permission}'"))
-            .await.unwrap();
-        assert!(store.cached_grants_match(&tenant, &user, &expected, Some(&revision)).await.is_err());
+        let revision =
+            crate::role_grant_revision::read_static_actor_authority_revision_on(&tx, tenant, user)
+                .await
+                .unwrap();
+        assert!(
+            store
+                .cached_grants_match(&tenant, &user, &expected, Some(&revision))
+                .await
+                .unwrap()
+        );
+        assert!(
+            super::static_actor_authority_covers_on(&tx, &tenant, &user, &expected, &revision,)
+                .await
+                .unwrap()
+        );
+        tx.execute_unprepared(&format!(
+            "UPDATE permissions SET action = '*' WHERE id = '{permission}'"
+        ))
+        .await
+        .unwrap();
+        assert!(
+            store
+                .cached_grants_match(&tenant, &user, &expected, Some(&revision))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .cached_grants_match(&tenant, &user, &[], Some(&revision))
+                .await
+                .unwrap()
+        );
+        tx.execute_unprepared(&format!(
+            "UPDATE permissions SET action = 'invalid' WHERE id = '{permission}'"
+        ))
+        .await
+        .unwrap();
+        assert!(
+            store
+                .cached_grants_match(&tenant, &user, &expected, Some(&revision))
+                .await
+                .is_err()
+        );
 
-        tx.execute_unprepared(&format!("DELETE FROM permissions WHERE id = '{permission}'"))
-            .await.unwrap();
-        assert!(!store.cached_grants_match(&tenant, &user, &expected, None).await.unwrap());
-        assert!(store.cached_grants_match(&tenant, &user, &[], None).await.unwrap());
+        tx.execute_unprepared(&format!(
+            "DELETE FROM permissions WHERE id = '{permission}'"
+        ))
+        .await
+        .unwrap();
+        assert!(
+            !store
+                .cached_grants_match(&tenant, &user, &expected, None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .cached_grants_match(&tenant, &user, &[], None)
+                .await
+                .unwrap()
+        );
         assert_eq!(
             crate::role_grant_revision::read_static_actor_authority_revision_on(&tx, tenant, user)
-                .await.unwrap(),
+                .await
+                .unwrap(),
             revision,
         );
-        assert!(!store.cached_grants_match(&tenant, &user, &expected, Some(&revision)).await.unwrap());
-        assert!(!super::static_actor_authority_covers_on(
-            &tx, &tenant, &user, &expected, &revision,
-        ).await.unwrap());
-        assert!(store.cached_grants_match(&tenant, &user, &[], Some(&revision)).await.unwrap());
+        assert!(
+            !store
+                .cached_grants_match(&tenant, &user, &expected, Some(&revision))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !super::static_actor_authority_covers_on(&tx, &tenant, &user, &expected, &revision,)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .cached_grants_match(&tenant, &user, &[], Some(&revision))
+                .await
+                .unwrap()
+        );
         tx.execute_unprepared(&format!(
             "INSERT INTO permissions VALUES ('{permission}', '{tenant}', 'modules', 'manage');
              INSERT INTO role_permissions VALUES ('{role}', '{permission}')"
-        )).await.unwrap();
-        assert!(store.cached_grants_match(&tenant, &user, &expected, None).await.unwrap());
-        tx.execute_unprepared(&format!("DELETE FROM roles WHERE id = '{role}'")).await.unwrap();
-        assert!(!store.cached_grants_match(&tenant, &user, &expected, None).await.unwrap());
-        assert!(store.cached_grants_match(&tenant, &user, &[], None).await.unwrap());
+        ))
+        .await
+        .unwrap();
+        assert!(
+            store
+                .cached_grants_match(&tenant, &user, &expected, None)
+                .await
+                .unwrap()
+        );
+        tx.execute_unprepared(&format!("DELETE FROM roles WHERE id = '{role}'"))
+            .await
+            .unwrap();
+        assert!(
+            !store
+                .cached_grants_match(&tenant, &user, &expected, None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .cached_grants_match(&tenant, &user, &[], None)
+                .await
+                .unwrap()
+        );
         // Removal of a role changes the authority even if the resulting
         // grant set is empty in both observations.
-        assert!(!store.cached_grants_match(&tenant, &user, &[], Some(&revision)).await.unwrap());
+        assert!(
+            !store
+                .cached_grants_match(&tenant, &user, &[], Some(&revision))
+                .await
+                .unwrap()
+        );
         // Transactional DDL keeps the disposable test schema out of the database.
         tx.rollback().await.unwrap();
     }
@@ -1140,7 +1388,13 @@ mod tests {
             permissions: vec![Permission::USERS_MANAGE],
         };
         assert!(matches!(
-            resolve_permissions_with_cache(&store, &SupersededHit, &uuid::Uuid::new_v4(), &uuid::Uuid::new_v4()).await,
+            resolve_permissions_with_cache(
+                &store,
+                &SupersededHit,
+                &uuid::Uuid::new_v4(),
+                &uuid::Uuid::new_v4()
+            )
+            .await,
             Err(PermissionCacheResolutionError::Invalidated)
         ));
     }
@@ -1511,12 +1765,7 @@ mod tests {
                 self.unbound_candidate.clone()
             }
 
-            async fn insert(
-                &self,
-                _: &uuid::Uuid,
-                _: &uuid::Uuid,
-                permissions: Vec<Permission>,
-            ) {
+            async fn insert(&self, _: &uuid::Uuid, _: &uuid::Uuid, permissions: Vec<Permission>) {
                 assert!(permissions.is_empty(), "absent subject cannot have grants");
                 self.publications.fetch_add(1, Ordering::SeqCst);
             }
@@ -1590,7 +1839,9 @@ mod tests {
         }
         #[async_trait]
         impl PermissionCache for ReplacingCache {
-            fn supports_static_revisions(&self) -> bool { true }
+            fn supports_static_revisions(&self) -> bool {
+                true
+            }
             async fn get(&self, _: &uuid::Uuid, _: &uuid::Uuid) -> Option<Vec<Permission>> {
                 None
             }
@@ -1604,7 +1855,11 @@ mod tests {
 
         for (replacement, expected, publications) in [
             ("DELETE FROM role_permissions", Vec::new(), 2),
-            ("UPDATE permissions SET action = '*'", vec![Permission::USERS_MANAGE], 1),
+            (
+                "UPDATE permissions SET action = '*'",
+                vec![Permission::USERS_MANAGE],
+                1,
+            ),
         ] {
             let db = Database::connect("sqlite::memory:").await.unwrap();
             let tenant = uuid::Uuid::new_v4();
@@ -1621,30 +1876,60 @@ mod tests {
                  CREATE TABLE role_permissions (role_id TEXT NOT NULL, permission_id TEXT NOT NULL)"
             ).await.unwrap();
             for (sql, values) in [
-                ("INSERT INTO users VALUES (?1, ?2, 7)", vec![user.into(), tenant.into()]),
-                ("INSERT INTO roles VALUES (?1, ?2, 9)", vec![role.into(), tenant.into()]),
-                ("INSERT INTO user_roles VALUES (?1, ?2)", vec![user.into(), role.into()]),
-                ("INSERT INTO permissions VALUES (?1, ?2, 'users', 'manage')", vec![permission.into(), tenant.into()]),
-                ("INSERT INTO role_permissions VALUES (?1, ?2)", vec![role.into(), permission.into()]),
+                (
+                    "INSERT INTO users VALUES (?1, ?2, 7)",
+                    vec![user.into(), tenant.into()],
+                ),
+                (
+                    "INSERT INTO roles VALUES (?1, ?2, 9)",
+                    vec![role.into(), tenant.into()],
+                ),
+                (
+                    "INSERT INTO user_roles VALUES (?1, ?2)",
+                    vec![user.into(), role.into()],
+                ),
+                (
+                    "INSERT INTO permissions VALUES (?1, ?2, 'users', 'manage')",
+                    vec![permission.into(), tenant.into()],
+                ),
+                (
+                    "INSERT INTO role_permissions VALUES (?1, ?2)",
+                    vec![role.into(), permission.into()],
+                ),
             ] {
-                db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, sql, values))
-                    .await.unwrap();
+                db.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    sql,
+                    values,
+                ))
+                .await
+                .unwrap();
             }
             let store = super::SeaOrmRelationPermissionStore::new(db.clone());
             let before = store.read_static_revision(&tenant, &user).await.unwrap();
             assert!(before.is_some());
-            assert_eq!(store.load_permissions_for_user(&tenant, &user).await.unwrap(), vec![Permission::USERS_MANAGE]);
+            assert_eq!(
+                store
+                    .load_permissions_for_user(&tenant, &user)
+                    .await
+                    .unwrap(),
+                vec![Permission::USERS_MANAGE]
+            );
             let cache = ReplacingCache {
                 db,
                 replacements: AtomicUsize::new(0),
                 replacement,
             };
             let resolved = resolve_permissions_with_cache(&store, &cache, &tenant, &user)
-                .await.unwrap();
+                .await
+                .unwrap();
             assert_eq!(resolved.permissions, expected);
             assert!(!resolved.cache_hit);
             assert_eq!(cache.replacements.load(Ordering::SeqCst), publications);
-            assert_eq!(store.read_static_revision(&tenant, &user).await.unwrap(), before);
+            assert_eq!(
+                store.read_static_revision(&tenant, &user).await.unwrap(),
+                before
+            );
         }
     }
 
@@ -1782,7 +2067,9 @@ mod tests {
         }
 
         let grants = Arc::new(Mutex::new(vec![Permission::USERS_MANAGE]));
-        let store = MutableStore { grants: grants.clone() };
+        let store = MutableStore {
+            grants: grants.clone(),
+        };
         let cache = RevokingCache {
             grants,
             publications: AtomicUsize::new(0),

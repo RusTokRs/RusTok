@@ -3,9 +3,11 @@ use std::sync::Arc;
 use crate::NotificationSourceEventRef;
 use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    ActiveValue::Set,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
-    TransactionTrait, Value, sea_query::{LockBehavior, LockType, OnConflict},
+    TransactionTrait, Value,
+    sea_query::{LockBehavior, LockType, OnConflict},
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -408,16 +410,26 @@ impl NotificationOutboxIntakeWorker {
             ))),
         }.ok_or(NotificationError::InvalidEvent)?;
         let claims = self.decoder.accepted_event_types();
-        if !claims.is_empty() && !claims.iter().any(|event_type| event_type == &row.event_type) {
+        if !claims.is_empty()
+            && !claims
+                .iter()
+                .any(|event_type| event_type == &row.event_type)
+        {
             return Err(NotificationError::SourceIdentityConflict);
         }
         let envelope = envelope_record(&row);
-        let accepted = intake_receipt::Entity::find_by_id(outbox_event_id).one(&txn).await?;
-        let rejected = intake_rejection::Entity::find_by_id(outbox_event_id).one(&txn).await?;
+        let accepted = intake_receipt::Entity::find_by_id(outbox_event_id)
+            .one(&txn)
+            .await?;
+        let rejected = intake_rejection::Entity::find_by_id(outbox_event_id)
+            .one(&txn)
+            .await?;
         let outcome = match (accepted, rejected) {
             (Some(_), Some(_)) => return Err(NotificationError::SourceIdentityConflict),
             (Some(existing), None) => {
-                let source_event = self.decoder.decode(&envelope)
+                let source_event = self
+                    .decoder
+                    .decode(&envelope)
                     .map_err(|_| NotificationError::SourceIdentityConflict)?;
                 if source_event.event_type().as_str() != row.event_type.as_str() {
                     return Err(NotificationError::SourceIdentityConflict);
@@ -441,14 +453,19 @@ impl NotificationOutboxIntakeWorker {
                         // Preserve the outer source fence if acceptance fails
                         // permanently after a partial owner write.
                         let acceptance = txn.begin().await?;
-                        match self.accept_decoded(&acceptance, outbox_event_id, source_event).await {
+                        match self
+                            .accept_decoded(&acceptance, outbox_event_id, source_event)
+                            .await
+                        {
                             Ok(result) => {
                                 acceptance.commit().await?;
                                 NotificationOutboxIntakeOutcome::Accepted(result)
                             }
                             Err(error) => {
                                 acceptance.rollback().await?;
-                                if error.is_retryable() { return Err(error); }
+                                if error.is_retryable() {
+                                    return Err(error);
+                                }
                                 self.persist_rejection(&txn, &row, &error).await?
                             }
                         }
@@ -458,7 +475,12 @@ impl NotificationOutboxIntakeWorker {
                 }
             }
         };
-        self.acknowledge_outbox_event_in_transaction(&txn, outbox_event_id, row.event_type.as_str()).await?;
+        self.acknowledge_outbox_event_in_transaction(
+            &txn,
+            outbox_event_id,
+            row.event_type.as_str(),
+        )
+        .await?;
         txn.commit().await?;
         Ok(outcome)
     }

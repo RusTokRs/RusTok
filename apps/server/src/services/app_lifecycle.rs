@@ -3365,12 +3365,16 @@ mod tests {
         let first_ctx = ctx.clone();
         let barrier_timeout = Duration::from_millis(10);
         let first = tokio::spawn(async move {
-            super::shutdown_runtime_workers_with_startup_barrier(&first_ctx, barrier_timeout)
-                .await;
+            super::shutdown_runtime_workers_with_startup_barrier(&first_ctx, barrier_timeout).await;
         });
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
-                if registry.state.lock().expect("installer registry lock").closed {
+                if registry
+                    .state
+                    .lock()
+                    .expect("installer registry lock")
+                    .closed
+                {
                     break;
                 }
                 tokio::task::yield_now().await;

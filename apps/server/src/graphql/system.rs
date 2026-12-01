@@ -284,7 +284,9 @@ impl SystemQuery {
             crate::common::settings::EventDeliveryProfile::OutboxIggy => "outbox_iggy".to_string(),
         };
         let iggy_mode = resolved_iggy_mode(
-            event_runtime.as_ref().map(|runtime| runtime.iggy_mode.as_ref()),
+            event_runtime
+                .as_ref()
+                .map(|runtime| runtime.iggy_mode.as_ref()),
             &ev.iggy.mode,
         );
 

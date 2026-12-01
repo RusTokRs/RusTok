@@ -1,6 +1,7 @@
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait, sea_query::{Expr, LockBehavior, LockType},
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
+    sea_query::{Expr, LockBehavior, LockType},
 };
 
 use rustok_core::{Error, Result};
@@ -67,17 +68,30 @@ impl OutboxRetentionConfig {
                 "outbox operation-receipt retention window must be positive".to_string(),
             ));
         }
-        for window in [Some(self.retention), self.failed_retention, self.receipt_retention].into_iter().flatten() {
+        for window in [
+            Some(self.retention),
+            self.failed_retention,
+            self.receipt_retention,
+        ]
+        .into_iter()
+        .flatten()
+        {
             if window != chrono::Duration::milliseconds(window.num_milliseconds()) {
-                return Err(Error::Validation("outbox event retention windows must use whole milliseconds".into()));
+                return Err(Error::Validation(
+                    "outbox event retention windows must use whole milliseconds".into(),
+                ));
             }
         }
         let maximum = chrono::Duration::days(3650);
         if self.retention > maximum
             || self.failed_retention.is_some_and(|window| window > maximum)
-            || self.receipt_retention.is_some_and(|window| window > maximum)
+            || self
+                .receipt_retention
+                .is_some_and(|window| window > maximum)
         {
-            return Err(Error::Validation("outbox retention windows must not exceed 3650 days".to_string()));
+            return Err(Error::Validation(
+                "outbox retention windows must not exceed 3650 days".to_string(),
+            ));
         }
         if !(1..=rustok_outbox_storage::MAX_RETENTION_BATCH_SIZE).contains(&self.batch_size) {
             return Err(Error::Validation(format!(
@@ -144,13 +158,22 @@ impl OutboxRetention {
     /// before deletion; a contended row is left for a later sweep.
     pub async fn prune_once(&self) -> Result<OutboxPruneReport> {
         self.config.validate()?;
-        rustok_outbox_storage::idempotency::verify_receipt_retention_policy(&self.db, self.config.receipt_retention)
-            .await.map_err(|error| Error::External(error.to_string()))?;
+        rustok_outbox_storage::idempotency::verify_receipt_retention_policy(
+            &self.db,
+            self.config.receipt_retention,
+        )
+        .await
+        .map_err(|error| Error::External(error.to_string()))?;
         self.verify_event_retention_policy().await?;
         let horizon = rustok_outbox_storage::observe_database_clock(&self.db).await?;
-        let (deleted, batch_exhausted) = self.prune_events(
-            SysEventStatus::Dispatched, entity::Column::DispatchedAt, self.config.retention, horizon,
-        ).await?;
+        let (deleted, batch_exhausted) = self
+            .prune_events(
+                SysEventStatus::Dispatched,
+                entity::Column::DispatchedAt,
+                self.config.retention,
+                horizon,
+            )
+            .await?;
 
         if deleted > 0 {
             rustok_telemetry::metrics::record_outbox_pruned(deleted);
@@ -161,7 +184,8 @@ impl OutboxRetention {
                 "Pruned delivered outbox events"
             );
         }
-        let (pruned_failed, pruned_receipts, secondary_exhausted) = self.prune_secondary(horizon).await?;
+        let (pruned_failed, pruned_receipts, secondary_exhausted) =
+            self.prune_secondary(horizon).await?;
         rustok_telemetry::metrics::record_outbox_retention_run();
 
         Ok(OutboxPruneReport {
@@ -177,7 +201,8 @@ impl OutboxRetention {
     async fn verify_event_retention_policy(&self) -> Result<()> {
         let txn = self.db.begin().await?;
         if txn.get_database_backend() == DatabaseBackend::Postgres {
-            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                .await?;
         }
         self.lock_event_retention_policy(&txn).await?;
         txn.commit().await?;
@@ -190,12 +215,20 @@ impl OutboxRetention {
             DatabaseBackend::Postgres => {
                 // Reserve the eventual write mode before the row lock. An
                 // already-bound policy is read-only, not a synthetic update.
-                txn.execute_unprepared("LOCK TABLE outbox_event_retention_policy IN ROW EXCLUSIVE MODE").await?;
-                let locked = txn.query_one_raw(Statement::from_string(backend,
-                    "SELECT id FROM outbox_event_retention_policy WHERE id = 1 FOR UPDATE",
-                )).await?;
+                txn.execute_unprepared(
+                    "LOCK TABLE outbox_event_retention_policy IN ROW EXCLUSIVE MODE",
+                )
+                .await?;
+                let locked = txn
+                    .query_one_raw(Statement::from_string(
+                        backend,
+                        "SELECT id FROM outbox_event_retention_policy WHERE id = 1 FOR UPDATE",
+                    ))
+                    .await?;
                 if locked.is_none() {
-                    return Err(Error::External("outbox event retention policy is missing".into()));
+                    return Err(Error::External(
+                        "outbox event retention policy is missing".into(),
+                    ));
                 }
             }
             DatabaseBackend::Sqlite => {
@@ -203,7 +236,11 @@ impl OutboxRetention {
                     "UPDATE outbox_event_retention_policy SET delivered_retention_ms = delivered_retention_ms WHERE 1 = 0",
                 ).await?;
             }
-            _ => return Err(Error::Validation("unsupported outbox retention backend".into())),
+            _ => {
+                return Err(Error::Validation(
+                    "unsupported outbox retention backend".into(),
+                ));
+            }
         }
         let expected = self.expected_event_retention_policy();
         match Self::read_event_retention_policy(txn).await? {
@@ -226,15 +263,24 @@ impl OutboxRetention {
     }
 
     fn expected_event_retention_policy(&self) -> (Option<i64>, Option<i64>) {
-        (Some(self.config.retention.num_milliseconds()),
-            self.config.failed_retention.map(|window| window.num_milliseconds()))
+        (
+            Some(self.config.retention.num_milliseconds()),
+            self.config
+                .failed_retention
+                .map(|window| window.num_milliseconds()),
+        )
     }
 
-    async fn read_event_retention_policy(txn: &DatabaseTransaction) -> Result<(Option<i64>, Option<i64>)> {
+    async fn read_event_retention_policy(
+        txn: &DatabaseTransaction,
+    ) -> Result<(Option<i64>, Option<i64>)> {
         let row = txn.query_one_raw(Statement::from_string(txn.get_database_backend(),
             "SELECT delivered_retention_ms, failed_retention_ms FROM outbox_event_retention_policy WHERE id = 1",
         )).await?.ok_or_else(|| Error::External("outbox event retention policy is missing".into()))?;
-        Ok((row.try_get("", "delivered_retention_ms")?, row.try_get("", "failed_retention_ms")?))
+        Ok((
+            row.try_get("", "delivered_retention_ms")?,
+            row.try_get("", "failed_retention_ms")?,
+        ))
     }
 
     // PostgreSQL's statement snapshot does not see an uncommitted new
@@ -278,12 +324,18 @@ impl OutboxRetention {
         window: chrono::Duration,
         horizon: chrono::DateTime<chrono::Utc>,
     ) -> Result<(u64, bool)> {
-        let cutoff = horizon.checked_sub_signed(window)
+        let cutoff = horizon
+            .checked_sub_signed(window)
             .ok_or_else(|| Error::Validation("outbox retention cutoff is out of range".into()))?;
         let txn = self.begin_event_delete().await?;
-        let cutoff = cutoff.min(rustok_outbox_storage::database_now(&txn).await?
-            .checked_sub_signed(window)
-            .ok_or_else(|| Error::Validation("outbox retention cutoff is out of range".into()))?);
+        let cutoff = cutoff.min(
+            rustok_outbox_storage::database_now(&txn)
+                .await?
+                .checked_sub_signed(window)
+                .ok_or_else(|| {
+                    Error::Validation("outbox retention cutoff is out of range".into())
+                })?,
+        );
         let candidates = entity::Entity::find()
             .select_only()
             .column(entity::Column::Id)
@@ -313,9 +365,14 @@ impl OutboxRetention {
             Self::lock_cascade_rows(&txn, &candidate_ids).await?;
         }
         // Recheck SQL time and all eligibility predicates after row admission.
-        let cutoff = cutoff.min(rustok_outbox_storage::database_now(&txn).await?
-            .checked_sub_signed(window)
-            .ok_or_else(|| Error::Validation("outbox retention cutoff is out of range".into()))?);
+        let cutoff = cutoff.min(
+            rustok_outbox_storage::database_now(&txn)
+                .await?
+                .checked_sub_signed(window)
+                .ok_or_else(|| {
+                    Error::Validation("outbox retention cutoff is out of range".into())
+                })?,
+        );
         let deleted = entity::Entity::delete_many()
             .filter(entity::Column::Id.is_in(candidate_ids))
             .filter(entity::Column::Status.eq(status))
@@ -325,11 +382,16 @@ impl OutboxRetention {
             .filter(age_column.lte(cutoff))
             .filter(required_consumers_acknowledged_predicate())
             .filter(no_open_dispatch_attempt_predicate())
-            .exec(&txn).await?.rows_affected;
+            .exec(&txn)
+            .await?
+            .rows_affected;
         // A DELETE trigger (including a cascade) may rewrite the policy in
         // this very transaction despite the policy row lock.
-        if Self::read_event_retention_policy(&txn).await? != self.expected_event_retention_policy() {
-            return Err(Error::External("outbox event retention policy changed during deletion".into()));
+        if Self::read_event_retention_policy(&txn).await? != self.expected_event_retention_policy()
+        {
+            return Err(Error::External(
+                "outbox event retention policy changed during deletion".into(),
+            ));
         }
         txn.commit().await?;
         Ok((deleted, batch_exhausted))
@@ -341,7 +403,8 @@ impl OutboxRetention {
     async fn lock_cascade_rows(txn: &DatabaseTransaction, ids: &[uuid::Uuid]) -> Result<()> {
         let placeholders = (1..=ids.len())
             .map(|index| format!("${index}"))
-            .collect::<Vec<_>>().join(", ");
+            .collect::<Vec<_>>()
+            .join(", ");
         for (table, parent_column) in [
             ("outbox_dispatch_attempts", "event_id"),
             ("outbox_delivery_checkpoints", "event_id"),
@@ -353,8 +416,11 @@ impl OutboxRetention {
                 "SELECT COUNT(*) FROM (SELECT 1 FROM {table} WHERE {parent_column} IN ({placeholders}) FOR UPDATE NOWAIT) AS locked_rows"
             );
             txn.query_one_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Postgres, sql, ids.iter().copied().map(sea_orm::Value::from),
-            )).await?;
+                DatabaseBackend::Postgres,
+                sql,
+                ids.iter().copied().map(sea_orm::Value::from),
+            ))
+            .await?;
         }
         Ok(())
     }
@@ -362,13 +428,21 @@ impl OutboxRetention {
     /// Prunes the two bounded histories that are disabled by default:
     /// dead-lettered events past their configured window and terminal
     /// owner-operation receipts past theirs.
-    async fn prune_secondary(&self, horizon: chrono::DateTime<chrono::Utc>) -> Result<(u64, u64, bool)> {
+    async fn prune_secondary(
+        &self,
+        horizon: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(u64, u64, bool)> {
         let mut batch_exhausted = false;
         let mut pruned_failed = 0;
         if let Some(failed_retention) = self.config.failed_retention {
-            let (deleted, exhausted) = self.prune_events(
-                SysEventStatus::Failed, entity::Column::CreatedAt, failed_retention, horizon,
-            ).await?;
+            let (deleted, exhausted) = self
+                .prune_events(
+                    SysEventStatus::Failed,
+                    entity::Column::CreatedAt,
+                    failed_retention,
+                    horizon,
+                )
+                .await?;
             pruned_failed = deleted;
             batch_exhausted = exhausted;
             if pruned_failed > 0 {
@@ -408,7 +482,9 @@ impl OutboxRetention {
 /// Returns the correlated predicate shared by the retention candidate scan
 /// and the final delete, so a stale candidate cannot bypass a consumer hold.
 fn no_open_dispatch_attempt_predicate() -> Expr {
-    Expr::cust("NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts WHERE event_id = sys_events.id AND state = 'open')")
+    Expr::cust(
+        "NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts WHERE event_id = sys_events.id AND state = 'open')",
+    )
 }
 
 fn required_consumers_acknowledged_predicate() -> Expr {
@@ -435,7 +511,7 @@ mod tests {
     use super::{OutboxRetention, OutboxRetentionConfig};
     use crate::entity::SysEventStatus;
     use chrono::Utc;
-    use rustok_core::generate_id;
+    use rustok_core::{EventTransport, generate_id};
     use sea_orm::{ActiveModelTrait, ConnectionTrait, Database, EntityTrait, Set};
     use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
     use std::sync::Arc;
@@ -451,11 +527,15 @@ mod tests {
         db
     }
 
-    async fn insert_event(
-        db: &sea_orm::DatabaseConnection,
-        status: SysEventStatus,
-    ) -> uuid::Uuid {
-        insert_event_at(db, status, rustok_outbox_storage::database_now(db).await.expect("database clock")).await
+    async fn insert_event(db: &sea_orm::DatabaseConnection, status: SysEventStatus) -> uuid::Uuid {
+        insert_event_at(
+            db,
+            status,
+            rustok_outbox_storage::database_now(db)
+                .await
+                .expect("database clock"),
+        )
+        .await
     }
 
     async fn insert_event_at(
@@ -488,18 +568,29 @@ mod tests {
             SysEventStatus::Pending => {}
             SysEventStatus::Dispatched => {
                 crate::OutboxTransport::new(db.clone())
-                    .acknowledge(id).await.expect("acknowledge fixture event");
+                    .acknowledge(id)
+                    .await
+                    .expect("acknowledge fixture event");
             }
             SysEventStatus::Failed => {
                 let relay = crate::OutboxRelay::new(
                     db.clone(),
                     Arc::new(crate::OutboxTransport::new(db.clone())),
                 );
-                assert_eq!(relay.process_pending_once(Some(1)).await.expect("DLQ fixture relay"), 1);
+                assert_eq!(
+                    relay
+                        .process_pending_once(Some(1))
+                        .await
+                        .expect("DLQ fixture relay"),
+                    1
+                );
             }
         }
-        let stored = crate::entity::Entity::find_by_id(id).one(db).await
-            .expect("read fixture event").expect("fixture exists");
+        let stored = crate::entity::Entity::find_by_id(id)
+            .one(db)
+            .await
+            .expect("read fixture event")
+            .expect("fixture exists");
         assert_eq!(stored.status, status);
         id
     }
@@ -515,7 +606,8 @@ mod tests {
         let pending = insert_event(&db, SysEventStatus::Pending).await;
 
         let retention = OutboxRetention::new(db.clone()).with_config(OutboxRetentionConfig {
-            retention: chrono::Duration::milliseconds(100), ..Default::default()
+            retention: chrono::Duration::milliseconds(100),
+            ..Default::default()
         });
         let report = retention.prune_once().await.expect("prune succeeds");
 
@@ -557,7 +649,8 @@ mod tests {
             .expect("register second consumer");
 
         let retention = OutboxRetention::new(db.clone()).with_config(OutboxRetentionConfig {
-            retention: chrono::Duration::milliseconds(1), ..Default::default()
+            retention: chrono::Duration::milliseconds(1),
+            ..Default::default()
         });
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         assert_eq!(retention.prune_once().await.expect("held prune").pruned, 0);
@@ -629,7 +722,11 @@ mod tests {
             ..Default::default()
         });
         assert!(retention.prune_once().await.is_err());
-        assert!(db.execute_unprepared("DELETE FROM sys_events").await.is_err());
+        assert!(
+            db.execute_unprepared("DELETE FROM sys_events")
+                .await
+                .is_err()
+        );
         // Explicit coordinated operator reconfiguration of the bound policy.
         db.execute_unprepared("UPDATE outbox_event_retention_policy SET failed_retention_ms = 2592000000 WHERE id = 1")
             .await.expect("enable DLQ retention");
@@ -642,8 +739,13 @@ mod tests {
         let held = retention.prune_once().await.expect("held failed prune");
         assert_eq!(held.pruned_failed, 0);
         assert!(!held.batch_exhausted);
-        assert!(crate::entity::Entity::find_by_id(failed)
-            .one(&db).await.expect("query").is_some());
+        assert!(
+            crate::entity::Entity::find_by_id(failed)
+                .one(&db)
+                .await
+                .expect("query")
+                .is_some()
+        );
         consumer
             .acknowledge_existing("consumer.dlq", failed)
             .await
@@ -653,9 +755,16 @@ mod tests {
              BEGIN UPDATE outbox_event_retention_policy SET failed_retention_ms = 1 WHERE id = 1; END",
         ).await.unwrap();
         assert!(retention.prune_once().await.is_err());
-        assert!(crate::entity::Entity::find_by_id(failed)
-            .one(&db).await.unwrap().is_some());
-        db.execute_unprepared("DROP TRIGGER rewrite_policy_on_event_delete").await.unwrap();
+        assert!(
+            crate::entity::Entity::find_by_id(failed)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        db.execute_unprepared("DROP TRIGGER rewrite_policy_on_event_delete")
+            .await
+            .unwrap();
         // The policy mutation and source/receipt cascades must have rolled back.
         let report = retention.prune_once().await.expect("failed prune");
         assert_eq!(report.pruned_failed, 1);

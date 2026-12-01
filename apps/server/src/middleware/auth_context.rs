@@ -16,7 +16,9 @@ use rustok_api::{HOST_AUTHORITY_REQUIRED, Permission, has_effective_permission};
 use rustok_core::SecurityActorKind;
 
 use crate::auth::decode_access_token;
-use crate::extractors::auth::{HttpUserAdmission, resolve_current_user, resolve_current_user_from_access_token};
+use crate::extractors::auth::{
+    HttpUserAdmission, resolve_current_user, resolve_current_user_from_access_token,
+};
 use crate::host_authority::{take_host_authority, with_host_authority_scope};
 use crate::middleware::metrics_auth::is_observability_auth_path;
 use crate::middleware::tenant_route_policy::{TenantRouteScope, tenant_route_scope};
@@ -205,7 +207,8 @@ pub async fn resolve_optional(
                 &current_user,
                 current_user.access_token_expires_at,
             );
-            let Some(admission) = HttpUserAdmission::authenticated(&parts, current_user.clone()) else {
+            let Some(admission) = HttpUserAdmission::authenticated(&parts, current_user.clone())
+            else {
                 return pages_inline_authoring_response(
                     auth_error_response(StatusCode::UNAUTHORIZED, "Missing or invalid token"),
                     pages_inline_authoring,
@@ -213,7 +216,9 @@ pub async fn resolve_optional(
                 );
             };
             parts.extensions.insert(admission);
-            parts.extensions.insert(AdmittedHttpRbacScope(scope.clone()));
+            parts
+                .extensions
+                .insert(AdmittedHttpRbacScope(scope.clone()));
             rbac_scope = Some(scope);
             let principal_context = AuthPrincipalContext::new(current_user.principal_kind);
             parts

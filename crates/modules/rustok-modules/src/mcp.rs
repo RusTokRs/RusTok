@@ -13,7 +13,7 @@ use rustok_sandbox::{
 use crate::artifact_capability_router::{
     artifact_capability_scope_for_execution, begin_artifact_capability_effect,
     commit_artifact_capability_effect,
-  };
+};
 use crate::{
     ArtifactCapabilityBrokerResolver, ArtifactCapabilityExecution, ArtifactCapabilityScope,
     resolve_granted_artifact_capability,

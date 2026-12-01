@@ -235,9 +235,9 @@ pub(super) async fn load_catalog_facets(
     // Resolve the category filter's subtree once: every facet query aggregates by
     // primary-category subtree, mirroring the storefront navigation tree.
     let category_subtree = match filters.category_id {
-        Some(category_id) => Some(
-            load_category_filter_subtree(db, taxonomy_port, tenant_id, category_id).await?,
-        ),
+        Some(category_id) => {
+            Some(load_category_filter_subtree(db, taxonomy_port, tenant_id, category_id).await?)
+        }
         None => None,
     };
 

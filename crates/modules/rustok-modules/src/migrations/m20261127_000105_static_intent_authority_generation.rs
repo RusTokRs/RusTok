@@ -1,7 +1,7 @@
 //! Durable physical enablement-intent continuity, independent of event cursors.
+use crate::backend::SupportedBackend;
 use sea_orm::ConnectionTrait;
 use sea_orm_migration::prelude::*;
-use crate::backend::SupportedBackend;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -122,17 +122,21 @@ END;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         match SupportedBackend::new(manager.get_database_backend())? {
             SupportedBackend::Postgres => {
-                db.execute_unprepared("LOCK TABLE tenant_modules IN SHARE ROW EXCLUSIVE MODE").await?;
+                db.execute_unprepared("LOCK TABLE tenant_modules IN SHARE ROW EXCLUSIVE MODE")
+                    .await?;
                 db.execute_unprepared(POSTGRES).await?;
             }
             SupportedBackend::Sqlite => {
-                db.execute_unprepared("UPDATE tenant_modules SET enabled = enabled WHERE 1 = 0").await?;
+                db.execute_unprepared("UPDATE tenant_modules SET enabled = enabled WHERE 1 = 0")
+                    .await?;
                 db.execute_unprepared(SQLITE).await?;
             }
         }
@@ -140,7 +144,9 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("static intent continuity cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "static intent continuity cannot be downgraded safely".into(),
+        ))
     }
 }
 
@@ -156,38 +162,107 @@ mod tests {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared("CREATE TABLE tenant_modules (id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, enabled BOOLEAN, settings TEXT, UNIQUE(tenant_id, module_slug))").await.unwrap();
         Migration.up(&SchemaManager::new(&db)).await.unwrap();
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
         let owner = SeaOrmModulePolicyRevisionConsumer::new(db.clone());
         let tenant = Uuid::new_v4();
         let other = Uuid::new_v4();
         let id = Uuid::new_v4();
-        assert_eq!(owner.observe_static_intent_generation(tenant).await.unwrap(), 0);
-        db.execute_unprepared(&format!("INSERT INTO tenant_modules VALUES ('{id}', '{tenant}', 'blog', 1, '{{}}')")).await.unwrap();
-        let admitted = owner.observe_static_intent_generation(tenant).await.unwrap();
-        db.execute_unprepared("UPDATE tenant_modules SET settings = 'changed'").await.unwrap();
-        assert_eq!(owner.observe_static_intent_generation(tenant).await.unwrap(), admitted);
+        assert_eq!(
+            owner
+                .observe_static_intent_generation(tenant)
+                .await
+                .unwrap(),
+            0
+        );
+        db.execute_unprepared(&format!(
+            "INSERT INTO tenant_modules VALUES ('{id}', '{tenant}', 'blog', 1, '{{}}')"
+        ))
+        .await
+        .unwrap();
+        let admitted = owner
+            .observe_static_intent_generation(tenant)
+            .await
+            .unwrap();
+        db.execute_unprepared("UPDATE tenant_modules SET settings = 'changed'")
+            .await
+            .unwrap();
+        assert_eq!(
+            owner
+                .observe_static_intent_generation(tenant)
+                .await
+                .unwrap(),
+            admitted
+        );
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared("UPDATE tenant_modules SET enabled = 0").await.unwrap();
+        tx.execute_unprepared("UPDATE tenant_modules SET enabled = 0")
+            .await
+            .unwrap();
         tx.rollback().await.unwrap();
-        assert_eq!(owner.observe_static_intent_generation(tenant).await.unwrap(), admitted);
-        db.execute_unprepared("UPDATE tenant_modules SET enabled = 0; UPDATE tenant_modules SET enabled = 1").await.unwrap();
-        assert_eq!(owner.observe_static_intent_generation(tenant).await.unwrap(), admitted + 2);
+        assert_eq!(
+            owner
+                .observe_static_intent_generation(tenant)
+                .await
+                .unwrap(),
+            admitted
+        );
+        db.execute_unprepared(
+            "UPDATE tenant_modules SET enabled = 0; UPDATE tenant_modules SET enabled = 1",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            owner
+                .observe_static_intent_generation(tenant)
+                .await
+                .unwrap(),
+            admitted + 2
+        );
         db.execute_unprepared(&format!("INSERT OR REPLACE INTO tenant_modules VALUES ('{id}', '{tenant}', 'blog', NULL, '{{}}')")).await.unwrap();
-        let restored = owner.observe_static_intent_generation(tenant).await.unwrap();
+        let restored = owner
+            .observe_static_intent_generation(tenant)
+            .await
+            .unwrap();
         assert!(restored > admitted + 2);
         for sql in [
             "DELETE FROM module_static_intent_generations".to_string(),
             "UPDATE module_static_intent_generations SET generation = 0".to_string(),
             "UPDATE module_static_intent_generations SET generation = generation + 2".to_string(),
-            format!("INSERT OR REPLACE INTO module_static_intent_generations VALUES ('{}', 0)", tenant.simple()),
-            format!("INSERT OR REPLACE INTO tenant_modules VALUES ('{id}', '{other}', 'blog', 1, '{{}}')"),
-            format!("INSERT OR REPLACE INTO tenant_modules (rowid, id, tenant_id, module_slug, enabled) SELECT rowid, '{}', '{other}', 'blog', 1 FROM tenant_modules", Uuid::new_v4()),
+            format!(
+                "INSERT OR REPLACE INTO module_static_intent_generations VALUES ('{}', 0)",
+                tenant.simple()
+            ),
+            format!(
+                "INSERT OR REPLACE INTO tenant_modules VALUES ('{id}', '{other}', 'blog', 1, '{{}}')"
+            ),
+            format!(
+                "INSERT OR REPLACE INTO tenant_modules (rowid, id, tenant_id, module_slug, enabled) SELECT rowid, '{}', '{other}', 'blog', 1 FROM tenant_modules",
+                Uuid::new_v4()
+            ),
         ] {
             assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
         }
-        assert_eq!(owner.observe_static_intent_generation(tenant).await.unwrap(), restored);
-        assert_eq!(owner.observe_static_intent_generation(other).await.unwrap(), 0);
-        db.execute_unprepared("DELETE FROM tenant_modules").await.unwrap();
-        assert_eq!(owner.observe_static_intent_generation(tenant).await.unwrap(), restored + 1);
+        assert_eq!(
+            owner
+                .observe_static_intent_generation(tenant)
+                .await
+                .unwrap(),
+            restored
+        );
+        assert_eq!(
+            owner.observe_static_intent_generation(other).await.unwrap(),
+            0
+        );
+        db.execute_unprepared("DELETE FROM tenant_modules")
+            .await
+            .unwrap();
+        assert_eq!(
+            owner
+                .observe_static_intent_generation(tenant)
+                .await
+                .unwrap(),
+            restored + 1
+        );
     }
 }

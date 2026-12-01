@@ -153,7 +153,9 @@ fn permission_cache_entry_weight(
                 .saturating_mul(std::mem::size_of::<Permission>()),
         )
         .saturating_add(snapshot.revision.as_ref().map_or(0, |revision| {
-            revision.estimated_heap_bytes().saturating_add(2 * std::mem::size_of::<usize>())
+            revision
+                .estimated_heap_bytes()
+                .saturating_add(2 * std::mem::size_of::<usize>())
         }));
     weight.clamp(1, u32::MAX as usize) as u32
 }
@@ -423,7 +425,9 @@ impl PermissionCache for MokaPermissionCache {
             match snapshot {
                 Some(snapshot) if snapshot.token == token => {
                     return PermissionCacheLookup::with_revision(
-                        snapshot.permissions, token, snapshot.revision,
+                        snapshot.permissions,
+                        token,
+                        snapshot.revision,
                     );
                 }
                 Some(_) => {
@@ -471,7 +475,14 @@ impl PermissionCache for MokaPermissionCache {
         }
 
         USER_PERMISSION_CACHE
-            .insert(key, CachedPermissionSnapshot { token, permissions, revision })
+            .insert(
+                key,
+                CachedPermissionSnapshot {
+                    token,
+                    permissions,
+                    revision,
+                },
+            )
             .await;
         if current_permission_cache_token(&key) != Some(token) {
             USER_PERMISSION_CACHE.invalidate(&key).await;
@@ -673,48 +684,96 @@ mod tests {
         use crate::models::_entities::role_permissions;
 
         let db = setup_test_db_with_migrations::<Migrator>().await;
-        let (tenant, user) = insert_tenant_and_user(
-            &db, "revision-cache", "revision-cache@example.test",
-        ).await;
-        rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(
-            &db, tenant, user, UserRole::Admin,
-        ).await.unwrap();
+        let (tenant, user) =
+            insert_tenant_and_user(&db, "revision-cache", "revision-cache@example.test").await;
+        rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(&db, tenant, user, UserRole::Admin)
+            .await
+            .unwrap();
         let resolver = resolver(&db);
         let original = resolver.resolve_permissions(&tenant, &user).await.unwrap();
         assert!(!original.cache_hit);
         let cached = USER_PERMISSION_CACHE.get(&(tenant, user)).await.unwrap();
         assert!(cached.revision.is_some());
-        assert!(resolver.resolve_permissions(&tenant, &user).await.unwrap().cache_hit);
+        assert!(
+            resolver
+                .resolve_permissions(&tenant, &user)
+                .await
+                .unwrap()
+                .cache_hit
+        );
 
         // A legacy/unbound entry with exactly the current grants is not
         // reusable authority in the revision-aware production adapter.
         let cache = MokaPermissionCache;
-        cache.insert(&tenant, &user, original.permissions.clone()).await;
-        assert!(USER_PERMISSION_CACHE.get(&(tenant, user)).await.unwrap().revision.is_none());
+        cache
+            .insert(&tenant, &user, original.permissions.clone())
+            .await;
+        assert!(
+            USER_PERMISSION_CACHE
+                .get(&(tenant, user))
+                .await
+                .unwrap()
+                .revision
+                .is_none()
+        );
         let rebound = resolver.resolve_permissions(&tenant, &user).await.unwrap();
         assert!(!rebound.cache_hit);
         assert_eq!(rebound.permissions, original.permissions);
-        assert!(USER_PERMISSION_CACHE.get(&(tenant, user)).await.unwrap().revision.is_some());
-        assert!(resolver.resolve_permissions(&tenant, &user).await.unwrap().cache_hit);
+        assert!(
+            USER_PERMISSION_CACHE
+                .get(&(tenant, user))
+                .await
+                .unwrap()
+                .revision
+                .is_some()
+        );
+        assert!(
+            resolver
+                .resolve_permissions(&tenant, &user)
+                .await
+                .unwrap()
+                .cache_hit
+        );
 
         let role = roles::Entity::find()
             .filter(roles::Column::TenantId.eq(tenant))
             .filter(roles::Column::Slug.eq(UserRole::Admin.to_string()))
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let grant = role_permissions::Entity::find()
             .filter(role_permissions::Column::RoleId.eq(role.id))
-            .one(&db).await.unwrap().unwrap();
-        role_permissions::Entity::delete_by_id(grant.id).exec(&db).await.unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        role_permissions::Entity::delete_by_id(grant.id)
+            .exec(&db)
+            .await
+            .unwrap();
         role_permissions::Entity::insert(role_permissions::ActiveModel {
             id: Set(grant.id),
             role_id: Set(grant.role_id),
             permission_id: Set(grant.permission_id),
-        }).exec(&db).await.unwrap();
+        })
+        .exec(&db)
+        .await
+        .unwrap();
 
         let restored = resolver.resolve_permissions(&tenant, &user).await.unwrap();
-        assert!(!restored.cache_hit, "equal grants must not hide revision ABA");
+        assert!(
+            !restored.cache_hit,
+            "equal grants must not hide revision ABA"
+        );
         assert_eq!(restored.permissions, original.permissions);
-        assert!(resolver.resolve_permissions(&tenant, &user).await.unwrap().cache_hit);
+        assert!(
+            resolver
+                .resolve_permissions(&tenant, &user)
+                .await
+                .unwrap()
+                .cache_hit
+        );
 
         // Force raw DML during conditional publication, without a cache epoch
         // change. The first fill must not become a successful decision.
@@ -725,24 +784,39 @@ mod tests {
         }
         #[async_trait]
         impl PermissionCache for RevokingCache {
-            fn supports_static_revisions(&self) -> bool { true }
-            async fn get(&self, _: &uuid::Uuid, _: &uuid::Uuid) -> Option<Vec<Permission>> { None }
+            fn supports_static_revisions(&self) -> bool {
+                true
+            }
+            async fn get(&self, _: &uuid::Uuid, _: &uuid::Uuid) -> Option<Vec<Permission>> {
+                None
+            }
             async fn invalidate(&self, _: &uuid::Uuid, _: &uuid::Uuid) {}
             async fn insert(&self, _: &uuid::Uuid, _: &uuid::Uuid, _: Vec<Permission>) {
                 if self.calls.fetch_add(1, Ordering::AcqRel) == 0 {
                     role_permissions::Entity::delete_by_id(self.grant_id)
-                        .exec(&self.db).await.unwrap();
+                        .exec(&self.db)
+                        .await
+                        .unwrap();
                 }
             }
         }
-        let cache = RevokingCache { db: db.clone(), grant_id: grant.id, calls: AtomicU32::new(0) };
+        let cache = RevokingCache {
+            db: db.clone(),
+            grant_id: grant.id,
+            calls: AtomicU32::new(0),
+        };
         let store = SeaOrmRelationPermissionStore::new(db.clone());
         let resolved = rustok_rbac::resolve_permissions_with_cache(&store, &cache, &tenant, &user)
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(cache.calls.load(Ordering::Acquire), 2);
         assert_ne!(resolved.permissions, original.permissions);
-        assert_eq!(resolved.permissions,
-            rustok_rbac::resolve_persisted_permissions_on(&db, &tenant, &user).await.unwrap());
+        assert_eq!(
+            resolved.permissions,
+            rustok_rbac::resolve_persisted_permissions_on(&db, &tenant, &user)
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]

@@ -1,5 +1,9 @@
 use std::collections::BTreeMap;
 
+use super::control_plane::{
+    availability_snapshot, prepare_statement, require_direct_control_plane_user,
+};
+use super::types::{PlatformPermissionItem, RoleInfo};
 use async_graphql::{Context, FieldError, Object, Result};
 use rustok_api::{
     Action, AuthContext, AuthPrincipalContext, Permission, Resource, TenantContext,
@@ -7,10 +11,6 @@ use rustok_api::{
 };
 use rustok_core::i18n::Locale;
 use sea_orm::{ConnectionTrait, DatabaseConnection};
-use super::control_plane::{
-    availability_snapshot, prepare_statement, require_direct_control_plane_user,
-};
-use super::types::{PlatformPermissionItem, RoleInfo};
 
 /// Map a storage failure to a generic internal error. Raw database errors
 /// are logged server-side and never returned to GraphQL clients, and a failed
@@ -563,20 +563,26 @@ impl RbacQuery {
         let locale = ctx.data_opt::<Locale>().copied().unwrap_or_default();
         let availability = availability_snapshot(ctx, tenant.id).await;
         let roles = crate::load_tenant_roles_overview_on(
-            db, tenant.id, availability.as_ref(), Some(locale.as_str()),
+            db,
+            tenant.id,
+            availability.as_ref(),
+            Some(locale.as_str()),
         )
         .await
         .map_err(|error| internal_db_error("list roles", error))?;
 
-        Ok(roles.into_iter().map(|role| RoleInfo {
-            id: role.id.map(|id| id.to_string()),
-            slug: role.slug,
-            display_name: role.display_name,
-            description: role.description,
-            is_system: role.is_system,
-            permissions: role.permissions,
-            inactive_permissions: role.inactive_permissions,
-        }).collect())
+        Ok(roles
+            .into_iter()
+            .map(|role| RoleInfo {
+                id: role.id.map(|id| id.to_string()),
+                slug: role.slug,
+                display_name: role.display_name,
+                description: role.description,
+                is_system: role.is_system,
+                permissions: role.permissions,
+                inactive_permissions: role.inactive_permissions,
+            })
+            .collect())
     }
 
     /// List all platform permissions grouped by module / resource.

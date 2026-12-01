@@ -127,9 +127,13 @@ pub enum RbacRoleMutationPolicyError {
         role_slug: String,
         permission: rustok_api::Permission,
     },
-    #[error("assigning a role with artifact permissions requires direct-session module administration authority")]
+    #[error(
+        "assigning a role with artifact permissions requires direct-session module administration authority"
+    )]
     ArtifactRoleDelegationForbidden,
-    #[error("managing a user with artifact permissions requires direct-session module administration authority")]
+    #[error(
+        "managing a user with artifact permissions requires direct-session module administration authority"
+    )]
     ArtifactUserManagementForbidden,
     #[error("RBAC role mutation durable generation must be greater than zero")]
     InvalidDurableGeneration,
@@ -396,8 +400,12 @@ pub async fn plan_persisted_user_role_mutation_on(
     let target_status =
         lock_target_authority_on(db, request.tenant_id, request.target_user_id).await?;
     lock_existing_target_role_set_on(
-        db, request.tenant_id, request.target_user_id, &request.requested_role.to_string(),
-    ).await?;
+        db,
+        request.tenant_id,
+        request.target_user_id,
+        &request.requested_role.to_string(),
+    )
+    .await?;
     let permissions =
         crate::resolve_persisted_permissions_on(db, &request.tenant_id, &request.target_user_id)
             .await?;
@@ -494,8 +502,13 @@ async fn lock_existing_target_role_set_on(
     use sea_orm::ConnectionTrait;
     if db.get_database_backend() == sea_orm::DbBackend::Postgres {
         return Ok(crate::lock_user_admin_role_grants_on(
-            db, tenant_id, user_id, Some(user_id), Some(requested_slug),
-        ).await?);
+            db,
+            tenant_id,
+            user_id,
+            Some(user_id),
+            Some(requested_slug),
+        )
+        .await?);
     }
     Ok(true)
 }
@@ -523,7 +536,8 @@ pub async fn ensure_user_authority_continuity_on(
     }
     // Status-only and deletion callers need the same role union as
     // replacement callers before inspecting the canonical membership.
-    lock_existing_target_role_set_on(db, tenant_id, user_id, &UserRole::SuperAdmin.to_string()).await?;
+    lock_existing_target_role_set_on(db, tenant_id, user_id, &UserRole::SuperAdmin.to_string())
+        .await?;
     if holds_canonical_super_admin_on(db, tenant_id, user_id).await?
         && count_remaining_active_super_admins_on(db, tenant_id, user_id).await? == 0
     {
@@ -844,9 +858,12 @@ async fn ensure_artifact_grant_visibility_on(
     match tx.get_database_backend() {
         DbBackend::Sqlite => return Ok(()),
         DbBackend::Postgres => {}
-        _ => return Err(sea_orm::DbErr::Custom(
-            "RBAC artifact administration requires PostgreSQL or SQLite".into(),
-        ).into()),
+        _ => {
+            return Err(sea_orm::DbErr::Custom(
+                "RBAC artifact administration requires PostgreSQL or SQLite".into(),
+            )
+            .into());
+        }
     }
     // The host has already acquired its ordered user and role fences.
     // Avoid waiting for a conflicting table lock while holding those rows.
@@ -869,7 +886,8 @@ async fn ensure_artifact_grant_visibility_on(
     if !row.try_get::<bool>("", "safe")? {
         return Err(sea_orm::DbErr::Custom(
             "RBAC artifact administration requires current and complete grant visibility".into(),
-        ).into());
+        )
+        .into());
     }
     Ok(())
 }
@@ -892,7 +910,8 @@ pub async fn ensure_role_artifact_delegation_on(
 ) -> Result<(), RbacRolePersistenceError> {
     use sea_orm::ConnectionTrait;
     validate_identity("tenant_id", tenant_id)?;
-    if has_artifact_administration_authority(principal_kind, admitted_permissions, live_permissions) {
+    if has_artifact_administration_authority(principal_kind, admitted_permissions, live_permissions)
+    {
         return Ok(());
     }
     ensure_artifact_grant_visibility_on(tx, false).await?;
@@ -926,7 +945,8 @@ pub async fn ensure_user_artifact_management_on(
     use sea_orm::ConnectionTrait;
     validate_identity("tenant_id", tenant_id)?;
     validate_identity("target_user_id", user_id)?;
-    if has_artifact_administration_authority(principal_kind, admitted_permissions, live_permissions) {
+    if has_artifact_administration_authority(principal_kind, admitted_permissions, live_permissions)
+    {
         return Ok(());
     }
     ensure_artifact_grant_visibility_on(tx, true).await?;
@@ -1047,7 +1067,9 @@ pub async fn plan_persisted_custom_role_assignment_on(
 
     let target_status =
         lock_target_authority_on(db, request.tenant_id, request.target_user_id).await?;
-    if !lock_existing_target_role_set_on(db, request.tenant_id, request.target_user_id, &slug).await? {
+    if !lock_existing_target_role_set_on(db, request.tenant_id, request.target_user_id, &slug)
+        .await?
+    {
         return Err(RbacRolePersistenceError::RoleNotFound(slug));
     }
     let role_id = lock_role_row_on(db, request.tenant_id, &slug)
@@ -1188,56 +1210,123 @@ mod tests {
         let foreign_role = Uuid::new_v4();
         let tx = db.begin().await.unwrap();
         for (sql, values) in [
-            ("INSERT INTO users VALUES (?, ?)", vec![target.into(), tenant.into()]),
-            ("INSERT INTO users VALUES (?, ?)", vec![ordinary.into(), tenant.into()]),
-            ("INSERT INTO roles VALUES (?, ?)", vec![plain_role.into(), tenant.into()]),
-            ("INSERT INTO roles VALUES (?, ?)", vec![dynamic_role.into(), tenant.into()]),
-            ("INSERT INTO roles VALUES (?, ?)", vec![foreign_role.into(), foreign.into()]),
-            ("INSERT INTO user_roles VALUES (?, ?)", vec![target.into(), plain_role.into()]),
-            ("INSERT INTO user_roles VALUES (?, ?)", vec![target.into(), dynamic_role.into()]),
-            ("INSERT INTO user_roles VALUES (?, ?)", vec![ordinary.into(), plain_role.into()]),
+            (
+                "INSERT INTO users VALUES (?, ?)",
+                vec![target.into(), tenant.into()],
+            ),
+            (
+                "INSERT INTO users VALUES (?, ?)",
+                vec![ordinary.into(), tenant.into()],
+            ),
+            (
+                "INSERT INTO roles VALUES (?, ?)",
+                vec![plain_role.into(), tenant.into()],
+            ),
+            (
+                "INSERT INTO roles VALUES (?, ?)",
+                vec![dynamic_role.into(), tenant.into()],
+            ),
+            (
+                "INSERT INTO roles VALUES (?, ?)",
+                vec![foreign_role.into(), foreign.into()],
+            ),
+            (
+                "INSERT INTO user_roles VALUES (?, ?)",
+                vec![target.into(), plain_role.into()],
+            ),
+            (
+                "INSERT INTO user_roles VALUES (?, ?)",
+                vec![target.into(), dynamic_role.into()],
+            ),
+            (
+                "INSERT INTO user_roles VALUES (?, ?)",
+                vec![ordinary.into(), plain_role.into()],
+            ),
             // Deliberately malformed foreign membership is not tenant authority.
-            ("INSERT INTO user_roles VALUES (?, ?)", vec![ordinary.into(), foreign_role.into()]),
-            ("INSERT INTO rbac_artifact_role_permissions VALUES (?, ?)", vec![tenant.into(), dynamic_role.into()]),
-            ("INSERT INTO rbac_artifact_role_permissions VALUES (?, ?)", vec![foreign.into(), foreign_role.into()]),
+            (
+                "INSERT INTO user_roles VALUES (?, ?)",
+                vec![ordinary.into(), foreign_role.into()],
+            ),
+            (
+                "INSERT INTO rbac_artifact_role_permissions VALUES (?, ?)",
+                vec![tenant.into(), dynamic_role.into()],
+            ),
+            (
+                "INSERT INTO rbac_artifact_role_permissions VALUES (?, ?)",
+                vec![foreign.into(), foreign_role.into()],
+            ),
         ] {
-            tx.execute_raw(role_statement(&tx, sql, values).unwrap()).await.unwrap();
+            tx.execute_raw(role_statement(&tx, sql, values).unwrap())
+                .await
+                .unwrap();
         }
         let modules = [Permission::MODULES_MANAGE];
         let users = [Permission::USERS_MANAGE];
         for (principal, admitted, live) in [
             (None, &modules[..], &modules[..]),
-            (Some(AuthPrincipalKind::DelegatedUser), &modules[..], &modules[..]),
+            (
+                Some(AuthPrincipalKind::DelegatedUser),
+                &modules[..],
+                &modules[..],
+            ),
             (Some(AuthPrincipalKind::Service), &modules[..], &modules[..]),
-            (Some(AuthPrincipalKind::DirectUser), &users[..], &modules[..]),
-            (Some(AuthPrincipalKind::DirectUser), &modules[..], &users[..]),
+            (
+                Some(AuthPrincipalKind::DirectUser),
+                &users[..],
+                &modules[..],
+            ),
+            (
+                Some(AuthPrincipalKind::DirectUser),
+                &modules[..],
+                &users[..],
+            ),
         ] {
             assert!(matches!(
-                ensure_user_artifact_management_on(
-                    &tx, tenant, target, principal, admitted, live,
-                ).await,
+                ensure_user_artifact_management_on(&tx, tenant, target, principal, admitted, live,)
+                    .await,
                 Err(RbacRolePersistenceError::Policy(
                     RbacRoleMutationPolicyError::ArtifactUserManagementForbidden
                 ))
             ));
         }
         ensure_user_artifact_management_on(
-            &tx, tenant, target, Some(AuthPrincipalKind::DirectUser), &modules, &modules,
-        ).await.unwrap();
+            &tx,
+            tenant,
+            target,
+            Some(AuthPrincipalKind::DirectUser),
+            &modules,
+            &modules,
+        )
+        .await
+        .unwrap();
         ensure_user_artifact_management_on(
-            &tx, tenant, ordinary, Some(AuthPrincipalKind::DirectUser), &users, &users,
-        ).await.unwrap();
+            &tx,
+            tenant,
+            ordinary,
+            Some(AuthPrincipalKind::DirectUser),
+            &users,
+            &users,
+        )
+        .await
+        .unwrap();
         assert!(matches!(
             ensure_user_artifact_management_on(&tx, foreign, target, None, &[], &[]).await,
             Err(RbacRolePersistenceError::TargetNotFound)
         ));
         // Removing the actual grant releases the extra administration gate.
-        tx.execute_raw(role_statement(
-            &tx, "DELETE FROM rbac_artifact_role_permissions WHERE tenant_id = ? AND role_id = ?",
-            vec![tenant.into(), dynamic_role.into()],
-        ).unwrap()).await.unwrap();
+        tx.execute_raw(
+            role_statement(
+                &tx,
+                "DELETE FROM rbac_artifact_role_permissions WHERE tenant_id = ? AND role_id = ?",
+                vec![tenant.into(), dynamic_role.into()],
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
         ensure_user_artifact_management_on(&tx, tenant, target, None, &[], &[])
-            .await.unwrap();
+            .await
+            .unwrap();
         tx.rollback().await.unwrap();
     }
 
@@ -1262,24 +1351,38 @@ mod tests {
             (tenant, clean_role, "clean"),
             (foreign, foreign_role, "clean"),
         ] {
-            tx.execute_raw(role_statement(
-                &tx,
-                "INSERT INTO roles VALUES (?, ?, ?)",
-                vec![role_id.into(), tenant_id.into(), slug.to_owned().into()],
-            ).unwrap()).await.unwrap();
+            tx.execute_raw(
+                role_statement(
+                    &tx,
+                    "INSERT INTO roles VALUES (?, ?, ?)",
+                    vec![role_id.into(), tenant_id.into(), slug.to_owned().into()],
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
         }
         for (tenant_id, role_id) in [(tenant, role), (foreign, foreign_role)] {
-            tx.execute_raw(role_statement(
-                &tx,
-                "INSERT INTO rbac_artifact_role_permissions VALUES (?, ?)",
-                vec![tenant_id.into(), role_id.into()],
-            ).unwrap()).await.unwrap();
+            tx.execute_raw(
+                role_statement(
+                    &tx,
+                    "INSERT INTO rbac_artifact_role_permissions VALUES (?, ?)",
+                    vec![tenant_id.into(), role_id.into()],
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
         }
         let manage = [Permission::MODULES_MANAGE];
         let users = [Permission::USERS_MANAGE];
         for (principal, admitted, live) in [
             (None, &manage[..], &manage[..]),
-            (Some(AuthPrincipalKind::DelegatedUser), &manage[..], &manage[..]),
+            (
+                Some(AuthPrincipalKind::DelegatedUser),
+                &manage[..],
+                &manage[..],
+            ),
             (Some(AuthPrincipalKind::Service), &manage[..], &manage[..]),
             (Some(AuthPrincipalKind::DirectUser), &manage[..], &users[..]),
             (Some(AuthPrincipalKind::DirectUser), &users[..], &manage[..]),
@@ -1287,28 +1390,42 @@ mod tests {
             assert!(matches!(
                 ensure_role_artifact_delegation_on(
                     &tx, tenant, "editor", principal, admitted, live,
-                ).await,
+                )
+                .await,
                 Err(RbacRolePersistenceError::Policy(
                     RbacRoleMutationPolicyError::ArtifactRoleDelegationForbidden
                 ))
             ));
         }
         ensure_role_artifact_delegation_on(
-            &tx, tenant, "editor", Some(AuthPrincipalKind::DirectUser), &manage, &manage,
-        ).await.unwrap();
+            &tx,
+            tenant,
+            "editor",
+            Some(AuthPrincipalKind::DirectUser),
+            &manage,
+            &manage,
+        )
+        .await
+        .unwrap();
         // A same-slug foreign role is not the local destination.
         ensure_role_artifact_delegation_on(&tx, tenant, "clean", None, &[], &[])
-            .await.unwrap();
+            .await
+            .unwrap();
         assert!(matches!(
             ensure_role_artifact_delegation_on(&tx, tenant, "missing", None, &[], &[]).await,
             Err(RbacRolePersistenceError::RoleNotFound(_))
         ));
         // An invite cannot inherit a grant added since issuance.
-        tx.execute_raw(role_statement(
-            &tx,
-            "INSERT INTO rbac_artifact_role_permissions VALUES (?, ?)",
-            vec![tenant.into(), clean_role.into()],
-        ).unwrap()).await.unwrap();
+        tx.execute_raw(
+            role_statement(
+                &tx,
+                "INSERT INTO rbac_artifact_role_permissions VALUES (?, ?)",
+                vec![tenant.into(), clean_role.into()],
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
         assert!(matches!(
             ensure_role_artifact_delegation_on(&tx, tenant, "clean", None, &[], &[]).await,
             Err(RbacRolePersistenceError::Policy(
@@ -1381,21 +1498,33 @@ mod tests {
             role_statement(
                 &tx,
                 "INSERT INTO user_roles (id, user_id, role_id) VALUES (?, ?, ?)",
-                vec![Uuid::new_v4().into(), foreign_admin.into(), local_role.into()],
+                vec![
+                    Uuid::new_v4().into(),
+                    foreign_admin.into(),
+                    local_role.into(),
+                ],
             )
             .unwrap(),
         )
         .await
         .unwrap();
         assert_eq!(
-            resolve_role_hierarchy_on(&tx, tenant, foreign_admin).await.unwrap(),
+            resolve_role_hierarchy_on(&tx, tenant, foreign_admin)
+                .await
+                .unwrap(),
             UserRole::Customer
         );
         assert_eq!(
-            resolve_persisted_role_slug_on(&tx, tenant, foreign_admin).await.unwrap(),
+            resolve_persisted_role_slug_on(&tx, tenant, foreign_admin)
+                .await
+                .unwrap(),
             "customer"
         );
-        assert!(!holds_canonical_super_admin_on(&tx, tenant, foreign_admin).await.unwrap());
+        assert!(
+            !holds_canonical_super_admin_on(&tx, tenant, foreign_admin)
+                .await
+                .unwrap()
+        );
         tx.rollback().await.unwrap();
 
         let tx = db.begin().await.unwrap();

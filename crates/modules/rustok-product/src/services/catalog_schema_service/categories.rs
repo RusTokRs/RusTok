@@ -10,8 +10,7 @@ use super::{
     CreateCatalogCategoryInput, CreateCategoryAttributeGroupInput, ProductAttributeGroupRecord,
     ProductCatalogSchemaService, SetCategorySchemaModeInput, ensure_attribute, ensure_schema,
     ensure_structural_category, insert_category_group_translation, load_category_group_id,
-    parse_virtual_category_rule_v1,
-    validate_virtual_category_rule_references,
+    parse_virtual_category_rule_v1, validate_virtual_category_rule_references,
 };
 use sea_orm::{
     ConnectionTrait, DatabaseBackend, DatabaseTransaction, FromQueryResult, Statement,
@@ -210,7 +209,9 @@ impl ProductCatalogSchemaService {
         input.validate()?;
         let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone()).await?;
         lock_schema_for_policy_write(&txn, tenant_id).await?;
-        let previous_policies = Self::schema_policy_snapshot_in(&txn, tenant_id).await?;
+        let taxonomy_port = self.taxonomy();
+        let previous_policies =
+            Self::schema_policy_snapshot_in(&txn, taxonomy_port.as_ref(), tenant_id).await?;
         ensure_structural_category(&txn, tenant_id, input.category_id).await?;
         if let Some(schema_id) = input.schema_id {
             ensure_schema(&txn, tenant_id, schema_id).await?;
@@ -273,7 +274,13 @@ impl ProductCatalogSchemaService {
         ))
         .await?;
 
-        Self::validate_schema_policy_change_in(&txn, tenant_id, previous_policies).await?;
+        Self::validate_schema_policy_change_in(
+            &txn,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            previous_policies,
+        )
+        .await?;
 
         txn.publish_in_tx(
             tenant_id,
@@ -313,7 +320,9 @@ impl ProductCatalogSchemaService {
             &input.validation_overrides,
         )
         .await?;
-        let previous_policies = Self::schema_policy_snapshot_in(&txn, tenant_id).await?;
+        let taxonomy_port = self.taxonomy();
+        let previous_policies =
+            Self::schema_policy_snapshot_in(&txn, taxonomy_port.as_ref(), tenant_id).await?;
         let (axis_policy, default_axis) = resolve_binding_axis_policy_in(
             &txn,
             tenant_id,
@@ -372,7 +381,13 @@ impl ProductCatalogSchemaService {
         ))
         .await?;
 
-        Self::validate_schema_policy_change_in(&txn, tenant_id, previous_policies).await?;
+        Self::validate_schema_policy_change_in(
+            &txn,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            previous_policies,
+        )
+        .await?;
 
         txn.publish_in_tx(
             tenant_id,
@@ -414,8 +429,7 @@ async fn list_categories_from_taxonomy(
             .await?;
     }
 
-    let (rows, owners) =
-        load_category_taxonomy_snapshot(service, &txn, tenant_id, locale).await?;
+    let (rows, owners) = load_category_taxonomy_snapshot(service, &txn, tenant_id, locale).await?;
     let records = compose_taxonomy_category_list_records(rows, owners)?;
     txn.commit().await?;
     Ok(records)
@@ -574,7 +588,8 @@ fn taxonomy_category_hierarchy_and_paths(
     owners: &HashMap<Uuid, crate::ports::ProductTaxonomyCategorySnapshot>,
 ) -> CommerceResult<(Vec<Uuid>, HashMap<Uuid, CategoryNavigationPath>)> {
     let hierarchy_order = taxonomy_category_hierarchy_order(owners)?;
-    let mut navigation_paths = HashMap::with_capacity(owners.len());
+    let mut navigation_paths: HashMap<Uuid, CategoryNavigationPath> =
+        HashMap::with_capacity(owners.len());
 
     for category_id in &hierarchy_order {
         let owner = owners.get(category_id).ok_or_else(|| {
@@ -599,7 +614,10 @@ fn taxonomy_category_hierarchy_and_paths(
             None => (owner.slug.clone(), 0),
         };
 
-        navigation_paths.insert(category_id.to_owned(), CategoryNavigationPath { path, level });
+        navigation_paths.insert(
+            category_id.to_owned(),
+            CategoryNavigationPath { path, level },
+        );
     }
 
     Ok((hierarchy_order, navigation_paths))
@@ -970,18 +988,8 @@ mod tests {
         let records = compose_taxonomy_category_list_records(
             vec![taxonomy_read_row(id), taxonomy_read_row(parent_id)],
             vec![
-                taxonomy_owner_category(
-                    id,
-                    "Taxonomy name",
-                    "taxonomy-slug",
-                    Some(parent_id),
-                ),
-                taxonomy_owner_category(
-                    parent_id,
-                    "Taxonomy parent",
-                    "taxonomy-parent",
-                    None,
-                ),
+                taxonomy_owner_category(id, "Taxonomy name", "taxonomy-slug", Some(parent_id)),
+                taxonomy_owner_category(parent_id, "Taxonomy parent", "taxonomy-parent", None),
             ],
         )
         .expect("Taxonomy-backed Product category list");

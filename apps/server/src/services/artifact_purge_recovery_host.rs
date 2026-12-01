@@ -1,12 +1,12 @@
 //! Host composition boundary for artifact purge and settings recovery.
 
 use async_trait::async_trait;
+use rustok_api::{AuthPrincipalKind, Permission, has_effective_permission};
 use rustok_modules::{
     ArtifactDataError, ArtifactDataPurgeAuthorizationContext, ArtifactDataPurgeAuthorizer,
     ArtifactDataPurgeRequest, ArtifactSettingsRecoveryAuthorizer, ArtifactSettingsRecoveryCipher,
     SeaOrmArtifactSettingsRecoveryService,
 };
-use rustok_api::{AuthPrincipalKind, Permission, has_effective_permission};
 use rustok_rbac::graphql::{
     RbacGraphqlRoleWriteError, RbacLockedMutationAuthority, RbacMutationAuthorityHandle,
 };
@@ -47,14 +47,22 @@ impl ArtifactDataPurgeAuthorizer for ServerArtifactDataPurgeAuthorizer {
         transaction: &DatabaseTransaction,
         request: &ArtifactDataPurgeRequest,
     ) -> Result<Self::LockedAuthority, ArtifactDataError> {
-        let tenant_id = request.context.tenant_id.ok_or(ArtifactDataError::PolicyDenied)?;
-        let authority = self.0.0.lock(
-            transaction,
-            tenant_id,
-            request.context.actor_id,
-            None,
-            &[Permission::MODULES_MANAGE],
-        ).await.map_err(map_authority_error)?;
+        let tenant_id = request
+            .context
+            .tenant_id
+            .ok_or(ArtifactDataError::PolicyDenied)?;
+        let authority = self
+            .0
+            .0
+            .lock(
+                transaction,
+                tenant_id,
+                request.context.actor_id,
+                None,
+                &[Permission::MODULES_MANAGE],
+            )
+            .await
+            .map_err(map_authority_error)?;
         if !has_effective_permission(&authority.permissions, &Permission::MODULES_MANAGE) {
             return Err(ArtifactDataError::PolicyDenied);
         }
@@ -89,14 +97,24 @@ impl ArtifactDataPurgeAuthorizer for ServerArtifactDataPurgeAuthorizer {
         request: &ArtifactDataPurgeRequest,
         authority: &Self::LockedAuthority,
     ) -> Result<(), ArtifactDataError> {
-        self.0.0.ensure_deadline(transaction, authority)
+        self.0
+            .0
+            .ensure_deadline(transaction, authority)
             .await
             .map_err(map_authority_error)?;
-        let tenant_id = request.context.tenant_id.ok_or(ArtifactDataError::PolicyDenied)?;
+        let tenant_id = request
+            .context
+            .tenant_id
+            .ok_or(ArtifactDataError::PolicyDenied)?;
         // A request scope invalidated during the owner work cannot release
         // a receipt or commit destructive state.
-        bind_admin_context(tenant_id, request.context.actor_id, AuthPrincipalKind::DirectUser, None)
-            .map_err(|_| ArtifactDataError::PolicyDenied)?;
+        bind_admin_context(
+            tenant_id,
+            request.context.actor_id,
+            AuthPrincipalKind::DirectUser,
+            None,
+        )
+        .map_err(|_| ArtifactDataError::PolicyDenied)?;
         let admitted = permissions_for(&tenant_id, &request.context.actor_id)
             .ok_or(ArtifactDataError::PolicyDenied)?;
         if !has_effective_permission(&admitted, &Permission::MODULES_MANAGE) {

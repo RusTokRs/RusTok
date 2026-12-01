@@ -129,9 +129,9 @@ where
         let decoded = decode_object_data_capability_call(call)?;
         let effect_fence: Option<Arc<dyn crate::ArtifactSqlEffectFence>> =
             match self.effect_authorizer.as_ref() {
-            Some(authorizer) => Some(Arc::from(authorizer.prepare(call).await?)),
-            None => None,
-        };
+                Some(authorizer) => Some(Arc::from(authorizer.prepare(call).await?)),
+                None => None,
+            };
         let objects = match effect_fence.as_ref() {
             Some(fence) => self.objects.clone().with_effect_fence(Arc::clone(fence)),
             None => self.objects.clone(),

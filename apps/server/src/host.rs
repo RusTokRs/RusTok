@@ -23,8 +23,8 @@ use crate::{
     services::{
         app_lifecycle::shutdown_runtime_workers,
         server_bootstrap::{
-            bootstrap_application_router, check_production_environment,
-            initialize_server_context, known_placeholder_fragment,
+            bootstrap_application_router, check_production_environment, initialize_server_context,
+            known_placeholder_fragment,
         },
         server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext},
     },
@@ -610,9 +610,11 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
             )
         })?;
     let mut configured_hosts = vec![authority_host.to_owned()];
-    configured_hosts.extend(parsed.query_pairs().filter_map(|(key, value)| {
-        key.eq_ignore_ascii_case("host").then(|| value.into_owned())
-    }));
+    configured_hosts.extend(
+        parsed.query_pairs().filter_map(|(key, value)| {
+            key.eq_ignore_ascii_case("host").then(|| value.into_owned())
+        }),
+    );
     if configured_hosts.iter().any(|host| host.trim().is_empty()) {
         return Err(Error::BadRequest(
             "Production database URI contains an invalid host".to_string(),
@@ -647,10 +649,8 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
                 .is_ok_and(|address| address.is_loopback() || address.is_unspecified())
     });
     let host_is_placeholder = hosts.iter().any(|host| {
-        matches!(
-            host.as_str(),
-            "example.com" | "example.net" | "example.org"
-        ) || host.ends_with(".example.com")
+        matches!(host.as_str(), "example.com" | "example.net" | "example.org")
+            || host.ends_with(".example.com")
             || host.ends_with(".example.net")
             || host.ends_with(".example.org")
             || host.ends_with(".example")
@@ -725,9 +725,9 @@ fn read_optional_env(name: &str) -> Result<Option<String>> {
     match std::env::var(name) {
         Ok(value) => Ok(Some(value)),
         Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => Err(Error::BadRequest(format!(
-            "{name} must be valid UTF-8"
-        ))),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err(Error::BadRequest(format!("{name} must be valid UTF-8")))
+        }
     }
 }
 
@@ -736,9 +736,10 @@ where
     T: std::str::FromStr,
     T::Err: std::fmt::Display,
 {
-    value.trim().parse().map_err(|error| {
-        Error::BadRequest(format!("Invalid {name} value: {error}"))
-    })
+    value
+        .trim()
+        .parse()
+        .map_err(|error| Error::BadRequest(format!("Invalid {name} value: {error}")))
 }
 
 fn validate_server_port(name: &str, port: u16) -> Result<u16> {
@@ -752,9 +753,10 @@ fn validate_server_port(name: &str, port: u16) -> Result<u16> {
 }
 
 fn parse_server_port(name: &str, value: &str) -> Result<u16> {
-    let port = value.trim().parse::<u16>().map_err(|error| {
-        Error::BadRequest(format!("Invalid port '{value}' in {name}: {error}"))
-    })?;
+    let port = value
+        .trim()
+        .parse::<u16>()
+        .map_err(|error| Error::BadRequest(format!("Invalid port '{value}' in {name}: {error}")))?;
     validate_server_port(name, port)
 }
 
@@ -801,13 +803,17 @@ fn apply_auth_environment_overrides(config: &mut HostConfig) -> Result<()> {
             config.settings = serde_json::Value::Object(serde_json::Map::new());
         }
         let settings = config.settings.as_object_mut().ok_or_else(|| {
-            Error::BadRequest("Server settings must be an object for auth environment overrides".into())
+            Error::BadRequest(
+                "Server settings must be an object for auth environment overrides".into(),
+            )
         })?;
         let auth = settings
             .entry("auth".to_string())
             .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
         let auth = auth.as_object_mut().ok_or_else(|| {
-            Error::BadRequest("settings.auth must be an object for auth environment overrides".into())
+            Error::BadRequest(
+                "settings.auth must be an object for auth environment overrides".into(),
+            )
         })?;
         auth.extend(overrides);
     }
@@ -854,10 +860,7 @@ fn database_idle_timeout(config: &DatabaseConfig) -> Option<Duration> {
     (config.idle_timeout > 0).then(|| Duration::from_millis(config.idle_timeout))
 }
 
-fn validate_database_runtime_policy(
-    config: &DatabaseConfig,
-    production: bool,
-) -> Result<()> {
+fn validate_database_runtime_policy(config: &DatabaseConfig, production: bool) -> Result<()> {
     validate_database_connection_settings(config)?;
 
     if production && config.auto_migrate {
@@ -1346,12 +1349,9 @@ mod tests {
             Err(crate::error::Error::Message("secondary drain error".into()))
         };
         let runner = tokio::spawn(async move {
-            super::serve_with_supervisor(
-                &shutdown,
-                serve,
-                std::future::pending(),
-                async { Err(crate::error::Error::Message("supervisor failure".into())) },
-            )
+            super::serve_with_supervisor(&shutdown, serve, std::future::pending(), async {
+                Err(crate::error::Error::Message("supervisor failure".into()))
+            })
             .await
         });
         tokio::time::timeout(std::time::Duration::from_secs(1), started_rx)
@@ -2071,7 +2071,10 @@ mod tests {
         for (name, source) in [
             ("development", include_str!("../config/development.yaml")),
             ("test", include_str!("../config/test.yaml")),
-            ("browser-smoke", include_str!("../config/browser-smoke.yaml")),
+            (
+                "browser-smoke",
+                include_str!("../config/browser-smoke.yaml"),
+            ),
             (
                 "production.redis.example",
                 include_str!("../config/production.redis.example.yaml"),
@@ -2122,10 +2125,8 @@ auth:
             .expect_err("unknown top-level logger settings must fail");
         assert!(logger_error.to_string().contains("logger"));
 
-        let with_server_host = valid.replace(
-            "  port: 5150",
-            "  port: 5150\n  host: http://localhost",
-        );
+        let with_server_host =
+            valid.replace("  port: 5150", "  port: 5150\n  host: http://localhost");
         let host_error = serde_yaml::from_str::<HostConfig>(&with_server_host)
             .expect_err("unsupported server.host must fail");
         assert!(host_error.to_string().contains("host"));

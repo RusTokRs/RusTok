@@ -357,8 +357,10 @@ FOR UPDATE OF pav
             .ok_or(ProductAttributeValueTranslationError::ValueNotFound(
                 value_id,
             ))?;
+        let taxonomy_port = self.taxonomy();
         super::validate_localized_attribute_translation_in(
             &txn,
+            taxonomy_port.as_ref(),
             tenant_id,
             product.primary_category_id,
             before_aggregate.attribute_id,

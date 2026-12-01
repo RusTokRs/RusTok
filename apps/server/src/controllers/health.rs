@@ -1450,7 +1450,10 @@ mod tests {
             .begin()
             .await;
         assert!(!workers.is_stopping());
-        assert_eq!(runtime_shutdown_check(&ctx).status, ReadinessStatus::Unhealthy);
+        assert_eq!(
+            runtime_shutdown_check(&ctx).status,
+            ReadinessStatus::Unhealthy
+        );
     }
 
     #[tokio::test]

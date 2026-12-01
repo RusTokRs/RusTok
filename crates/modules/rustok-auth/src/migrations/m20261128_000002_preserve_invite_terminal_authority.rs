@@ -167,7 +167,9 @@ BEGIN SELECT RAISE(ABORT, 'Invite receipt claims are immutable'); END;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
@@ -185,13 +187,21 @@ impl MigrationTrait for Migration {
                 ).await?;
             }
             DatabaseBackend::Sqlite => {
-                db.execute_unprepared("UPDATE auth_invites SET id = id WHERE 0").await?;
+                db.execute_unprepared("UPDATE auth_invites SET id = id WHERE 0")
+                    .await?;
             }
-            _ => return Err(DbErr::Migration("unsupported invitation authority backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported invitation authority backend".into(),
+                ));
+            }
         }
         let (shape, suffix) = match backend {
             DatabaseBackend::Postgres => ("token_hash ~ '^[0-9a-f]{64}$'", ""),
-            _ => ("typeof(token_hash) = 'text' AND length(token_hash) = 64 AND token_hash NOT GLOB '*[^0-9a-f]*'", " WITHOUT ROWID"),
+            _ => (
+                "typeof(token_hash) = 'text' AND length(token_hash) = 64 AND token_hash NOT GLOB '*[^0-9a-f]*'",
+                " WITHOUT ROWID",
+            ),
         };
         db.execute_unprepared(&format!(
             "CREATE TABLE auth_invite_digest_witnesses (
@@ -217,11 +227,20 @@ impl MigrationTrait for Migration {
             }
             DatabaseBackend::Sqlite => {
                 db.execute_unprepared(SQLITE_WITNESS).await?;
-                for (table, kind) in [("auth_invites", "issued"), ("auth_invite_consumptions", "consumed")] {
-                    let duplicate = if kind == "issued" { "" } else { " AND kind = 'consumed'" };
+                for (table, kind) in [
+                    ("auth_invites", "issued"),
+                    ("auth_invite_consumptions", "consumed"),
+                ] {
+                    let duplicate = if kind == "issued" {
+                        ""
+                    } else {
+                        " AND kind = 'consumed'"
+                    };
                     let ledger = if kind == "consumed" {
                         " OR EXISTS (SELECT 1 FROM auth_invites WHERE token_hash = OLD.token_hash)"
-                    } else { "" };
+                    } else {
+                        ""
+                    };
                     db.execute_unprepared(&format!(
                         "CREATE TRIGGER auth_invite_birth_guard_{kind} BEFORE INSERT ON {table}
                          WHEN typeof(NEW.token_hash) <> 'text' OR length(NEW.token_hash) <> 64
@@ -249,14 +268,18 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("permanent invitation authority cannot be discarded safely".into()))
+        Err(DbErr::Migration(
+            "permanent invitation authority cannot be discarded safely".into(),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm_migration::sea_orm::{Database, DatabaseConnection, DatabaseTransaction, TransactionTrait};
+    use sea_orm_migration::sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, TransactionTrait,
+    };
 
     const TENANT: &str = "10000000-0000-0000-0000-000000000001";
     const USER: &str = "20000000-0000-0000-0000-000000000001";
@@ -296,7 +319,9 @@ mod tests {
     async fn tx(db: &DatabaseConnection, schema: Option<&str>) -> DatabaseTransaction {
         let tx = db.begin().await.unwrap();
         if let Some(schema) = schema {
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
         }
         tx
     }
@@ -316,7 +341,9 @@ mod tests {
             format!("UPDATE auth_invites SET issuer_recovery_revision = 3 WHERE id = '{LIVE}'"),
             format!("UPDATE auth_invites SET module_policy_binding = 'new' WHERE id = '{LIVE}'"),
             format!("UPDATE auth_invites SET issued_by = NULL WHERE id = '{LIVE}'"),
-            format!("UPDATE auth_invite_consumptions SET expires_at = '2000-01-01' WHERE id = '{LIVE}'"),
+            format!(
+                "UPDATE auth_invite_consumptions SET expires_at = '2000-01-01' WHERE id = '{LIVE}'"
+            ),
             format!("DELETE FROM auth_invite_consumptions WHERE id = '{LIVE}'"),
             format!("DELETE FROM auth_invite_consumptions WHERE id = '{OLD}'"),
             format!("DELETE FROM auth_invites WHERE id = '{LIVE}'"),
@@ -335,21 +362,37 @@ mod tests {
             "INSERT INTO auth_invite_consumptions VALUES ('{FRESH}', '{TENANT}', '{old}', 'old@example.test', 'customer', NULL, '2099-01-01', '2000-01-01')"
         )).await;
         // Failed birth must not permanently consume a digest.
-        let birth = format!("INSERT INTO auth_invites VALUES ('{FRESH}', '{TENANT}', '{fresh}', 'fresh@example.test', 'customer', '{USER}', '2000-01-01', '2099-01-01', NULL, 1, 2, 'grant', 'policy')");
+        let birth = format!(
+            "INSERT INTO auth_invites VALUES ('{FRESH}', '{TENANT}', '{fresh}', 'fresh@example.test', 'customer', '{USER}', '2000-01-01', '2099-01-01', NULL, 1, 2, 'grant', 'policy')"
+        );
         let tx1 = tx(db, schema).await;
         tx1.execute_unprepared(&birth).await.unwrap();
         tx1.rollback().await.unwrap();
         let tx1 = tx(db, schema).await;
         tx1.execute_unprepared(&birth).await.unwrap();
-        tx1.execute_unprepared(&format!("DELETE FROM users WHERE id = '{USER}'")).await.unwrap();
-        let row = tx1.query_one_raw(sea_orm_migration::sea_orm::Statement::from_string(
-            db.get_database_backend(), "SELECT COUNT(*) AS count FROM auth_invites WHERE issued_by IS NULL",
-        )).await.unwrap().unwrap();
+        tx1.execute_unprepared(&format!("DELETE FROM users WHERE id = '{USER}'"))
+            .await
+            .unwrap();
+        let row = tx1
+            .query_one_raw(sea_orm_migration::sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS count FROM auth_invites WHERE issued_by IS NULL",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "count").unwrap(), 2);
-        tx1.execute_unprepared(&format!("DELETE FROM tenants WHERE id = '{TENANT}'")).await.unwrap();
-        let row = tx1.query_one_raw(sea_orm_migration::sea_orm::Statement::from_string(
-            db.get_database_backend(), "SELECT COUNT(*) AS count FROM auth_invite_digest_witnesses",
-        )).await.unwrap().unwrap();
+        tx1.execute_unprepared(&format!("DELETE FROM tenants WHERE id = '{TENANT}'"))
+            .await
+            .unwrap();
+        let row = tx1
+            .query_one_raw(sea_orm_migration::sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS count FROM auth_invite_digest_witnesses",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "count").unwrap(), 5);
         tx1.commit().await.unwrap();
     }
@@ -357,7 +400,9 @@ mod tests {
     #[tokio::test]
     async fn sqlite_invite_terminal_claims_survive_retention_and_cascade() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("PRAGMA foreign_keys = ON").await.unwrap();
+        db.execute_unprepared("PRAGMA foreign_keys = ON")
+            .await
+            .unwrap();
         db.execute_unprepared(&fixture()).await.unwrap();
         let setup = db.begin().await.unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
@@ -376,29 +421,47 @@ mod tests {
         reject(&db, None, &format!(
             "INSERT OR IGNORE INTO auth_invite_consumptions VALUES ('{FRESH}', '{TENANT}', 'malformed', 'fresh@example.test', 'customer', NULL, '2099-01-01', '2000-01-01')"
         )).await;
-        reject(&db, None, "INSERT OR IGNORE INTO auth_invite_digest_witnesses VALUES ('issued', 'malformed')").await;
+        reject(
+            &db,
+            None,
+            "INSERT OR IGNORE INTO auth_invite_digest_witnesses VALUES ('issued', 'malformed')",
+        )
+        .await;
         exercise(&db, None).await;
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_invite_terminal_claims_survive_retention_and_cascade() {
-        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         let schema = format!("invite_terminal_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = tx(&db, Some(&schema)).await;
         setup.execute_unprepared(&fixture()).await.unwrap();
         super::super::m20261128_000001_fence_invite_consumption_keys::Migration
-            .up(&SchemaManager::new(&setup)).await.unwrap();
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         setup.commit().await.unwrap();
-        for table in ["auth_invites", "auth_invite_consumptions", "auth_invite_digest_witnesses"] {
+        for table in [
+            "auth_invites",
+            "auth_invite_consumptions",
+            "auth_invite_digest_witnesses",
+        ] {
             reject(&db, Some(&schema), &format!("TRUNCATE {table}")).await;
         }
         // A concurrent deletion owns the old UUID even if a new writer
         // supplies a different digest. It must not wait at the unique index.
         let owner = tx(&db, Some(&schema)).await;
-        owner.execute_unprepared(&format!("DELETE FROM auth_invites WHERE id = '{OLD}'")).await.unwrap();
+        owner
+            .execute_unprepared(&format!("DELETE FROM auth_invites WHERE id = '{OLD}'"))
+            .await
+            .unwrap();
         let writer = tx(&db, Some(&schema)).await;
         let error = tokio::time::timeout(
             std::time::Duration::from_secs(3),
@@ -408,12 +471,17 @@ mod tests {
             )),
         ).await.expect("issuance identity contention must not wait").unwrap_err();
         assert_eq!(
-            rustok_core::resilience::retry::PostgresTransactionConflict::classify(DatabaseBackend::Postgres, &error),
+            rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                DatabaseBackend::Postgres,
+                &error
+            ),
             Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
         );
         writer.rollback().await.unwrap();
         owner.rollback().await.unwrap();
         exercise(&db, Some(&schema)).await;
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

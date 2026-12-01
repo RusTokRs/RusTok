@@ -295,14 +295,13 @@ async fn load_form_overrides<C>(
 where
     C: ConnectionTrait + AsTaxonomyConnection,
 {
-    let Some(form) =
-        ProductCatalogSchemaService::load_effective_form_for_product_in(
-            db,
-            taxonomy_port,
-            tenant_id,
-            product_id,
-        )
-            .await?
+    let Some(form) = ProductCatalogSchemaService::load_effective_form_for_product_in(
+        db,
+        taxonomy_port,
+        tenant_id,
+        product_id,
+    )
+    .await?
     else {
         return Ok(HashMap::new());
     };

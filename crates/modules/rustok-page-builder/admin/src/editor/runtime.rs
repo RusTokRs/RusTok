@@ -392,17 +392,17 @@ impl AdminEditorRuntime {
 
         let result: Option<Result<(Vec<AdminCanvasEffect>, bool), crate::AdminCanvasError>> =
             self.controller.try_update(|controller| {
-            let before_revision = {
-                let revision = controller.editor().revision();
-                (revision.project_hash, revision.command_sequence)
-            };
-            let effects = controller.dispatch(intent)?;
-            let after_revision = {
-                let revision = controller.editor().revision();
-                (revision.project_hash, revision.command_sequence)
-            };
-            Ok((effects, before_revision != after_revision))
-        });
+                let before_revision = {
+                    let revision = controller.editor().revision();
+                    (revision.project_hash, revision.command_sequence)
+                };
+                let effects = controller.dispatch(intent)?;
+                let after_revision = {
+                    let revision = controller.editor().revision();
+                    (revision.project_hash, revision.command_sequence)
+                };
+                Ok((effects, before_revision != after_revision))
+            });
         let Some(result) = result else {
             self.last_error.set(Some(
                 "Page Builder controller is no longer available".to_string(),

@@ -55,7 +55,9 @@ pub enum ArtifactPermissionAssignmentError {
     IdempotencyConflict,
     #[error("artifact permission operation is currently in progress; retry with the same key")]
     OperationBusy,
-    #[error("artifact permission operation key was consumed but its receipt is no longer available")]
+    #[error(
+        "artifact permission operation key was consumed but its receipt is no longer available"
+    )]
     OperationRetired,
     #[error("role does not exist in the requested tenant")]
     RoleNotFound,
@@ -411,14 +413,19 @@ async fn lock_operation_key(
     }
     tx.execute_unprepared(
         "LOCK TABLE rbac_artifact_role_permission_operations IN ROW EXCLUSIVE MODE NOWAIT",
-    ).await.map_err(database_error)?;
+    )
+    .await
+    .map_err(database_error)?;
     let row = tx.query_one_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "SELECT pg_try_advisory_xact_lock(hashtextextended('rustok:rbac-artifact-operation:' || $1::uuid::text || ':' || $2::text, 0)) AS acquired",
         vec![command.tenant_id.into(), command.idempotency_key.clone().into()],
     )).await.map_err(database_error)?
         .ok_or_else(|| database_error("artifact operation fence returned no row"))?;
-    if !row.try_get::<bool>("", "acquired").map_err(database_error)? {
+    if !row
+        .try_get::<bool>("", "acquired")
+        .map_err(database_error)?
+    {
         return Err(ArtifactPermissionAssignmentError::OperationBusy);
     }
     Ok(())
@@ -434,7 +441,9 @@ async fn operation_key_consumed(
         // maintenance DDL instead of waiting on a new late relation lock.
         tx.execute_unprepared(
             "LOCK TABLE rbac_artifact_operation_witnesses IN ACCESS SHARE MODE NOWAIT",
-        ).await.map_err(database_error)?;
+        )
+        .await
+        .map_err(database_error)?;
     }
     let tenant: sea_orm::Value = match backend {
         DbBackend::Postgres => command.tenant_id.into(),
@@ -602,9 +611,12 @@ async fn resolve_artifact_permission_identity(
     let backend = transaction.get_database_backend();
     let requested_scope_key = scope_key(command.scope, command.tenant_id);
     if backend == DbBackend::Postgres {
-        transaction.execute_unprepared(
-            "LOCK TABLE rbac_artifact_permission_definitions IN ROW SHARE MODE NOWAIT",
-        ).await.map_err(database_error)?;
+        transaction
+            .execute_unprepared(
+                "LOCK TABLE rbac_artifact_permission_definitions IN ROW SHARE MODE NOWAIT",
+            )
+            .await
+            .map_err(database_error)?;
     }
     let sql = placeholders(
         backend,
@@ -801,7 +813,8 @@ mod tests {
         use std::time::Duration;
 
         let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("rbac_operation_fence_{}", Uuid::new_v4().simple());
         db.execute_unprepared(&format!(
@@ -810,7 +823,10 @@ mod tests {
 
         let original = command(ArtifactPermissionAssignmentScope::Tenant);
         let holder = db.begin().await.unwrap();
-        holder.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        holder
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         lock_operation_key(&holder, &original).await.unwrap();
         lock_operation_key(&holder, &original).await.unwrap();
 
@@ -818,16 +834,26 @@ mod tests {
         competing.role_id = Uuid::new_v4();
         competing.actor_id = Uuid::new_v4();
         let contender = db.begin().await.unwrap();
-        contender.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        contender
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         assert_eq!(
-            tokio::time::timeout(Duration::from_secs(3), lock_operation_key(&contender, &competing))
-                .await.expect("late receipt fence must not wait"),
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                lock_operation_key(&contender, &competing)
+            )
+            .await
+            .expect("late receipt fence must not wait"),
             Err(ArtifactPermissionAssignmentError::OperationBusy),
         );
         contender.rollback().await.unwrap();
 
         let unrelated = db.begin().await.unwrap();
-        unrelated.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        unrelated
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         competing.tenant_id = Uuid::new_v4();
         lock_operation_key(&unrelated, &competing).await.unwrap();
         competing.tenant_id = original.tenant_id;
@@ -837,10 +863,15 @@ mod tests {
         holder.rollback().await.unwrap();
 
         let fresh = db.begin().await.unwrap();
-        fresh.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        fresh
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         lock_operation_key(&fresh, &original).await.unwrap();
         fresh.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[test]

@@ -93,11 +93,18 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         match manager.get_database_backend() {
             DatabaseBackend::Postgres => {
-                manager.get_connection().execute_unprepared(POSTGRES).await?;
+                manager
+                    .get_connection()
+                    .execute_unprepared(POSTGRES)
+                    .await?;
             }
             // SQLite serializes writers; existing FK checks remain authoritative.
             DatabaseBackend::Sqlite => {}
-            _ => return Err(DbErr::Migration("unsupported RBAC artifact catalog backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported RBAC artifact catalog backend".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -108,7 +115,9 @@ impl MigrationTrait for Migration {
                 "RBAC artifact catalog parent fences cannot be downgraded safely".into(),
             )),
             DatabaseBackend::Sqlite => Ok(()),
-            _ => Err(DbErr::Migration("unsupported RBAC artifact catalog backend".into())),
+            _ => Err(DbErr::Migration(
+                "unsupported RBAC artifact catalog backend".into(),
+            )),
         }
     }
 }
@@ -116,24 +125,36 @@ impl MigrationTrait for Migration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, IsolationLevel, TransactionTrait};
+    use sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, IsolationLevel, TransactionTrait,
+    };
     use std::time::Duration;
     use uuid::Uuid;
 
     async fn tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
-        let tx = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; SET LOCAL statement_timeout = '3s'"))
-            .await.unwrap();
+        let tx = db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await
+            .unwrap();
+        tx.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; SET LOCAL statement_timeout = '3s'"
+        ))
+        .await
+        .unwrap();
         tx
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_artifact_catalog_parent_fences_reject_late_row_and_relation_locks() {
-        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("rbac_catalog_fence_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = tx(&db, &schema).await;
         let id = Uuid::new_v4();
         let other = Uuid::new_v4();
@@ -187,23 +208,54 @@ mod tests {
              INSERT INTO roles VALUES ('{id}','{other}');"
         )).await.unwrap();
         let manager = SchemaManager::new(&setup);
-        crate::m20261127_000006_fence_rbac_relation_parents::Migration.up(&manager).await.unwrap();
+        crate::m20261127_000006_fence_rbac_relation_parents::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         Migration.up(&manager).await.unwrap();
         setup.commit().await.unwrap();
 
         let cases = [
-            ("rbac_artifact_permission_installations", format!("INSERT INTO rbac_artifact_permission_definitions VALUES ('{other}','{id}','platform','sample','digest')")),
-            ("rbac_artifact_permission_definitions", format!("INSERT INTO rbac_artifact_permission_translations VALUES ('{other}','{id}','new')")),
-            ("rbac_artifact_release_permission_definitions", format!("INSERT INTO rbac_artifact_release_permission_translations VALUES ('{other}','{id}','new')")),
+            (
+                "rbac_artifact_permission_installations",
+                format!(
+                    "INSERT INTO rbac_artifact_permission_definitions VALUES ('{other}','{id}','platform','sample','digest')"
+                ),
+            ),
+            (
+                "rbac_artifact_permission_definitions",
+                format!(
+                    "INSERT INTO rbac_artifact_permission_translations VALUES ('{other}','{id}','new')"
+                ),
+            ),
+            (
+                "rbac_artifact_release_permission_definitions",
+                format!(
+                    "INSERT INTO rbac_artifact_release_permission_translations VALUES ('{other}','{id}','new')"
+                ),
+            ),
         ];
         for (parent, insert) in cases {
-            for lock in [format!("SELECT 1 FROM {parent} FOR UPDATE"), format!("LOCK TABLE {parent} IN ACCESS EXCLUSIVE MODE")] {
+            for lock in [
+                format!("SELECT 1 FROM {parent} FOR UPDATE"),
+                format!("LOCK TABLE {parent} IN ACCESS EXCLUSIVE MODE"),
+            ] {
                 let holder = tx(&db, &schema).await;
                 holder.execute_unprepared(&lock).await.unwrap();
                 let writer = tx(&db, &schema).await;
-                let error = tokio::time::timeout(Duration::from_secs(5), writer.execute_unprepared(&insert))
-                    .await.expect("late catalog parent must not wait").unwrap_err();
-                assert!(error.to_string().contains("RBAC artifact catalog parent fence busy"), "{error}");
+                let error = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    writer.execute_unprepared(&insert),
+                )
+                .await
+                .expect("late catalog parent must not wait")
+                .unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .contains("RBAC artifact catalog parent fence busy"),
+                    "{error}"
+                );
                 writer.rollback().await.unwrap();
                 holder.rollback().await.unwrap();
             }
@@ -213,7 +265,10 @@ mod tests {
         }
 
         // Exercise both existing triggers, not just the new catalog trigger.
-        for table in ["rbac_artifact_role_permissions", "rbac_artifact_role_permission_operations"] {
+        for table in [
+            "rbac_artifact_role_permissions",
+            "rbac_artifact_role_permission_operations",
+        ] {
             let insert = format!(
                 "INSERT INTO {table} VALUES ('{id}','{other}','{id}','{id}','platform','{id}')"
             );
@@ -225,9 +280,19 @@ mod tests {
                     let holder = tx(&db, &schema).await;
                     holder.execute_unprepared(&lock).await.unwrap();
                     let writer = tx(&db, &schema).await;
-                    let error = tokio::time::timeout(Duration::from_secs(5), writer.execute_unprepared(&insert))
-                        .await.expect("late assignment parent must not wait").unwrap_err();
-                    assert!(error.to_string().contains("RBAC artifact authority parent fence busy"), "{error}");
+                    let error = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        writer.execute_unprepared(&insert),
+                    )
+                    .await
+                    .expect("late assignment parent must not wait")
+                    .unwrap_err();
+                    assert!(
+                        error
+                            .to_string()
+                            .contains("RBAC artifact authority parent fence busy"),
+                        "{error}"
+                    );
                     writer.rollback().await.unwrap();
                     holder.rollback().await.unwrap();
                 }
@@ -242,16 +307,31 @@ mod tests {
 
             // A different tenant cannot reuse the actor/role FK identity.
             let writer = tx(&db, &schema).await;
-            let wrong = format!("INSERT INTO {table} VALUES ('{id}','{id}','{id}','{id}','platform','{id}')");
+            let wrong = format!(
+                "INSERT INTO {table} VALUES ('{id}','{id}','{id}','{id}','platform','{id}')"
+            );
             let error = writer.execute_unprepared(&wrong).await.unwrap_err();
-            assert!(error.to_string().contains("RBAC artifact actor parent missing"), "{error}");
+            assert!(
+                error
+                    .to_string()
+                    .contains("RBAC artifact actor parent missing"),
+                "{error}"
+            );
             writer.rollback().await.unwrap();
         }
 
         let holder = tx(&db, &schema).await;
-        holder.execute_unprepared("SELECT 1 FROM rbac_artifact_permission_definitions FOR UPDATE").await.unwrap();
+        holder
+            .execute_unprepared("SELECT 1 FROM rbac_artifact_permission_definitions FOR UPDATE")
+            .await
+            .unwrap();
         let writer = tx(&db, &schema).await;
-        writer.execute_unprepared("UPDATE rbac_artifact_permission_translations SET label = 'localized'").await.unwrap();
+        writer
+            .execute_unprepared(
+                "UPDATE rbac_artifact_permission_translations SET label = 'localized'",
+            )
+            .await
+            .unwrap();
         writer.commit().await.unwrap();
         holder.rollback().await.unwrap();
 
@@ -259,8 +339,15 @@ mod tests {
         let error = writer.execute_unprepared(&format!(
             "INSERT INTO rbac_artifact_permission_definitions VALUES ('{other}','{id}','platform','wrong','digest')"
         )).await.unwrap_err();
-        assert!(error.to_string().contains("RBAC artifact catalog parent missing or invisible"), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("RBAC artifact catalog parent missing or invisible"),
+            "{error}"
+        );
         writer.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

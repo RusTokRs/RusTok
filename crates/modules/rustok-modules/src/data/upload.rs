@@ -235,9 +235,7 @@ where
         self.authorizer
             .authorize_data(
                 scope,
-                ArtifactDataAccess::ObjectWrite {
-                    name: session.name,
-                },
+                ArtifactDataAccess::ObjectWrite { name: session.name },
             )
             .await?;
         let quota = self.quota.validate()?;
@@ -269,11 +267,8 @@ where
             )
             .await
         {
-            delete_uploaded_object_best_effort(
-                &self.storage,
-                &Path::from(stored_path.as_str()),
-            )
-            .await;
+            delete_uploaded_object_best_effort(&self.storage, &Path::from(stored_path.as_str()))
+                .await;
             return Err(storage_error(error));
         }
 
@@ -473,11 +468,8 @@ where
             return Err(error);
         }
         if !inserted {
-            delete_uploaded_object_best_effort(
-                &self.storage,
-                &Path::from(stored_path.as_str()),
-            )
-            .await;
+            delete_uploaded_object_best_effort(&self.storage, &Path::from(stored_path.as_str()))
+                .await;
         }
         Ok(())
     }
@@ -654,16 +646,22 @@ where
             )
             .await);
         }
-        let rows = transaction.query_all_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT storage_key FROM module_artifact_data_object_upload_chunks
+        let rows = transaction
+            .query_all_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT storage_key FROM module_artifact_data_object_upload_chunks
                  WHERE tenant_id = {} AND session_id = {}",
-                backend.placeholder(1),
-                backend.placeholder(2),
-            ),
-            vec![backend.uuid_value(scope.tenant_id), backend.uuid_value(request.session_id)],
-        )).await.map_err(storage_error)?;
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                ),
+                vec![
+                    backend.uuid_value(scope.tenant_id),
+                    backend.uuid_value(request.session_id),
+                ],
+            ))
+            .await
+            .map_err(storage_error)?;
         for row in rows {
             let key: String = row.try_get("", "storage_key").map_err(storage_error)?;
             queue_artifact_data_object_gc_candidate(
@@ -674,21 +672,25 @@ where
             )
             .await?;
         }
-        transaction.execute_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "DELETE FROM module_artifact_data_object_upload_chunks
+        transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "DELETE FROM module_artifact_data_object_upload_chunks
                  WHERE tenant_id = {} AND session_id = {}",
-                backend.placeholder(1),
-                backend.placeholder(2),
-            ),
-            vec![backend.uuid_value(scope.tenant_id), backend.uuid_value(request.session_id)],
-        )).await.map_err(storage_error)?;
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                ),
+                vec![
+                    backend.uuid_value(scope.tenant_id),
+                    backend.uuid_value(request.session_id),
+                ],
+            ))
+            .await
+            .map_err(storage_error)?;
         commit_artifact_data_effect(transaction, guard).await?;
         Ok(object)
     }
-
-
 }
 
 fn validate_upload_chunk_request(

@@ -98,7 +98,11 @@ END $$;
 async fn install_sqlite(db: &impl ConnectionTrait) -> Result<(), DbErr> {
     for (event, row, predicate) in [
         ("INSERT", "NEW", ""),
-        ("UPDATE", "NEW", "WHEN NEW.status IS NOT OLD.status OR NEW.checksum_sha256 IS NOT OLD.checksum_sha256"),
+        (
+            "UPDATE",
+            "NEW",
+            "WHEN NEW.status IS NOT OLD.status OR NEW.checksum_sha256 IS NOT OLD.checksum_sha256",
+        ),
         ("DELETE", "OLD", ""),
     ] {
         db.execute_unprepared(&format!(
@@ -137,7 +141,9 @@ async fn install_sqlite(db: &impl ConnectionTrait) -> Result<(), DbErr> {
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
@@ -158,7 +164,10 @@ impl MigrationTrait for Migration {
                 ""
             }
             SupportedBackend::Sqlite => {
-                db.execute_unprepared("UPDATE registry_module_releases SET status = status WHERE 1 = 0").await?;
+                db.execute_unprepared(
+                    "UPDATE registry_module_releases SET status = status WHERE 1 = 0",
+                )
+                .await?;
                 " AND typeof(w.revision) = 'integer'"
             }
         };
@@ -170,17 +179,23 @@ impl MigrationTrait for Migration {
                      LIMIT 1"),
         )).await?;
         if invalid.is_some() {
-            return Err(DbErr::Migration("registry release witness missing or invalid; offline recovery required".into()));
+            return Err(DbErr::Migration(
+                "registry release witness missing or invalid; offline recovery required".into(),
+            ));
         }
         match backend {
-            SupportedBackend::Postgres => { db.execute_unprepared(POSTGRES).await?; }
+            SupportedBackend::Postgres => {
+                db.execute_unprepared(POSTGRES).await?;
+            }
             SupportedBackend::Sqlite => install_sqlite(db).await?,
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("registry witness effect integrity cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "registry witness effect integrity cannot be downgraded safely".into(),
+        ))
     }
 }
 
@@ -189,11 +204,21 @@ mod tests {
     use super::*;
     use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, DbBackend, TransactionTrait};
 
-    const EXISTING: &str = "INSERT INTO registry_module_releases VALUES ('r', 'sample', '1.0.0', 'active', 'digest')";
-    const FRESH: &str = "INSERT INTO registry_module_releases VALUES ('n', 'fresh', '1.0.0', 'active', 'digest')";
+    const EXISTING: &str =
+        "INSERT INTO registry_module_releases VALUES ('r', 'sample', '1.0.0', 'active', 'digest')";
+    const FRESH: &str =
+        "INSERT INTO registry_module_releases VALUES ('n', 'fresh', '1.0.0', 'active', 'digest')";
     const SUPPRESSED: &[(&str, &str, &str)] = &[
-        ("registry_release_authority_revisions", "UPDATE", "UPDATE registry_module_releases SET status = 'yanked'"),
-        ("registry_release_authority_revisions", "UPDATE", "DELETE FROM registry_module_releases"),
+        (
+            "registry_release_authority_revisions",
+            "UPDATE",
+            "UPDATE registry_module_releases SET status = 'yanked'",
+        ),
+        (
+            "registry_release_authority_revisions",
+            "UPDATE",
+            "DELETE FROM registry_module_releases",
+        ),
         ("registry_release_authority_revisions", "INSERT", FRESH),
         ("module_artifact_activation_locks", "INSERT", FRESH),
     ];
@@ -207,31 +232,73 @@ mod tests {
                 PRIMARY KEY (scope_kind, scope_tenant_key, slug));
              CREATE TABLE registry_module_releases (
                 id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL,
-                status TEXT NOT NULL, checksum_sha256 TEXT, UNIQUE(slug, version))"
-        ).await.unwrap();
-        super::super::m20261127_000096_registry_release_authority::Migration.up(manager).await.unwrap();
-        super::super::m20261127_000098_registry_platform_lock_order::Migration.up(manager).await.unwrap();
-        super::super::m20261127_000101_registry_authority_witness_integrity::Migration.up(manager).await.unwrap();
-        super::super::m20261128_000107_activation_fence_integrity::Migration.up(manager).await.unwrap();
+                status TEXT NOT NULL, checksum_sha256 TEXT, UNIQUE(slug, version))",
+        )
+        .await
+        .unwrap();
+        super::super::m20261127_000096_registry_release_authority::Migration
+            .up(manager)
+            .await
+            .unwrap();
+        super::super::m20261127_000098_registry_platform_lock_order::Migration
+            .up(manager)
+            .await
+            .unwrap();
+        super::super::m20261127_000101_registry_authority_witness_integrity::Migration
+            .up(manager)
+            .await
+            .unwrap();
+        super::super::m20261128_000107_activation_fence_integrity::Migration
+            .up(manager)
+            .await
+            .unwrap();
         db.execute_unprepared(EXISTING).await.unwrap();
     }
 
     async fn count(db: &impl ConnectionTrait, sql: &str) -> i64 {
-        db.query_one_raw(Statement::from_string(db.get_database_backend(), sql.to_owned()))
-            .await.unwrap().unwrap().try_get("", "value").unwrap()
+        db.query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            sql.to_owned(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "value")
+        .unwrap()
     }
 
     async fn assert_original(db: &impl ConnectionTrait) {
         assert_eq!(count(db, "SELECT COUNT(*) AS value FROM registry_module_releases WHERE status = 'active' AND id = 'r'").await, 1);
-        assert_eq!(count(db, "SELECT COUNT(*) AS value FROM registry_module_releases").await, 1);
+        assert_eq!(
+            count(db, "SELECT COUNT(*) AS value FROM registry_module_releases").await,
+            1
+        );
         assert_eq!(count(db, "SELECT revision AS value FROM registry_release_authority_revisions WHERE slug = 'sample'").await, 1);
-        assert_eq!(count(db, "SELECT COUNT(*) AS value FROM registry_release_authority_revisions").await, 1);
-        assert_eq!(count(db, "SELECT COUNT(*) AS value FROM module_artifact_activation_locks").await, 1);
+        assert_eq!(
+            count(
+                db,
+                "SELECT COUNT(*) AS value FROM registry_release_authority_revisions"
+            )
+            .await,
+            1
+        );
+        assert_eq!(
+            count(
+                db,
+                "SELECT COUNT(*) AS value FROM module_artifact_activation_locks"
+            )
+            .await,
+            1
+        );
     }
 
     async fn advance_normally(db: &impl ConnectionTrait) {
-        db.execute_unprepared("UPDATE registry_module_releases SET status = 'yanked'").await.unwrap();
-        db.execute_unprepared("DELETE FROM registry_module_releases").await.unwrap();
+        db.execute_unprepared("UPDATE registry_module_releases SET status = 'yanked'")
+            .await
+            .unwrap();
+        db.execute_unprepared("DELETE FROM registry_module_releases")
+            .await
+            .unwrap();
         db.execute_unprepared(EXISTING).await.unwrap();
         assert_eq!(count(db, "SELECT revision AS value FROM registry_release_authority_revisions WHERE slug = 'sample'").await, 4);
         db.execute_unprepared(FRESH).await.unwrap();
@@ -247,11 +314,15 @@ mod tests {
             db.execute_unprepared(&format!(
                 "CREATE TRIGGER suppress_effect BEFORE {event} ON {table}
                  BEGIN SELECT RAISE(IGNORE); END"
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
             let error = db.execute_unprepared(statement).await.unwrap_err();
             assert!(error.to_string().contains("failed"), "{error}");
             assert_original(&db).await;
-            db.execute_unprepared("DROP TRIGGER suppress_effect").await.unwrap();
+            db.execute_unprepared("DROP TRIGGER suppress_effect")
+                .await
+                .unwrap();
         }
         advance_normally(&db).await;
     }
@@ -263,15 +334,27 @@ mod tests {
         Migration.up(&SchemaManager::new(&db)).await.unwrap();
         db.execute_unprepared(
             "CREATE TRIGGER suppress_effect BEFORE INSERT ON module_artifact_activation_locks
-             BEGIN SELECT RAISE(IGNORE); END"
-        ).await.unwrap();
+             BEGIN SELECT RAISE(IGNORE); END",
+        )
+        .await
+        .unwrap();
         let tx = db.begin().await.unwrap();
         crate::installation::acquire_artifact_activation_lock(
-            &tx, &crate::ModuleInstallationScope::Platform, "sample",
-        ).await.unwrap();
-        assert!(crate::installation::acquire_artifact_activation_lock(
-            &tx, &crate::ModuleInstallationScope::Platform, "fresh",
-        ).await.is_err());
+            &tx,
+            &crate::ModuleInstallationScope::Platform,
+            "sample",
+        )
+        .await
+        .unwrap();
+        assert!(
+            crate::installation::acquire_artifact_activation_lock(
+                &tx,
+                &crate::ModuleInstallationScope::Platform,
+                "fresh",
+            )
+            .await
+            .is_err()
+        );
         tx.rollback().await.unwrap();
         assert_original(&db).await;
     }
@@ -284,29 +367,40 @@ mod tests {
         // trigger implementation; do not silently manufacture its history.
         db.execute_unprepared(
             "CREATE TRIGGER suppress_effect BEFORE INSERT ON registry_release_authority_revisions
-             BEGIN SELECT RAISE(IGNORE); END"
-        ).await.unwrap();
+             BEGIN SELECT RAISE(IGNORE); END",
+        )
+        .await
+        .unwrap();
         db.execute_unprepared(FRESH).await.unwrap();
         let tx = db.begin().await.unwrap();
         let error = Migration.up(&SchemaManager::new(&tx)).await.unwrap_err();
-        assert!(error.to_string().contains("offline recovery required"), "{error}");
+        assert!(
+            error.to_string().contains("offline recovery required"),
+            "{error}"
+        );
         tx.rollback().await.unwrap();
         assert_eq!(count(&db, "SELECT COUNT(*) AS value FROM registry_release_authority_revisions WHERE slug = 'fresh'").await, 0);
     }
 
     async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = crate::backend::begin_fenced_transaction(db).await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_registry_mutations_abort_if_witness_or_fence_write_is_suppressed() {
-        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("registry_effect_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let initial = transaction(&db, &schema).await;
         setup(&SchemaManager::new(&initial)).await;
         Migration.up(&SchemaManager::new(&initial)).await.unwrap();
@@ -320,7 +414,9 @@ mod tests {
             tx.execute_unprepared(&format!(
                 "CREATE TRIGGER suppress_effect BEFORE {event} ON {table}
                  FOR EACH ROW EXECUTE FUNCTION suppress_effect()"
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
             tx.commit().await.unwrap();
             let tx = transaction(&db, &schema).await;
             let error = tx.execute_unprepared(statement).await.unwrap_err();
@@ -328,7 +424,10 @@ mod tests {
             tx.rollback().await.unwrap();
             let verify = transaction(&db, &schema).await;
             assert_original(&verify).await;
-            verify.execute_unprepared(&format!("DROP TRIGGER suppress_effect ON {table}")).await.unwrap();
+            verify
+                .execute_unprepared(&format!("DROP TRIGGER suppress_effect ON {table}"))
+                .await
+                .unwrap();
             verify.commit().await.unwrap();
         }
         // The canonical activation lock helper must not claim success
@@ -338,21 +437,36 @@ mod tests {
             tx.execute_unprepared(&format!(
                 "CREATE TRIGGER suppress_effect BEFORE {event} ON module_artifact_activation_locks
                  FOR EACH ROW EXECUTE FUNCTION suppress_effect()"
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
             tx.commit().await.unwrap();
             let tx = transaction(&db, &schema).await;
-            assert!(crate::installation::acquire_artifact_activation_lock(
-                &tx, &crate::ModuleInstallationScope::Platform, slug,
-            ).await.is_err());
+            assert!(
+                crate::installation::acquire_artifact_activation_lock(
+                    &tx,
+                    &crate::ModuleInstallationScope::Platform,
+                    slug,
+                )
+                .await
+                .is_err()
+            );
             tx.rollback().await.unwrap();
             let verify = transaction(&db, &schema).await;
             assert_original(&verify).await;
-            verify.execute_unprepared("DROP TRIGGER suppress_effect ON module_artifact_activation_locks").await.unwrap();
+            verify
+                .execute_unprepared(
+                    "DROP TRIGGER suppress_effect ON module_artifact_activation_locks",
+                )
+                .await
+                .unwrap();
             verify.commit().await.unwrap();
         }
         let tx = transaction(&db, &schema).await;
         advance_normally(&tx).await;
         tx.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

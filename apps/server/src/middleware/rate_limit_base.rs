@@ -9,7 +9,6 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use std::collections::{HashMap, VecDeque};
 use once_cell::sync::Lazy;
 use redis::Script;
 use rustok_telemetry::metrics::{
@@ -17,6 +16,7 @@ use rustok_telemetry::metrics::{
 };
 use rustok_web::ErrorBody;
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -205,7 +205,11 @@ impl MemoryRateLimitState {
     }
 
     fn expire(&mut self, now: Instant) {
-        while self.deadlines.front().is_some_and(|(deadline, _)| *deadline <= now) {
+        while self
+            .deadlines
+            .front()
+            .is_some_and(|(deadline, _)| *deadline <= now)
+        {
             if let Some((_, key)) = self.deadlines.pop_front() {
                 self.requests.remove(&key);
             }
@@ -476,7 +480,9 @@ impl RateLimiter {
         match &self.backend {
             RateLimiterBackend::Memory { .. } => Ok(()),
             RateLimiterBackend::Redis {
-                client, connection, key_prefix,
+                client,
+                connection,
+                key_prefix,
             } => {
                 // PING proves connectivity, not the ability to charge an
                 // actual quota. Exercise both creation and increment using
@@ -504,7 +510,8 @@ impl RateLimiter {
                             .await?;
                         Ok::<_, redis::RedisError>((first, second))
                     },
-                ).await?;
+                )
+                .await?;
                 validate_redis_health_probe(first, second)
             }
         }
@@ -866,17 +873,14 @@ fn decode_redis_rate_limit_result(
     Ok((current, (ttl as u64).div_ceil(1_000)))
 }
 
-fn validate_redis_health_probe(
-    first: (i64, i64),
-    second: (i64, i64),
-) -> Result<(), String> {
+fn validate_redis_health_probe(first: (i64, i64), second: (i64, i64)) -> Result<(), String> {
     let invalid = || "redis rate-limit health counter returned invalid evidence".to_string();
-    let (first_count, _) = decode_redis_rate_limit_result(
-        first.0, first.1, RATE_LIMIT_REDIS_HEALTH_WINDOW_MS,
-    ).map_err(|_| invalid())?;
-    let (second_count, _) = decode_redis_rate_limit_result(
-        second.0, second.1, RATE_LIMIT_REDIS_HEALTH_WINDOW_MS,
-    ).map_err(|_| invalid())?;
+    let (first_count, _) =
+        decode_redis_rate_limit_result(first.0, first.1, RATE_LIMIT_REDIS_HEALTH_WINDOW_MS)
+            .map_err(|_| invalid())?;
+    let (second_count, _) =
+        decode_redis_rate_limit_result(second.0, second.1, RATE_LIMIT_REDIS_HEALTH_WINDOW_MS)
+            .map_err(|_| invalid())?;
     if first_count != 1
         || second_count != 2
         || first.1 != RATE_LIMIT_REDIS_HEALTH_WINDOW_MS
@@ -983,9 +987,8 @@ pub async fn rate_limit_middleware(
     request: Request,
     next: Next,
 ) -> Result<Response, impl IntoResponse> {
-    let rate_limit_key = extract_client_id_for_request(
-        &headers, &request, &RequestTrustSettings::default(),
-    );
+    let rate_limit_key =
+        extract_client_id_for_request(&headers, &request, &RequestTrustSettings::default());
 
     let rate_limit_key_fingerprint = rate_limit_key_fingerprint(&rate_limit_key);
     debug!(
@@ -999,7 +1002,9 @@ pub async fn rate_limit_middleware(
         &headers,
         state.auth_config.as_ref(),
         state.trusted_auth_dimensions,
-    ).await {
+    )
+    .await
+    {
         Ok(info) => {
             let mut response = next.run(request).await;
             apply_rate_limit_headers(response.headers_mut(), &info);
@@ -1036,9 +1041,7 @@ pub async fn rate_limit_for_paths(
         return Ok(next.run(request).await);
     };
 
-    let rate_limit_key = extract_client_id_for_request(
-        &headers, &request, &state.request_trust,
-    );
+    let rate_limit_key = extract_client_id_for_request(&headers, &request, &state.request_trust);
 
     let rate_limit_key_fingerprint = rate_limit_key_fingerprint(&rate_limit_key);
     debug!(
@@ -1054,7 +1057,9 @@ pub async fn rate_limit_for_paths(
         &headers,
         state.auth_config.as_ref(),
         state.trusted_auth_dimensions,
-    ).await {
+    )
+    .await
+    {
         Ok(info) => {
             let mut response = next.run(request).await;
             apply_rate_limit_headers(response.headers_mut(), &info);
@@ -1193,7 +1198,10 @@ mod diagnostic_tests {
     #[test]
     fn redis_rate_limit_script_repairs_counters_without_expiry() {
         assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("if previous_ttl == -1 then"));
-        assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("redis.call('SET', KEYS[1], '1', 'PX', ARGV[1], 'NX')"));
+        assert!(
+            RATE_LIMIT_REDIS_SCRIPT_SOURCE
+                .contains("redis.call('SET', KEYS[1], '1', 'PX', ARGV[1], 'NX')")
+        );
         assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("redis.call('PEXPIRE'"));
         assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("redis.call('PTTL'"));
         assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("if ttl < 0 or ttl > window then"));

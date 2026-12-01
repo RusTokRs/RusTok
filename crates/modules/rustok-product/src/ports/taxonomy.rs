@@ -147,9 +147,7 @@ pub type SharedProductTaxonomyPort = Arc<dyn ProductTaxonomyPort>;
 
 /// Distribution binds the native provider to the host's database.
 #[derive(Clone, Copy)]
-pub struct ProductTaxonomyPortFactory(
-    pub fn(DatabaseConnection) -> SharedProductTaxonomyPort,
-);
+pub struct ProductTaxonomyPortFactory(pub fn(DatabaseConnection) -> SharedProductTaxonomyPort);
 
 /// Refuses Taxonomy-dependent operations when Product has no provider.
 #[derive(Debug, Default, Clone, Copy)]

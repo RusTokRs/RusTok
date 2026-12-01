@@ -12,8 +12,8 @@ use rustok_api::{
     normalize_locale_tag,
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, IsolationLevel,
-    Statement, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, IsolationLevel, Statement,
+    TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -252,15 +252,20 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
         // preview evidence, not the conflict fence required by grant carry.
         let backend = self.db.get_database_backend();
         let transaction = match backend {
-            DbBackend::Postgres => self.db
-                .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
-                .await,
+            DbBackend::Postgres => {
+                self.db
+                    .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
+                    .await
+            }
             DbBackend::Sqlite => self.db.begin().await,
-            _ => return Err(PortError::validation(
-                "rbac.artifact_permission_backend_unsupported",
-                format!("artifact permission catalog does not support {backend:?}"),
-            )),
-        }.map_err(storage_error)?;
+            _ => {
+                return Err(PortError::validation(
+                    "rbac.artifact_permission_backend_unsupported",
+                    format!("artifact permission catalog does not support {backend:?}"),
+                ));
+            }
+        }
+        .map_err(storage_error)?;
         let current_epoch = read_permission_invalidation_generation(&transaction)
             .await
             .map_err(storage_error)?;
@@ -363,23 +368,30 @@ async fn verify_continuity_vocabulary(
 ) -> Result<(), PortError> {
     let backend = transaction.get_database_backend();
     let sql = match backend {
-        DbBackend::Postgres =>
-            "SELECT release_digest, module_slug, permission_key FROM rbac_artifact_release_permission_definitions WHERE release_digest IN ($1, $2)",
-        DbBackend::Sqlite =>
-            "SELECT release_digest, module_slug, permission_key FROM rbac_artifact_release_permission_definitions WHERE release_digest IN (?1, ?2)",
-        _ => return Err(PortError::validation(
-            "rbac.artifact_permission_backend_unsupported",
-            format!("artifact permission catalog does not support {backend:?}"),
-        )),
+        DbBackend::Postgres => {
+            "SELECT release_digest, module_slug, permission_key FROM rbac_artifact_release_permission_definitions WHERE release_digest IN ($1, $2)"
+        }
+        DbBackend::Sqlite => {
+            "SELECT release_digest, module_slug, permission_key FROM rbac_artifact_release_permission_definitions WHERE release_digest IN (?1, ?2)"
+        }
+        _ => {
+            return Err(PortError::validation(
+                "rbac.artifact_permission_backend_unsupported",
+                format!("artifact permission catalog does not support {backend:?}"),
+            ));
+        }
     };
-    let rows = transaction.query_all_raw(Statement::from_sql_and_values(
-        backend,
-        sql,
-        vec![
-            request.predecessor_release_digest.clone().into(),
-            request.candidate_release_digest.clone().into(),
-        ],
-    )).await.map_err(storage_error)?;
+    let rows = transaction
+        .query_all_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            vec![
+                request.predecessor_release_digest.clone().into(),
+                request.candidate_release_digest.clone().into(),
+            ],
+        ))
+        .await
+        .map_err(storage_error)?;
     let mut persisted_predecessor = BTreeSet::new();
     let mut persisted_candidate = BTreeSet::new();
     let mut owner: Option<String> = None;
@@ -975,15 +987,15 @@ mod tests {
         // Change ONLY display text/localizations in candidate
         cand_permissions[0].localizations[0].label = "Updated event label".to_string();
         cand_permissions[0].localizations[0].description = "New description".to_string();
-        for (digest, permissions) in [
-            ("1", &pred_permissions),
-            ("2", &cand_permissions),
-        ] {
-            catalog.admit_release_permissions(ReleasePermissionAdmissionRequest {
-                module_slug: "sample_module".into(),
-                release_digest: format!("sha256:{}", digest.repeat(64)),
-                permissions: permissions.clone(),
-            }).await.unwrap();
+        for (digest, permissions) in [("1", &pred_permissions), ("2", &cand_permissions)] {
+            catalog
+                .admit_release_permissions(ReleasePermissionAdmissionRequest {
+                    module_slug: "sample_module".into(),
+                    release_digest: format!("sha256:{}", digest.repeat(64)),
+                    permissions: permissions.clone(),
+                })
+                .await
+                .unwrap();
         }
 
         let receipt = catalog
@@ -1018,11 +1030,14 @@ mod tests {
             }],
         });
 
-        catalog.admit_release_permissions(ReleasePermissionAdmissionRequest {
-            module_slug: "sample_module".into(),
-            release_digest: format!("sha256:{}", "3".repeat(64)),
-            permissions: cand_permissions_modified.clone(),
-        }).await.unwrap();
+        catalog
+            .admit_release_permissions(ReleasePermissionAdmissionRequest {
+                module_slug: "sample_module".into(),
+                release_digest: format!("sha256:{}", "3".repeat(64)),
+                permissions: cand_permissions_modified.clone(),
+            })
+            .await
+            .unwrap();
 
         let receipt_modified = catalog
             .evaluate_permission_continuity(PermissionContinuityEvaluationRequest {
@@ -1048,7 +1063,13 @@ mod tests {
     fn continuity_receipt_digest_frames_fields_and_all_diff_buckets() {
         let digest = |pred: &str, cand: &str, diff: &ArtifactPermissionDiff| {
             compute_receipt_digest(
-                &ArtifactPermissionScope::Platform, pred, cand, "fingerprint", 7, false, diff,
+                &ArtifactPermissionScope::Platform,
+                pred,
+                cand,
+                "fingerprint",
+                7,
+                false,
+                diff,
             )
         };
         let empty = ArtifactPermissionDiff::default();
@@ -1087,39 +1108,79 @@ mod tests {
             candidate_permissions: sample_permissions(),
             expected_rbac_epoch: 0,
         };
-        let error = catalog.evaluate_permission_continuity(request.clone()).await.unwrap_err();
-        assert_eq!(error.code, "rbac.artifact_permission_continuity_vocabulary_mismatch");
+        let error = catalog
+            .evaluate_permission_continuity(request.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.code,
+            "rbac.artifact_permission_continuity_vocabulary_mismatch"
+        );
 
         let mut empty = request.clone();
         empty.predecessor_permissions.clear();
         empty.candidate_permissions.clear();
-        assert!(!catalog.evaluate_permission_continuity(empty.clone()).await.unwrap().approved);
+        assert!(
+            !catalog
+                .evaluate_permission_continuity(empty.clone())
+                .await
+                .unwrap()
+                .approved
+        );
 
-        for release_digest in [&request.predecessor_release_digest, &request.candidate_release_digest] {
-            catalog.admit_release_permissions(ReleasePermissionAdmissionRequest {
-                module_slug: "sample_module".into(),
-                release_digest: release_digest.clone(),
-                permissions: sample_permissions(),
-            }).await.unwrap();
+        for release_digest in [
+            &request.predecessor_release_digest,
+            &request.candidate_release_digest,
+        ] {
+            catalog
+                .admit_release_permissions(ReleasePermissionAdmissionRequest {
+                    module_slug: "sample_module".into(),
+                    release_digest: release_digest.clone(),
+                    permissions: sample_permissions(),
+                })
+                .await
+                .unwrap();
         }
-        assert!(catalog.evaluate_permission_continuity(request.clone()).await.unwrap().approved);
+        assert!(
+            catalog
+                .evaluate_permission_continuity(request.clone())
+                .await
+                .unwrap()
+                .approved
+        );
         assert!(catalog.evaluate_permission_continuity(empty).await.is_err());
 
         let mut duplicate = request.clone();
         duplicate.candidate_permissions.extend(sample_permissions());
         assert_eq!(
-            catalog.evaluate_permission_continuity(duplicate).await.unwrap_err().code,
+            catalog
+                .evaluate_permission_continuity(duplicate)
+                .await
+                .unwrap_err()
+                .code,
             "rbac.artifact_permission_continuity_invalid",
         );
         let mut nil_scope = request.clone();
-        nil_scope.scope = ArtifactPermissionScope::Tenant { tenant_id: Uuid::nil() };
+        nil_scope.scope = ArtifactPermissionScope::Tenant {
+            tenant_id: Uuid::nil(),
+        };
         assert_eq!(
-            catalog.evaluate_permission_continuity(nil_scope).await.unwrap_err().code,
+            catalog
+                .evaluate_permission_continuity(nil_scope)
+                .await
+                .unwrap_err()
+                .code,
             "rbac.artifact_permission_continuity_invalid",
         );
         let mut stale = request;
         stale.expected_rbac_epoch = 1;
-        assert!(!catalog.evaluate_permission_continuity(stale).await.unwrap().approved);
+        assert!(
+            !catalog
+                .evaluate_permission_continuity(stale)
+                .await
+                .unwrap()
+                .approved
+        );
     }
 
     #[tokio::test]

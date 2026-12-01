@@ -621,6 +621,7 @@ async fn insert_user(db: &DatabaseConnection, tenant_id: Uuid, suffix: &str) -> 
         failed_login_count: Set(0),
         locked_until: Set(None),
         password_changed_at: Set(None),
+        recovery_revision: Set(0),
     })
     .exec(db)
     .await?;

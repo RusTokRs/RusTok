@@ -24,16 +24,19 @@ impl EventTransport for StandaloneIggyDelivery {
     async fn publish(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
         // Required even when durable acceptance skips the actual send.
         self.broker.verify_admitted_route().await?;
-        publish_primary_with_checkpoint(
-            envelope.id, false, true, self.broker.publish(envelope),
-        ).await
+        publish_primary_with_checkpoint(envelope.id, false, true, self.broker.publish(envelope))
+            .await
     }
 
     async fn publish_contract(&self, envelope: ContractEventEnvelope) -> rustok_core::Result<()> {
         self.broker.verify_admitted_route().await?;
         publish_primary_with_checkpoint(
-            envelope.id(), false, true, self.broker.publish_contract(envelope),
-        ).await
+            envelope.id(),
+            false,
+            true,
+            self.broker.publish_contract(envelope),
+        )
+        .await
     }
 
     fn reliability_level(&self) -> ReliabilityLevel {
@@ -56,7 +59,9 @@ async fn main() -> Result<()> {
 
     let relay_config = relay_config_from_env()?;
     let database = open_database(&env::var(DATABASE_ENV).context(DATABASE_ENV)?).await?;
-    relay_config.verify_execution_admission(&database).await
+    relay_config
+        .verify_execution_admission(&database)
+        .await
         .map_err(|error| anyhow!("Outbox execution policy preflight failed: {error}"))?;
     let config_path = env::var_os(IGGY_CONFIG_ENV).context(IGGY_CONFIG_ENV)?;
     let config = read_broker_config(Path::new(&config_path)).await?;
@@ -72,7 +77,9 @@ async fn main() -> Result<()> {
             })?,
     );
     let delivery_route = format!("standalone-iggy:{}", broker.admitted_route_fingerprint());
-    let target = Arc::new(StandaloneIggyDelivery { broker: broker.clone() });
+    let target = Arc::new(StandaloneIggyDelivery {
+        broker: broker.clone(),
+    });
     let relay = OutboxRelay::new(database, target)
         .with_config(relay_config)
         .with_delivery_route(delivery_route);
@@ -147,7 +154,9 @@ fn relay_config_from_env() -> Result<RelayConfig> {
             .filter(|value| !value.trim().is_empty())
             .unwrap_or(defaults.worker_id),
     };
-    config.validate().map_err(|error| anyhow!("Invalid Outbox relay configuration: {error}"))?;
+    config
+        .validate()
+        .map_err(|error| anyhow!("Invalid Outbox relay configuration: {error}"))?;
     Ok(config)
 }
 

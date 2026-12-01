@@ -103,8 +103,9 @@ pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
 
     let requested_locale = match locale.and_then(|tag| StoredLocale::new(tag).ok()) {
         Some(locale) => locale,
-        None => StoredLocale::new("en")
-            .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?,
+        None => {
+            StoredLocale::new("en").map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?
+        }
     };
     let backend = db.get_database_backend();
     // One statement observes role identity, grants and display names together.
@@ -188,7 +189,9 @@ pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
         }
     }
     roles.sort_by(|left, right| {
-        right.is_system.cmp(&left.is_system)
+        right
+            .is_system
+            .cmp(&left.is_system)
             .then_with(|| left.slug.cmp(&right.slug))
             .then_with(|| left.id.cmp(&right.id))
     });

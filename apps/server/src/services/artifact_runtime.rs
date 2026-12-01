@@ -510,7 +510,9 @@ fn build_capability_resolver(
     let mut object_data = control_plane.artifact_data_object_capability(storage.clone());
     let mut secret = control_plane.artifact_secret_capability(secret_policy);
     let mut mcp = control_plane.artifact_mcp_capability(mcp_invoker);
-    let mut http = control_plane.artifact_http_capability()?;
+    let mut http = control_plane
+        .artifact_http_capability()
+        .map_err(|error| Error::Message(format!("artifact HTTP capability is invalid: {error}")))?;
     let mut events = control_plane.artifact_events_capability();
     if let Some(authorizer) = effect_authorizer.as_ref() {
         data = data.with_sql_effect_authorizer(Arc::clone(authorizer));

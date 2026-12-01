@@ -160,13 +160,20 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         match manager.get_database_backend() {
             DatabaseBackend::Postgres => {
-                manager.get_connection().execute_unprepared(POSTGRES_GUARDS).await?;
+                manager
+                    .get_connection()
+                    .execute_unprepared(POSTGRES_GUARDS)
+                    .await?;
             }
             DatabaseBackend::Sqlite => {
                 // Existing tenant and lineage guards remain in force;
                 // SQLite serializes writers.
             }
-            _ => return Err(DbErr::Custom("Unsupported Auth parent fence database".into())),
+            _ => {
+                return Err(DbErr::Custom(
+                    "Unsupported Auth parent fence database".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -177,7 +184,9 @@ impl MigrationTrait for Migration {
                 "Auth credential parent lock order cannot be downgraded safely".into(),
             )),
             DatabaseBackend::Sqlite => Ok(()),
-            _ => Err(DbErr::Custom("Unsupported Auth parent fence database".into())),
+            _ => Err(DbErr::Custom(
+                "Unsupported Auth parent fence database".into(),
+            )),
         }
     }
 }
@@ -185,7 +194,9 @@ impl MigrationTrait for Migration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm_migration::sea_orm::{Database, DatabaseConnection, DatabaseTransaction, IsolationLevel, TransactionTrait};
+    use sea_orm_migration::sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, IsolationLevel, TransactionTrait,
+    };
     use std::time::Duration;
     use uuid::Uuid;
 
@@ -196,15 +207,21 @@ mod tests {
     const C: &str = "40000000-0000-0000-0000-000000000002";
 
     async fn tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
-        let tx = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        let tx = db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await
+            .unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx
     }
 
     async fn reject_busy(db: &DatabaseConnection, schema: &str, sql: &str, message: &str) {
         let writer = tx(db, schema).await;
         let error = tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(sql))
-            .await.expect("late Auth parent acquisition must not wait")
+            .await
+            .expect("late Auth parent acquisition must not wait")
             .expect_err("contended parent must reject the write");
         assert!(error.to_string().contains(message), "{error}");
         writer.rollback().await.unwrap();
@@ -213,10 +230,14 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_auth_credential_parent_guards_reject_late_fk_waits() {
-        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("auth_parent_fence_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = tx(&db, &schema).await;
         setup.execute_unprepared(&format!(
             "CREATE TABLE tenants (id UUID PRIMARY KEY);
@@ -249,71 +270,141 @@ mod tests {
                 VALUES ('{R}', '{R}', '{T}', '{A}', '{U}', CURRENT_TIMESTAMP);"
         )).await.unwrap();
         super::super::m20261126_000060_enforce_oauth_family_identity::Migration
-            .up(&SchemaManager::new(&setup)).await.unwrap();
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         setup.commit().await.unwrap();
 
-        let child = format!("INSERT INTO oauth_tokens (id, family_id, tenant_id, app_id, user_id) VALUES ('{C}', '{R}', '{T}', '{A}', '{U}')");
-        let code = format!("INSERT INTO oauth_authorization_codes VALUES ('{C}', '{T}', '{A}', '{U}')");
+        let child = format!(
+            "INSERT INTO oauth_tokens (id, family_id, tenant_id, app_id, user_id) VALUES ('{C}', '{R}', '{T}', '{A}', '{U}')"
+        );
+        let code =
+            format!("INSERT INTO oauth_authorization_codes VALUES ('{C}', '{T}', '{A}', '{U}')");
         let consent = format!("INSERT INTO oauth_consents VALUES ('{C}', '{T}', '{A}', '{U}')");
-        let translation = format!("INSERT INTO oauth_app_translations VALUES ('{C}', '{T}', '{A}')");
+        let translation =
+            format!("INSERT INTO oauth_app_translations VALUES ('{C}', '{T}', '{A}')");
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared(&format!("SELECT id FROM tenants WHERE id = '{T}' FOR UPDATE")).await.unwrap();
+        owner
+            .execute_unprepared(&format!(
+                "SELECT id FROM tenants WHERE id = '{T}' FOR UPDATE"
+            ))
+            .await
+            .unwrap();
         for sql in [&child, &code, &consent] {
             reject_busy(&db, &schema, sql, "OAuth credential parent fence busy").await;
         }
-        reject_busy(&db, &schema, &format!("INSERT INTO oauth_apps VALUES ('{C}', '{T}')"), "OAuth application tenant fence busy").await;
+        reject_busy(
+            &db,
+            &schema,
+            &format!("INSERT INTO oauth_apps VALUES ('{C}', '{T}')"),
+            "OAuth application tenant fence busy",
+        )
+        .await;
         owner.rollback().await.unwrap();
 
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared(&format!("SELECT id FROM oauth_apps WHERE id = '{A}' FOR UPDATE")).await.unwrap();
+        owner
+            .execute_unprepared(&format!(
+                "SELECT id FROM oauth_apps WHERE id = '{A}' FOR UPDATE"
+            ))
+            .await
+            .unwrap();
         for sql in [&child, &code, &consent] {
             reject_busy(&db, &schema, sql, "OAuth credential parent fence busy").await;
         }
-        reject_busy(&db, &schema, &translation, "OAuth translation parent fence busy").await;
+        reject_busy(
+            &db,
+            &schema,
+            &translation,
+            "OAuth translation parent fence busy",
+        )
+        .await;
         owner.rollback().await.unwrap();
 
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared(&format!("SELECT id FROM users WHERE id = '{U}' FOR UPDATE")).await.unwrap();
+        owner
+            .execute_unprepared(&format!("SELECT id FROM users WHERE id = '{U}' FOR UPDATE"))
+            .await
+            .unwrap();
         for sql in [&child, &code, &consent] {
             reject_busy(&db, &schema, sql, "OAuth credential parent fence busy").await;
         }
-        for table in ["auth_invites", "auth_invite_consumptions", "auth_email_change_requests"] {
-            reject_busy(&db, &schema, &format!("INSERT INTO {table} VALUES ('{C}', '{T}', '{U}')"), "Auth account child parent fence busy").await;
+        for table in [
+            "auth_invites",
+            "auth_invite_consumptions",
+            "auth_email_change_requests",
+        ] {
+            reject_busy(
+                &db,
+                &schema,
+                &format!("INSERT INTO {table} VALUES ('{C}', '{T}', '{U}')"),
+                "Auth account child parent fence busy",
+            )
+            .await;
         }
         owner.rollback().await.unwrap();
 
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared(&format!("SELECT id FROM oauth_tokens WHERE id = '{R}' FOR UPDATE")).await.unwrap();
+        owner
+            .execute_unprepared(&format!(
+                "SELECT id FROM oauth_tokens WHERE id = '{R}' FOR UPDATE"
+            ))
+            .await
+            .unwrap();
         reject_busy(&db, &schema, &child, "OAuth family root fence busy").await;
         owner.rollback().await.unwrap();
 
         // Canonical lock reuse, a successful retry, and metadata-only writes.
         let writer = tx(&db, &schema).await;
-        writer.execute_unprepared(&format!(
-            "SELECT id FROM tenants WHERE id = '{T}' FOR SHARE;
+        writer
+            .execute_unprepared(&format!(
+                "SELECT id FROM tenants WHERE id = '{T}' FOR SHARE;
              SELECT id FROM oauth_apps WHERE id = '{A}' FOR UPDATE;
              SELECT id FROM users WHERE id = '{U}' FOR UPDATE;"
-        )).await.unwrap();
+            ))
+            .await
+            .unwrap();
         for sql in [&child, &code, &consent, &translation] {
             writer.execute_unprepared(sql).await.unwrap();
         }
-        for table in ["auth_invites", "auth_invite_consumptions", "auth_email_change_requests"] {
-            writer.execute_unprepared(&format!("INSERT INTO {table} VALUES ('{C}', '{T}', '{U}')")).await.unwrap();
+        for table in [
+            "auth_invites",
+            "auth_invite_consumptions",
+            "auth_email_change_requests",
+        ] {
+            writer
+                .execute_unprepared(&format!("INSERT INTO {table} VALUES ('{C}', '{T}', '{U}')"))
+                .await
+                .unwrap();
         }
         writer.commit().await.unwrap();
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared(&format!("SELECT id FROM oauth_apps WHERE id = '{A}' FOR UPDATE")).await.unwrap();
+        owner
+            .execute_unprepared(&format!(
+                "SELECT id FROM oauth_apps WHERE id = '{A}' FOR UPDATE"
+            ))
+            .await
+            .unwrap();
         let writer = tx(&db, &schema).await;
-        tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(&format!(
-            "UPDATE oauth_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE id = '{C}'"
-        ))).await.unwrap().unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            writer.execute_unprepared(&format!(
+                "UPDATE oauth_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE id = '{C}'"
+            )),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         writer.commit().await.unwrap();
         owner.rollback().await.unwrap();
 
         // Existing owner cascades must not acquire a new parent for SET NULL.
         let owner = tx(&db, &schema).await;
-        owner.execute_unprepared(&format!("DELETE FROM users WHERE id = '{U}'")).await.unwrap();
+        owner
+            .execute_unprepared(&format!("DELETE FROM users WHERE id = '{U}'"))
+            .await
+            .unwrap();
         owner.commit().await.unwrap();
         let row = db.query_one_raw(sea_orm_migration::sea_orm::Statement::from_string(
             DatabaseBackend::Postgres, format!("SELECT (SELECT COUNT(*) FROM {schema}.oauth_tokens) AS tokens, (SELECT COUNT(*) FROM {schema}.auth_invites WHERE issued_by IS NULL) AS invites, (SELECT COUNT(*) FROM {schema}.auth_invite_consumptions WHERE user_id IS NULL) AS receipts")
@@ -321,6 +412,8 @@ mod tests {
         assert_eq!(row.try_get::<i64>("", "tokens").unwrap(), 0);
         assert_eq!(row.try_get::<i64>("", "invites").unwrap(), 1);
         assert_eq!(row.try_get::<i64>("", "receipts").unwrap(), 1);
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

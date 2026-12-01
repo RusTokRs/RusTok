@@ -154,9 +154,7 @@ fn is_content_fingerprinted_asset(path: &str) -> bool {
     }
 
     stem.split(|character| matches!(character, '-' | '_' | '.'))
-        .any(|segment| {
-            segment.len() >= 8 && segment.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
+        .any(|segment| segment.len() >= 8 && segment.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 #[cfg(feature = "embed-admin-assets")]
@@ -428,14 +426,19 @@ async fn native_server_fn_authority(
     let (mut parts, body) = request.into_parts();
     match crate::extractors::auth::validate_native_http_admission(&mut parts, &runtime).await {
         Ok(true) => next.run(axum::http::Request::from_parts(parts, body)).await,
-        Ok(false) => crate::services::rbac_request_scope::with_rbac_request_scope(
-            None, next.run(axum::http::Request::from_parts(parts, body)),
-        ).await,
+        Ok(false) => {
+            crate::services::rbac_request_scope::with_rbac_request_scope(
+                None,
+                next.run(axum::http::Request::from_parts(parts, body)),
+            )
+            .await
+        }
         Err((status, _)) => rustok_web::HttpError::new(
             status,
             "native_request_authority_unavailable",
             "Native request authority is unavailable",
-        ).into_response(),
+        )
+        .into_response(),
     }
 }
 
@@ -674,7 +677,8 @@ pub fn compose_application_router(
                     )
                     .await
                 }
-            }).layer(axum_middleware::from_fn_with_state(
+            })
+            .layer(axum_middleware::from_fn_with_state(
                 auth_runtime.clone(),
                 native_server_fn_authority,
             )),
@@ -773,9 +777,9 @@ mod admin_asset_path_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::mount_application_shell;
     #[cfg(feature = "richtext-assets")]
     use super::mount_admin_only_richtext_assets;
+    use super::mount_application_shell;
     use axum::Router as AxumRouter;
     use axum::body::{Body, to_bytes};
     use axum::http::{Request, StatusCode};
@@ -839,11 +843,15 @@ mod tests {
         use crate::extractors::auth::HttpUserAdmission;
         use axum::{middleware as axum_middleware, routing::post};
         use rustok_api::{AuthContext, AuthContextExtension};
-        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
         use uuid::Uuid;
 
         let runtime = ServerAuthRuntime::without_auth(ServerRuntimeContext::new(
-            sea_orm::DatabaseConnection::default(), RustokSettings::default(),
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
         ));
         let calls = Arc::new(AtomicUsize::new(0));
         let app = AxumRouter::new().route(
@@ -857,34 +865,63 @@ mod tests {
                         StatusCode::OK
                     }
                 }
-            }).layer(axum_middleware::from_fn_with_state(
-                runtime, super::native_server_fn_authority,
+            })
+            .layer(axum_middleware::from_fn_with_state(
+                runtime,
+                super::native_server_fn_authority,
             )),
         );
-        let make_request = || Request::builder().method("POST").uri("/api/fn/test")
-            .body(Body::empty()).unwrap();
+        let make_request = || {
+            Request::builder()
+                .method("POST")
+                .uri("/api/fn/test")
+                .body(Body::empty())
+                .unwrap()
+        };
         let response = app.clone().oneshot(make_request()).await.unwrap();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 
         let mut injected = make_request();
-        injected.extensions_mut().insert(HttpUserAdmission::Anonymous);
-        injected.headers_mut().insert("authorization", "Bearer injected".parse().unwrap());
-        assert_eq!(app.clone().oneshot(injected).await.unwrap().status(),
-            StatusCode::UNAUTHORIZED);
+        injected
+            .extensions_mut()
+            .insert(HttpUserAdmission::Anonymous);
+        injected
+            .headers_mut()
+            .insert("authorization", "Bearer injected".parse().unwrap());
+        assert_eq!(
+            app.clone().oneshot(injected).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
 
         let mut partial = make_request();
-        partial.extensions_mut().insert(HttpUserAdmission::Anonymous);
-        partial.extensions_mut().insert(AuthContextExtension(AuthContext {
-            tenant_id: Uuid::new_v4(), user_id: Uuid::new_v4(), session_id: Uuid::new_v4(),
-            permissions: vec![], client_id: None, scopes: vec![], grant_type: "direct".into(),
-        }));
-        assert_eq!(app.clone().oneshot(partial).await.unwrap().status(),
-            StatusCode::UNAUTHORIZED);
+        partial
+            .extensions_mut()
+            .insert(HttpUserAdmission::Anonymous);
+        partial
+            .extensions_mut()
+            .insert(AuthContextExtension(AuthContext {
+                tenant_id: Uuid::new_v4(),
+                user_id: Uuid::new_v4(),
+                session_id: Uuid::new_v4(),
+                permissions: vec![],
+                client_id: None,
+                scopes: vec![],
+                grant_type: "direct".into(),
+            }));
+        assert_eq!(
+            app.clone().oneshot(partial).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
 
         let mut anonymous = make_request();
-        anonymous.extensions_mut().insert(HttpUserAdmission::Anonymous);
-        assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::OK);
+        anonymous
+            .extensions_mut()
+            .insert(HttpUserAdmission::Anonymous);
+        assert_eq!(
+            app.oneshot(anonymous).await.unwrap().status(),
+            StatusCode::OK
+        );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
@@ -1312,13 +1349,8 @@ mod tests {
             "richtext/frame/leptos-adapter.mjs",
             "richtext/frame/asset-manifest.json",
         ] {
-            let response = admin_asset_response(
-                path,
-                std::borrow::Cow::Borrowed(content),
-                None,
-                None,
-                false,
-            );
+            let response =
+                admin_asset_response(path, std::borrow::Cow::Borrowed(content), None, None, false);
             let headers = response.headers();
             assert_eq!(
                 headers

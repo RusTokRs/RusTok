@@ -437,22 +437,24 @@ mod tests {
 
     #[test]
     fn reservation_preserves_database_error_without_classifying_text() {
-        let error = super::reservation_error(
-            rustok_rbac::RbacInvalidationGenerationError::Database(
+        let error =
+            super::reservation_error(rustok_rbac::RbacInvalidationGenerationError::Database(
                 sea_orm::DbErr::Custom("55P03".into()),
-            ),
-        );
+            ));
         let Error::Database(error) = error else {
             panic!("reservation must preserve the database error");
         };
         assert_eq!(
             rustok_core::resilience::retry::PostgresTransactionConflict::classify(
-                sea_orm::DbBackend::Postgres, &error,
+                sea_orm::DbBackend::Postgres,
+                &error,
             ),
             None
         );
         assert!(matches!(
-            super::reservation_error(rustok_rbac::RbacInvalidationGenerationError::MissingOrExhausted),
+            super::reservation_error(
+                rustok_rbac::RbacInvalidationGenerationError::MissingOrExhausted
+            ),
             Error::Cache(_)
         ));
     }
@@ -567,7 +569,10 @@ mod tests {
             baseline + 1
         );
         rolled_back.rollback().await.unwrap();
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), baseline);
+        assert_eq!(
+            read_rbac_invalidation_generation(&db).await.unwrap(),
+            baseline
+        );
 
         let committed = db.begin().await.unwrap();
         assert_eq!(
@@ -577,7 +582,10 @@ mod tests {
             baseline + 1
         );
         committed.commit().await.unwrap();
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), baseline + 1);
+        assert_eq!(
+            read_rbac_invalidation_generation(&db).await.unwrap(),
+            baseline + 1
+        );
     }
 
     #[tokio::test]

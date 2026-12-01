@@ -120,12 +120,11 @@ impl RequestModulePolicyAuthority {
         tenant_id: uuid::Uuid,
         initialize: bool,
     ) -> Result<Self> {
-        let (revision, snapshot) =
-            EffectiveModulePolicyService::resolve_authority_snapshot(
-                db, &registry, tenant_id, initialize,
-            )
-            .await
-            .map_err(|error| Error::Message(format!("module policy resolution failed: {error}")))?;
+        let (revision, snapshot) = EffectiveModulePolicyService::resolve_authority_snapshot(
+            db, &registry, tenant_id, initialize,
+        )
+        .await
+        .map_err(|error| Error::Message(format!("module policy resolution failed: {error}")))?;
         let enabled = snapshot.policy.into_enabled_modules().into_iter().collect();
         let availability = PermissionAvailability::new((*ownership).clone(), enabled);
         Ok(Self {
@@ -142,7 +141,9 @@ impl RequestModulePolicyAuthority {
     }
 
     pub(crate) fn covers(&self, permissions: &[rustok_api::Permission]) -> bool {
-        permissions.iter().all(|permission| self.availability.is_active(permission))
+        permissions
+            .iter()
+            .all(|permission| self.availability.is_active(permission))
     }
 
     pub(crate) async fn is_current(
@@ -155,7 +156,11 @@ impl RequestModulePolicyAuthority {
             return Ok(false);
         }
         let live = Self::resolve(
-            db, self.registry.clone(), Arc::clone(&self.ownership), tenant_id, false,
+            db,
+            self.registry.clone(),
+            Arc::clone(&self.ownership),
+            tenant_id,
+            false,
         )
         .await?;
         Ok(self == &live)

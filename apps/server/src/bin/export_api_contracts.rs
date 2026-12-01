@@ -72,9 +72,7 @@ where
                 Some(value) => {
                     let trimmed = value.trim();
                     if trimmed.is_empty() {
-                        return Err(
-                            "--output-dir path must not be empty or whitespace".into(),
-                        );
+                        return Err("--output-dir path must not be empty or whitespace".into());
                     }
                     PathBuf::from(trimmed)
                 }
@@ -161,10 +159,7 @@ mod tests {
                 .contains("--output-dir path must not be empty or whitespace")
         );
 
-        let args_whitespace = vec![
-            OsString::from("--output-dir"),
-            OsString::from("   "),
-        ];
+        let args_whitespace = vec![OsString::from("--output-dir"), OsString::from("   ")];
         let err_whitespace = parse_output_dir_from_args(args_whitespace).unwrap_err();
         assert!(
             err_whitespace
@@ -200,9 +195,7 @@ mod tests {
     fn preserves_non_unicode_output_directory() {
         use std::os::unix::ffi::OsStringExt;
 
-        let path = OsString::from_vec(vec![
-            b'c', b'o', b'n', b't', b'r', b'a', b'c', b't', 0xff,
-        ]);
+        let path = OsString::from_vec(vec![b'c', b'o', b'n', b't', b'r', b'a', b'c', b't', 0xff]);
         let args = vec![OsString::from("--output-dir"), path.clone()];
         let result = parse_output_dir_from_args(args).unwrap();
         assert_eq!(result, Some(PathBuf::from(path)));

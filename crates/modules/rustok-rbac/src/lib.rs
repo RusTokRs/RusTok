@@ -90,8 +90,7 @@ pub use role_mutation::{
     RbacRoleMutationPolicyError, RbacRolePersistenceError, RbacUserAuthorityChange,
     RbacUserRoleMutationRequest, count_remaining_active_super_admins_on,
     ensure_role_artifact_delegation_on, ensure_user_artifact_management_on,
-    ensure_user_authority_continuity_on,
-    has_exact_tenant_role_assignment_on,
+    ensure_user_authority_continuity_on, has_exact_tenant_role_assignment_on,
     plan_persisted_custom_role_assignment_on, plan_persisted_user_role_mutation_on,
     plan_user_role_mutation, replace_persisted_user_role_by_slug_on,
     replace_persisted_user_role_on, require_request_role_grant, require_role_assignment,
@@ -120,7 +119,8 @@ pub use services::relation_permission_resolver::{
     PermissionCache, PermissionCacheLookup, PermissionCacheResolutionError,
     RelationPermissionStore, SeaOrmRelationPermissionStore, authorize_current_permission,
     invalidate_cached_permissions, load_role_user_ids_on, resolve_permissions_from_relations,
-    resolve_permissions_with_cache, resolve_persisted_permissions_on, static_actor_authority_covers_on,
+    resolve_permissions_with_cache, resolve_persisted_permissions_on,
+    static_actor_authority_covers_on,
 };
 pub use services::runtime_permission_resolver::RuntimePermissionResolver;
 

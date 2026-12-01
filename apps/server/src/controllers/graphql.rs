@@ -28,25 +28,23 @@ use rustok_tenant::{TenantLocalePolicyPort, TenantService};
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::common::RequestContext;
-use rustok_web::CspNonce;
 use crate::context::{AuthContext, TenantContext};
-use crate::extractors::auth::{
-    WebSocketAuthLease, resolve_current_user_from_access_token,
-};
+use crate::extractors::auth::{WebSocketAuthLease, resolve_current_user_from_access_token};
 use crate::graphql::AppSchema;
 use crate::graphql::persisted::is_cataloged_admin_hash;
+use crate::middleware::auth_context::AdmittedHttpRbacScope;
 use crate::middleware::rate_limit::{
     RateLimitCheckError, RateLimiter, SharedApiRateLimiter, rate_limit_ip_key,
 };
-use crate::middleware::auth_context::AdmittedHttpRbacScope;
 use crate::middleware::tenant;
-use rustok_api::context::{AuthContextExtension, AuthPrincipalContextExtension};
 use crate::services::rbac_request_scope::{
-    RbacRequestScope, OwnedRbacRequestScope, ensure_http_graphql_scope_binding,
-    with_rbac_request_scope, with_owned_rbac_scope,
+    OwnedRbacRequestScope, RbacRequestScope, ensure_http_graphql_scope_binding,
+    with_owned_rbac_scope, with_rbac_request_scope,
 };
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
+use rustok_api::context::{AuthContextExtension, AuthPrincipalContextExtension};
 use rustok_core::ModuleRegistry;
+use rustok_web::CspNonce;
 
 const WS_CLOSE_UNAUTHORIZED: u16 = 4401;
 const WS_AUTHORITY_CHANGED_REASON: &str = "authorization changed; reconnect required";
@@ -131,7 +129,8 @@ async fn graphql_handler(
                 status,
                 "graphql_authority_unavailable",
                 "GraphQL request authority is unavailable",
-            ).into_response();
+            )
+            .into_response();
         }
     };
 
@@ -249,9 +248,7 @@ fn persisted_query_hash(req: &async_graphql::Request) -> Option<&str> {
     (hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(hash)
 }
 
-async fn graphql_playground(
-    csp_nonce: Option<Extension<CspNonce>>,
-) -> Response {
+async fn graphql_playground(csp_nonce: Option<Extension<CspNonce>>) -> Response {
     if crate::common::settings::is_production_security_mode() {
         return graphql_playground_status_response(StatusCode::NOT_FOUND);
     }
@@ -263,11 +260,12 @@ async fn graphql_playground(
 
     tracing::debug!("Handling GraphQL playground HTML request");
     let source = async_graphql::http::playground_source(
-        GraphQLPlaygroundConfig::new(GRAPHQL_HTTP_PATH)
-            .subscription_endpoint(GRAPHQL_WS_PATH),
+        GraphQLPlaygroundConfig::new(GRAPHQL_HTTP_PATH).subscription_endpoint(GRAPHQL_WS_PATH),
     );
     let Some(html) = nonce_graphql_playground_html(&source, nonce.as_str()) else {
-        tracing::error!("GraphQL Playground template changed; refusing to serve HTML without a nonce");
+        tracing::error!(
+            "GraphQL Playground template changed; refusing to serve HTML without a nonce"
+        );
         return graphql_playground_status_response(StatusCode::INTERNAL_SERVER_ERROR);
     };
 
@@ -291,16 +289,11 @@ fn nonce_graphql_playground_html(source: &str, nonce: &str) -> Option<String> {
 
     // The pinned async-graphql Playground template has one inline bootstrap
     // script and one external CDN script. Fail closed if an upgrade changes it.
-    if source.matches("<script").count() != 2
-        || source.matches(INLINE_SCRIPT_TAG).count() != 1
-    {
+    if source.matches("<script").count() != 2 || source.matches(INLINE_SCRIPT_TAG).count() != 1 {
         return None;
     }
 
-    let nonce_script_tag = format!(
-        "<script type=\"text/javascript\" nonce=\"{}\">",
-        nonce
-    );
+    let nonce_script_tag = format!("<script type=\"text/javascript\" nonce=\"{}\">", nonce);
     Some(
         source
             .replace(INLINE_SCRIPT_TAG, nonce_script_tag.as_str())
@@ -358,14 +351,20 @@ async fn graphql_ws_handler(
     let peer_ip = crate::common::peer_ip_from_extensions(request.extensions());
     // Resolve the limiter before issuing 101. An enabled ingress policy must
     // not silently disappear because runtime composition omitted its handle.
-    let rate_limiter = runtime_ctx.shared_get::<SharedApiRateLimiter>().map(|shared| shared.0);
+    let rate_limiter = runtime_ctx
+        .shared_get::<SharedApiRateLimiter>()
+        .map(|shared| shared.0);
     if runtime_ctx.settings().rate_limit.enabled && rate_limiter.is_none() {
         rustok_telemetry::metrics::record_rate_limit_backend_unavailable("api");
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let operation_budget = WsOperationBudget {
         limiter: rate_limiter,
-        key: rate_limit_ip_key(&headers, peer_ip, &runtime_ctx.settings().runtime.request_trust),
+        key: rate_limit_ip_key(
+            &headers,
+            peer_ip,
+            &runtime_ctx.settings().runtime.request_trust,
+        ),
     };
 
     let shutdown = crate::services::stop_handle::HttpShutdown::ensure(&runtime_ctx);
@@ -738,7 +737,9 @@ struct WsOperationBudget {
 
 impl WsOperationBudget {
     async fn admit(&self, text: &str) -> Result<(), WsCloseReason> {
-        let Some(limiter) = self.limiter.as_ref() else { return Ok(()) };
+        let Some(limiter) = self.limiter.as_ref() else {
+            return Ok(());
+        };
         if !limiter.enabled() {
             return Ok(());
         }
@@ -746,7 +747,10 @@ impl WsOperationBudget {
             // The protocol engine owns malformed-message handling.
             return Ok(());
         };
-        if !matches!(value.get("type").and_then(serde_json::Value::as_str), Some("start" | "subscribe")) {
+        if !matches!(
+            value.get("type").and_then(serde_json::Value::as_str),
+            Some("start" | "subscribe")
+        ) {
             return Ok(());
         }
         match limiter.check_rate_limit(&self.key).await {
@@ -759,7 +763,9 @@ impl WsOperationBudget {
                 })
             }
             Err(RateLimitCheckError::BackendUnavailable(_)) => {
-                rustok_telemetry::metrics::record_rate_limit_backend_unavailable(limiter.namespace());
+                rustok_telemetry::metrics::record_rate_limit_backend_unavailable(
+                    limiter.namespace(),
+                );
                 Err(WsCloseReason {
                     code: 1011,
                     message: WS_RATE_LIMIT_UNAVAILABLE_REASON,
@@ -978,11 +984,13 @@ impl WsConnectionLease {
                 auth_runtime.runtime_ctx().db(),
                 self.channel_generation,
                 self.remaining(),
-            ).await?;
+            )
+            .await?;
             // A slow generation lookup cannot extend the credential lifetime
             // or revive locally revoked authority.
             self.ensure_local_authority(auth_runtime)
-        }.await;
+        }
+        .await;
         if result.is_err() {
             self.scope.invalidate();
         }
@@ -1214,6 +1222,7 @@ async fn resolve_ws_locale(
 }
 
 const GRAPHQL_HTTP_PATH: &str = "/api/graphql";
+const GRAPHQL_WS_PATH: &str = "/api/graphql/ws";
 
 pub fn router() -> crate::routes::ServerRouter {
     axum::Router::new()
@@ -1228,10 +1237,10 @@ pub fn router() -> crate::routes::ServerRouter {
 #[cfg(test)]
 mod tests {
     use super::{
-        GRAPHQL_HTTP_PATH, WS_CONNECTION_INIT_TIMEOUT, WS_CONNECTION_INIT_TIMEOUT_CLOSE,
-        WS_CONNECTION_INIT_TIMEOUT_REASON, WS_INCOMING_QUEUE_CAPACITY, WS_MAX_FRAME_SIZE,
-        WS_MAX_MESSAGE_SIZE, GraphQLPlaygroundConfig, graphql_http_response,
-        graphql_permissions, graphql_playground, nonce_graphql_playground_html, CspNonce,
+        CspNonce, GRAPHQL_HTTP_PATH, GraphQLPlaygroundConfig, WS_CONNECTION_INIT_TIMEOUT,
+        WS_CONNECTION_INIT_TIMEOUT_CLOSE, WS_CONNECTION_INIT_TIMEOUT_REASON,
+        WS_INCOMING_QUEUE_CAPACITY, WS_MAX_FRAME_SIZE, WS_MAX_MESSAGE_SIZE, graphql_http_response,
+        graphql_permissions, graphql_playground, nonce_graphql_playground_html,
     };
     use crate::{
         common::settings::RustokSettings, middleware::tenant,
@@ -1258,20 +1267,43 @@ mod tests {
             grant_type: "direct".into(),
         };
         let principal = super::AuthPrincipalContext::new(rustok_api::AuthPrincipalKind::DirectUser);
-        assert!(super::bind_http_graphql_admission(tenant, false, None, None, None)
-            .unwrap().is_none());
-        assert_eq!(super::bind_http_graphql_admission(tenant, true, None, None, None)
-            .unwrap_err(), StatusCode::UNAUTHORIZED);
-        assert_eq!(super::bind_http_graphql_admission(
-            tenant, false, None, Some(auth.clone()), Some(principal),
-        ).unwrap_err(), StatusCode::UNAUTHORIZED);
-        let scope = super::RbacRequestScope::new(
-            tenant, auth.user_id, auth.permissions.clone(), rustok_core::UserRole::Admin,
+        assert!(
+            super::bind_http_graphql_admission(tenant, false, None, None, None)
+                .unwrap()
+                .is_none()
         );
-        assert_eq!(super::bind_http_graphql_admission(
-            uuid::Uuid::new_v4(), true, Some(super::AdmittedHttpRbacScope(scope)),
-            Some(auth), Some(principal),
-        ).unwrap_err(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            super::bind_http_graphql_admission(tenant, true, None, None, None).unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            super::bind_http_graphql_admission(
+                tenant,
+                false,
+                None,
+                Some(auth.clone()),
+                Some(principal),
+            )
+            .unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+        let scope = super::RbacRequestScope::new(
+            tenant,
+            auth.user_id,
+            auth.permissions.clone(),
+            rustok_core::UserRole::Admin,
+        );
+        assert_eq!(
+            super::bind_http_graphql_admission(
+                uuid::Uuid::new_v4(),
+                true,
+                Some(super::AdmittedHttpRbacScope(scope)),
+                Some(auth),
+                Some(principal),
+            )
+            .unwrap_err(),
+            StatusCode::FORBIDDEN
+        );
     }
 
     #[test]
@@ -1385,33 +1417,72 @@ mod tests {
             "INSERT INTO channel_resolution_invalidation_state (scope, generation) VALUES ('resolution', 7)",
         ).await.unwrap();
         let budget = std::time::Duration::from_secs(2);
-        assert!(super::require_ws_channel_generation(&db, 7, budget).await.is_ok());
-        assert!(super::require_ws_channel_generation(&db, 7, std::time::Duration::ZERO).await.is_err());
-        db.execute_unprepared(
-            "UPDATE channel_resolution_invalidation_state SET generation = 9",
-        ).await.unwrap();
-        assert!(super::require_ws_channel_generation(&db, 7, budget).await.is_err());
-        assert!(super::require_ws_channel_generation(&db, 9, budget).await.is_ok());
+        assert!(
+            super::require_ws_channel_generation(&db, 7, budget)
+                .await
+                .is_ok()
+        );
+        assert!(
+            super::require_ws_channel_generation(&db, 7, std::time::Duration::ZERO)
+                .await
+                .is_err()
+        );
+        db.execute_unprepared("UPDATE channel_resolution_invalidation_state SET generation = 9")
+            .await
+            .unwrap();
+        assert!(
+            super::require_ws_channel_generation(&db, 7, budget)
+                .await
+                .is_err()
+        );
+        assert!(
+            super::require_ws_channel_generation(&db, 9, budget)
+                .await
+                .is_ok()
+        );
         db.execute_unprepared("DELETE FROM channel_resolution_invalidation_state")
-            .await.unwrap();
-        assert!(super::require_ws_channel_generation(&db, 9, budget).await.is_err());
+            .await
+            .unwrap();
+        assert!(
+            super::require_ws_channel_generation(&db, 9, budget)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
     async fn websocket_operations_share_ip_budget_across_connections_and_protocols() {
         use crate::middleware::rate_limit::{RateLimitConfig, RateLimiter};
         use std::sync::Arc;
-        let limiter = Arc::new(RateLimiter::new_with_namespace(RateLimitConfig::new(3, 60), "api"));
+        let limiter = Arc::new(RateLimiter::new_with_namespace(
+            RateLimitConfig::new(3, 60),
+            "api",
+        ));
         let key = "ip:192.0.2.1".to_string();
-        let first = super::WsOperationBudget { limiter: Some(limiter.clone()), key: key.clone() };
-        let second = super::WsOperationBudget { limiter: Some(limiter.clone()), key: key.clone() };
+        let first = super::WsOperationBudget {
+            limiter: Some(limiter.clone()),
+            key: key.clone(),
+        };
+        let second = super::WsOperationBudget {
+            limiter: Some(limiter.clone()),
+            key: key.clone(),
+        };
 
         // One ordinary IP-only HTTP API request consumes the same counter.
         limiter.check_rate_limit(&key).await.unwrap();
-        first.admit(r#"{"type":"subscribe","id":"a"}"#).await.unwrap();
-        first.admit(r#"{"type":"complete","id":"a"}"#).await.unwrap();
+        first
+            .admit(r#"{"type":"subscribe","id":"a"}"#)
+            .await
+            .unwrap();
+        first
+            .admit(r#"{"type":"complete","id":"a"}"#)
+            .await
+            .unwrap();
         second.admit(r#"{"type":"start","id":"b"}"#).await.unwrap();
-        let denied = second.admit(r#"{"type":"subscribe","id":"c"}"#).await.unwrap_err();
+        let denied = second
+            .admit(r#"{"type":"subscribe","id":"c"}"#)
+            .await
+            .unwrap_err();
         assert_eq!(denied.code, super::WS_CLOSE_TOO_MANY_OPERATIONS);
         assert_eq!(denied.message, super::WS_RATE_LIMIT_REASON);
         first.admit(r#"{"type":"stop","id":"b"}"#).await.unwrap();
@@ -1425,10 +1496,17 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-rustok-trusted-client-ip", "203.0.113.1".parse().unwrap());
         headers.insert("x-forwarded-for", "203.0.113.2".parse().unwrap());
-        let key = rate_limit_ip_key(&headers, Some("192.0.2.1".parse().unwrap()), &Default::default());
+        let key = rate_limit_ip_key(
+            &headers,
+            Some("192.0.2.1".parse().unwrap()),
+            &Default::default(),
+        );
         assert_eq!(key, "ip:192.0.2.1");
         let budget = super::WsOperationBudget {
-            limiter: Some(Arc::new(RateLimiter::new_with_namespace(RateLimitConfig::disabled(), "api"))),
+            limiter: Some(Arc::new(RateLimiter::new_with_namespace(
+                RateLimitConfig::disabled(),
+                "api",
+            ))),
             key,
         };
         for _ in 0..4 {

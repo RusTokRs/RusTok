@@ -17,11 +17,11 @@ use axum::{
 };
 use reqwest::Url;
 use rustok_api::AuthPrincipalKind;
-use rustok_web::CspNonce;
 pub use rustok_auth::{
     AuthorizeRequest, BrowserAuthorizeRequest, BrowserSessionResponse, ConsentRequest,
     RevokeRequest, TokenErrorResponse, TokenRequest, TokenResponse,
 };
+use rustok_web::CspNonce;
 use std::net::SocketAddr;
 use uuid::Uuid;
 
@@ -1371,10 +1371,7 @@ fn redirect_with_error(
     )
 }
 
-fn render_authorization_required(
-    app_name: &str,
-    csp_nonce: &str,
-) -> (StatusCode, Html<String>) {
+fn render_authorization_required(app_name: &str, csp_nonce: &str) -> (StatusCode, Html<String>) {
     (
         StatusCode::UNAUTHORIZED,
         Html(render_error_page(

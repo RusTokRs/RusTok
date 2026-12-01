@@ -416,8 +416,9 @@ pub fn decode_invite_token(config: &AuthConfig, token: &str) -> Result<InviteCla
         return Err(AuthError::InvalidInviteToken);
     }
     tracing::debug!("Decoding invite token");
-    let (claims, checked_at) = decode_for_purpose::<InviteClaims>(config, token, JwtPurpose::Invite)
-        .map_err(|_| AuthError::InvalidInviteToken)?;
+    let (claims, checked_at) =
+        decode_for_purpose::<InviteClaims>(config, token, JwtPurpose::Invite)
+            .map_err(|_| AuthError::InvalidInviteToken)?;
 
     if claims.tenant_id.is_nil()
         || claims.sub.trim().is_empty()

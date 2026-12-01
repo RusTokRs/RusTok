@@ -13,7 +13,13 @@ fn unavailable(reason: &str) -> DbErr {
     DbErr::Custom(format!("outbox temporal authority unavailable: {reason}"))
 }
 
-fn validate_sample(before: i64, after: i64, elapsed: Duration, observed: i64, floor: i64) -> Result<(), DbErr> {
+fn validate_sample(
+    before: i64,
+    after: i64,
+    elapsed: Duration,
+    observed: i64,
+    floor: i64,
+) -> Result<(), DbErr> {
     if elapsed > MAX_OBSERVATION
         || (i128::from(after) - i128::from(before) - elapsed.as_millis() as i128).abs()
             > i128::from(MAX_HOST_STEP_MS)
@@ -37,7 +43,9 @@ fn validate_sample(before: i64, after: i64, elapsed: Duration, observed: i64, fl
 pub async fn database_now(connection: &impl ConnectionTrait) -> Result<DateTime<Utc>, DbErr> {
     let backend = connection.get_database_backend();
     let expression = match backend {
-        DbBackend::Postgres => "CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000) AS BIGINT)",
+        DbBackend::Postgres => {
+            "CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000) AS BIGINT)"
+        }
         DbBackend::Sqlite => "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)",
         _ => return Err(unavailable("unsupported database backend")),
     };
@@ -68,9 +76,12 @@ pub async fn observe_database_clock(db: &DatabaseConnection) -> Result<DateTime<
     // triggers for a synthetic no-op. This remains an independent boundary.
     match backend {
         DbBackend::Postgres => {
-            let locked = txn.query_one_raw(Statement::from_string(backend,
-                "SELECT high_water_ms FROM outbox_temporal_clock WHERE id = 1 FOR UPDATE",
-            )).await?;
+            let locked = txn
+                .query_one_raw(Statement::from_string(
+                    backend,
+                    "SELECT high_water_ms FROM outbox_temporal_clock WHERE id = 1 FOR UPDATE",
+                ))
+                .await?;
             if locked.is_none() {
                 txn.rollback().await?;
                 return Err(unavailable("missing clock floor"));
@@ -79,7 +90,8 @@ pub async fn observe_database_clock(db: &DatabaseConnection) -> Result<DateTime<
         DbBackend::Sqlite => {
             txn.execute_unprepared(
                 "UPDATE outbox_temporal_clock SET high_water_ms = high_water_ms WHERE 1 = 0",
-            ).await?;
+            )
+            .await?;
         }
         _ => return Err(unavailable("unsupported database backend")),
     }
@@ -95,18 +107,25 @@ pub async fn observe_database_clock(db: &DatabaseConnection) -> Result<DateTime<
         DbBackend::Sqlite => "UPDATE outbox_temporal_clock SET high_water_ms = ? WHERE id = 1",
         _ => return Err(unavailable("unsupported database backend")),
     };
-    let advanced = txn.execute_raw(Statement::from_sql_and_values(
-        backend, sql, [now.timestamp_millis().into()],
-    )).await?;
+    let advanced = txn
+        .execute_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            [now.timestamp_millis().into()],
+        ))
+        .await?;
     if advanced.rows_affected() != 1 {
         txn.rollback().await?;
         return Err(unavailable("clock floor disappeared"));
     }
     // A successful affected-row count is not proof of the persisted floor.
     // Read it under the same writer reservation before admitting work.
-    let saved = txn.query_one_raw(Statement::from_string(backend,
-        "SELECT high_water_ms FROM outbox_temporal_clock WHERE id = 1",
-    )).await?;
+    let saved = txn
+        .query_one_raw(Statement::from_string(
+            backend,
+            "SELECT high_water_ms FROM outbox_temporal_clock WHERE id = 1",
+        ))
+        .await?;
     let saved = match saved {
         Some(row) => Some(row.try_get::<i64>("", "high_water_ms")?),
         None => None,
@@ -138,7 +157,10 @@ mod tests {
     async fn durable_floor_is_monotonic_and_a_future_floor_fails_closed() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         assert!(database_now(&db).await.is_err());
-        crate::SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        crate::SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         let first = observe_database_clock(&db).await.unwrap();
         let txn = db.begin().await.unwrap();
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -156,7 +178,9 @@ mod tests {
         ] {
             assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
         }
-        crate::migration::create_outbox_temporal_clock(&SchemaManager::new(&db)).await.unwrap();
+        crate::migration::create_outbox_temporal_clock(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         assert!(observe_database_clock(&db).await.unwrap() >= second);
     }
 
@@ -169,14 +193,20 @@ mod tests {
             "CREATE TRIGGER reject_synthetic_clock_update BEFORE UPDATE ON outbox_temporal_clock
              WHEN NEW.high_water_ms = OLD.high_water_ms
              BEGIN SELECT RAISE(ABORT, 'synthetic clock update'); END",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let first = observe_database_clock(&db).await.unwrap();
-        db.execute_unprepared("DROP TRIGGER reject_synthetic_clock_update").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER reject_synthetic_clock_update")
+            .await
+            .unwrap();
 
         // Fault injection deliberately removes the monotonicity guard:
         // a rewriting trigger can report one affected row without saving
         // the proposed observation. The runtime must not admit work on it.
-        db.execute_unprepared("DROP TRIGGER outbox_temporal_clock_guard").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER outbox_temporal_clock_guard")
+            .await
+            .unwrap();
         db.execute_unprepared(
             "CREATE TRIGGER rewrite_clock_advance AFTER UPDATE ON outbox_temporal_clock
              WHEN NEW.high_water_ms > OLD.high_water_ms
@@ -185,13 +215,25 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(25)).await;
         let error = observe_database_clock(&db).await.unwrap_err();
         assert!(error.to_string().contains("clock floor readback mismatch"));
-        let saved = db.query_one_raw(Statement::from_string(DbBackend::Sqlite,
-            "SELECT high_water_ms FROM outbox_temporal_clock WHERE id = 1",
-        )).await.unwrap().unwrap();
-        assert_eq!(saved.try_get::<i64>("", "high_water_ms").unwrap(), first.timestamp_millis());
+        let saved = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT high_water_ms FROM outbox_temporal_clock WHERE id = 1",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved.try_get::<i64>("", "high_water_ms").unwrap(),
+            first.timestamp_millis()
+        );
 
-        db.execute_unprepared("DROP TRIGGER rewrite_clock_advance").await.unwrap();
-        crate::migration::create_outbox_temporal_clock_integrity(&manager).await.unwrap();
+        db.execute_unprepared("DROP TRIGGER rewrite_clock_advance")
+            .await
+            .unwrap();
+        crate::migration::create_outbox_temporal_clock_integrity(&manager)
+            .await
+            .unwrap();
         assert!(observe_database_clock(&db).await.unwrap() > first);
     }
 
@@ -199,14 +241,28 @@ mod tests {
     async fn legacy_future_floor_is_preserved_and_fails_closed() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let manager = SchemaManager::new(&db);
-        crate::migration::create_outbox_temporal_clock(&manager).await.unwrap();
+        crate::migration::create_outbox_temporal_clock(&manager)
+            .await
+            .unwrap();
         let future = Utc::now().timestamp_millis() + 60000;
-        db.execute_unprepared(&format!("UPDATE outbox_temporal_clock SET high_water_ms = {future}")).await.unwrap();
-        crate::migration::create_outbox_temporal_clock_integrity(&manager).await.unwrap();
+        db.execute_unprepared(&format!(
+            "UPDATE outbox_temporal_clock SET high_water_ms = {future}"
+        ))
+        .await
+        .unwrap();
+        crate::migration::create_outbox_temporal_clock_integrity(&manager)
+            .await
+            .unwrap();
         assert!(database_now(&db).await.is_err());
         assert!(observe_database_clock(&db).await.is_err());
-        assert!(db.execute_unprepared("UPDATE outbox_temporal_clock SET high_water_ms = 0").await.is_err());
-        crate::migration::create_outbox_temporal_clock(&manager).await.unwrap();
+        assert!(
+            db.execute_unprepared("UPDATE outbox_temporal_clock SET high_water_ms = 0")
+                .await
+                .is_err()
+        );
+        crate::migration::create_outbox_temporal_clock(&manager)
+            .await
+            .unwrap();
         assert!(database_now(&db).await.is_err());
     }
 
@@ -214,10 +270,20 @@ mod tests {
     async fn missing_legacy_singleton_is_not_reseeded() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let manager = SchemaManager::new(&db);
-        crate::migration::create_outbox_temporal_clock(&manager).await.unwrap();
-        db.execute_unprepared("DELETE FROM outbox_temporal_clock").await.unwrap();
-        crate::migration::create_outbox_temporal_clock(&manager).await.unwrap();
-        assert!(crate::migration::create_outbox_temporal_clock_integrity(&manager).await.is_err());
+        crate::migration::create_outbox_temporal_clock(&manager)
+            .await
+            .unwrap();
+        db.execute_unprepared("DELETE FROM outbox_temporal_clock")
+            .await
+            .unwrap();
+        crate::migration::create_outbox_temporal_clock(&manager)
+            .await
+            .unwrap();
+        assert!(
+            crate::migration::create_outbox_temporal_clock_integrity(&manager)
+                .await
+                .is_err()
+        );
         assert!(database_now(&db).await.is_err());
     }
 }

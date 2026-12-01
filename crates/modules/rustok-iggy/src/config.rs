@@ -226,7 +226,6 @@ impl IggyConfig {
     /// Configured routing identity, not proof of broker cluster identity.
     /// Do not include passwords, URL userinfo/query, or process arguments.
     pub fn outbox_route_fingerprint(&self) -> String {
-        use sha2::{Digest, Sha256};
         let endpoint = match self.mode {
             IggyMode::External => serde_json::json!({
                 "addresses": self.external.addresses.iter().map(|address| {
@@ -249,8 +248,20 @@ impl IggyConfig {
             "partitions": self.topology.domain_partitions,
             "endpoint": endpoint,
         });
-        format!("{:x}", Sha256::digest(route.to_string().as_bytes()))
+        sha256_hex(route.to_string().as_bytes())
     }
+}
+
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
 }
 
 impl From<&IggyConfig> for ConnectorConfig {
@@ -299,7 +310,10 @@ mod tests {
 
     #[test]
     fn route_fingerprint_tracks_routing_not_credentials() {
-        let mut config = IggyConfig { mode: IggyMode::External, ..Default::default() };
+        let mut config = IggyConfig {
+            mode: IggyMode::External,
+            ..Default::default()
+        };
         config.external.addresses = vec!["iggy://alice:secret@broker.example:8090".into()];
         let before = config.outbox_route_fingerprint();
         config.external.password = "rotated".into();

@@ -870,13 +870,12 @@ pub(crate) async fn resolve_tenant_context_by_slug(
     ctx: &ServerRuntimeContext,
     slug: &str,
 ) -> Result<TenantContext, TenantContextLoadError> {
-    let resolution = resolve_explicit_slug(slug, ctx.settings())
-        .map_err(|error| match error {
-            super::tenant_resolution::TenantResolutionError::InvalidPolicy(_) => {
-                TenantContextLoadError::InfrastructureUnavailable
-            }
-            _ => TenantContextLoadError::InvalidIdentifier(error.to_string()),
-        })?;
+    let resolution = resolve_explicit_slug(slug, ctx.settings()).map_err(|error| match error {
+        super::tenant_resolution::TenantResolutionError::InvalidPolicy(_) => {
+            TenantContextLoadError::InfrastructureUnavailable
+        }
+        _ => TenantContextLoadError::InvalidIdentifier(error.to_string()),
+    })?;
     load_resolved_tenant_context(
         ctx,
         &resolution,

@@ -245,7 +245,10 @@ mod tests {
         assert_eq!(report.role_permission_links_removed, 0);
         assert!(report.affected_users.is_empty());
         assert!(!report.runtime_restart_required);
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), baseline + report.role_permission_links_added);
+        assert_eq!(
+            read_rbac_invalidation_generation(&db).await.unwrap(),
+            baseline + report.role_permission_links_added
+        );
 
         for user_id in [first_user, second_user] {
             assert!(

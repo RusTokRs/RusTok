@@ -189,7 +189,10 @@ async fn dry_run_is_read_only_and_apply_preserves_existing_role_grants() {
 
     assert!(applied.applied);
     assert!(!applied.runtime_restart_required);
-    assert_eq!(generation, baseline + applied.role_permission_links_added + 1);
+    assert_eq!(
+        generation,
+        baseline + applied.role_permission_links_added + 1
+    );
     assert_eq!(
         read_permission_invalidation_generation(&db).await.unwrap(),
         generation

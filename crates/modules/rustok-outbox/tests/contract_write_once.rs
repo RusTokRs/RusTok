@@ -79,11 +79,20 @@ async fn pruned_contract_identity_refuses_even_exact_replay() {
     let tenant_id = Uuid::new_v4();
     let txn = db.begin().await.unwrap();
     TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
-        &txn, request_id, tenant_id, None, event(request_id, 2),
-    ).await.unwrap();
+        &txn,
+        request_id,
+        tenant_id,
+        None,
+        event(request_id, 2),
+    )
+    .await
+    .unwrap();
     txn.commit().await.unwrap();
 
-    rustok_outbox::OutboxTransport::new(db.clone()).acknowledge(request_id).await.unwrap();
+    rustok_outbox::OutboxTransport::new(db.clone())
+        .acknowledge(request_id)
+        .await
+        .unwrap();
     let retention = rustok_outbox::OutboxRetention::new(db.clone()).with_config(
         rustok_outbox::OutboxRetentionConfig {
             retention: chrono::Duration::milliseconds(1),
@@ -96,8 +105,13 @@ async fn pruned_contract_identity_refuses_even_exact_replay() {
     for generation in [2, 3] {
         let txn = db.begin().await.unwrap();
         let result = TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
-            &txn, request_id, tenant_id, None, event(request_id, generation),
-        ).await;
+            &txn,
+            request_id,
+            tenant_id,
+            None,
+            event(request_id, generation),
+        )
+        .await;
         // No payload remains to classify exact replay versus a conflict.
         assert_eq!(result, Err(ContractEventWriteOnceError::Unavailable));
         txn.rollback().await.unwrap();

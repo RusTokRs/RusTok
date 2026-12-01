@@ -41,20 +41,28 @@ impl MigrationTrait for Migration {
                             RAISE EXCEPTION 'Session witness cutover requires complete visibility'
                                 USING ERRCODE = '42501';
                         END IF;
-                     END $$;"
-                ).await?;
+                     END $$;",
+                )
+                .await?;
             }
             DatabaseBackend::Sqlite => {
-                db.execute_unprepared("UPDATE sessions SET id = id WHERE 0").await?;
+                db.execute_unprepared("UPDATE sessions SET id = id WHERE 0")
+                    .await?;
             }
-            _ => return Err(DbErr::Migration("unsupported session witness backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported session witness backend".into(),
+                ));
+            }
         }
 
         // Old arbitrary history inserts could have occurred after the
         // witness backfill. Do not claim a missing digest retroactively:
         // that would convert untrusted history into permanent evidence.
-        if db.query_one_raw(Statement::from_string(backend, INVALID.to_owned()))
-            .await?.is_some()
+        if db
+            .query_one_raw(Statement::from_string(backend, INVALID.to_owned()))
+            .await?
+            .is_some()
         {
             return Err(DbErr::Migration(
                 "session history or current digest lacks retained parent/witness; offline review required".into(),
@@ -64,19 +72,25 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Session evidence cutover validation cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "Session evidence cutover validation cannot be downgraded safely".into(),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm_migration::sea_orm::{Database, DatabaseConnection, DatabaseTransaction, TransactionTrait};
+    use sea_orm_migration::sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, TransactionTrait,
+    };
 
     async fn tx(db: &DatabaseConnection, schema: Option<&str>) -> DatabaseTransaction {
         let tx = db.begin().await.unwrap();
         if let Some(schema) = schema {
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
         }
         tx
     }
@@ -106,7 +120,10 @@ mod tests {
         ] {
             let t = tx(db, schema).await;
             t.execute_unprepared(corrupt).await.unwrap();
-            assert!(Migration.up(&SchemaManager::new(&t)).await.is_err(), "{corrupt}");
+            assert!(
+                Migration.up(&SchemaManager::new(&t)).await.is_err(),
+                "{corrupt}"
+            );
             t.rollback().await.unwrap();
         }
 
@@ -124,11 +141,17 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_cutover_requires_session_parent_and_digest_witnesses() {
-        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("auth_history_witnesses_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         exercise(&db, Some(&schema)).await;
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

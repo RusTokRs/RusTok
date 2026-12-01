@@ -168,13 +168,14 @@ struct AttributeTranslationValidationRow {
 
 pub(crate) async fn validate_localized_attribute_translation_in<C>(
     conn: &C,
+    taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
     tenant_id: Uuid,
     primary_category_id: Option<Uuid>,
     attribute_id: Uuid,
     value: &str,
 ) -> CommerceResult<()>
 where
-    C: ConnectionTrait,
+    C: ConnectionTrait + crate::ports::AsTaxonomyConnection,
 {
     let definition = AttributeTranslationValidationRow::find_by_statement(
         Statement::from_sql_and_values(
@@ -207,6 +208,7 @@ where
     let validation = if let Some(category_id) = primary_category_id {
         let form = ProductCatalogSchemaService::load_effective_form_for_category_in(
             conn,
+            taxonomy_port,
             tenant_id,
             category_id,
             std::slice::from_ref(&attribute_id),
@@ -298,22 +300,32 @@ impl ProductCatalogSchemaService {
         product_id: Uuid,
         locale: &str,
     ) -> CommerceResult<Vec<ProductAttributeValueRecord>> {
-        Self::load_product_attribute_values_in(&self.db, tenant_id, product_id, locale).await
+        let taxonomy_port = self.taxonomy();
+        Self::load_product_attribute_values_in(
+            &self.db,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            product_id,
+            locale,
+        )
+        .await
     }
 
     pub(super) async fn load_product_attribute_values_in<C>(
         conn: &C,
+        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
         tenant_id: Uuid,
         product_id: Uuid,
         locale: &str,
     ) -> CommerceResult<Vec<ProductAttributeValueRecord>>
     where
-        C: ConnectionTrait,
+        C: ConnectionTrait + crate::ports::AsTaxonomyConnection,
     {
         let locale = canonical_value_locale(locale)?;
         ensure_product(conn, tenant_id, product_id).await?;
         let detached_attribute_ids = match Self::load_effective_form_for_product_in(
             conn,
+            taxonomy_port,
             tenant_id,
             product_id,
         )
@@ -399,15 +411,17 @@ impl ProductCatalogSchemaService {
 
     pub(crate) async fn validate_product_publish_requirements_in<C>(
         conn: &C,
+        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
         tenant_id: Uuid,
         product_id: Uuid,
     ) -> CommerceResult<()>
     where
-        C: ConnectionTrait,
+        C: ConnectionTrait + crate::ports::AsTaxonomyConnection,
     {
         validate_uuid("product_id", product_id)?;
         let Some(form) =
-            Self::load_effective_form_for_product_in(conn, tenant_id, product_id).await?
+            Self::load_effective_form_for_product_in(conn, taxonomy_port, tenant_id, product_id)
+                .await?
         else {
             return Ok(());
         };
@@ -578,25 +592,38 @@ impl ProductCatalogSchemaService {
         tenant_id: Uuid,
         primary_category_id: Option<Uuid>,
     ) -> CommerceResult<()> {
-        Self::validate_new_product_publish_requirements_in(&self.db, tenant_id, primary_category_id)
-            .await
+        let taxonomy_port = self.taxonomy();
+        Self::validate_new_product_publish_requirements_in(
+            &self.db,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            primary_category_id,
+        )
+        .await
     }
 
     /// Validates publish requirements on the caller's connection, so a Product create can check
     /// them inside the same transaction that inserts the product.
     pub(crate) async fn validate_new_product_publish_requirements_in<C>(
         db: &C,
+        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
         tenant_id: Uuid,
         primary_category_id: Option<Uuid>,
     ) -> CommerceResult<()>
     where
-        C: ConnectionTrait,
+        C: ConnectionTrait + crate::ports::AsTaxonomyConnection,
     {
         let Some(category_id) = primary_category_id else {
             return Ok(());
         };
-        let form =
-            Self::load_effective_form_for_category_in(db, tenant_id, category_id, &[]).await?;
+        let form = Self::load_effective_form_for_category_in(
+            db,
+            taxonomy_port,
+            tenant_id,
+            category_id,
+            &[],
+        )
+        .await?;
         let attribute_scopes =
             load_active_attribute_scopes_in(db, tenant_id, &form.attributes).await?;
         let mut required_attribute_ids = Vec::new();
@@ -644,9 +671,15 @@ impl ProductCatalogSchemaService {
                     .into(),
             ));
         };
-        let form =
-            Self::load_effective_form_for_category_in(txn, tenant_id, primary_category_id, &[])
-                .await?;
+        let taxonomy_port = self.taxonomy();
+        let form = Self::load_effective_form_for_category_in(
+            txn,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            primary_category_id,
+            &[],
+        )
+        .await?;
         let effective_attribute_ids = form
             .attributes
             .iter()
@@ -814,8 +847,15 @@ impl ProductCatalogSchemaService {
             &mut HashSet::new(),
         )
         .await?;
+        let taxonomy_port = self.taxonomy();
         if product.status == crate::entities::product::ProductStatus::Active {
-            Self::validate_product_publish_requirements_in(&txn, tenant_id, product_id).await?;
+            Self::validate_product_publish_requirements_in(
+                &txn,
+                taxonomy_port.as_ref(),
+                tenant_id,
+                product_id,
+            )
+            .await?;
         }
         if !patches.is_empty() {
             advance_product_value_revision_in_tx(&txn, &product).await?;
@@ -826,9 +866,14 @@ impl ProductCatalogSchemaService {
             )
             .await?;
         }
-        let result =
-            Self::load_product_attribute_values_in(&txn, tenant_id, product_id, locale.as_str())
-                .await?;
+        let result = Self::load_product_attribute_values_in(
+            &txn,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            product_id,
+            locale.as_str(),
+        )
+        .await?;
         record_product_operation_result(&result);
         txn.commit().await?;
         Ok(result)
@@ -847,8 +892,12 @@ impl ProductCatalogSchemaService {
         validate_attribute_value_attribute_ids(&attribute_ids)?;
         let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone()).await?;
         let product = lock_product_for_update_in_tx(&txn, tenant_id, product_id).await?;
+        let taxonomy_port = self.taxonomy();
         let detached_attribute_ids = match Self::load_effective_form_for_product_in(
-            &txn, tenant_id, product_id,
+            &txn,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            product_id,
         )
         .await?
         {
@@ -919,9 +968,14 @@ impl ProductCatalogSchemaService {
             )
             .await?;
         }
-        let result =
-            Self::load_product_attribute_values_in(&txn, tenant_id, product_id, locale.as_str())
-                .await?;
+        let result = Self::load_product_attribute_values_in(
+            &txn,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            product_id,
+            locale.as_str(),
+        )
+        .await?;
         record_product_operation_result(&result);
         txn.commit().await?;
         Ok(result)

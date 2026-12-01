@@ -7,10 +7,10 @@ use crate::error::{CommerceError, CommerceResult};
 use crate::ports::{AsTaxonomyConnection, ProductTaxonomyPort};
 use crate::services::catalog_schema_service::effective_forms::load_taxonomy_category_parent_map;
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, locale_tags_match};
-use std::collections::{HashMap, HashSet, VecDeque};
 use rustok_core::field_schema::{
     CustomFieldsSchema, FieldDefinition, attached_values as field_values,
 };
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::attached_localized_storage;
 use crate::services::flex_schema_projection::ProductFlexSchemaSource;
@@ -273,9 +273,9 @@ where
         )));
     }
     if rows.is_empty()
-        || !rows.iter().any(|row| {
-            row.id == category_id && row.is_active && row.kind == "structural"
-        })
+        || !rows
+            .iter()
+            .any(|row| row.id == category_id && row.is_active && row.kind == "structural")
     {
         return Ok(Vec::new());
     }
@@ -305,18 +305,24 @@ fn category_filter_subtree_from_taxonomy(
     let mut active = HashMap::with_capacity(categories.len());
     for category in categories {
         if kinds.insert(category.id, category.kind).is_some() {
-            return Err(crate::services::catalog_schema_service::taxonomy_projection_error(
-                "Product category filter contains duplicate category identities",
-            ));
+            return Err(
+                crate::services::catalog_schema_service::taxonomy_projection_error(
+                    "Product category filter contains duplicate category identities",
+                ),
+            );
         }
         active.insert(category.id, category.is_active);
     }
     if kinds.len() != parent_map.len()
-        || kinds.keys().any(|category_id| !parent_map.contains_key(category_id))
+        || kinds
+            .keys()
+            .any(|category_id| !parent_map.contains_key(category_id))
     {
-        return Err(crate::services::catalog_schema_service::taxonomy_projection_error(
-            "Product category filter and Taxonomy hierarchy projections do not match",
-        ));
+        return Err(
+            crate::services::catalog_schema_service::taxonomy_projection_error(
+                "Product category filter and Taxonomy hierarchy projections do not match",
+            ),
+        );
     }
     if !active.get(&root_id).copied().unwrap_or(false)
         || kinds.get(&root_id).map(String::as_str) != Some("structural")
@@ -355,9 +361,11 @@ fn category_filter_subtree_from_taxonomy(
     let mut subtree = Vec::new();
     while let Some(category_id) = pending.pop_front() {
         if !visited.insert(category_id) {
-            return Err(crate::services::catalog_schema_service::taxonomy_projection_error(
-                "Product category filter encountered a cyclic Taxonomy subtree",
-            ));
+            return Err(
+                crate::services::catalog_schema_service::taxonomy_projection_error(
+                    "Product category filter encountered a cyclic Taxonomy subtree",
+                ),
+            );
         }
         subtree.push(category_id);
         if subtree.len() > MAX_CATEGORY_FILTER_SUBTREE {
@@ -464,10 +472,7 @@ pub fn extract_shipping_profile_slug(metadata: &Value) -> Option<String> {
 
 /// Resolves the effective shipping profile without allowing a legacy metadata mirror
 /// to override an explicitly supplied typed field.
-pub fn resolve_shipping_profile_slug(
-    typed_slug: Option<&str>,
-    metadata: &Value,
-) -> Option<String> {
+pub fn resolve_shipping_profile_slug(typed_slug: Option<&str>, metadata: &Value) -> Option<String> {
     match typed_slug {
         Some(value) => normalize_shipping_profile_slug(value),
         None => extract_shipping_profile_slug(metadata),
@@ -1261,9 +1266,8 @@ mod category_filter_subtree_tests {
             (child_of_deleted, Some(deleted_child)),
         ]);
 
-        let mut subtree =
-            category_filter_subtree_from_taxonomy(root, categories, &parents)
-                .expect("resolve Taxonomy-backed subtree");
+        let mut subtree = category_filter_subtree_from_taxonomy(root, categories, &parents)
+            .expect("resolve Taxonomy-backed subtree");
         subtree.sort_unstable();
         let mut expected = vec![root, child, grandchild];
         expected.sort_unstable();

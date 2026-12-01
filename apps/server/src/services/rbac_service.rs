@@ -522,11 +522,29 @@ mod tests {
                 policy_revision: 1,
             },
         };
-        let authorizer = ServerArtifactDataPurgeAuthorizer;
+        let provider = std::sync::Arc::new(
+            crate::services::auth_admin_mutation_provider::ServerAuthAdminMutationProvider::new(
+                &crate::services::server_runtime_context::ServerRuntimeContext::new(
+                    db.clone(),
+                    Default::default(),
+                ),
+                crate::auth::test_auth_config(
+                    "test-secret-key-for-unit-tests-only-32bytes!".to_string(),
+                ),
+            ),
+        );
+        let authorizer = ServerArtifactDataPurgeAuthorizer(
+            rustok_rbac::graphql::RbacMutationAuthorityHandle(provider),
+        );
+        authorizer.prepare_purge().await.expect("prepare purge");
         let transaction = db.begin().await.expect("policy transaction");
+        let authority = authorizer
+            .lock_purge_authority_on(&transaction, &request)
+            .await
+            .expect("lock purge authority");
         assert_eq!(
             authorizer
-                .authorize_purge_on(&transaction, &request, &owner)
+                .authorize_purge_on(&transaction, &request, &owner, &authority)
                 .await,
             Ok(())
         );
@@ -534,7 +552,7 @@ mod tests {
         foreign_owner.scope.tenant_id = uuid::Uuid::new_v4();
         assert_eq!(
             authorizer
-                .authorize_purge_on(&transaction, &request, &foreign_owner)
+                .authorize_purge_on(&transaction, &request, &foreign_owner, &authority)
                 .await,
             Err(ArtifactDataError::PolicyDenied)
         );
@@ -542,7 +560,7 @@ mod tests {
         changed_owner.installation_id = uuid::Uuid::new_v4();
         assert_eq!(
             authorizer
-                .authorize_purge_on(&transaction, &request, &changed_owner)
+                .authorize_purge_on(&transaction, &request, &changed_owner, &authority)
                 .await,
             Err(ArtifactDataError::PolicyDenied)
         );
@@ -550,7 +568,7 @@ mod tests {
         changed_owner.data_owner_id = uuid::Uuid::nil();
         assert_eq!(
             authorizer
-                .authorize_purge_on(&transaction, &request, &changed_owner)
+                .authorize_purge_on(&transaction, &request, &changed_owner, &authority)
                 .await,
             Err(ArtifactDataError::PolicyDenied)
         );
@@ -571,9 +589,10 @@ mod tests {
         with_rbac_request_scope(Some(scope), async {
             assert_eq!(
                 authorizer
-                    .authorize_purge_on(&transaction, &request, &owner)
-                    .await,
-                Err(ArtifactDataError::PolicyDenied)
+                    .lock_purge_authority_on(&transaction, &request)
+                    .await
+                    .err(),
+                Some(ArtifactDataError::PolicyDenied)
             );
         })
         .await;

@@ -46,10 +46,7 @@ impl ServerForumAccountAgeFactPort {
 
     #[cfg(test)]
     fn with_clock(db: DatabaseConnection, now: AccountAgeClock) -> Self {
-        Self {
-            db,
-            now: Some(now),
-        }
+        Self { db, now: Some(now) }
     }
 
     pub(crate) fn shared(db: DatabaseConnection) -> SharedForumPostingPolicyOwnerFactPort {

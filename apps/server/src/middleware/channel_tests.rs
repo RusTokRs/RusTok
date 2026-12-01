@@ -368,9 +368,19 @@ fn decodes_percent_encoded_query_channel_slug() {
 
 #[test]
 fn rejects_malformed_channel_query_encoding_without_affecting_unrelated_parameters() {
-    for query in ["channel=%", "channel=%2", "channel=%GG", "channel=%FF", "channel=%C3%28",
-        "channel=valid&channel=%FF", "%63hannel=%FF"] {
-        assert_eq!(channel_slug_from_query(Some(query)), Err(axum::http::StatusCode::BAD_REQUEST));
+    for query in [
+        "channel=%",
+        "channel=%2",
+        "channel=%GG",
+        "channel=%FF",
+        "channel=%C3%28",
+        "channel=valid&channel=%FF",
+        "%63hannel=%FF",
+    ] {
+        assert_eq!(
+            channel_slug_from_query(Some(query)),
+            Err(axum::http::StatusCode::BAD_REQUEST)
+        );
     }
     assert_eq!(
         channel_slug_from_query(Some("other=%FF&%63hannel=web%2Dstore")),
@@ -521,20 +531,28 @@ async fn durable_channel_snapshot_does_not_relabel_stale_cache_with_new_generati
     };
     let ctx = ServerRuntimeContext::new(db.clone(), test_settings());
     let old = resolve_channel_context_for_facts(&ctx, facts.clone())
-        .await.unwrap().unwrap();
+        .await
+        .unwrap()
+        .unwrap();
     let before = rustok_channel::read_resolution_invalidation_generation(&db)
-        .await.unwrap();
+        .await
+        .unwrap();
     // Simulate another replica's committed mutation without local fan-out.
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
         "UPDATE channels SET slug = ? WHERE id = ?",
         ["new-slug".into(), channel_id.into()],
-    )).await.unwrap();
+    ))
+    .await
+    .unwrap();
     let cached = resolve_channel_context_for_facts(&ctx, facts.clone())
-        .await.unwrap().unwrap();
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(cached.slug, old.slug);
     let (fresh, generation) = super::resolve_durable_channel_context(&ctx, facts)
-        .await.unwrap();
+        .await
+        .unwrap();
     assert_ne!(generation, before);
     assert_eq!(fresh.unwrap().slug, "new-slug");
 }

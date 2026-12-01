@@ -97,7 +97,10 @@ fn internal_db_error<E: std::fmt::Display>(operation: &str, error: E) -> FieldEr
 }
 
 fn is_unique_violation(error: &sea_orm::DbErr) -> bool {
-    matches!(error.sql_err(), Some(sea_orm::SqlErr::UniqueConstraintViolation(_)))
+    matches!(
+        error.sql_err(),
+        Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
+    )
 }
 
 // Private owner-only error boundary: do not erase the original SQLSTATE
@@ -123,7 +126,10 @@ impl From<crate::RbacInvalidationGenerationError> for RoleAttemptError {
     fn from(error: crate::RbacInvalidationGenerationError) -> Self {
         match error {
             crate::RbacInvalidationGenerationError::Database(error) => Self::Statement(error),
-            other => Self::Rejected(internal_db_error("rbac role invalidation generation", other)),
+            other => Self::Rejected(internal_db_error(
+                "rbac role invalidation generation",
+                other,
+            )),
         }
     }
 }
@@ -317,8 +323,7 @@ async fn grant_role_permissions_in_tx(
             .await?;
 
         let perm_id = match perm_row {
-            Some(row) => row
-                .try_get::<Uuid>("", "id")?,
+            Some(row) => row.try_get::<Uuid>("", "id")?,
             None => {
                 let new_perm_id = rustok_core::generate_id();
                 let ins_perm_sql = "INSERT INTO permissions (id, tenant_id, resource, action, description) VALUES (?, ?, ?, ?, NULL) ON CONFLICT (tenant_id, resource, action) DO NOTHING";
@@ -346,23 +351,25 @@ async fn grant_role_permissions_in_tx(
                             "Permission could not be retrieved after insert",
                         )
                     })?;
-                persisted_row
-                    .try_get::<Uuid>("", "id")?
+                persisted_row.try_get::<Uuid>("", "id")?
             }
         };
 
         let link_id = rustok_core::generate_id();
         let link_sql = "INSERT INTO role_permissions (id, role_id, permission_id) VALUES (?, ?, ?) ON CONFLICT (role_id, permission_id) DO NOTHING";
-        let inserted = tx.execute_raw(prepare_statement(
-            backend,
-            link_sql,
-            vec![link_id.into(), role_id.into(), perm_id.into()],
-        ))
-        .await?;
+        let inserted = tx
+            .execute_raw(prepare_statement(
+                backend,
+                link_sql,
+                vec![link_id.into(), role_id.into(), perm_id.into()],
+            ))
+            .await?;
         // Inputs are deduplicated and this writer owns a new or cleared role.
         // A suppressed insert is not a successful grant or generation effect.
         if inserted.rows_affected() != 1 {
-            return Err(internal_db_error("rbac role grant insert", "grant link was not inserted").into());
+            return Err(
+                internal_db_error("rbac role grant insert", "grant link was not inserted").into(),
+            );
         }
 
         granted.push(format!("{resource}:{action}"));
@@ -660,7 +667,8 @@ impl RbacMutation {
                 .map_err(|e| internal_db_error("rbac role mutation", e))?;
 
             let authority =
-                match lock_role_authority(&authority_handle, &tx, auth, tenant.id, Some(role_id)).await
+                match lock_role_authority(&authority_handle, &tx, auth, tenant.id, Some(role_id))
+                    .await
                 {
                     Ok(authority) => authority,
                     Err(err) => return Err(abort_tx(tx, err).await),
@@ -1023,7 +1031,8 @@ impl RbacMutation {
                 .await
                 .map_err(|e| internal_db_error("rbac role mutation", e))?;
             let authority =
-                match lock_role_authority(&authority_handle, &tx, auth, tenant.id, Some(role_id)).await
+                match lock_role_authority(&authority_handle, &tx, auth, tenant.id, Some(role_id))
+                    .await
                 {
                     Ok(authority) => authority,
                     Err(err) => return Err(abort_tx(tx, err).await),
@@ -1242,14 +1251,22 @@ mod tests {
         use sea_orm::{ConnectionTrait, TransactionTrait};
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared("CREATE TABLE retry_role_probe (id INTEGER PRIMARY KEY)")
-            .await.unwrap();
+            .await
+            .unwrap();
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared("INSERT INTO retry_role_probe VALUES (1)").await.unwrap();
+        tx.execute_unprepared("INSERT INTO retry_role_probe VALUES (1)")
+            .await
+            .unwrap();
         let error = super::RoleAttemptError::Statement(sea_orm::DbErr::Custom("55P03".into()));
         assert!(super::retry_role_attempt(tx, error, 1).await.is_err());
-        let row = db.query_one_raw(sea_orm::Statement::from_string(
-            db.get_database_backend(), "SELECT COUNT(*) AS cnt FROM retry_role_probe",
-        )).await.unwrap().unwrap();
+        let row = db
+            .query_one_raw(sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS cnt FROM retry_role_probe",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "cnt").unwrap(), 0);
     }
 

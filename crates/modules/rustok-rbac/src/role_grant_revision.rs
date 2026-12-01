@@ -104,13 +104,15 @@ pub struct StaticActorAuthorityRevision {
 impl StaticActorAuthorityRevision {
     /// Include owned role revision storage when weighting bounded cache entries.
     pub fn estimated_heap_bytes(&self) -> usize {
-        std::mem::size_of::<Self>()
-            .saturating_add(self.grants.capacity().saturating_mul(std::mem::size_of::<(Uuid, i64)>()))
+        std::mem::size_of::<Self>().saturating_add(
+            self.grants
+                .capacity()
+                .saturating_mul(std::mem::size_of::<(Uuid, i64)>()),
+        )
     }
 }
 
-pub(crate) const STATIC_ACTOR_REVISION_SELECT: &str =
-    "SELECT u.rbac_membership_revision, r.id AS role_id, r.grant_revision FROM users u LEFT JOIN (user_roles ur JOIN roles r ON r.id = ur.role_id) ON ur.user_id = u.id AND r.tenant_id = u.tenant_id";
+pub(crate) const STATIC_ACTOR_REVISION_SELECT: &str = "SELECT u.rbac_membership_revision, r.id AS role_id, r.grant_revision FROM users u LEFT JOIN (user_roles ur JOIN roles r ON r.id = ur.role_id) ON ur.user_id = u.id AND r.tenant_id = u.tenant_id";
 
 pub async fn read_static_actor_authority_revision_on(
     db: &impl ConnectionTrait,

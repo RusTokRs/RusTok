@@ -256,10 +256,7 @@ pub(crate) async fn begin_artifact_capability_effect(
     db: &DatabaseConnection,
     call: &CapabilityCall,
     authorizer: &dyn ArtifactSqlEffectAuthorizer,
-) -> SandboxResult<(
-    DatabaseTransaction,
-    Box<dyn ArtifactSqlEffectCommitGuard>,
-)> {
+) -> SandboxResult<(DatabaseTransaction, Box<dyn ArtifactSqlEffectCommitGuard>)> {
     let tenant_id = call
         .context
         .tenant_id

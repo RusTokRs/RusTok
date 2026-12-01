@@ -441,8 +441,12 @@ impl ServerAuthAdminMutationProvider {
         context: &AuthAdminMutationContext,
         required: &Permission,
     ) -> Result<chrono::DateTime<chrono::Utc>, AuthAdminMutationError> {
-        let authority = self.lock_oauth_admin_authority(tx, context, None, Some(required)).await?;
-        authority.deadline.ok_or(AuthAdminMutationError::Unauthorized)
+        let authority = self
+            .lock_oauth_admin_authority(tx, context, None, Some(required))
+            .await?;
+        authority
+            .deadline
+            .ok_or(AuthAdminMutationError::Unauthorized)
     }
 
     /// Recheck the credential deadline and the still-valid admitted ceiling
@@ -454,7 +458,8 @@ impl ServerAuthAdminMutationProvider {
         required: &Permission,
         deadline: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), AuthAdminMutationError> {
-        self.ensure_user_admin_credential_deadline(tx, Some(deadline)).await?;
+        self.ensure_user_admin_credential_deadline(tx, Some(deadline))
+            .await?;
         if !has_effective_permission(&self.request_permissions(context)?, required) {
             return Err(AuthAdminMutationError::Unauthorized);
         }
@@ -469,7 +474,12 @@ impl ServerAuthAdminMutationProvider {
     ) -> Result<OAuthAppSecretResult, AuthAdminMutationError> {
         let tx = self.prepare_admin_transaction(true).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, Some(app_id), Some(&Permission::SETTINGS_MANAGE))
+            .lock_oauth_admin_authority(
+                &tx,
+                context,
+                Some(app_id),
+                Some(&Permission::SETTINGS_MANAGE),
+            )
             .await?;
         let app = authority.target()?;
         let grants = app
@@ -901,7 +911,12 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         let locale = self.effective_locale(context)?;
         let tx = self.prepare_admin_transaction(true).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, Some(command.id), Some(&Permission::SETTINGS_MANAGE))
+            .lock_oauth_admin_authority(
+                &tx,
+                context,
+                Some(command.id),
+                Some(&Permission::SETTINGS_MANAGE),
+            )
             .await?;
         require_delegation_ceiling(&authority.permissions, &command.granted_permissions)?;
         let app = oauth_apps::scope_runtime_copy_locale(
@@ -964,7 +979,12 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         self.authorize(context).await?;
         let tx = self.prepare_admin_transaction(true).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, Some(app_id), Some(&Permission::SETTINGS_MANAGE))
+            .lock_oauth_admin_authority(
+                &tx,
+                context,
+                Some(app_id),
+                Some(&Permission::SETTINGS_MANAGE),
+            )
             .await?;
         let revoked = OAuthAppService::revoke_locked_app(&tx, authority.target()?)
             .await
@@ -1024,9 +1044,11 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
             {
                 Ok(()) => {}
                 Err(crate::error::Error::Database(error)) => {
-                    if rustok_core::resilience::retry::rollback_for_transaction_retry(tx, &error, attempt)
-                        .await
-                        .map_err(internal_admin_error)?
+                    if rustok_core::resilience::retry::rollback_for_transaction_retry(
+                        tx, &error, attempt,
+                    )
+                    .await
+                    .map_err(internal_admin_error)?
                     {
                         attempt += 1;
                         continue;

@@ -209,11 +209,8 @@ where
             )
             .await
         {
-            delete_uploaded_object_best_effort(
-                &self.storage,
-                &Path::from(generated_key.as_str()),
-            )
-            .await;
+            delete_uploaded_object_best_effort(&self.storage, &Path::from(generated_key.as_str()))
+                .await;
             return Err(storage_error(error));
         }
         let uploaded_path = generated_key;

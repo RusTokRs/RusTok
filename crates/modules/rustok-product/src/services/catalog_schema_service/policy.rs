@@ -152,11 +152,17 @@ fn validate_axis_attribute(value_type: &str, scope: &str) -> CommerceResult<()> 
 impl ProductCatalogSchemaService {
     pub(super) async fn schema_policy_snapshot_in(
         txn: &DatabaseTransaction,
+        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
         tenant_id: Uuid,
     ) -> CommerceResult<SchemaPolicySnapshot> {
         Ok(SchemaPolicySnapshot {
-            axis_policies: Self::axis_policy_snapshot_in(txn, tenant_id).await?,
-            publish_requirements: Self::publish_requirement_snapshot_in(txn, tenant_id).await?,
+            axis_policies: Self::axis_policy_snapshot_in(txn, taxonomy_port, tenant_id).await?,
+            publish_requirements: Self::publish_requirement_snapshot_in(
+                txn,
+                taxonomy_port,
+                tenant_id,
+            )
+            .await?,
         })
     }
 
@@ -164,10 +170,11 @@ impl ProductCatalogSchemaService {
     /// exclusive schema fence and the same transaction that wrote the new binding.
     pub(super) async fn validate_schema_policy_change_in(
         txn: &DatabaseTransaction,
+        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
         tenant_id: Uuid,
         previous: SchemaPolicySnapshot,
     ) -> CommerceResult<()> {
-        let next = Self::schema_policy_snapshot_in(txn, tenant_id).await?;
+        let next = Self::schema_policy_snapshot_in(txn, taxonomy_port, tenant_id).await?;
         Self::validate_axis_policy_impacts_in(
             txn,
             tenant_id,
@@ -186,9 +193,10 @@ impl ProductCatalogSchemaService {
 
     async fn publish_requirement_snapshot_in(
         txn: &DatabaseTransaction,
+        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
         tenant_id: Uuid,
     ) -> CommerceResult<PublishRequirementSnapshot> {
-        let categories = Self::load_category_schema_map(txn, tenant_id).await?;
+        let categories = Self::load_category_schema_map(txn, taxonomy_port, tenant_id).await?;
         let schemas = Self::load_attribute_schema_map(txn, tenant_id).await?;
         let mut category_ids = Vec::new();
         let mut forms = Vec::new();
@@ -328,9 +336,10 @@ impl ProductCatalogSchemaService {
 
     pub(super) async fn axis_policy_snapshot_in(
         txn: &DatabaseTransaction,
+        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
         tenant_id: Uuid,
     ) -> CommerceResult<AxisPolicySnapshot> {
-        let categories = Self::load_category_schema_map(txn, tenant_id).await?;
+        let categories = Self::load_category_schema_map(txn, taxonomy_port, tenant_id).await?;
         let schemas = Self::load_attribute_schema_map(txn, tenant_id).await?;
         let mut policies = HashMap::new();
         for category in categories

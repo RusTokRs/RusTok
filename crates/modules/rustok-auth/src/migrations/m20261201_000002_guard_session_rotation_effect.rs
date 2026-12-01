@@ -114,27 +114,37 @@ impl MigrationTrait for Migration {
             DatabaseBackend::Postgres => {
                 db.execute_unprepared(
                     "LOCK TABLE sessions, session_refresh_history IN SHARE ROW EXCLUSIVE MODE",
-                ).await?;
+                )
+                .await?;
                 db.execute_unprepared(POSTGRES).await?;
             }
             DatabaseBackend::Sqlite => {
-                db.execute_unprepared("UPDATE sessions SET id = id WHERE 0").await?;
+                db.execute_unprepared("UPDATE sessions SET id = id WHERE 0")
+                    .await?;
                 db.execute_unprepared(SQLITE).await?;
             }
-            _ => return Err(DbErr::Migration("unsupported session rotation guard backend".into())),
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported session rotation guard backend".into(),
+                ));
+            }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Session rotation evidence guard cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "Session rotation evidence guard cannot be downgraded safely".into(),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm_migration::sea_orm::{Database, DatabaseConnection, DatabaseTransaction, TransactionTrait};
+    use sea_orm_migration::sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, TransactionTrait,
+    };
 
     const SESSION: &str = "10000000-0000-0000-0000-000000000001";
     const OTHER: &str = "10000000-0000-0000-0000-000000000002";
@@ -158,15 +168,19 @@ mod tests {
     }
 
     fn rotation(at: &str, expiry: &str) -> String {
-        format!("UPDATE sessions SET token_hash = 'successor', previous_token_hash = 'current',
+        format!(
+            "UPDATE sessions SET token_hash = 'successor', previous_token_hash = 'current',
             previous_token_revoked_at = '{at}', expires_at = '{expiry}',
-            last_used_at = '{at}', updated_at = '{at}' WHERE id = '{SESSION}'")
+            last_used_at = '{at}', updated_at = '{at}' WHERE id = '{SESSION}'"
+        )
     }
 
     async fn transaction(db: &DatabaseConnection, schema: Option<&str>) -> DatabaseTransaction {
         let tx = db.begin().await.unwrap();
         if let Some(schema) = schema {
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
         }
         tx
     }
@@ -188,42 +202,101 @@ mod tests {
         let at = "2026-01-01 12:00:00+00:00";
         let expiry = "2026-01-03 00:00:00+00:00";
         let valid = rotation(at, expiry);
-        reject(db, schema, "", "UPDATE sessions SET expires_at = '2026-01-03 00:00:00+00:00'").await;
-        reject(db, schema, "", "UPDATE sessions SET previous_token_hash = 'forged'").await;
-        reject(db, schema, "", "UPDATE sessions SET previous_token_revoked_at = '2026-01-01 12:00:00+00:00'").await;
+        reject(
+            db,
+            schema,
+            "",
+            "UPDATE sessions SET expires_at = '2026-01-03 00:00:00+00:00'",
+        )
+        .await;
+        reject(
+            db,
+            schema,
+            "",
+            "UPDATE sessions SET previous_token_hash = 'forged'",
+        )
+        .await;
+        reject(
+            db,
+            schema,
+            "",
+            "UPDATE sessions SET previous_token_revoked_at = '2026-01-01 12:00:00+00:00'",
+        )
+        .await;
         reject(db, schema, "", &valid).await;
-        reject(db, schema, &format!(
-            "INSERT INTO session_refresh_history VALUES ('current', '{OTHER}', '{at}')"
-        ), &valid).await;
+        reject(
+            db,
+            schema,
+            &format!("INSERT INTO session_refresh_history VALUES ('current', '{OTHER}', '{at}')"),
+            &valid,
+        )
+        .await;
         reject(db, schema, &format!(
             "INSERT INTO session_refresh_history VALUES ('current', '{SESSION}', '2026-01-01 11:00:00+00:00')"
         ), &valid).await;
-        let history = format!("INSERT INTO session_refresh_history VALUES ('current', '{SESSION}', '{at}')");
-        reject(db, schema, &history, &rotation(at, "2026-02-02 00:00:00+00:00")).await;
+        let history =
+            format!("INSERT INTO session_refresh_history VALUES ('current', '{SESSION}', '{at}')");
+        reject(
+            db,
+            schema,
+            &history,
+            &rotation(at, "2026-02-02 00:00:00+00:00"),
+        )
+        .await;
         let late = "2026-01-02 00:00:00+00:00";
-        reject(db, schema, &format!(
-            "INSERT INTO session_refresh_history VALUES ('current', '{SESSION}', '{late}')"
-        ), &rotation(late, expiry)).await;
-        reject(db, schema, &format!(
-            "{history}; UPDATE sessions SET revoked_at = '{at}'"
-        ), &valid).await;
+        reject(
+            db,
+            schema,
+            &format!(
+                "INSERT INTO session_refresh_history VALUES ('current', '{SESSION}', '{late}')"
+            ),
+            &rotation(late, expiry),
+        )
+        .await;
+        reject(
+            db,
+            schema,
+            &format!("{history}; UPDATE sessions SET revoked_at = '{at}'"),
+            &valid,
+        )
+        .await;
 
         let tx = transaction(db, schema).await;
-        tx.execute_unprepared("UPDATE sessions SET last_used_at = last_used_at").await.unwrap();
+        tx.execute_unprepared("UPDATE sessions SET last_used_at = last_used_at")
+            .await
+            .unwrap();
         tx.execute_unprepared(&history).await.unwrap();
         tx.execute_unprepared(&valid).await.unwrap();
         tx.commit().await.unwrap();
 
         // Recovery is a no-op; a shorter live deadline is allowed.
         let tx = transaction(db, schema).await;
-        tx.execute_unprepared("UPDATE sessions SET token_hash = token_hash, expires_at = expires_at").await.unwrap();
-        tx.execute_unprepared("UPDATE sessions SET expires_at = '2026-01-02 12:00:00+00:00'").await.unwrap();
+        tx.execute_unprepared(
+            "UPDATE sessions SET token_hash = token_hash, expires_at = expires_at",
+        )
+        .await
+        .unwrap();
+        tx.execute_unprepared("UPDATE sessions SET expires_at = '2026-01-02 12:00:00+00:00'")
+            .await
+            .unwrap();
         tx.execute_unprepared(
             "UPDATE sessions SET revoked_at = '2026-01-02 00:00:00+00:00', previous_token_hash = NULL"
         ).await.unwrap();
         tx.commit().await.unwrap();
-        reject(db, schema, "", "UPDATE sessions SET expires_at = '2026-01-02 13:00:00+00:00'").await;
-        reject(db, schema, "", "UPDATE sessions SET previous_token_hash = 'current'").await;
+        reject(
+            db,
+            schema,
+            "",
+            "UPDATE sessions SET expires_at = '2026-01-02 13:00:00+00:00'",
+        )
+        .await;
+        reject(
+            db,
+            schema,
+            "",
+            "UPDATE sessions SET previous_token_hash = 'current'",
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -235,11 +308,17 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_rotation_requires_matching_history_and_preserves_terminal_state() {
-        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("auth_rotation_effect_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         exercise(&db, Some(&schema)).await;
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

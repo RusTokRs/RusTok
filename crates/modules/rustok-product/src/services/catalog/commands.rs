@@ -329,22 +329,17 @@ impl CatalogService {
             .validate()
             .map_err(|e| CommerceError::Validation(e.to_string()))?;
         validate_product_brands(&input.brands)?;
-        let shipping_profile_slug = resolve_shipping_profile_slug(
-            input.shipping_profile_slug.as_deref(),
-            &input.metadata,
-        );
+        let shipping_profile_slug =
+            resolve_shipping_profile_slug(input.shipping_profile_slug.as_deref(), &input.metadata);
         self.validate_shipping_profiles(
             tenant_id,
             actor_id,
-            shipping_profile_slug
-                .iter()
-                .map(String::as_str)
-                .chain(
-                    input
-                        .variants
-                        .iter()
-                        .filter_map(|variant| variant.shipping_profile_slug.as_deref()),
-                ),
+            shipping_profile_slug.iter().map(String::as_str).chain(
+                input
+                    .variants
+                    .iter()
+                    .filter_map(|variant| variant.shipping_profile_slug.as_deref()),
+            ),
         )
         .await?;
 
@@ -406,8 +401,10 @@ impl CatalogService {
             product_metadata,
         );
 
+        let taxonomy_port = self.taxonomy();
         validate_variant_axis_configuration_in(
             &txn,
+            taxonomy_port.as_ref(),
             tenant_id,
             input.primary_category_id,
             input.variant_axes.as_slice(),
@@ -576,6 +573,7 @@ impl CatalogService {
             if !var_input.attribute_values.is_empty() {
                 ProductCatalogSchemaService::apply_variant_attribute_value_batches_in_tx(
                     &txn,
+                    taxonomy_port.as_ref(),
                     tenant_id,
                     variant_id,
                     &var_input.attribute_values,
@@ -676,7 +674,10 @@ impl CatalogService {
             .await?;
         if input.publish {
             ProductCatalogSchemaService::validate_product_publish_requirements_in(
-                &txn, tenant_id, product_id,
+                &txn,
+                taxonomy_port.as_ref(),
+                tenant_id,
+                product_id,
             )
             .await?;
         }
@@ -745,10 +746,8 @@ impl CatalogService {
         if let Some(brands) = input.brands.as_deref() {
             validate_product_brands(brands)?;
         }
-        let metadata_shipping_profile_slug = if matches!(
-            &input.shipping_profile_slug,
-            Patch::Keep
-        ) {
+        let metadata_shipping_profile_slug = if matches!(&input.shipping_profile_slug, Patch::Keep)
+        {
             if let Some(metadata) = input.metadata.as_ref() {
                 let existing = entities::product::Entity::find_by_id(product_id)
                     .filter(entities::product::Column::TenantId.eq(tenant_id))
@@ -822,10 +821,12 @@ impl CatalogService {
             txn.commit().await?;
             return Ok(result);
         }
+        let taxonomy_port = self.taxonomy();
         match &input.primary_category_id {
             Patch::Set(primary_category_id) => {
                 validate_existing_variant_axes_for_category_in(
                     &txn,
+                    taxonomy_port.as_ref(),
                     tenant_id,
                     product_id,
                     Some(*primary_category_id),
@@ -833,8 +834,14 @@ impl CatalogService {
                 .await?
             }
             Patch::Clear => {
-                validate_existing_variant_axes_for_category_in(&txn, tenant_id, product_id, None)
-                    .await?
+                validate_existing_variant_axes_for_category_in(
+                    &txn,
+                    taxonomy_port.as_ref(),
+                    tenant_id,
+                    product_id,
+                    None,
+                )
+                .await?
             }
             Patch::Keep => {}
         }
@@ -867,7 +874,10 @@ impl CatalogService {
             Patch::Set(slug) => Some(slug.clone()),
             Patch::Clear => None,
             Patch::Keep => {
-                let metadata = input.metadata.as_ref().unwrap_or(&existing_product.metadata);
+                let metadata = input
+                    .metadata
+                    .as_ref()
+                    .unwrap_or(&existing_product.metadata);
                 resolve_shipping_profile_slug(
                     existing_product.shipping_profile_slug.as_deref(),
                     metadata,
@@ -1144,7 +1154,10 @@ impl CatalogService {
         // Failure rolls the entire write back before any lifecycle event is committed.
         if remains_active {
             ProductCatalogSchemaService::validate_product_publish_requirements_in(
-                &txn, tenant_id, product_id,
+                &txn,
+                taxonomy_port.as_ref(),
+                tenant_id,
+                product_id,
             )
             .await?;
         }
@@ -1249,8 +1262,12 @@ impl CatalogService {
             return Ok(result);
         }
 
+        let taxonomy_port = self.taxonomy();
         ProductCatalogSchemaService::validate_product_publish_requirements_in(
-            &txn, tenant_id, product_id,
+            &txn,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            product_id,
         )
         .await?;
 
@@ -1676,8 +1693,10 @@ impl CatalogService {
                 .await?;
         }
         if !input.attribute_values.is_empty() {
+            let taxonomy_port = self.taxonomy();
             ProductCatalogSchemaService::apply_variant_attribute_value_batches_in_tx(
                 &txn,
+                taxonomy_port.as_ref(),
                 tenant_id,
                 variant_id,
                 &input.attribute_values,
@@ -1688,8 +1707,12 @@ impl CatalogService {
         if product.status == entities::product::ProductStatus::Active {
             // A newly-created SKU is part of the live Product immediately. Do not commit it
             // unless every required Variant EAV value/localization is present on every SKU.
+            let taxonomy_port = self.taxonomy();
             ProductCatalogSchemaService::validate_product_publish_requirements_in(
-                &txn, tenant_id, product_id,
+                &txn,
+                taxonomy_port.as_ref(),
+                tenant_id,
+                product_id,
             )
             .await?;
         }
@@ -2007,8 +2030,10 @@ impl CatalogService {
                     .await?;
             }
             if !input.attribute_values.is_empty() {
+                let taxonomy_port = self.taxonomy();
                 ProductCatalogSchemaService::apply_variant_attribute_value_batches_in_tx(
                     &txn,
+                    taxonomy_port.as_ref(),
                     tenant_id,
                     variant_id,
                     &input.attribute_values,
@@ -2016,7 +2041,10 @@ impl CatalogService {
                 .await?;
                 if product.status == entities::product::ProductStatus::Active {
                     ProductCatalogSchemaService::validate_product_publish_requirements_in(
-                        &txn, tenant_id, product_id,
+                        &txn,
+                        taxonomy_port.as_ref(),
+                        tenant_id,
+                        product_id,
                     )
                     .await?;
                 }
@@ -2900,12 +2928,13 @@ fn resolved_axis_position(requested_position: i32, index: usize) -> CommerceResu
 
 async fn validate_variant_axis_configuration_in<C>(
     conn: &C,
+    taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
     tenant_id: Uuid,
     primary_category_id: Option<Uuid>,
     axes: &[VariantAxisInput],
 ) -> CommerceResult<()>
 where
-    C: ConnectionTrait,
+    C: ConnectionTrait + crate::ports::AsTaxonomyConnection,
 {
     if axes.len() > MAX_VARIANT_AXES {
         return Err(CommerceError::Validation(format!(
@@ -2917,6 +2946,7 @@ where
         Some(category_id) => Some(
             ProductCatalogSchemaService::load_effective_form_for_category_in(
                 conn,
+                taxonomy_port,
                 tenant_id,
                 category_id,
                 &[],
@@ -3093,12 +3123,13 @@ where
 
 async fn validate_existing_variant_axes_for_category_in<C>(
     conn: &C,
+    taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
     tenant_id: Uuid,
     product_id: Uuid,
     primary_category_id: Option<Uuid>,
 ) -> CommerceResult<()>
 where
-    C: ConnectionTrait,
+    C: ConnectionTrait + crate::ports::AsTaxonomyConnection,
 {
     let existing_axes = load_variant_axis_configuration_in(conn, tenant_id, product_id).await?;
     let mut proposed_axes = Vec::with_capacity(existing_axes.len());
@@ -3109,8 +3140,14 @@ where
             allowed_option_ids: axis.allowed_option_ids.into_iter().collect(),
         });
     }
-    validate_variant_axis_configuration_in(conn, tenant_id, primary_category_id, &proposed_axes)
-        .await
+    validate_variant_axis_configuration_in(
+        conn,
+        taxonomy_port,
+        tenant_id,
+        primary_category_id,
+        &proposed_axes,
+    )
+    .await
 }
 
 fn validate_variant_axis_values_against_configuration(
@@ -3443,7 +3480,7 @@ mod tests {
 
         let tenant_id = Uuid::new_v4();
         let category_id = Uuid::new_v4();
-        db.execute(Statement::from_sql_and_values(
+        db.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             "INSERT INTO catalog_categories (tenant_id, id, kind, deleted_at) VALUES ($1, $2, NULL, NULL)",
             vec![tenant_id.into(), category_id.into()],
@@ -3456,10 +3493,9 @@ mod tests {
             .expect_err("NULL persisted kind must be a storage error");
         assert!(matches!(storage_error, CommerceError::Database(_)));
 
-        let missing_error =
-            validate_primary_category(&db, tenant_id, Some(Uuid::new_v4()))
-                .await
-                .expect_err("missing category must remain a validation error");
+        let missing_error = validate_primary_category(&db, tenant_id, Some(Uuid::new_v4()))
+            .await
+            .expect_err("missing category must remain a validation error");
         assert!(matches!(missing_error, CommerceError::Validation(_)));
     }
 

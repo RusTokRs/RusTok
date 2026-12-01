@@ -71,11 +71,10 @@ pub async fn security_headers(mut request: Request, next: Next) -> Response {
     );
     let oauth_browser_document = is_oauth_browser_document(&path, &method);
     let graphql_playground_document = is_graphql_playground_document(&path, &method);
-    let csp_nonce = ((!is_api_surface(&path)
-        || oauth_browser_document
-        || graphql_playground_document)
-        && !is_richtext_frame_surface(&path))
-    .then(CspNonce::generate);
+    let csp_nonce =
+        ((!is_api_surface(&path) || oauth_browser_document || graphql_playground_document)
+            && !is_richtext_frame_surface(&path))
+        .then(CspNonce::generate);
     if let Some(nonce) = csp_nonce.as_ref() {
         request.extensions_mut().insert(nonce.clone());
     }
@@ -312,8 +311,7 @@ fn select_request_csp(
     if is_oauth_browser_document(path, method) {
         return csp_nonce
             .map(|nonce| {
-                OAUTH_BROWSER_CSP_TEMPLATE
-                    .replace("{nonce}", nonce.source_expression().as_str())
+                OAUTH_BROWSER_CSP_TEMPLATE.replace("{nonce}", nonce.source_expression().as_str())
             })
             .unwrap_or_else(|| API_CSP.to_string());
     }
@@ -344,9 +342,9 @@ fn select_report_only_csp(path: &str, csp_nonce: Option<&CspNonce>) -> Option<St
 mod tests {
     use super::{
         API_CSP, REPORTING_ENDPOINTS, RICHTEXT_FRAME_PATH, handle_csp_report,
-        is_graphql_playground_document, is_oauth_browser_document,
-        is_richtext_frame_surface, parse_env_flag, richtext_cache_control,
-        security_headers, select_csp, select_report_only_csp, select_request_csp,
+        is_graphql_playground_document, is_oauth_browser_document, is_richtext_frame_surface,
+        parse_env_flag, richtext_cache_control, security_headers, select_csp,
+        select_report_only_csp, select_request_csp,
     };
     use crate::middleware::csp_reports::CSP_REPORT_PATH;
     use axum::{
@@ -410,7 +408,10 @@ mod tests {
             let policy = select_request_csp(path, &method, Some(&nonce), false);
             assert!(policy.contains("form-action 'self'"), "{policy}");
             assert!(policy.contains("script-src 'none'"), "{policy}");
-            assert!(policy.contains(nonce.source_expression().as_str()), "{policy}");
+            assert!(
+                policy.contains(nonce.source_expression().as_str()),
+                "{policy}"
+            );
             assert!(!policy.contains("unsafe-inline"), "{policy}");
         }
 
@@ -423,30 +424,15 @@ mod tests {
             &Method::POST
         ));
         assert_eq!(
-            select_request_csp(
-                "/api/oauth/authorize",
-                &Method::POST,
-                Some(&nonce),
-                false
-            ),
+            select_request_csp("/api/oauth/authorize", &Method::POST, Some(&nonce), false),
             API_CSP
         );
         assert_eq!(
-            select_request_csp(
-                "/api/oauth/token",
-                &Method::POST,
-                Some(&nonce),
-                false
-            ),
+            select_request_csp("/api/oauth/token", &Method::POST, Some(&nonce), false),
             API_CSP
         );
         assert_eq!(
-            select_request_csp(
-                "/api/oauth/authorize",
-                &Method::GET,
-                None,
-                false
-            ),
+            select_request_csp("/api/oauth/authorize", &Method::GET, None, false),
             API_CSP
         );
     }
@@ -469,14 +455,12 @@ mod tests {
             &Method::GET
         ));
 
-        let policy = select_request_csp(
-            "/api/graphql",
-            &Method::GET,
-            Some(&nonce),
-            false,
-        );
+        let policy = select_request_csp("/api/graphql", &Method::GET, Some(&nonce), false);
         if enabled {
-            assert!(policy.contains(nonce.source_expression().as_str()), "{policy}");
+            assert!(
+                policy.contains(nonce.source_expression().as_str()),
+                "{policy}"
+            );
             assert!(policy.contains("https://cdn.jsdelivr.net"), "{policy}");
             assert!(policy.contains("https://fonts.googleapis.com"), "{policy}");
             assert!(policy.contains("connect-src 'self' ws: wss:"), "{policy}");
@@ -486,12 +470,7 @@ mod tests {
                 .expect("script-src directive");
             assert!(!script_policy.contains("unsafe-inline"), "{script_policy}");
             assert_eq!(
-                select_request_csp(
-                    "/api/graphql",
-                    &Method::GET,
-                    None,
-                    false
-                ),
+                select_request_csp("/api/graphql", &Method::GET, None, false),
                 API_CSP
             );
         } else {
@@ -499,12 +478,7 @@ mod tests {
         }
 
         assert_eq!(
-            select_request_csp(
-                "/api/graphql",
-                &Method::POST,
-                Some(&nonce),
-                false
-            ),
+            select_request_csp("/api/graphql", &Method::POST, Some(&nonce), false),
             API_CSP
         );
     }

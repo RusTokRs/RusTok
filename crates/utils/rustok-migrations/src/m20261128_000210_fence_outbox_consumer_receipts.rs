@@ -14,6 +14,8 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("outbox consumer receipt integrity cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "outbox consumer receipt integrity cannot be downgraded safely".into(),
+        ))
     }
 }

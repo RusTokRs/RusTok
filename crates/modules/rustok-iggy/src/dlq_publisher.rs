@@ -100,8 +100,9 @@ impl IggyDlqPublisher {
             ));
         }
 
-        let partition = partition_for_message_id(message_id, self.partitions)
-            .ok_or_else(|| DlqPublisherError::Configuration("DLQ partition count must be positive".into()))?;
+        let partition = partition_for_message_id(message_id, self.partitions).ok_or_else(|| {
+            DlqPublisherError::Configuration("DLQ partition count must be positive".into())
+        })?;
         let broker_partition =
             rustok_iggy_connector::broker_partition_id(partition).ok_or_else(|| {
                 DlqPublisherError::Configuration("invalid DLQ partition number".to_owned())
@@ -249,7 +250,10 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first, Some(3));
         assert_eq!(partition_for_message_id(Uuid::from_u128(42), 7), Some(1));
-        assert_eq!(partition_for_message_id(Uuid::from_u128(u128::MAX), 8), Some(8));
+        assert_eq!(
+            partition_for_message_id(Uuid::from_u128(u128::MAX), 8),
+            Some(8)
+        );
         assert_eq!(partition_for_message_id(message_id, 0), None);
     }
 

@@ -67,10 +67,17 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         match manager.get_database_backend() {
             DatabaseBackend::Postgres => {
-                manager.get_connection().execute_unprepared(POSTGRES_GUARDS).await?;
+                manager
+                    .get_connection()
+                    .execute_unprepared(POSTGRES_GUARDS)
+                    .await?;
             }
             DatabaseBackend::Sqlite => {}
-            _ => return Err(DbErr::Custom("Unsupported session parent fence database".into())),
+            _ => {
+                return Err(DbErr::Custom(
+                    "Unsupported session parent fence database".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -81,7 +88,9 @@ impl MigrationTrait for Migration {
                 "Session parent lock order cannot be downgraded safely".into(),
             )),
             DatabaseBackend::Sqlite => Ok(()),
-            _ => Err(DbErr::Custom("Unsupported session parent fence database".into())),
+            _ => Err(DbErr::Custom(
+                "Unsupported session parent fence database".into(),
+            )),
         }
     }
 }
@@ -89,22 +98,30 @@ impl MigrationTrait for Migration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm_migration::sea_orm::{Database, DatabaseConnection, DatabaseTransaction, TransactionTrait};
+    use sea_orm_migration::sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, TransactionTrait,
+    };
     use std::time::Duration;
 
     async fn tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_session_history_parent_guard_rejects_late_fk_waits() {
-        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("session_parent_fence_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = tx(&db, &schema).await;
         setup.execute_unprepared(
             "CREATE TABLE tenants (id UUID PRIMARY KEY);
@@ -120,21 +137,39 @@ mod tests {
         setup.commit().await.unwrap();
 
         for (lock, writes, message) in [
-            ("SELECT id FROM tenants FOR UPDATE", vec!["INSERT INTO sessions VALUES ('30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001')"], "Session parent fence busy"),
-            ("SELECT id FROM users FOR UPDATE", vec!["INSERT INTO sessions VALUES ('30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001')"], "Session parent fence busy"),
-            ("SELECT id FROM sessions FOR UPDATE", vec![
-                "INSERT INTO session_refresh_history VALUES ('new', '30000000-0000-0000-0000-000000000001', CURRENT_TIMESTAMP)",
-                "UPDATE session_refresh_history SET rotated_at = CURRENT_TIMESTAMP WHERE token_hash = 'existing'",
-                "DELETE FROM session_refresh_history WHERE token_hash = 'existing'",
-            ], "Session history parent fence busy"),
+            (
+                "SELECT id FROM tenants FOR UPDATE",
+                vec![
+                    "INSERT INTO sessions VALUES ('30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001')",
+                ],
+                "Session parent fence busy",
+            ),
+            (
+                "SELECT id FROM users FOR UPDATE",
+                vec![
+                    "INSERT INTO sessions VALUES ('30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001')",
+                ],
+                "Session parent fence busy",
+            ),
+            (
+                "SELECT id FROM sessions FOR UPDATE",
+                vec![
+                    "INSERT INTO session_refresh_history VALUES ('new', '30000000-0000-0000-0000-000000000001', CURRENT_TIMESTAMP)",
+                    "UPDATE session_refresh_history SET rotated_at = CURRENT_TIMESTAMP WHERE token_hash = 'existing'",
+                    "DELETE FROM session_refresh_history WHERE token_hash = 'existing'",
+                ],
+                "Session history parent fence busy",
+            ),
         ] {
             let owner = tx(&db, &schema).await;
             owner.execute_unprepared(lock).await.unwrap();
             for sql in writes {
                 let writer = tx(&db, &schema).await;
-                let error = tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(sql))
-                    .await.expect("late parent fence must not wait")
-                    .expect_err("busy parent must reject");
+                let error =
+                    tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(sql))
+                        .await
+                        .expect("late parent fence must not wait")
+                        .expect_err("busy parent must reject");
                 assert!(error.to_string().contains(message), "{error}");
                 writer.rollback().await.unwrap();
             }
@@ -151,11 +186,18 @@ mod tests {
         owner.execute_unprepared("DELETE FROM users").await.unwrap();
         owner.commit().await.unwrap();
         let check = tx(&db, &schema).await;
-        let row = check.query_one_raw(sea_orm_migration::sea_orm::Statement::from_string(
-            DatabaseBackend::Postgres, "SELECT COUNT(*) AS count FROM session_refresh_history"
-        )).await.unwrap().unwrap();
+        let row = check
+            .query_one_raw(sea_orm_migration::sea_orm::Statement::from_string(
+                DatabaseBackend::Postgres,
+                "SELECT COUNT(*) AS count FROM session_refresh_history",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "count").unwrap(), 0);
         check.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

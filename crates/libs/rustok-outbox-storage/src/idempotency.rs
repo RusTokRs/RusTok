@@ -1,13 +1,13 @@
 //! Durable, owner-scoped idempotency receipts for write-like port operations.
 
-use chrono::{DateTime, Duration, FixedOffset};
 #[cfg(test)]
 use chrono::Utc;
+use chrono::{DateTime, Duration, FixedOffset};
 use rustok_api::PortError;
 use rustok_core::generate_id;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{LockBehavior, LockType, OnConflict},
 };
 use serde::Serialize;
@@ -168,9 +168,14 @@ pub async fn admit<T: Serialize>(
         return inspect_or_reclaim(database, existing, &operation, &request_hash).await;
     }
 
-    crate::observe_database_clock(database).await.map_err(database_error)?;
+    crate::observe_database_clock(database)
+        .await
+        .map_err(database_error)?;
     let txn = database.begin().await.map_err(database_error)?;
-    let now = crate::database_now(&txn).await.map_err(database_error)?.fixed_offset();
+    let now = crate::database_now(&txn)
+        .await
+        .map_err(database_error)?
+        .fixed_offset();
     let id = generate_id();
     let lease_token = generate_id();
     let insert = entity::Entity::insert(entity::ActiveModel {
@@ -189,29 +194,53 @@ pub async fn admit<T: Serialize>(
         updated_at: Set(now),
         completed_at: Set(None),
     })
-    .on_conflict(OnConflict::columns([entity::Column::ScopeKey, entity::Column::OwnerSlug, entity::Column::IdempotencyKey]).do_nothing().to_owned())
+    .on_conflict(
+        OnConflict::columns([
+            entity::Column::ScopeKey,
+            entity::Column::OwnerSlug,
+            entity::Column::IdempotencyKey,
+        ])
+        .do_nothing()
+        .to_owned(),
+    )
     .exec_without_returning(&txn)
     .await;
 
     match insert {
         Ok(1) => {
             let mut expected = entity::Model {
-                id, tenant_id: scope.tenant_id(), scope_key: scope_key.clone(),
-                owner_slug: owner_slug.clone(), idempotency_key: idempotency_key.clone(),
-                operation: operation.clone(), request_hash: request_hash.clone(),
-                lease_token, status: STATUS_PROCESSING.to_string(),
-                response_json: None, error_json: None,
-                created_at: now, updated_at: now, completed_at: None,
+                id,
+                tenant_id: scope.tenant_id(),
+                scope_key: scope_key.clone(),
+                owner_slug: owner_slug.clone(),
+                idempotency_key: idempotency_key.clone(),
+                operation: operation.clone(),
+                request_hash: request_hash.clone(),
+                lease_token,
+                status: STATUS_PROCESSING.to_string(),
+                response_json: None,
+                error_json: None,
+                created_at: now,
+                updated_at: now,
+                completed_at: None,
             };
             verify_receipt_state(&txn, &expected).await?;
             // Stamp after a possible unique-index wait.
-            let now = crate::database_now(&txn).await.map_err(database_error)?.fixed_offset();
+            let now = crate::database_now(&txn)
+                .await
+                .map_err(database_error)?
+                .fixed_offset();
             let updated = entity::Entity::update_many()
-                .col_expr(entity::Column::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+                .col_expr(
+                    entity::Column::UpdatedAt,
+                    sea_orm::sea_query::Expr::value(now),
+                )
                 .filter(entity::Column::Id.eq(id))
                 .filter(entity::Column::LeaseToken.eq(lease_token))
                 .filter(entity::Column::Status.eq(STATUS_PROCESSING))
-                .exec(&txn).await.map_err(database_error)?;
+                .exec(&txn)
+                .await
+                .map_err(database_error)?;
             if updated.rows_affected != 1 {
                 txn.rollback().await.map_err(database_error)?;
                 return Err(lease_lost());
@@ -219,12 +248,16 @@ pub async fn admit<T: Serialize>(
             expected.updated_at = now;
             verify_receipt_state(&txn, &expected).await?;
             txn.commit().await.map_err(database_error)?;
-            Ok(Admission::Run(Lease { operation_id: id, token: lease_token }))
+            Ok(Admission::Run(Lease {
+                operation_id: id,
+                token: lease_token,
+            }))
         }
         Ok(0) => {
             txn.rollback().await.map_err(database_error)?;
             let existing = find(database, &scope_key, &owner_slug, &idempotency_key)
-                .await?.ok_or_else(lease_lost)?;
+                .await?
+                .ok_or_else(lease_lost)?;
             inspect_or_reclaim(database, existing, &operation, &request_hash).await
         }
         Ok(_) => {
@@ -282,30 +315,51 @@ async fn lock_receipt(
             // the table mode needed by subsequent receipt writes as well.
             txn.execute_unprepared(
                 "LOCK TABLE owner_operation_receipts IN ROW EXCLUSIVE MODE NOWAIT",
-            ).await.map_err(database_error)?;
-            query.lock_with_behavior(LockType::Update, LockBehavior::Nowait)
-                .one(txn).await.map_err(database_error)?
+            )
+            .await
+            .map_err(database_error)?;
+            query
+                .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+                .one(txn)
+                .await
+                .map_err(database_error)?
         }
         DbBackend::Sqlite => {
             // A zero-row write reserves the SQLite writer without firing
             // row-level triggers. Read the receipt only after that fence.
-            txn.execute_unprepared("UPDATE owner_operation_receipts SET lease_token = lease_token WHERE 1 = 0")
-                .await.map_err(database_error)?;
+            txn.execute_unprepared(
+                "UPDATE owner_operation_receipts SET lease_token = lease_token WHERE 1 = 0",
+            )
+            .await
+            .map_err(database_error)?;
             query.one(txn).await.map_err(database_error)?
         }
-        _ => return Err(database_error(DbErr::Custom("unsupported receipt database backend".into()))),
+        _ => {
+            return Err(database_error(DbErr::Custom(
+                "unsupported receipt database backend".into(),
+            )));
+        }
     };
-    let Some(row) = row else { return Ok(None); };
-    if row.lease_token != lease.token || row.status != status
-        || row.response_json.is_some() || row.error_json.is_some() || row.completed_at.is_some()
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    if row.lease_token != lease.token
+        || row.status != status
+        || row.response_json.is_some()
+        || row.error_json.is_some()
+        || row.completed_at.is_some()
     {
         return Err(lease_lost());
     }
     if txn.get_database_backend() == DbBackend::Postgres {
         txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
-            .await.map_err(database_error)?;
+            .await
+            .map_err(database_error)?;
     }
-    let now = crate::database_now(txn).await.map_err(database_error)?.fixed_offset();
+    let now = crate::database_now(txn)
+        .await
+        .map_err(database_error)?
+        .fixed_offset();
     Ok(Some((row, now)))
 }
 
@@ -313,7 +367,8 @@ async fn live_processing_time(
     txn: &DatabaseTransaction,
     lease: Lease,
 ) -> Result<Option<DateTime<FixedOffset>>, PortError> {
-    Ok(lock_processing(txn, lease).await?
+    Ok(lock_processing(txn, lease)
+        .await?
         .filter(|(row, now)| lease_is_live(row.updated_at, *now))
         .map(|(_, now)| now))
 }
@@ -384,15 +439,22 @@ pub async fn renew_lease(database: &DatabaseConnection, lease: Lease) -> Result<
             "lease operation_id and token must not be nil",
         ));
     }
-    crate::observe_database_clock(database).await.map_err(database_error)?;
+    crate::observe_database_clock(database)
+        .await
+        .map_err(database_error)?;
     let txn = database.begin().await.map_err(database_error)?;
-    let Some((mut expected, now)) = lock_processing(&txn, lease).await?
-        .filter(|(row, now)| lease_is_live(row.updated_at, *now)) else {
+    let Some((mut expected, now)) = lock_processing(&txn, lease)
+        .await?
+        .filter(|(row, now)| lease_is_live(row.updated_at, *now))
+    else {
         txn.rollback().await.map_err(database_error)?;
         return Err(lease_lost());
     };
     let update = entity::Entity::update_many()
-        .col_expr(entity::Column::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+        .col_expr(
+            entity::Column::UpdatedAt,
+            sea_orm::sea_query::Expr::value(now),
+        )
         .filter(entity::Column::Id.eq(lease.operation_id))
         .filter(entity::Column::LeaseToken.eq(lease.token))
         .filter(entity::Column::Status.eq(STATUS_PROCESSING))
@@ -412,7 +474,7 @@ pub async fn renew_lease(database: &DatabaseConnection, lease: Lease) -> Result<
 /// Stores a successful response inside the caller's owner transaction.
 pub async fn complete<C, T>(connection: &C, lease: Lease, response: &T) -> Result<(), PortError>
 where
-    C: ConnectionTrait + TransactionTrait,
+    C: ConnectionTrait + TransactionTrait<Transaction = DatabaseTransaction>,
     T: Serialize,
 {
     if lease.operation_id.is_nil() || lease.token.is_nil() {
@@ -425,11 +487,14 @@ where
         PortError::invariant_violation("outbox.operation_receipt_encode", error.to_string())
     })?;
     let txn = connection.begin().await.map_err(database_error)?;
-    let Some((mut expected, now)) = lock_processing(&txn, lease).await?
-        .filter(|(row, now)| lease_is_live(row.updated_at, *now)) else {
+    let Some((mut expected, now)) = lock_processing(&txn, lease)
+        .await?
+        .filter(|(row, now)| lease_is_live(row.updated_at, *now))
+    else {
         txn.rollback().await.map_err(database_error)?;
         return Err(PortError::unavailable(
-            "outbox.operation_receipt_state_invalid", "receipt is no longer live and owned by this worker",
+            "outbox.operation_receipt_state_invalid",
+            "receipt is no longer live and owned by this worker",
         ));
     };
     let update = entity::Entity::update_many()
@@ -488,7 +553,7 @@ where
 /// back. A replay returns the same typed failure instead of rerunning work.
 pub async fn fail<C>(connection: &C, lease: Lease, error: &PortError) -> Result<(), PortError>
 where
-    C: ConnectionTrait + TransactionTrait,
+    C: ConnectionTrait + TransactionTrait<Transaction = DatabaseTransaction>,
 {
     if lease.operation_id.is_nil() || lease.token.is_nil() {
         return Err(PortError::validation(
@@ -511,11 +576,14 @@ where
         )
     })?;
     let txn = connection.begin().await.map_err(database_error)?;
-    let Some((mut expected, now)) = lock_processing(&txn, lease).await?
-        .filter(|(row, now)| lease_is_live(row.updated_at, *now)) else {
+    let Some((mut expected, now)) = lock_processing(&txn, lease)
+        .await?
+        .filter(|(row, now)| lease_is_live(row.updated_at, *now))
+    else {
         txn.rollback().await.map_err(database_error)?;
         return Err(PortError::unavailable(
-            "outbox.operation_receipt_state_invalid", "receipt is no longer live and owned by this worker",
+            "outbox.operation_receipt_state_invalid",
+            "receipt is no longer live and owned by this worker",
         ));
     };
     let update = entity::Entity::update_many()
@@ -582,7 +650,7 @@ pub async fn release_retryable<C>(
     error: &PortError,
 ) -> Result<(), PortError>
 where
-    C: ConnectionTrait + TransactionTrait,
+    C: ConnectionTrait + TransactionTrait<Transaction = DatabaseTransaction>,
 {
     if lease.operation_id.is_nil() || lease.token.is_nil() {
         return Err(PortError::validation(
@@ -597,18 +665,30 @@ where
         ));
     }
     let txn = connection.begin().await.map_err(database_error)?;
-    let Some((mut expected, now)) = lock_processing(&txn, lease).await?
-        .filter(|(row, now)| lease_is_live(row.updated_at, *now)) else {
+    let Some((mut expected, now)) = lock_processing(&txn, lease)
+        .await?
+        .filter(|(row, now)| lease_is_live(row.updated_at, *now))
+    else {
         txn.rollback().await.map_err(database_error)?;
         return Err(PortError::unavailable(
-            "outbox.operation_receipt_release_uncertain", "receipt is no longer live and owned by this worker",
+            "outbox.operation_receipt_release_uncertain",
+            "receipt is no longer live and owned by this worker",
         ));
     };
     let token = generate_id();
     let released = entity::Entity::update_many()
-        .col_expr(entity::Column::Status, sea_orm::sea_query::Expr::value(STATUS_RELEASED))
-        .col_expr(entity::Column::LeaseToken, sea_orm::sea_query::Expr::value(token))
-        .col_expr(entity::Column::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+        .col_expr(
+            entity::Column::Status,
+            sea_orm::sea_query::Expr::value(STATUS_RELEASED),
+        )
+        .col_expr(
+            entity::Column::LeaseToken,
+            sea_orm::sea_query::Expr::value(token),
+        )
+        .col_expr(
+            entity::Column::UpdatedAt,
+            sea_orm::sea_query::Expr::value(now),
+        )
         .filter(entity::Column::Id.eq(lease.operation_id))
         .filter(entity::Column::LeaseToken.eq(lease.token))
         .filter(entity::Column::Status.eq(STATUS_PROCESSING))
@@ -633,7 +713,8 @@ where
 /// Bind the database-wide receipt window, including explicit indefinite
 /// retention. A different local configuration never overwrites a binding.
 pub async fn verify_receipt_retention_policy(
-    database: &DatabaseConnection, window: Option<Duration>,
+    database: &DatabaseConnection,
+    window: Option<Duration>,
 ) -> Result<(), PortError> {
     let txn = database.begin().await.map_err(database_error)?;
     lock_receipt_retention_policy(&txn, window).await?;
@@ -641,58 +722,114 @@ pub async fn verify_receipt_retention_policy(
 }
 
 async fn lock_receipt_retention_policy(
-    txn: &DatabaseTransaction, window: Option<Duration>,
+    txn: &DatabaseTransaction,
+    window: Option<Duration>,
 ) -> Result<(), PortError> {
-    if window.is_some_and(|w| w <= Duration::zero() || w > Duration::days(3650)
-        || w != Duration::milliseconds(w.num_milliseconds())) {
-        return Err(PortError::validation("outbox.operation_receipt_retention_invalid",
-            "invalid operation receipt retention window"));
+    if window.is_some_and(|w| {
+        w <= Duration::zero()
+            || w > Duration::days(3650)
+            || w != Duration::milliseconds(w.num_milliseconds())
+    }) {
+        return Err(PortError::validation(
+            "outbox.operation_receipt_retention_invalid",
+            "invalid operation receipt retention window",
+        ));
     }
     let expected = window.map(|w| w.num_milliseconds());
     let backend = txn.get_database_backend();
     match backend {
         DbBackend::Postgres => {
-            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await.map_err(database_error)?;
-            txn.execute_unprepared("LOCK TABLE outbox_owner_receipt_retention_policy IN ROW EXCLUSIVE MODE").await.map_err(database_error)?;
-            let locked = txn.query_one_raw(sea_orm::Statement::from_string(backend,
-                "SELECT id FROM outbox_owner_receipt_retention_policy WHERE id = 1 FOR UPDATE",
-            )).await.map_err(database_error)?;
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                .await
+                .map_err(database_error)?;
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_owner_receipt_retention_policy IN ROW EXCLUSIVE MODE",
+            )
+            .await
+            .map_err(database_error)?;
+            let locked = txn
+                .query_one_raw(sea_orm::Statement::from_string(
+                    backend,
+                    "SELECT id FROM outbox_owner_receipt_retention_policy WHERE id = 1 FOR UPDATE",
+                ))
+                .await
+                .map_err(database_error)?;
             if locked.is_none() {
-                return Err(database_error(DbErr::Custom("missing receipt retention policy".into())));
+                return Err(database_error(DbErr::Custom(
+                    "missing receipt retention policy".into(),
+                )));
             }
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE outbox_owner_receipt_retention_policy SET bound = bound WHERE 1 = 0")
-                .await.map_err(database_error)?;
+            txn.execute_unprepared(
+                "UPDATE outbox_owner_receipt_retention_policy SET bound = bound WHERE 1 = 0",
+            )
+            .await
+            .map_err(database_error)?;
         }
-        _ => return Err(database_error(DbErr::Custom("unsupported receipt retention backend".into()))),
+        _ => {
+            return Err(database_error(DbErr::Custom(
+                "unsupported receipt retention backend".into(),
+            )));
+        }
     }
     match read_receipt_retention_policy(txn).await? {
         (0, None) => {
             let sql = match backend {
-                DbBackend::Postgres => "UPDATE outbox_owner_receipt_retention_policy SET bound = 1, retention_ms = $1 WHERE id = 1 AND bound = 0",
-                DbBackend::Sqlite => "UPDATE outbox_owner_receipt_retention_policy SET bound = 1, retention_ms = ? WHERE id = 1 AND bound = 0",
-                _ => return Err(database_error(DbErr::Custom("unsupported receipt retention backend".into()))),
+                DbBackend::Postgres => {
+                    "UPDATE outbox_owner_receipt_retention_policy SET bound = 1, retention_ms = $1 WHERE id = 1 AND bound = 0"
+                }
+                DbBackend::Sqlite => {
+                    "UPDATE outbox_owner_receipt_retention_policy SET bound = 1, retention_ms = ? WHERE id = 1 AND bound = 0"
+                }
+                _ => {
+                    return Err(database_error(DbErr::Custom(
+                        "unsupported receipt retention backend".into(),
+                    )));
+                }
             };
-            let changed = txn.execute_raw(sea_orm::Statement::from_sql_and_values(backend, sql, [expected.into()]))
-                .await.map_err(database_error)?;
-            if changed.rows_affected() != 1 || read_receipt_retention_policy(txn).await? != (1, expected) {
-                return Err(database_error(DbErr::Custom("receipt retention policy binding failed".into())));
+            let changed = txn
+                .execute_raw(sea_orm::Statement::from_sql_and_values(
+                    backend,
+                    sql,
+                    [expected.into()],
+                ))
+                .await
+                .map_err(database_error)?;
+            if changed.rows_affected() != 1
+                || read_receipt_retention_policy(txn).await? != (1, expected)
+            {
+                return Err(database_error(DbErr::Custom(
+                    "receipt retention policy binding failed".into(),
+                )));
             }
         }
         (1, stored) if stored == expected => {}
-        _ => return Err(PortError::validation("outbox.operation_receipt_retention_mismatch",
-            "receipt retention differs from durable policy; coordinated reconfiguration required")),
+        _ => {
+            return Err(PortError::validation(
+                "outbox.operation_receipt_retention_mismatch",
+                "receipt retention differs from durable policy; coordinated reconfiguration required",
+            ));
+        }
     }
     Ok(())
 }
 
-async fn read_receipt_retention_policy(txn: &DatabaseTransaction) -> Result<(i32, Option<i64>), PortError> {
-    let row = txn.query_one_raw(sea_orm::Statement::from_string(txn.get_database_backend(),
-        "SELECT bound, retention_ms FROM outbox_owner_receipt_retention_policy WHERE id = 1"))
-        .await.map_err(database_error)?.ok_or_else(|| database_error(DbErr::Custom("missing receipt retention policy".into())))?;
-    Ok((row.try_get("", "bound").map_err(database_error)?,
-        row.try_get("", "retention_ms").map_err(database_error)?))
+async fn read_receipt_retention_policy(
+    txn: &DatabaseTransaction,
+) -> Result<(i32, Option<i64>), PortError> {
+    let row = txn
+        .query_one_raw(sea_orm::Statement::from_string(
+            txn.get_database_backend(),
+            "SELECT bound, retention_ms FROM outbox_owner_receipt_retention_policy WHERE id = 1",
+        ))
+        .await
+        .map_err(database_error)?
+        .ok_or_else(|| database_error(DbErr::Custom("missing receipt retention policy".into())))?;
+    Ok((
+        row.try_get("", "bound").map_err(database_error)?,
+        row.try_get("", "retention_ms").map_err(database_error)?,
+    ))
 }
 
 /// Deletes up to `batch_size` terminal (`completed`/`failed`) receipts
@@ -709,8 +846,10 @@ pub async fn prune_terminal_receipts(
     older_than: Duration,
     batch_size: u64,
 ) -> Result<u64, PortError> {
-    if older_than <= Duration::zero() || older_than > Duration::days(3650)
-        || older_than != Duration::milliseconds(older_than.num_milliseconds()) {
+    if older_than <= Duration::zero()
+        || older_than > Duration::days(3650)
+        || older_than != Duration::milliseconds(older_than.num_milliseconds())
+    {
         return Err(PortError::validation(
             "outbox.operation_receipt_retention_invalid",
             "operation receipt retention window must be whole milliseconds, positive and at most 3650 days",
@@ -719,25 +858,34 @@ pub async fn prune_terminal_receipts(
     if !(1..=crate::MAX_RETENTION_BATCH_SIZE).contains(&batch_size) {
         return Err(PortError::validation(
             "outbox.operation_receipt_retention_invalid",
-            format!("operation receipt prune batch size must be between 1 and {}", crate::MAX_RETENTION_BATCH_SIZE),
+            format!(
+                "operation receipt prune batch size must be between 1 and {}",
+                crate::MAX_RETENTION_BATCH_SIZE
+            ),
         ));
     }
     let cutoff = crate::observe_database_clock(database)
-        .await.map_err(database_error)?
+        .await
+        .map_err(database_error)?
         .checked_sub_signed(older_than)
-        .ok_or_else(|| PortError::validation(
-            "outbox.operation_receipt_retention_invalid",
-            "operation receipt retention cutoff is out of range",
-        ))?.fixed_offset();
+        .ok_or_else(|| {
+            PortError::validation(
+                "outbox.operation_receipt_retention_invalid",
+                "operation receipt retention cutoff is out of range",
+            )
+        })?
+        .fixed_offset();
     let txn = database.begin().await.map_err(database_error)?;
     lock_receipt_retention_policy(&txn, Some(older_than)).await?;
     if txn.get_database_backend() == DbBackend::Postgres {
         // SKIP LOCKED is only a row-level guarantee. Reserve DELETE and
         // temporal read relation modes before acquiring candidate rows.
         txn.execute_unprepared("LOCK TABLE owner_operation_receipts IN ROW EXCLUSIVE MODE NOWAIT")
-            .await.map_err(database_error)?;
+            .await
+            .map_err(database_error)?;
         txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
-            .await.map_err(database_error)?;
+            .await
+            .map_err(database_error)?;
     }
     let candidates = entity::Entity::find()
         .select_only()
@@ -750,16 +898,32 @@ pub async fn prune_terminal_receipts(
         .limit(batch_size);
     let candidates = if txn.get_database_backend() == DbBackend::Postgres {
         candidates.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked)
-    } else { candidates };
-    let candidate_ids = candidates.into_tuple::<Uuid>().all(&txn).await.map_err(database_error)?;
+    } else {
+        candidates
+    };
+    let candidate_ids = candidates
+        .into_tuple::<Uuid>()
+        .all(&txn)
+        .await
+        .map_err(database_error)?;
     if candidate_ids.is_empty() {
         txn.commit().await.map_err(database_error)?;
         return Ok(0);
     }
     // Check the clock again after the policy and candidate row locks.
-    let cutoff = cutoff.min(crate::database_now(&txn).await.map_err(database_error)?
-        .checked_sub_signed(older_than).ok_or_else(|| PortError::validation(
-            "outbox.operation_receipt_retention_invalid", "operation receipt retention cutoff is out of range"))?.fixed_offset());
+    let cutoff = cutoff.min(
+        crate::database_now(&txn)
+            .await
+            .map_err(database_error)?
+            .checked_sub_signed(older_than)
+            .ok_or_else(|| {
+                PortError::validation(
+                    "outbox.operation_receipt_retention_invalid",
+                    "operation receipt retention cutoff is out of range",
+                )
+            })?
+            .fixed_offset(),
+    );
     let removed = entity::Entity::delete_many()
         .filter(entity::Column::Id.is_in(candidate_ids))
         .filter(entity::Column::Status.is_in([STATUS_COMPLETED, STATUS_FAILED]))
@@ -768,7 +932,9 @@ pub async fn prune_terminal_receipts(
         .await
         .map_err(database_error)?;
     if read_receipt_retention_policy(&txn).await? != (1, Some(older_than.num_milliseconds())) {
-        return Err(database_error(DbErr::Custom("receipt retention policy changed during deletion".into())));
+        return Err(database_error(DbErr::Custom(
+            "receipt retention policy changed during deletion".into(),
+        )));
     }
     txn.commit().await.map_err(database_error)?;
     Ok(removed.rows_affected)
@@ -815,9 +981,15 @@ async fn inspect_or_reclaim(
         }
         STATUS_PROCESSING | STATUS_RELEASED => {
             let stale_before = crate::observe_database_clock(database)
-                .await.map_err(database_error)?.fixed_offset()
+                .await
+                .map_err(database_error)?
+                .fixed_offset()
                 .checked_sub_signed(Duration::minutes(PROCESSING_LEASE_MINUTES))
-                .ok_or_else(|| database_error(DbErr::Custom("receipt lease cutoff is out of range".to_string())))?;
+                .ok_or_else(|| {
+                    database_error(DbErr::Custom(
+                        "receipt lease cutoff is out of range".to_string(),
+                    ))
+                })?;
             if existing.status == STATUS_PROCESSING && existing.updated_at > stale_before {
                 return Err(PortError::unavailable(
                     "outbox.operation_receipt_in_progress",
@@ -826,8 +998,13 @@ async fn inspect_or_reclaim(
             }
 
             let txn = database.begin().await.map_err(database_error)?;
-            let previous = Lease { operation_id: existing.id, token: existing.lease_token };
-            let Some((locked, now)) = lock_receipt(&txn, previous, existing.status.as_str()).await? else {
+            let previous = Lease {
+                operation_id: existing.id,
+                token: existing.lease_token,
+            };
+            let Some((locked, now)) =
+                lock_receipt(&txn, previous, existing.status.as_str()).await?
+            else {
                 txn.rollback().await.map_err(database_error)?;
                 return Err(lease_lost());
             };
@@ -846,7 +1023,10 @@ async fn inspect_or_reclaim(
             }
             let lease_token = generate_id();
             let claim = entity::Entity::update_many()
-                .col_expr(entity::Column::Status, sea_orm::sea_query::Expr::value(STATUS_PROCESSING))
+                .col_expr(
+                    entity::Column::Status,
+                    sea_orm::sea_query::Expr::value(STATUS_PROCESSING),
+                )
                 .col_expr(
                     entity::Column::LeaseToken,
                     sea_orm::sea_query::Expr::value(lease_token),
@@ -893,7 +1073,9 @@ async fn verify_receipt_state(
     expected: &entity::Model,
 ) -> Result<(), PortError> {
     let saved = entity::Entity::find_by_id(expected.id)
-        .one(txn).await.map_err(database_error)?;
+        .one(txn)
+        .await
+        .map_err(database_error)?;
     if saved.as_ref() != Some(expected) {
         return Err(PortError::unavailable(
             "outbox.operation_receipt_state_invalid",
@@ -1149,7 +1331,9 @@ mod tests {
 
     #[tokio::test]
     async fn terminal_receipt_pruning_rejects_unbounded_direct_requests() {
-        let database = Database::connect("sqlite::memory:").await.expect("database");
+        let database = Database::connect("sqlite::memory:")
+            .await
+            .expect("database");
         for (window, batch) in [
             (Duration::days(3651), 1),
             (Duration::zero(), 1),
@@ -1157,7 +1341,8 @@ mod tests {
             (Duration::days(1), crate::MAX_RETENTION_BATCH_SIZE + 1),
         ] {
             let error = prune_terminal_receipts(&database, window, batch)
-                .await.expect_err("invalid retention");
+                .await
+                .expect_err("invalid retention");
             assert_eq!(error.code, "outbox.operation_receipt_retention_invalid");
         }
     }
@@ -1214,13 +1399,26 @@ mod tests {
         ] {
             assert!(database.execute_unprepared(sql).await.is_err(), "{sql}");
         }
-        assert!(prune_terminal_receipts(&database, Duration::days(1), 10).await.is_err());
+        assert!(
+            prune_terminal_receipts(&database, Duration::days(1), 10)
+                .await
+                .is_err()
+        );
         // Seed aged history offline in this isolated fixture only.
-        database.execute_unprepared("DROP TRIGGER outbox_owner_receipt_update_guard").await.unwrap();
+        database
+            .execute_unprepared("DROP TRIGGER outbox_owner_receipt_update_guard")
+            .await
+            .unwrap();
         let aged = (Utc::now() - Duration::days(120)).fixed_offset();
         entity::Entity::update_many()
-            .col_expr(entity::Column::CreatedAt, sea_orm::sea_query::Expr::value(aged))
-            .col_expr(entity::Column::UpdatedAt, sea_orm::sea_query::Expr::value(aged))
+            .col_expr(
+                entity::Column::CreatedAt,
+                sea_orm::sea_query::Expr::value(aged),
+            )
+            .col_expr(
+                entity::Column::UpdatedAt,
+                sea_orm::sea_query::Expr::value(aged),
+            )
             .col_expr(
                 entity::Column::CompletedAt,
                 sea_orm::sea_query::Expr::value(aged),
@@ -1229,15 +1427,33 @@ mod tests {
             .exec(&database)
             .await
             .expect("age receipt");
-        database.execute_unprepared("DROP TRIGGER reject_synthetic_receipt_policy_update").await.unwrap();
-        crate::migration::create_outbox_owner_receipt_integrity(&SchemaManager::new(&database)).await.unwrap();
+        database
+            .execute_unprepared("DROP TRIGGER reject_synthetic_receipt_policy_update")
+            .await
+            .unwrap();
+        crate::migration::create_outbox_owner_receipt_integrity(&SchemaManager::new(&database))
+            .await
+            .unwrap();
         database.execute_unprepared(
             "CREATE TRIGGER rewrite_policy_on_receipt_delete AFTER DELETE ON owner_operation_receipts
              BEGIN UPDATE outbox_owner_receipt_retention_policy SET retention_ms = 1 WHERE id = 1; END",
         ).await.unwrap();
-        assert!(prune_terminal_receipts(&database, Duration::days(90), 10).await.is_err());
-        assert!(entity::Entity::find_by_id(lease.operation_id).one(&database).await.unwrap().is_some());
-        database.execute_unprepared("DROP TRIGGER rewrite_policy_on_receipt_delete").await.unwrap();
+        assert!(
+            prune_terminal_receipts(&database, Duration::days(90), 10)
+                .await
+                .is_err()
+        );
+        assert!(
+            entity::Entity::find_by_id(lease.operation_id)
+                .one(&database)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        database
+            .execute_unprepared("DROP TRIGGER rewrite_policy_on_receipt_delete")
+            .await
+            .unwrap();
         assert_eq!(
             prune_terminal_receipts(&database, Duration::days(90), 10)
                 .await
@@ -1307,7 +1523,10 @@ mod tests {
     fn receipt_live_interval_is_half_open_and_rejects_future_stamp() {
         let now = Utc::now().fixed_offset();
         assert!(lease_is_live(now, now));
-        assert!(lease_is_live(now - Duration::minutes(5) + Duration::milliseconds(1), now));
+        assert!(lease_is_live(
+            now - Duration::minutes(5) + Duration::milliseconds(1),
+            now
+        ));
         assert!(!lease_is_live(now - Duration::minutes(5), now));
         assert!(!lease_is_live(now + Duration::milliseconds(1), now));
     }
@@ -1315,30 +1534,67 @@ mod tests {
     #[tokio::test]
     async fn expired_receipt_cannot_renew_lock_finish_or_erase_fingerprint() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         let scope = OwnerOperationScope::Tenant(Uuid::new_v4());
         let request = serde_json::json!({"request": true});
-        let lease = match admit(&db, scope, "owner", "expired", "write", &request).await.unwrap() {
+        let lease = match admit(&db, scope, "owner", "expired", "write", &request)
+            .await
+            .unwrap()
+        {
             Admission::Run(lease) => lease,
             _ => panic!("fresh receipt must run"),
         };
-        db.execute_unprepared("DROP TRIGGER outbox_owner_receipt_update_guard").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER outbox_owner_receipt_update_guard")
+            .await
+            .unwrap();
         let expired = (Utc::now() - Duration::minutes(6)).fixed_offset();
         entity::Entity::update_many()
-            .col_expr(entity::Column::CreatedAt, sea_orm::sea_query::Expr::value(expired))
-            .col_expr(entity::Column::UpdatedAt, sea_orm::sea_query::Expr::value(expired))
+            .col_expr(
+                entity::Column::CreatedAt,
+                sea_orm::sea_query::Expr::value(expired),
+            )
+            .col_expr(
+                entity::Column::UpdatedAt,
+                sea_orm::sea_query::Expr::value(expired),
+            )
             .filter(entity::Column::Id.eq(lease.operation_id))
-            .exec(&db).await.unwrap();
-        crate::migration::create_outbox_owner_receipt_integrity(&SchemaManager::new(&db)).await.unwrap();
+            .exec(&db)
+            .await
+            .unwrap();
+        crate::migration::create_outbox_owner_receipt_integrity(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         assert!(renew_lease(&db, lease).await.unwrap_err().retryable);
         let txn = db.begin().await.unwrap();
         assert!(lock_current(&txn, lease).await.unwrap_err().retryable);
         txn.rollback().await.unwrap();
         assert!(complete(&db, lease, &()).await.unwrap_err().retryable);
-        assert!(fail(&db, lease, &PortError::validation("test.terminal", "terminal")).await.unwrap_err().retryable);
-        assert!(release_retryable(&db, lease, &PortError::unavailable("test.retry", "retry")).await.unwrap_err().retryable);
-        assert!(matches!(admit(&db, scope, "owner", "expired", "write", &serde_json::json!({"changed": true})).await, Err(error) if !error.retryable));
-        let reclaimed = match admit(&db, scope, "owner", "expired", "write", &request).await.unwrap() {
+        assert!(
+            fail(
+                &db,
+                lease,
+                &PortError::validation("test.terminal", "terminal")
+            )
+            .await
+            .unwrap_err()
+            .retryable
+        );
+        assert!(
+            release_retryable(&db, lease, &PortError::unavailable("test.retry", "retry"))
+                .await
+                .unwrap_err()
+                .retryable
+        );
+        assert!(
+            matches!(admit(&db, scope, "owner", "expired", "write", &serde_json::json!({"changed": true})).await, Err(error) if !error.retryable)
+        );
+        let reclaimed = match admit(&db, scope, "owner", "expired", "write", &request)
+            .await
+            .unwrap()
+        {
             Admission::Run(lease) => lease,
             _ => panic!("expired receipt must be reclaimed"),
         };
@@ -1348,35 +1604,65 @@ mod tests {
         lock_current(&txn, reclaimed).await.unwrap();
         complete(&txn, reclaimed, &()).await.unwrap();
         txn.commit().await.unwrap();
-        assert!(matches!(admit(&db, scope, "owner", "expired", "write", &request).await.unwrap(), Admission::Replay(_)));
+        assert!(matches!(
+            admit(&db, scope, "owner", "expired", "write", &request)
+                .await
+                .unwrap(),
+            Admission::Replay(_)
+        ));
     }
 
     #[tokio::test]
     async fn rewritten_receipt_transitions_are_not_acknowledged() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         let scope = OwnerOperationScope::Tenant(Uuid::new_v4());
         let request = serde_json::json!({"request": true});
         // Isolate application readback from the database mutation guard.
-        db.execute_unprepared("DROP TRIGGER outbox_owner_receipt_update_guard").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER outbox_owner_receipt_update_guard")
+            .await
+            .unwrap();
         db.execute_unprepared(
             "CREATE TRIGGER rewrite_receipt AFTER INSERT ON owner_operation_receipts
              BEGIN UPDATE owner_operation_receipts SET request_hash = 'changed' WHERE id = NEW.id; END"
         ).await.unwrap();
-        assert!(matches!(admit(&db, scope, "owner", "key", "write", &request).await,
-            Err(error) if error.retryable));
+        assert!(
+            matches!(admit(&db, scope, "owner", "key", "write", &request).await,
+            Err(error) if error.retryable)
+        );
         assert!(entity::Entity::find().all(&db).await.unwrap().is_empty());
-        db.execute_unprepared("DROP TRIGGER rewrite_receipt").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER rewrite_receipt")
+            .await
+            .unwrap();
 
-        let lease = match admit(&db, scope, "owner", "key", "write", &request).await.unwrap() {
+        let lease = match admit(&db, scope, "owner", "key", "write", &request)
+            .await
+            .unwrap()
+        {
             Admission::Run(lease) => lease,
             _ => panic!("fresh receipt must run"),
         };
-        let before = entity::Entity::find_by_id(lease.operation_id).one(&db).await.unwrap().unwrap();
+        let before = entity::Entity::find_by_id(lease.operation_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         for (kind, trigger) in [
-            ("renew", "CREATE TRIGGER rewrite_receipt AFTER UPDATE OF updated_at ON owner_operation_receipts WHEN NEW.status = 'processing' BEGIN UPDATE owner_operation_receipts SET request_hash = 'changed' WHERE id = NEW.id; END"),
-            ("complete", "CREATE TRIGGER rewrite_receipt AFTER UPDATE OF status ON owner_operation_receipts WHEN NEW.status = 'completed' BEGIN UPDATE owner_operation_receipts SET response_json = '{}' WHERE id = NEW.id; END"),
-            ("fail", "CREATE TRIGGER rewrite_receipt AFTER UPDATE OF status ON owner_operation_receipts WHEN NEW.status = 'failed' BEGIN UPDATE owner_operation_receipts SET error_json = '{}' WHERE id = NEW.id; END"),
+            (
+                "renew",
+                "CREATE TRIGGER rewrite_receipt AFTER UPDATE OF updated_at ON owner_operation_receipts WHEN NEW.status = 'processing' BEGIN UPDATE owner_operation_receipts SET request_hash = 'changed' WHERE id = NEW.id; END",
+            ),
+            (
+                "complete",
+                "CREATE TRIGGER rewrite_receipt AFTER UPDATE OF status ON owner_operation_receipts WHEN NEW.status = 'completed' BEGIN UPDATE owner_operation_receipts SET response_json = '{}' WHERE id = NEW.id; END",
+            ),
+            (
+                "fail",
+                "CREATE TRIGGER rewrite_receipt AFTER UPDATE OF status ON owner_operation_receipts WHEN NEW.status = 'failed' BEGIN UPDATE owner_operation_receipts SET error_json = '{}' WHERE id = NEW.id; END",
+            ),
         ] {
             db.execute_unprepared(trigger).await.unwrap();
             let result = match kind {
@@ -1385,21 +1671,48 @@ mod tests {
                     let txn = db.begin().await.unwrap();
                     let result = complete(&txn, lease, &serde_json::json!({"ok": true})).await;
                     // The nested receipt savepoint must itself be rolled back.
-                    assert_eq!(entity::Entity::find_by_id(lease.operation_id).one(&txn).await.unwrap(), Some(before.clone()));
+                    assert_eq!(
+                        entity::Entity::find_by_id(lease.operation_id)
+                            .one(&txn)
+                            .await
+                            .unwrap(),
+                        Some(before.clone())
+                    );
                     txn.rollback().await.unwrap();
                     result
                 }
-                _ => fail(&db, lease, &PortError::validation("test.terminal", "terminal")).await,
+                _ => {
+                    fail(
+                        &db,
+                        lease,
+                        &PortError::validation("test.terminal", "terminal"),
+                    )
+                    .await
+                }
             };
             let error = result.expect_err("rewritten transition cannot report success");
             assert!(error.retryable);
-            assert_eq!(entity::Entity::find_by_id(lease.operation_id).one(&db).await.unwrap(), Some(before.clone()));
-            db.execute_unprepared("DROP TRIGGER rewrite_receipt").await.unwrap();
+            assert_eq!(
+                entity::Entity::find_by_id(lease.operation_id)
+                    .one(&db)
+                    .await
+                    .unwrap(),
+                Some(before.clone())
+            );
+            db.execute_unprepared("DROP TRIGGER rewrite_receipt")
+                .await
+                .unwrap();
         }
-        crate::migration::create_outbox_owner_receipt_integrity(&SchemaManager::new(&db)).await.unwrap();
-        complete(&db, lease, &serde_json::json!({"ok": true})).await.unwrap();
-        assert!(matches!(admit(&db, scope, "owner", "key", "write", &request).await.unwrap(),
-            Admission::Replay(value) if value == serde_json::json!({"ok": true})));
+        crate::migration::create_outbox_owner_receipt_integrity(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        complete(&db, lease, &serde_json::json!({"ok": true}))
+            .await
+            .unwrap();
+        assert!(
+            matches!(admit(&db, scope, "owner", "key", "write", &request).await.unwrap(),
+            Admission::Replay(value) if value == serde_json::json!({"ok": true}))
+        );
     }
 
     #[tokio::test]
@@ -1505,9 +1818,15 @@ mod tests {
         let invalid_finalization = fail(&database, first, &retryable)
             .await
             .expect_err("temporary failures must not become terminal replay results");
-        assert_eq!(invalid_finalization.code, "outbox.operation_receipt_fail_retryable");
+        assert_eq!(
+            invalid_finalization.code,
+            "outbox.operation_receipt_fail_retryable"
+        );
         let stored = entity::Entity::find_by_id(first.operation_id)
-            .one(&database).await.unwrap().unwrap();
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(stored.status, STATUS_PROCESSING);
         assert_eq!(stored.lease_token, first.token);
         assert!(stored.error_json.is_none());
@@ -1543,7 +1862,10 @@ mod tests {
         .expect("temporary failure releases the lease");
 
         let released = entity::Entity::find_by_id(first.operation_id)
-            .one(&database).await.unwrap().unwrap();
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(released.status, STATUS_RELEASED);
         for sql in [
             "DELETE FROM owner_operation_receipts",
@@ -1553,27 +1875,55 @@ mod tests {
         ] {
             assert!(database.execute_unprepared(sql).await.is_err(), "{sql}");
         }
-        database.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
+        database
+            .execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
         let ignored = database.execute_unprepared(
             "INSERT OR REPLACE INTO owner_operation_receipts SELECT id, tenant_id, scope_key, owner_slug, idempotency_key, operation, request_hash, lease_token, 'processing', NULL, NULL, created_at, created_at, NULL FROM owner_operation_receipts"
         ).await.unwrap();
         assert_eq!(ignored.rows_affected(), 0);
-        assert_eq!(entity::Entity::find_by_id(first.operation_id).one(&database).await.unwrap(), Some(released.clone()));
+        assert_eq!(
+            entity::Entity::find_by_id(first.operation_id)
+                .one(&database)
+                .await
+                .unwrap(),
+            Some(released.clone())
+        );
         assert_eq!(released.request_hash, stored.request_hash);
         assert_ne!(released.lease_token, first.token);
         assert!(released.completed_at.is_none());
         assert!(renew_lease(&database, first).await.is_err());
-        assert!(complete(&database, first, &serde_json::json!({"stale": true})).await.is_err());
-        assert!(release_retryable(&database, first, &retryable).await.is_err());
+        assert!(
+            complete(&database, first, &serde_json::json!({"stale": true}))
+                .await
+                .is_err()
+        );
+        assert!(
+            release_retryable(&database, first, &retryable)
+                .await
+                .is_err()
+        );
         let conflict = match admit(
-            &database, OwnerOperationScope::Tenant(tenant), "comments",
-            "stable-command", "create_comment", &serde_json::json!({"different": true}),
-        ).await {
+            &database,
+            OwnerOperationScope::Tenant(tenant),
+            "comments",
+            "stable-command",
+            "create_comment",
+            &serde_json::json!({"different": true}),
+        )
+        .await
+        {
             Err(error) => error,
             Ok(_) => panic!("released request fingerprint must remain reserved"),
         };
         assert_eq!(conflict.code, "outbox.operation_receipt_conflict");
-        assert_eq!(prune_terminal_receipts(&database, Duration::milliseconds(1), 10).await.unwrap(), 0);
+        assert_eq!(
+            prune_terminal_receipts(&database, Duration::milliseconds(1), 10)
+                .await
+                .unwrap(),
+            0
+        );
 
         let second = match admit(
             &database,
@@ -1592,7 +1942,11 @@ mod tests {
         assert_eq!(second.operation_id, first.operation_id);
         assert_ne!(second.token, first.token);
         assert_ne!(second.token, released.lease_token);
-        assert!(complete(&database, first, &serde_json::json!({"stale": true})).await.is_err());
+        assert!(
+            complete(&database, first, &serde_json::json!({"stale": true}))
+                .await
+                .is_err()
+        );
         complete(&database, second, &serde_json::json!({"comment": "ok"}))
             .await
             .expect("commit receipt");

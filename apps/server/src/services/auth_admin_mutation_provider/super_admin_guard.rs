@@ -61,9 +61,9 @@ mod tests {
             AuthAdminMutationError::Internal("Auth administration operation failed".into()),
         );
         let error = persistence_error(rustok_rbac::RbacRolePersistenceError::Assignment(
-            rustok_rbac::RbacRoleAssignmentError::Statement(
-                sea_orm::DbErr::Custom("private role statement".into()),
-            ),
+            rustok_rbac::RbacRoleAssignmentError::Statement(sea_orm::DbErr::Custom(
+                "private role statement".into(),
+            )),
         ));
         assert_eq!(
             error,

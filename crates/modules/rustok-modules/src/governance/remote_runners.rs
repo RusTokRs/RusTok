@@ -144,7 +144,14 @@ impl SeaOrmModuleGovernanceService {
                 SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
             let tx_mark = |n| tx_backend.placeholder(n);
             let tx_now = tx_backend.lease_now_sql();
-            let Some(fenced_request) = lock_validation_request(&tx, tx_backend, ValidationRequestLocator::StageId, &stage_id).await? else {
+            let Some(fenced_request) = lock_validation_request(
+                &tx,
+                tx_backend,
+                ValidationRequestLocator::StageId,
+                &stage_id,
+            )
+            .await?
+            else {
                 tx.rollback().await.map_err(store_error)?;
                 continue;
             };
@@ -453,7 +460,10 @@ impl SeaOrmModuleGovernanceService {
             let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
             let mark = |n| backend.placeholder(n);
             let now = backend.lease_now_sql();
-            let Some(fenced_request) = lock_validation_request(&tx, backend, ValidationRequestLocator::StageId, &stage_id).await? else {
+            let Some(fenced_request) =
+                lock_validation_request(&tx, backend, ValidationRequestLocator::StageId, &stage_id)
+                    .await?
+            else {
                 tx.rollback().await.map_err(store_error)?;
                 continue;
             };

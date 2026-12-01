@@ -328,7 +328,10 @@ impl std::fmt::Debug for ConsentRequest {
             .field("state", &self.state.as_ref().map(|_| "<redacted>"))
             .field("code_challenge", &"<redacted>")
             .field("code_challenge_method", &self.code_challenge_method)
-            .field("consent_csrf", &self.consent_csrf.as_ref().map(|_| "<redacted>"))
+            .field(
+                "consent_csrf",
+                &self.consent_csrf.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -454,7 +457,10 @@ mod tests {
                 "challenge-sentinel",
                 "csrf-sentinel",
             ] {
-                assert!(!formatted.contains(secret), "OAuth evidence exposed in Debug");
+                assert!(
+                    !formatted.contains(secret),
+                    "OAuth evidence exposed in Debug"
+                );
             }
         }
 
@@ -476,7 +482,10 @@ mod tests {
                 "challenge-sentinel",
                 "csrf-sentinel",
             ] {
-                assert!(!formatted.contains(secret), "OAuth evidence exposed in Debug");
+                assert!(
+                    !formatted.contains(secret),
+                    "OAuth evidence exposed in Debug"
+                );
             }
         }
 
@@ -499,7 +508,10 @@ mod tests {
                 "challenge-sentinel",
                 "csrf-sentinel",
             ] {
-                assert!(!formatted.contains(secret), "OAuth evidence exposed in Debug");
+                assert!(
+                    !formatted.contains(secret),
+                    "OAuth evidence exposed in Debug"
+                );
             }
         }
     }
@@ -512,7 +524,9 @@ mod tests {
             client_secret: Some("confidential_client_secret".to_string()),
             scope: Some("openid".to_string()),
             code: Some("one_time_authorization_code".to_string()),
-            redirect_uri: Some("https://app.example.com/callback?private=redirect-sentinel".to_string()),
+            redirect_uri: Some(
+                "https://app.example.com/callback?private=redirect-sentinel".to_string(),
+            ),
             code_verifier: Some("pkce_verifier_secret".to_string()),
             refresh_token: Some("confidential_refresh_token".to_string()),
         };
@@ -526,7 +540,10 @@ mod tests {
                 "confidential_refresh_token",
                 "redirect-sentinel",
             ] {
-                assert!(!formatted.contains(secret), "OAuth evidence exposed in Debug");
+                assert!(
+                    !formatted.contains(secret),
+                    "OAuth evidence exposed in Debug"
+                );
             }
         }
     }

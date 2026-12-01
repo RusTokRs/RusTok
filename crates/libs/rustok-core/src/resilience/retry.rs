@@ -178,10 +178,13 @@ fn transaction_retry_delay(
     if conflict.is_none() || !(1..3).contains(&attempt) {
         return None;
     }
-    Some(RetryStrategy::Exponential {
-        base: Duration::from_millis(25),
-        max: Duration::from_millis(100),
-    }.delay(attempt - 1))
+    Some(
+        RetryStrategy::Exponential {
+            base: Duration::from_millis(25),
+            max: Duration::from_millis(100),
+        }
+        .delay(attempt - 1),
+    )
 }
 
 // The platform delay is bounded to 25/50 ms; add up to 50% jitter to
@@ -202,7 +205,10 @@ mod tests {
         use sea_orm::{DbBackend, DbErr};
         for backend in [DbBackend::Postgres, DbBackend::Sqlite] {
             assert_eq!(
-                PostgresTransactionConflict::classify(backend, &DbErr::Custom("55P03 40P01 40001".into())),
+                PostgresTransactionConflict::classify(
+                    backend,
+                    &DbErr::Custom("55P03 40P01 40001".into())
+                ),
                 None
             );
         }
@@ -212,8 +218,14 @@ mod tests {
             PostgresTransactionConflict::Serialization,
         ] {
             assert_eq!(transaction_retry_delay(Some(conflict), 0), None);
-            assert_eq!(transaction_retry_delay(Some(conflict), 1), Some(Duration::from_millis(25)));
-            assert_eq!(transaction_retry_delay(Some(conflict), 2), Some(Duration::from_millis(50)));
+            assert_eq!(
+                transaction_retry_delay(Some(conflict), 1),
+                Some(Duration::from_millis(25))
+            );
+            assert_eq!(
+                transaction_retry_delay(Some(conflict), 2),
+                Some(Duration::from_millis(50))
+            );
             assert_eq!(transaction_retry_delay(Some(conflict), 3), None);
             assert_eq!(transaction_retry_delay(Some(conflict), u32::MAX), None);
         }
@@ -235,12 +247,26 @@ mod tests {
     async fn transaction_retry_rolls_back_even_when_error_is_not_retryable() {
         use sea_orm::{ConnectionTrait, Database, DbErr, Statement, TransactionTrait};
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("CREATE TABLE retry_probe (id INTEGER PRIMARY KEY)").await.unwrap();
+        db.execute_unprepared("CREATE TABLE retry_probe (id INTEGER PRIMARY KEY)")
+            .await
+            .unwrap();
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared("INSERT INTO retry_probe VALUES (1)").await.unwrap();
-        assert!(!rollback_for_transaction_retry(tx, &DbErr::Custom("55P03".into()), 1).await.unwrap());
-        let row = db.query_one_raw(Statement::from_string(db.get_database_backend(), "SELECT COUNT(*) AS count FROM retry_probe"))
-            .await.unwrap().unwrap();
+        tx.execute_unprepared("INSERT INTO retry_probe VALUES (1)")
+            .await
+            .unwrap();
+        assert!(
+            !rollback_for_transaction_retry(tx, &DbErr::Custom("55P03".into()), 1)
+                .await
+                .unwrap()
+        );
+        let row = db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS count FROM retry_probe",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "count").unwrap(), 0);
     }
 
@@ -248,10 +274,16 @@ mod tests {
     #[ignore = "requires RUSTOK_CORE_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_transaction_retry_classifies_driver_codes_and_requires_rollback() {
         use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
-        let db = Database::connect(std::env::var("RUSTOK_CORE_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_CORE_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("transaction_retry_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}; CREATE TABLE {schema}.probe (id INTEGER PRIMARY KEY)")).await.unwrap();
+        db.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; CREATE TABLE {schema}.probe (id INTEGER PRIMARY KEY)"
+        ))
+        .await
+        .unwrap();
         for (code, expected) in [
             ("55P03", Some(PostgresTransactionConflict::LockUnavailable)),
             ("40P01", Some(PostgresTransactionConflict::Deadlock)),
@@ -260,30 +292,66 @@ mod tests {
         ] {
             for attempt in [1, 3] {
                 let tx = db.begin().await.unwrap();
-                tx.execute_unprepared(&format!("INSERT INTO {schema}.probe VALUES (1)")).await.unwrap();
+                tx.execute_unprepared(&format!("INSERT INTO {schema}.probe VALUES (1)"))
+                    .await
+                    .unwrap();
                 let error = tx.execute_unprepared(&format!(
                     "DO $$ BEGIN RAISE EXCEPTION 'fixed diagnostic' USING ERRCODE = '{code}'; END $$"
                 )).await.unwrap_err();
-                assert_eq!(PostgresTransactionConflict::classify(DbBackend::Postgres, &error), expected);
-                assert_eq!(rollback_for_transaction_retry(tx, &error, attempt).await.unwrap(), expected.is_some() && attempt == 1);
-                let row = db.query_one_raw(Statement::from_string(DbBackend::Postgres, format!("SELECT COUNT(*) AS count FROM {schema}.probe")))
-                    .await.unwrap().unwrap();
+                assert_eq!(
+                    PostgresTransactionConflict::classify(DbBackend::Postgres, &error),
+                    expected
+                );
+                assert_eq!(
+                    rollback_for_transaction_retry(tx, &error, attempt)
+                        .await
+                        .unwrap(),
+                    expected.is_some() && attempt == 1
+                );
+                let row = db
+                    .query_one_raw(Statement::from_string(
+                        DbBackend::Postgres,
+                        format!("SELECT COUNT(*) AS count FROM {schema}.probe"),
+                    ))
+                    .await
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(row.try_get::<i64>("", "count").unwrap(), 0);
             }
         }
         // Exercise the actual lock-not-available path, not only RAISE.
-        db.execute_unprepared(&format!("INSERT INTO {schema}.probe VALUES (1)")).await.unwrap();
+        db.execute_unprepared(&format!("INSERT INTO {schema}.probe VALUES (1)"))
+            .await
+            .unwrap();
         let holder = db.begin().await.unwrap();
-        holder.execute_unprepared(&format!("SELECT id FROM {schema}.probe FOR UPDATE")).await.unwrap();
+        holder
+            .execute_unprepared(&format!("SELECT id FROM {schema}.probe FOR UPDATE"))
+            .await
+            .unwrap();
         let writer = db.begin().await.unwrap();
-        let error = writer.execute_unprepared(&format!("SELECT id FROM {schema}.probe FOR UPDATE NOWAIT")).await.unwrap_err();
-        assert_eq!(PostgresTransactionConflict::classify(DbBackend::Postgres, &error), Some(PostgresTransactionConflict::LockUnavailable));
-        assert!(rollback_for_transaction_retry(writer, &error, 1).await.unwrap());
+        let error = writer
+            .execute_unprepared(&format!("SELECT id FROM {schema}.probe FOR UPDATE NOWAIT"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            PostgresTransactionConflict::classify(DbBackend::Postgres, &error),
+            Some(PostgresTransactionConflict::LockUnavailable)
+        );
+        assert!(
+            rollback_for_transaction_retry(writer, &error, 1)
+                .await
+                .unwrap()
+        );
         holder.rollback().await.unwrap();
         let retry = db.begin().await.unwrap();
-        retry.execute_unprepared(&format!("SELECT id FROM {schema}.probe FOR UPDATE NOWAIT")).await.unwrap();
+        retry
+            .execute_unprepared(&format!("SELECT id FROM {schema}.probe FOR UPDATE NOWAIT"))
+            .await
+            .unwrap();
         retry.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

@@ -243,11 +243,14 @@ async fn test_permission_continuity_evaluates_approval_and_diff() {
         (&predecessor_release_digest, &pred),
         (&candidate_release_digest, &cand),
     ] {
-        catalog.admit_release_permissions(ReleasePermissionAdmissionRequest {
-            module_slug: "mod".into(),
-            release_digest: release_digest.clone(),
-            permissions: permissions.clone(),
-        }).await.unwrap();
+        catalog
+            .admit_release_permissions(ReleasePermissionAdmissionRequest {
+                module_slug: "mod".into(),
+                release_digest: release_digest.clone(),
+                permissions: permissions.clone(),
+            })
+            .await
+            .unwrap();
     }
 
     let receipt = catalog

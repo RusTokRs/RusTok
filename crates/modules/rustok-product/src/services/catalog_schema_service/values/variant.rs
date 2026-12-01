@@ -31,7 +31,7 @@ impl ProductCatalogSchemaService {
         locale: &str,
     ) -> CommerceResult<Vec<ProductAttributeValueRecord>>
     where
-        C: ConnectionTrait,
+        C: ConnectionTrait + crate::ports::AsTaxonomyConnection,
     {
         let locale = canonical_variant_value_locale(locale)?;
         let owner = load_variant_owner(conn, tenant_id, variant_id).await?;
@@ -48,9 +48,11 @@ impl ProductCatalogSchemaService {
         .map(|row| row.attribute_id)
         .collect::<Vec<_>>();
         let product = load_product_primary_category(conn, tenant_id, owner.product_id).await?;
+        let taxonomy_port = self.taxonomy();
         let detached_attribute_ids = match product.primary_category_id {
             Some(category_id) => Self::load_effective_form_for_category_in(
                 conn,
+                taxonomy_port.as_ref(),
                 tenant_id,
                 category_id,
                 &existing_value_attribute_ids,
@@ -133,6 +135,7 @@ impl ProductCatalogSchemaService {
     /// batches without opening a nested transaction or publishing a second aggregate event.
     pub(crate) async fn apply_variant_attribute_value_batches_in_tx(
         txn: &DatabaseTransaction,
+        taxonomy_port: &dyn crate::ports::ProductTaxonomyPort,
         tenant_id: Uuid,
         variant_id: Uuid,
         batches: &[crate::dto::ProductAttributeValueBatch],
@@ -152,9 +155,14 @@ impl ProductCatalogSchemaService {
                     .into(),
             ));
         };
-        let form =
-            Self::load_effective_form_for_category_in(txn, tenant_id, primary_category_id, &[])
-                .await?;
+        let form = Self::load_effective_form_for_category_in(
+            txn,
+            taxonomy_port,
+            tenant_id,
+            primary_category_id,
+            &[],
+        )
+        .await?;
         let effective_attribute_ids = form
             .attributes
             .iter()
@@ -288,9 +296,15 @@ impl ProductCatalogSchemaService {
                     .into(),
             ));
         };
-        let form =
-            Self::load_effective_form_for_category_in(&txn, tenant_id, primary_category_id, &[])
-                .await?;
+        let taxonomy_port = self.taxonomy();
+        let form = Self::load_effective_form_for_category_in(
+            &txn,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            primary_category_id,
+            &[],
+        )
+        .await?;
         let effective_attribute_ids = form
             .attributes
             .iter()
@@ -375,8 +389,13 @@ impl ProductCatalogSchemaService {
             // Variant EAV writes must preserve the same publish invariants as Product EAV writes.
             // Validate the whole Product while its owner row remains locked, so clearing a required
             // value on any SKU cannot leave an Active Product in an invalid state.
-            Self::validate_product_publish_requirements_in(&txn, tenant_id, owner.product_id)
-                .await?;
+            Self::validate_product_publish_requirements_in(
+                &txn,
+                taxonomy_port.as_ref(),
+                tenant_id,
+                owner.product_id,
+            )
+            .await?;
         }
         if !patches.is_empty() {
             touch_variant_owner(&txn, tenant_id, variant_id).await?;

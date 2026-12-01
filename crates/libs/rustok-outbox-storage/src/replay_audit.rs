@@ -1,7 +1,7 @@
 //! Durable evidence for committed operator requeues. No independent transaction.
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
-use uuid::Uuid;
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use crate::idempotency::{self, Lease, OwnerOperationScope};
 
@@ -28,7 +28,12 @@ fn invalid() -> DbErr {
 
 /// The deployed request fingerprint is shared by HTTP admission and audit
 /// verification. Keep its fields, value types and serialization stable.
-pub fn request(event_id: Uuid, actor_id: Uuid, client_id: Option<Uuid>, generation: i64) -> serde_json::Value {
+pub fn request(
+    event_id: Uuid,
+    actor_id: Uuid,
+    client_id: Option<Uuid>,
+    generation: i64,
+) -> serde_json::Value {
     serde_json::json!({"event_id": event_id, "actor_id": actor_id, "client_id": client_id, "replay_generation": generation})
 }
 
@@ -41,9 +46,20 @@ async fn verify_authority(
         return Err(invalid());
     }
     idempotency::verify_processing_request(
-        txn, lease, OwnerOperationScope::Tenant(identity.tenant_id), "outbox", "dlq-replay",
-        &request(identity.event_id, identity.actor_id, identity.client_id, identity.generation),
-    ).await.map_err(|_| invalid())
+        txn,
+        lease,
+        OwnerOperationScope::Tenant(identity.tenant_id),
+        "outbox",
+        "dlq-replay",
+        &request(
+            identity.event_id,
+            identity.actor_id,
+            identity.client_id,
+            identity.generation,
+        ),
+    )
+    .await
+    .map_err(|_| invalid())
 }
 
 /// Caller holds the exact processing receipt before the source row, and has
@@ -53,10 +69,13 @@ pub async fn append(
     lease: Lease,
     identity: ReplayAuditIdentity,
 ) -> Result<ReplayAuditRecord, DbErr> {
-    if identity.operation_id.is_nil() || identity.event_id.is_nil()
-        || identity.tenant_id.is_nil() || identity.actor_id.is_nil()
+    if identity.operation_id.is_nil()
+        || identity.event_id.is_nil()
+        || identity.tenant_id.is_nil()
+        || identity.actor_id.is_nil()
         || identity.client_id.is_some_and(|id| id.is_nil())
-        || identity.generation < 0 || identity.generation == i64::MAX
+        || identity.generation < 0
+        || identity.generation == i64::MAX
     {
         return Err(invalid());
     }
@@ -64,24 +83,42 @@ pub async fn append(
     let backend = txn.get_database_backend();
     let sql = match backend {
         DbBackend::Postgres => {
-            txn.execute_unprepared("LOCK TABLE outbox_dlq_replay_audit IN ROW EXCLUSIVE MODE NOWAIT").await?;
-            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT").await?;
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_dlq_replay_audit IN ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
             "INSERT INTO outbox_dlq_replay_audit (operation_id,event_id,tenant_id,actor_id,client_id,replay_generation,recorded_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7)"
         }
-        DbBackend::Sqlite => "INSERT INTO outbox_dlq_replay_audit (operation_id,event_id,tenant_id,actor_id,client_id,replay_generation,recorded_at_ms) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        DbBackend::Sqlite => {
+            "INSERT INTO outbox_dlq_replay_audit (operation_id,event_id,tenant_id,actor_id,client_id,replay_generation,recorded_at_ms) VALUES (?1,?2,?3,?4,?5,?6,?7)"
+        }
         _ => return Err(invalid()),
     };
     let recorded_at_ms = crate::database_now(txn).await?.timestamp_millis();
-    let result = txn.execute_raw(Statement::from_sql_and_values(backend, sql, [
-        identity.operation_id.to_string().into(), identity.event_id.to_string().into(),
-        identity.tenant_id.to_string().into(), identity.actor_id.to_string().into(),
-        identity.client_id.map(|id| id.to_string()).into(), identity.generation.into(),
-        recorded_at_ms.into(),
-    ])).await?;
+    let result = txn
+        .execute_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            [
+                identity.operation_id.to_string().into(),
+                identity.event_id.to_string().into(),
+                identity.tenant_id.to_string().into(),
+                identity.actor_id.to_string().into(),
+                identity.client_id.map(|id| id.to_string()).into(),
+                identity.generation.into(),
+                recorded_at_ms.into(),
+            ],
+        ))
+        .await?;
     if result.rows_affected() != 1 {
         return Err(invalid());
     }
-    let record = ReplayAuditRecord { identity, recorded_at_ms };
+    let record = ReplayAuditRecord {
+        identity,
+        recorded_at_ms,
+    };
     verify(txn, &record).await?;
     verify_authority(txn, lease, identity).await?;
     Ok(record)
@@ -91,14 +128,23 @@ pub async fn append(
 pub async fn verify(txn: &DatabaseTransaction, record: &ReplayAuditRecord) -> Result<(), DbErr> {
     let backend = txn.get_database_backend();
     let sql = match backend {
-        DbBackend::Postgres => "SELECT operation_id,event_id,tenant_id,actor_id,client_id,replay_generation,recorded_at_ms FROM outbox_dlq_replay_audit WHERE operation_id = $1",
-        DbBackend::Sqlite => "SELECT operation_id,event_id,tenant_id,actor_id,client_id,replay_generation,recorded_at_ms FROM outbox_dlq_replay_audit WHERE operation_id = ?1",
+        DbBackend::Postgres => {
+            "SELECT operation_id,event_id,tenant_id,actor_id,client_id,replay_generation,recorded_at_ms FROM outbox_dlq_replay_audit WHERE operation_id = $1"
+        }
+        DbBackend::Sqlite => {
+            "SELECT operation_id,event_id,tenant_id,actor_id,client_id,replay_generation,recorded_at_ms FROM outbox_dlq_replay_audit WHERE operation_id = ?1"
+        }
         _ => return Err(invalid()),
     };
     let id = &record.identity;
-    let row = txn.query_one_raw(Statement::from_sql_and_values(
-        backend, sql, [id.operation_id.to_string().into()],
-    )).await?.ok_or_else(invalid)?;
+    let row = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            [id.operation_id.to_string().into()],
+        ))
+        .await?
+        .ok_or_else(invalid)?;
     if row.try_get::<String>("", "operation_id")? != id.operation_id.to_string()
         || row.try_get::<String>("", "event_id")? != id.event_id.to_string()
         || row.try_get::<String>("", "tenant_id")? != id.tenant_id.to_string()
@@ -139,8 +185,18 @@ async fn history_digest(
 ) -> Result<[u8; 32], DbErr> {
     let backend = txn.get_database_backend();
     let (key, row, first, second) = match backend {
-        DbBackend::Postgres => (format!("({key}) COLLATE \"C\""), "row_to_json(h)::text".to_string(), "$1", "$2"),
-        DbBackend::Sqlite => (format!("({sqlite_key}) COLLATE BINARY"), sqlite_row.to_string(), "?1", "?2"),
+        DbBackend::Postgres => (
+            format!("({key}) COLLATE \"C\""),
+            "row_to_json(h)::text".to_string(),
+            "$1",
+            "$2",
+        ),
+        DbBackend::Sqlite => (
+            format!("({sqlite_key}) COLLATE BINARY"),
+            sqlite_row.to_string(),
+            "?1",
+            "?2",
+        ),
         _ => return Err(invalid()),
     };
     let sql = format!(
@@ -154,9 +210,13 @@ async fn history_digest(
     let mut digest = Sha256::new();
     let mut cursor: Option<String> = None;
     loop {
-        let rows = txn.query_all_raw(Statement::from_sql_and_values(
-            backend, sql.clone(), [event_id.into(), cursor.clone().into()],
-        )).await?;
+        let rows = txn
+            .query_all_raw(Statement::from_sql_and_values(
+                backend,
+                sql.clone(),
+                [event_id.into(), cursor.clone().into()],
+            ))
+            .await?;
         let count = rows.len();
         for row in rows {
             let next: String = row.try_get("", "history_key")?;
@@ -205,7 +265,9 @@ impl ReplayHistorySnapshot {
 
     pub async fn verify(&self, txn: &DatabaseTransaction, event_id: Uuid) -> Result<(), DbErr> {
         if Self::capture(txn, event_id).await? != *self {
-            return Err(DbErr::Custom("outbox DLQ replay changed delivery history".into()));
+            return Err(DbErr::Custom(
+                "outbox DLQ replay changed delivery history".into(),
+            ));
         }
         Ok(())
     }

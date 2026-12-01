@@ -90,20 +90,27 @@ BEGIN SELECT RAISE(ABORT, 'Lifecycle cursor must advance by one without changing
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         let backend = SupportedBackend::new(manager.get_database_backend())?;
         let (invalid_sql, guards) = match backend {
             SupportedBackend::Postgres => {
-                db.execute_unprepared("LOCK TABLE module_policy_revision_cursors IN SHARE ROW EXCLUSIVE MODE").await?;
+                db.execute_unprepared(
+                    "LOCK TABLE module_policy_revision_cursors IN SHARE ROW EXCLUSIVE MODE",
+                )
+                .await?;
                 // A hidden lifecycle row is not a valid cutover baseline.
                 let rls = db.query_one_raw(Statement::from_string(
                     backend.db_backend(), "SELECT row_security_active('module_policy_revision_cursors'::regclass) AS enforced",
                 )).await?.ok_or_else(|| DbErr::Migration("lifecycle cursor visibility unavailable".into()))?;
                 if rls.try_get::<bool>("", "enforced")? {
-                    return Err(DbErr::Migration("lifecycle cursor migration requires complete row visibility".into()));
+                    return Err(DbErr::Migration(
+                        "lifecycle cursor migration requires complete row visibility".into(),
+                    ));
                 }
                 ("SELECT COUNT(*) AS invalid FROM module_policy_revision_cursors WHERE consumer_key = 'module.lifecycle' AND (
                     tenant_id = '00000000-0000-0000-0000-000000000000'::uuid OR current_sequence < 0 OR
@@ -122,18 +129,24 @@ impl MigrationTrait for Migration {
                 )", SQLITE)
             }
         };
-        let invalid = db.query_one_raw(Statement::from_string(backend.db_backend(), invalid_sql))
-            .await?.ok_or_else(|| DbErr::Migration("lifecycle cursor validation unavailable".into()))?
+        let invalid = db
+            .query_one_raw(Statement::from_string(backend.db_backend(), invalid_sql))
+            .await?
+            .ok_or_else(|| DbErr::Migration("lifecycle cursor validation unavailable".into()))?
             .try_get::<i64>("", "invalid")?;
         if invalid != 0 {
-            return Err(DbErr::Migration("invalid lifecycle cursor history; offline reconciliation required".into()));
+            return Err(DbErr::Migration(
+                "invalid lifecycle cursor history; offline reconciliation required".into(),
+            ));
         }
         db.execute_unprepared(guards).await?;
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("lifecycle cursor integrity cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "lifecycle cursor integrity cannot be downgraded safely".into(),
+        ))
     }
 }
 
@@ -148,59 +161,124 @@ mod tests {
     async fn sqlite_lifecycle_history_survives_replacement_and_rollback() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let manager = SchemaManager::new(&db);
-        super::super::m20260722_000037_policy_revision_cursors::Migration.up(&manager).await.unwrap();
-        super::super::m20261027_000080_policy_revision_cursor_sequences::Migration.up(&manager).await.unwrap();
+        super::super::m20260722_000037_policy_revision_cursors::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261027_000080_policy_revision_cursor_sequences::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         let tenant = Uuid::new_v4();
         let owner = SeaOrmModulePolicyRevisionConsumer::new(db.clone());
-        let initial = owner.cursor_state(tenant, "module.lifecycle").await.unwrap();
+        let initial = owner
+            .cursor_state(tenant, "module.lifecycle")
+            .await
+            .unwrap();
         let a = format!("sha256:{}", "a".repeat(64));
         let b = format!("sha256:{}", "b".repeat(64));
-        let issued = owner.resync_if_current(tenant, "module.lifecycle", &initial, &a).await.unwrap();
+        let issued = owner
+            .resync_if_current(tenant, "module.lifecycle", &initial, &a)
+            .await
+            .unwrap();
         Migration.up(&manager).await.unwrap();
-        db.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
+        db.execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
         for sql in [
             "DELETE FROM module_policy_revision_cursors".to_owned(),
             "UPDATE module_policy_revision_cursors SET current_sequence = 0".to_owned(),
-            "UPDATE module_policy_revision_cursors SET current_sequence = current_sequence + 2".to_owned(),
-            "UPDATE module_policy_revision_cursors SET current_sequence = current_sequence + 1".to_owned(),
+            "UPDATE module_policy_revision_cursors SET current_sequence = current_sequence + 2"
+                .to_owned(),
+            "UPDATE module_policy_revision_cursors SET current_sequence = current_sequence + 1"
+                .to_owned(),
             "UPDATE module_policy_revision_cursors SET current_sequence = 1.5".to_owned(),
             "UPDATE module_policy_revision_cursors SET consumer_key = 'other'".to_owned(),
             "UPDATE module_policy_revision_cursors SET rowid = rowid + 10".to_owned(),
-            format!("INSERT OR REPLACE INTO module_policy_revision_cursors (tenant_id, consumer_key) VALUES ('{tenant}', 'module.lifecycle')"),
-            format!("INSERT INTO module_policy_revision_cursors (tenant_id, consumer_key) VALUES ('{}', 'module.lifecycle')", tenant.simple()),
-            format!("INSERT INTO module_policy_revision_cursors (tenant_id, consumer_key) VALUES (X'{}', 'module.lifecycle')", tenant.simple()),
-            format!("INSERT OR REPLACE INTO module_policy_revision_cursors (rowid, tenant_id, consumer_key) SELECT rowid, '{}', 'other' FROM module_policy_revision_cursors", Uuid::new_v4()),
+            format!(
+                "INSERT OR REPLACE INTO module_policy_revision_cursors (tenant_id, consumer_key) VALUES ('{tenant}', 'module.lifecycle')"
+            ),
+            format!(
+                "INSERT INTO module_policy_revision_cursors (tenant_id, consumer_key) VALUES ('{}', 'module.lifecycle')",
+                tenant.simple()
+            ),
+            format!(
+                "INSERT INTO module_policy_revision_cursors (tenant_id, consumer_key) VALUES (X'{}', 'module.lifecycle')",
+                tenant.simple()
+            ),
+            format!(
+                "INSERT OR REPLACE INTO module_policy_revision_cursors (rowid, tenant_id, consumer_key) SELECT rowid, '{}', 'other' FROM module_policy_revision_cursors",
+                Uuid::new_v4()
+            ),
         ] {
             assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
-            assert_eq!(owner.observe_lifecycle_cursor(tenant).await.unwrap(), Some(issued.clone()));
+            assert_eq!(
+                owner.observe_lifecycle_cursor(tenant).await.unwrap(),
+                Some(issued.clone())
+            );
         }
         let tx = db.begin().await.unwrap();
-        owner.resync_if_current_in_transaction(&tx, tenant, "module.lifecycle", &issued, &b).await.unwrap();
+        owner
+            .resync_if_current_in_transaction(&tx, tenant, "module.lifecycle", &issued, &b)
+            .await
+            .unwrap();
         tx.rollback().await.unwrap();
-        assert_eq!(owner.observe_lifecycle_cursor(tenant).await.unwrap(), Some(issued.clone()));
-        let changed = owner.resync_if_current(tenant, "module.lifecycle", &issued, &b).await.unwrap();
-        let restored = owner.resync_if_current(tenant, "module.lifecycle", &changed, &a).await.unwrap();
+        assert_eq!(
+            owner.observe_lifecycle_cursor(tenant).await.unwrap(),
+            Some(issued.clone())
+        );
+        let changed = owner
+            .resync_if_current(tenant, "module.lifecycle", &issued, &b)
+            .await
+            .unwrap();
+        let restored = owner
+            .resync_if_current(tenant, "module.lifecycle", &changed, &a)
+            .await
+            .unwrap();
         assert_eq!(issued.current_revision, restored.current_revision);
         assert_eq!(restored.current_sequence, issued.current_sequence + 2);
         let fresh = Uuid::new_v4();
         assert_eq!(owner.observe_lifecycle_cursor(fresh).await.unwrap(), None);
-        assert_eq!(owner.cursor_state(fresh, "module.lifecycle").await.unwrap().current_sequence, 0);
+        assert_eq!(
+            owner
+                .cursor_state(fresh, "module.lifecycle")
+                .await
+                .unwrap()
+                .current_sequence,
+            0
+        );
         let other = owner.cursor_state(tenant, "other").await.unwrap();
         assert_eq!(other.current_sequence, 0);
-        db.execute_unprepared("DELETE FROM module_policy_revision_cursors WHERE consumer_key = 'other'").await.unwrap();
+        db.execute_unprepared(
+            "DELETE FROM module_policy_revision_cursors WHERE consumer_key = 'other'",
+        )
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
     async fn postgres_lifecycle_cursor_rejects_ordinary_sql_reset() {
-        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         let schema = format!("lifecycle_cursor_integrity_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         let manager = SchemaManager::new(&tx);
-        super::super::m20260722_000037_policy_revision_cursors::Migration.up(&manager).await.unwrap();
-        super::super::m20261027_000080_policy_revision_cursor_sequences::Migration.up(&manager).await.unwrap();
+        super::super::m20260722_000037_policy_revision_cursors::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261027_000080_policy_revision_cursor_sequences::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         let tenant = Uuid::new_v4();
         tx.execute_unprepared(&format!("INSERT INTO module_policy_revision_cursors (tenant_id, consumer_key, current_revision, current_sequence) VALUES ('{tenant}', 'module.lifecycle', 'sha256:{}', 5)", "a".repeat(64))).await.unwrap();
         Migration.up(&manager).await.unwrap();
@@ -214,14 +292,20 @@ mod tests {
             "UPDATE module_policy_revision_cursors SET current_revision = NULL, current_sequence = 6",
         ] {
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             assert!(tx.execute_unprepared(sql).await.is_err(), "{sql}");
             tx.rollback().await.unwrap();
         }
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         tx.execute_unprepared(&format!("UPDATE module_policy_revision_cursors SET current_sequence = 6, current_revision = 'sha256:{}'", "b".repeat(64))).await.unwrap();
         tx.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

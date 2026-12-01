@@ -9,7 +9,9 @@ const RELATIONS: &[&str] = &["user_roles", "role_permissions"];
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         match manager.get_database_backend() {
@@ -32,16 +34,21 @@ impl MigrationTrait for Migration {
                          BEFORE INSERT ON {table}
                          WHEN EXISTS (SELECT 1 FROM {table} WHERE rowid = NEW.rowid)
                          BEGIN SELECT RAISE(ABORT, 'RBAC relation rowid collision'); END;"
-                    )).await?;
+                    ))
+                    .await?;
                 }
                 Ok(())
             }
-            _ => Err(DbErr::Migration("unsupported static RBAC rowid backend".into())),
+            _ => Err(DbErr::Migration(
+                "unsupported static RBAC rowid backend".into(),
+            )),
         }
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("static RBAC relation history guards cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "static RBAC relation history guards cannot be downgraded safely".into(),
+        ))
     }
 }
 
@@ -69,20 +76,41 @@ mod tests {
             for alias in ["rowid", "_rowid_", "oid"] {
                 for sql in [
                     format!("UPDATE OR REPLACE {table} SET {alias} = 8 WHERE rowid = 7"),
-                    format!("INSERT OR REPLACE INTO {table}({alias},id,{columns}) VALUES (8,'new','x','y')"),
-                    format!("INSERT OR IGNORE INTO {table}({alias},id,{columns}) VALUES (8,'new','x','y')"),
+                    format!(
+                        "INSERT OR REPLACE INTO {table}({alias},id,{columns}) VALUES (8,'new','x','y')"
+                    ),
+                    format!(
+                        "INSERT OR IGNORE INTO {table}({alias},id,{columns}) VALUES (8,'new','x','y')"
+                    ),
                 ] {
                     assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
                 }
             }
-            let row = db.query_one_raw(Statement::from_string(DatabaseBackend::Sqlite,
-                format!("SELECT COUNT(*) AS total FROM {table} WHERE rowid IN (7,8)")))
-                .await.unwrap().unwrap();
+            let row = db
+                .query_one_raw(Statement::from_string(
+                    DatabaseBackend::Sqlite,
+                    format!("SELECT COUNT(*) AS total FROM {table} WHERE rowid IN (7,8)"),
+                ))
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(row.try_get::<i64>("", "total").unwrap(), 2);
             // Normal owner inserts, exact no-ops and deletes are unaffected.
-            db.execute_unprepared(&format!("INSERT INTO {table}(id,{columns}) VALUES ('new','x','y')")).await.unwrap();
-            db.execute_unprepared(&format!("UPDATE {table} SET rowid = rowid")).await.unwrap();
-            assert_eq!(db.execute_unprepared(&format!("DELETE FROM {table} WHERE id = 'new'")).await.unwrap().rows_affected(), 1);
+            db.execute_unprepared(&format!(
+                "INSERT INTO {table}(id,{columns}) VALUES ('new','x','y')"
+            ))
+            .await
+            .unwrap();
+            db.execute_unprepared(&format!("UPDATE {table} SET rowid = rowid"))
+                .await
+                .unwrap();
+            assert_eq!(
+                db.execute_unprepared(&format!("DELETE FROM {table} WHERE id = 'new'"))
+                    .await
+                    .unwrap()
+                    .rows_affected(),
+                1
+            );
         }
     }
 }

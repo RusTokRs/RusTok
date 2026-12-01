@@ -1230,6 +1230,7 @@ mod tests {
         assert_eq!(
             serving_artifact_closure(tenant_id, &root, &policy, &selected)
                 .unwrap()
+                .0
                 .len(),
             2
         );

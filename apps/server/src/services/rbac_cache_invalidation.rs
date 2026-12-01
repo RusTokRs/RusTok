@@ -1017,11 +1017,16 @@ mod tests {
         let state = RbacInvalidationGenerationState::default();
         state.observe_applied(5);
         let listener = RbacCacheInvalidationListener::new(db.clone(), state.clone());
-        listener.tracker.seed(RBAC_PERMISSION_INVALIDATION_CHANNEL, 5).unwrap();
+        listener
+            .tracker
+            .seed(RBAC_PERMISSION_INVALIDATION_CHANNEL, 5)
+            .unwrap();
         let tenant = Uuid::new_v4();
         let user = Uuid::new_v4();
         let cache = MokaPermissionCache;
-        cache.insert(&tenant, &user, vec![Permission::USERS_READ]).await;
+        cache
+            .insert(&tenant, &user, vec![Permission::USERS_READ])
+            .await;
 
         // A pre-restore notification for a different subject looks contiguous.
         let message = VersionedCacheInvalidation::new(
@@ -1029,19 +1034,34 @@ mod tests {
             rbac_invalidation_key(tenant, Uuid::new_v4()),
             6,
             1,
-        ).unwrap().to_message().unwrap();
+        )
+        .unwrap()
+        .to_message()
+        .unwrap();
         assert!(listener.handle_message(message).await.is_err());
         assert_eq!(state.current(), Some(5));
-        assert_eq!(listener.tracker.last_generation(RBAC_PERMISSION_INVALIDATION_CHANNEL), Some(5));
+        assert_eq!(
+            listener
+                .tracker
+                .last_generation(RBAC_PERMISSION_INVALIDATION_CHANNEL),
+            Some(5)
+        );
         assert!(cache.get(&tenant, &user).await.is_none());
 
         // A fresh cache fill followed by a new committed generation 6 must
         // still be cleared even when that mutation's event never arrives.
-        cache.insert(&tenant, &user, vec![Permission::USERS_READ]).await;
+        cache
+            .insert(&tenant, &user, vec![Permission::USERS_READ])
+            .await;
         db.execute_unprepared(
             "UPDATE rbac_invalidation_state SET generation = 6 WHERE scope = 'permissions'",
-        ).await.unwrap();
-        assert_eq!(listener.reconcile_generation_if_advanced().await.unwrap(), Some(6));
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            listener.reconcile_generation_if_advanced().await.unwrap(),
+            Some(6)
+        );
         assert_eq!(state.current(), Some(6));
         assert!(cache.get(&tenant, &user).await.is_none());
     }
@@ -1115,18 +1135,31 @@ mod tests {
 
         assert_eq!(state.current(), Some(6));
         assert_eq!(
-            listener.tracker.last_generation(RBAC_PERMISSION_INVALIDATION_CHANNEL),
+            listener
+                .tracker
+                .last_generation(RBAC_PERMISSION_INVALIDATION_CHANNEL),
             Some(6)
         );
         assert!(cache.get(&tenant, &actual_subject).await.is_none());
-        assert_ne!(request_authority_epoch(tenant, actual_subject), Some(old_epoch));
+        assert_ne!(
+            request_authority_epoch(tenant, actual_subject),
+            Some(old_epoch)
+        );
         assert!(
             !cache
-                .insert_if_current(&tenant, &actual_subject, old_epoch, vec![Permission::USERS_READ])
+                .insert_if_current(
+                    &tenant,
+                    &actual_subject,
+                    old_epoch,
+                    vec![Permission::USERS_READ]
+                )
                 .await,
             "a pre-recovery fill must not be admitted"
         );
-        assert_eq!(listener.reconcile_generation_if_advanced().await.unwrap(), None);
+        assert_eq!(
+            listener.reconcile_generation_if_advanced().await.unwrap(),
+            None
+        );
     }
 
     #[tokio::test]
@@ -1191,7 +1224,10 @@ mod tests {
                         RBAC_PERMISSION_INVALIDATE_ALL_KEY,
                         6,
                         1,
-                    ).unwrap().to_message().unwrap();
+                    )
+                    .unwrap()
+                    .to_message()
+                    .unwrap();
                     assert!(listener.handle_message(message).await.is_err());
                 }
             }

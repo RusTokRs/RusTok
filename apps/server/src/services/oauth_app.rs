@@ -5,7 +5,7 @@ use crate::error::{Error, Result};
 use crate::models::oauth_apps::{self, ActiveModel as OAuthAppActiveModel, Entity as OAuthApps};
 use crate::models::oauth_authorization_codes::{self, ActiveModel as OAuthCodeActiveModel};
 use crate::models::oauth_consents::{
-    ActiveModel as OAuthConsentActiveModel, Entity as OAuthConsents,
+    self, ActiveModel as OAuthConsentActiveModel, Entity as OAuthConsents,
 };
 use crate::models::oauth_tokens::{self, Entity as OAuthTokens};
 use crate::models::{tenants, users};
@@ -735,7 +735,9 @@ impl OAuthAppService {
         rustok_auth::application_clock::admit_now(db).await?;
         let tx = db.begin().await.map_err(|_| Error::InternalServerError)?;
         if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
-            return Err(Error::Unauthorized("OAuth tenant is inactive or unavailable".to_string()));
+            return Err(Error::Unauthorized(
+                "OAuth tenant is inactive or unavailable".to_string(),
+            ));
         }
         let app = lock_oauth_app_for_mutation(&tx, app_id, tenant_id)
             .await
@@ -844,10 +846,16 @@ impl OAuthAppService {
             let consent = OAuthConsents::find_active_consent(&tx, app_id, user.id, tenant_id)
                 .await
                 .map_err(|_| Error::InternalServerError)?
-                .ok_or_else(|| Error::Unauthorized("OAuth consent is no longer active".to_string()))?;
-            let granted = consent.scopes_list().map_err(|_| Error::InternalServerError)?;
+                .ok_or_else(|| {
+                    Error::Unauthorized("OAuth consent is no longer active".to_string())
+                })?;
+            let granted = consent
+                .scopes_list()
+                .map_err(|_| Error::InternalServerError)?;
             if !scopes.iter().all(|scope| scope_matches(&granted, scope)) {
-                return Err(Error::Unauthorized("OAuth consent no longer covers requested scopes".to_string()));
+                return Err(Error::Unauthorized(
+                    "OAuth consent no longer covers requested scopes".to_string(),
+                ));
             }
             Some(consent.id)
         } else {
@@ -1026,8 +1034,11 @@ impl OAuthAppService {
             // The shared writer preserves terminal timestamps and never
             // waits for a later token row or relation while holding the app.
             crate::services::oauth_token_service::revoke_oauth_token_scope_in_tx(
-                &tx, family_scope, now,
-            ).await?;
+                &tx,
+                family_scope,
+                now,
+            )
+            .await?;
         }
 
         tx.commit().await.map_err(|_| Error::InternalServerError)?;
@@ -1185,20 +1196,20 @@ impl OAuthAppService {
         crate::services::oauth_token_service::lock_bulk_oauth_credentials(
             tx,
             tenant_id,
-            crate::services::oauth_token_service::BulkOAuthRevocationScope::Consent { app_id, user_id },
+            crate::services::oauth_token_service::BulkOAuthRevocationScope::Consent {
+                app_id,
+                user_id,
+            },
         )
         .await?;
-        let consent = OAuthConsents::find_active_consent(tx, app_id, user_id, tenant_id)
-            .await?;
+        let consent = OAuthConsents::find_active_consent(tx, app_id, user_id, tenant_id).await?;
 
         let now = rustok_auth::application_clock::verified_now(tx).await?;
 
         if let Some(c) = consent {
             let mut active: OAuthConsentActiveModel = c.into();
             active.revoked_at = Set(Some(now.into()));
-            active
-                .update(tx)
-                .await?;
+            active.update(tx).await?;
         }
 
         // Revoke all access and refresh tokens for this user and app.
@@ -1499,8 +1510,12 @@ where
     C: ConnectionTrait,
 {
     crate::services::oauth_token_service::lock_bulk_oauth_credentials(
-        db, tenant_id, crate::services::oauth_token_service::BulkOAuthRevocationScope::Application(app_id),
-    ).await.map_err(|error| {
+        db,
+        tenant_id,
+        crate::services::oauth_token_service::BulkOAuthRevocationScope::Application(app_id),
+    )
+    .await
+    .map_err(|error| {
         tracing::error!(%error, %tenant_id, %app_id, "Failed to prelock OAuth app credentials");
         Error::InternalServerError
     })?;
@@ -3338,7 +3353,9 @@ mod tests {
         assert_eq!(pending.app_id, app.id);
         assert_eq!(pending.user_id, user.id);
         let consent = OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
-            .await.expect("load consent").expect("active grant");
+            .await
+            .expect("load consent")
+            .expect("active grant");
         assert_eq!(pending.consent_id, Some(consent.id));
         assert!(pending.used_at.is_none());
 
@@ -3367,10 +3384,14 @@ mod tests {
         let _another_code = issue().await.expect("admit code after re-consent");
         let mut inactive_tenant: tenants::ActiveModel = tenant.clone().into();
         inactive_tenant.is_active = Set(false);
-        inactive_tenant.update(&db).await.expect("deactivate tenant");
+        inactive_tenant
+            .update(&db)
+            .await
+            .expect("deactivate tenant");
         assert!(matches!(issue().await, Err(Error::Unauthorized(_))));
         for result in [
-            OAuthAppService::grant_consent_strict(&db, app.id, user.id, tenant.id, scopes.clone()).await,
+            OAuthAppService::grant_consent_strict(&db, app.id, user.id, tenant.id, scopes.clone())
+                .await,
             OAuthAppService::grant_consent(&db, app.id, user.id, tenant.id, scopes.clone()).await,
         ] {
             assert!(matches!(result, Err(Error::Unauthorized(_))));
@@ -3382,9 +3403,17 @@ mod tests {
             .filter(oauth_consents::Column::AppId.eq(app.id))
             .filter(oauth_consents::Column::UserId.eq(user.id))
             .filter(oauth_consents::Column::TenantId.eq(tenant.id))
-            .all(&db).await.expect("read consent history");
+            .all(&db)
+            .await
+            .expect("read consent history");
         assert_eq!(consent_rows.len(), 2);
-        assert_eq!(consent_rows.iter().filter(|row| row.revoked_at.is_none()).count(), 1);
+        assert_eq!(
+            consent_rows
+                .iter()
+                .filter(|row| row.revoked_at.is_none())
+                .count(),
+            1
+        );
         OAuthAppService::revoke_app(&db, tenant.id, app.id)
             .await
             .expect("revoke app and pending codes");
@@ -3591,7 +3620,9 @@ mod tests {
             .await
             .expect("grant consent");
         let original_consent = OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
-            .await.expect("read original grant").expect("active grant");
+            .await
+            .expect("read original grant")
+            .expect("active grant");
         let old_id = insert_pending_authorization_code(&db, app.id, user.id, tenant.id).await;
         let unrelated_id =
             insert_pending_authorization_code(&db, app.id, other.id, tenant.id).await;
@@ -3630,11 +3661,17 @@ mod tests {
         OAuthAppService::grant_consent_strict(&db, app.id, user.id, tenant.id, scopes.clone())
             .await
             .expect("regrant consent");
-        let replacement_consent = OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
-            .await.expect("read replacement grant").expect("active grant");
+        let replacement_consent =
+            OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
+                .await
+                .expect("read replacement grant")
+                .expect("active grant");
         assert_ne!(original_consent.id, replacement_consent.id);
         let retired = OAuthConsents::find_by_id(original_consent.id)
-            .one(&db).await.expect("read retired grant").expect("history retained");
+            .one(&db)
+            .await
+            .expect("read retired grant")
+            .expect("history retained");
         assert!(retired.revoked_at.is_some());
         assert_eq!(retired.granted_at, original_consent.granted_at);
         assert_eq!(retired.scopes, original_consent.scopes);
@@ -5433,11 +5470,20 @@ mod tests {
             .expect("authorization-code history remains present");
         assert!(code_after_reactivation.used_at.is_some());
         let legacy_consent = oauth_consents::Entity::find_by_id(legacy_consent_id)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let legacy_token = oauth_tokens::Entity::find_by_id(legacy_token_id)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let legacy_code = oauth_authorization_codes::Entity::find_by_id(legacy_code_id)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(legacy_consent.revoked_at.is_some());
         assert!(legacy_token.revoked_at.is_some());
         assert!(legacy_code.used_at.is_some());

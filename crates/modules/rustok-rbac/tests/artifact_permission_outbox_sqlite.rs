@@ -87,14 +87,26 @@ async fn setup_database() -> DatabaseConnection {
             .expect("create RBAC fixture table");
     }
     use rustok_core::module::MigrationSource;
-    let migration = rustok_rbac::RbacModule.migrations().into_iter()
+    let migration = rustok_rbac::RbacModule
+        .migrations()
+        .into_iter()
         .find(|migration| migration.name() == "m20261127_000017_couple_artifact_grant_generation")
         .expect("artifact grant generation migration registered");
-    migration.up(&sea_orm_migration::SchemaManager::new(&db)).await.unwrap();
-    let migration = rustok_rbac::RbacModule.migrations().into_iter()
-        .find(|migration| migration.name() == "m20261127_000206_preserve_artifact_operation_witnesses")
+    migration
+        .up(&sea_orm_migration::SchemaManager::new(&db))
+        .await
+        .unwrap();
+    let migration = rustok_rbac::RbacModule
+        .migrations()
+        .into_iter()
+        .find(|migration| {
+            migration.name() == "m20261127_000206_preserve_artifact_operation_witnesses"
+        })
         .expect("operation witness migration registered");
-    migration.up(&sea_orm_migration::SchemaManager::new(&db)).await.unwrap();
+    migration
+        .up(&sea_orm_migration::SchemaManager::new(&db))
+        .await
+        .unwrap();
     db
 }
 
@@ -679,23 +691,64 @@ async fn direct_artifact_grant_sql_advances_generation_and_rollback_does_not() {
          VALUES ('{grant}', '{tenant}', '{role}', '{permission}', 'platform', '{actor}')"
     );
     db.execute_unprepared(&sql).await.unwrap();
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 2);
-    db.execute_unprepared("UPDATE rbac_artifact_role_permissions SET role_id = role_id").await.unwrap();
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 2);
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        2
+    );
+    db.execute_unprepared("UPDATE rbac_artifact_role_permissions SET role_id = role_id")
+        .await
+        .unwrap();
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        2
+    );
     let tx = db.begin().await.unwrap();
-    tx.execute_unprepared("DELETE FROM rbac_artifact_role_permissions").await.unwrap();
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&tx).await.unwrap(), 3);
+    tx.execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+        .await
+        .unwrap();
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&tx)
+            .await
+            .unwrap(),
+        3
+    );
     tx.rollback().await.unwrap();
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 2);
-    db.execute_unprepared("DELETE FROM rbac_artifact_role_permissions").await.unwrap();
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 3);
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        2
+    );
+    db.execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+        .await
+        .unwrap();
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        3
+    );
     db.execute_unprepared(&sql).await.unwrap();
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 4);
-    db.execute_unprepared("UPDATE rbac_invalidation_state SET generation = 9223372036854775807").await.unwrap();
-    assert!(db.execute_unprepared("DELETE FROM rbac_artifact_role_permissions").await.is_err());
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        4
+    );
+    db.execute_unprepared("UPDATE rbac_invalidation_state SET generation = 9223372036854775807")
+        .await
+        .unwrap();
+    assert!(
+        db.execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+            .await
+            .is_err()
+    );
     assert_eq!(table_count(&db, "rbac_artifact_role_permissions").await, 1);
 }
-
 
 #[tokio::test]
 async fn retired_receipt_never_reapplies_old_grant() {
@@ -708,19 +761,38 @@ async fn retired_receipt_never_reapplies_old_grant() {
     insert_role_and_actor(&db, tenant, role, actor).await;
     insert_definition(&db, &format!("tenant:{tenant}"), installation, key).await;
     let service = RbacArtifactPermissionAssignmentService::new(
-        db.clone(), Arc::new(SqliteArtifactPermissionEventPublisher { fail: false }),
+        db.clone(),
+        Arc::new(SqliteArtifactPermissionEventPublisher { fail: false }),
     );
-    let grant = command(tenant, role, ArtifactPermissionAssignmentScope::Tenant,
-        installation, key, actor, true, "old-grant");
+    let grant = command(
+        tenant,
+        role,
+        ArtifactPermissionAssignmentScope::Tenant,
+        installation,
+        key,
+        actor,
+        true,
+        "old-grant",
+    );
     assert!(service.assign(grant.clone()).await.unwrap().applied);
     assert!(!service.assign(grant.clone()).await.unwrap().applied);
     let mut revoke = grant.clone();
     revoke.granted = false;
     revoke.idempotency_key = "revoke".into();
     assert!(service.assign(revoke).await.unwrap().applied);
-    db.execute_unprepared("DELETE FROM rbac_artifact_role_permission_operations WHERE idempotency_key = 'old-grant'").await.unwrap();
-    assert_eq!(service.assign(grant).await, Err(ArtifactPermissionAssignmentError::OperationRetired));
+    db.execute_unprepared(
+        "DELETE FROM rbac_artifact_role_permission_operations WHERE idempotency_key = 'old-grant'",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        service.assign(grant).await,
+        Err(ArtifactPermissionAssignmentError::OperationRetired)
+    );
     assert_eq!(table_count(&db, "rbac_artifact_role_permissions").await, 0);
     assert_eq!(table_count(&db, "rbac_artifact_permission_events").await, 2);
-    assert_eq!(table_count(&db, "rbac_artifact_operation_witnesses").await, 2);
+    assert_eq!(
+        table_count(&db, "rbac_artifact_operation_witnesses").await,
+        2
+    );
 }

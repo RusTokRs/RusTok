@@ -365,10 +365,15 @@ pub async fn resolve(
         path_group = crate::middleware::http_stack::trace_path_family(req.uri().path()),
         "channel::resolve calling next"
     );
-    Ok(ARTIFACT_CHANNEL_REQUEST.scope(
-        ArtifactChannelRequest { facts, selected_channel_id },
-        next.run(req),
-    ).await)
+    Ok(ARTIFACT_CHANNEL_REQUEST
+        .scope(
+            ArtifactChannelRequest {
+                facts,
+                selected_channel_id,
+            },
+            next.run(req),
+        )
+        .await)
 }
 
 fn build_request_facts(
@@ -447,13 +452,15 @@ pub(crate) async fn resolve_channel_context_for_facts(
                 })
         };
         match version {
-            Some(version) => cache.cache
+            Some(version) => cache
+                .cache
                 .try_get_with(channel_cache_key_from_facts(facts, version), load)
                 .await
                 .map_err(|error| *error),
             None => load.await,
         }
-    }).await?;
+    })
+    .await?;
 
     channel_context_from_resolution(cached, tenant_id)
 }
@@ -475,7 +482,8 @@ pub(crate) async fn resolve_durable_channel_context(
         .map_err(|_| unavailable)?;
     if rustok_channel::read_resolution_invalidation_generation(ctx.db())
         .await
-        .map_err(|_| unavailable)? != generation
+        .map_err(|_| unavailable)?
+        != generation
     {
         return Err(unavailable);
     }
@@ -714,8 +722,8 @@ fn channel_slug_from_query(query: Option<&str>) -> Result<Option<String>, axum::
         if key == "channel" {
             let raw = pair.split_once('=').map_or("", |(_, value)| value);
             let value = decode_channel_query_value(raw)?;
-            let parsed = bounded_channel_selector(&value)
-                .ok_or(axum::http::StatusCode::BAD_REQUEST)?;
+            let parsed =
+                bounded_channel_selector(&value).ok_or(axum::http::StatusCode::BAD_REQUEST)?;
             if let Some(existing) = &selected {
                 if *existing != parsed {
                     tracing::warn!(
@@ -764,7 +772,7 @@ pub async fn invalidate_all_channel_cache(ctx: &ServerRuntimeContext) {
 #[cfg(test)]
 mod version_registry_tests {
     use super::{
-        CachedChannelResolution, ChannelResolutionCache, CHANNEL_RESOLUTION_MAX_ATTEMPTS,
+        CHANNEL_RESOLUTION_MAX_ATTEMPTS, CachedChannelResolution, ChannelResolutionCache,
         resolve_at_current_channel_version,
     };
     use crate::services::server_runtime_context::ServerRuntimeContext;
@@ -773,36 +781,36 @@ mod version_registry_tests {
 
     #[tokio::test]
     async fn lookup_retries_after_invalidation_during_load() {
-        let ctx = ServerRuntimeContext::new(
-            sea_orm::DatabaseConnection::default(), Default::default(),
-        );
+        let ctx =
+            ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), Default::default());
         let cache = ChannelResolutionCache::new();
         let tenant = Uuid::new_v4();
         let old_version = cache.tenant_version(tenant);
         let calls = AtomicUsize::new(0);
         let cache_ref = &cache;
         let calls_ref = &calls;
-        let result = resolve_at_current_channel_version(&ctx, &cache, tenant, |version| async move {
-            if calls_ref.fetch_add(1, Ordering::SeqCst) == 0 {
-                assert_eq!(version, old_version);
-                cache_ref.invalidate_tenant(tenant).await;
-                // Even a result from a successfully completed old lookup
-                // must not be used. This includes negative resolutions.
-                Ok(CachedChannelResolution::Missing)
-            } else {
-                assert_ne!(version, old_version);
-                Err(axum::http::StatusCode::NOT_FOUND)
-            }
-        }).await;
+        let result =
+            resolve_at_current_channel_version(&ctx, &cache, tenant, |version| async move {
+                if calls_ref.fetch_add(1, Ordering::SeqCst) == 0 {
+                    assert_eq!(version, old_version);
+                    cache_ref.invalidate_tenant(tenant).await;
+                    // Even a result from a successfully completed old lookup
+                    // must not be used. This includes negative resolutions.
+                    Ok(CachedChannelResolution::Missing)
+                } else {
+                    assert_ne!(version, old_version);
+                    Err(axum::http::StatusCode::NOT_FOUND)
+                }
+            })
+            .await;
         assert!(matches!(result, Err(axum::http::StatusCode::NOT_FOUND)));
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
     async fn continuously_invalidated_lookup_fails_closed_after_bounded_attempts() {
-        let ctx = ServerRuntimeContext::new(
-            sea_orm::DatabaseConnection::default(), Default::default(),
-        );
+        let ctx =
+            ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), Default::default());
         let cache = ChannelResolutionCache::new();
         let tenant = Uuid::new_v4();
         let calls = AtomicUsize::new(0);
@@ -812,9 +820,16 @@ mod version_registry_tests {
             calls_ref.fetch_add(1, Ordering::SeqCst);
             cache_ref.invalidate_tenant(tenant).await;
             Ok(CachedChannelResolution::Missing)
-        }).await;
-        assert!(matches!(result, Err(axum::http::StatusCode::SERVICE_UNAVAILABLE)));
-        assert_eq!(calls.load(Ordering::SeqCst), CHANNEL_RESOLUTION_MAX_ATTEMPTS);
+        })
+        .await;
+        assert!(matches!(
+            result,
+            Err(axum::http::StatusCode::SERVICE_UNAVAILABLE)
+        ));
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            CHANNEL_RESOLUTION_MAX_ATTEMPTS
+        );
     }
 
     #[tokio::test]

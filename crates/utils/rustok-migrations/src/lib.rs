@@ -560,17 +560,41 @@ mod composition {
         ));
         all.push(Box::new(
             m20261127_000205_create_outbox_delivery_checkpoints::Migration,
+        ));
+        all.push(Box::new(
             m20261128_000206_fence_outbox_delivery_history::Migration,
+        ));
+        all.push(Box::new(
             m20261128_000207_fence_outbox_event_envelope::Migration,
+        ));
+        all.push(Box::new(
             m20261128_000208_create_outbox_event_retention_policy::Migration,
+        ));
+        all.push(Box::new(
             m20261128_000209_fence_outbox_event_state::Migration,
+        ));
+        all.push(Box::new(
             m20261128_000210_fence_outbox_consumer_receipts::Migration,
+        ));
+        all.push(Box::new(
             m20261128_000211_fence_outbox_owner_receipts::Migration,
+        ));
+        all.push(Box::new(
             m20261128_000212_bind_outbox_retry_policy::Migration,
+        ));
+        all.push(Box::new(
             m20261128_000213_reserve_outbox_event_identities::Migration,
+        ));
+        all.push(Box::new(
             m20261201_000214_fence_outbox_replay_generation::Migration,
+        ));
+        all.push(Box::new(
             m20261201_000215_create_outbox_dlq_replay_audit::Migration,
+        ));
+        all.push(Box::new(
             m20261201_000217_fence_outbox_delete_locks::Migration,
+        ));
+        all.push(Box::new(
             m20261201_000219_fence_outbox_relation_locks::Migration,
         ));
         all

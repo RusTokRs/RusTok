@@ -150,20 +150,22 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 relay_policy.max_attempts
             };
             let relay_policy_config = RelayConfig {
-                    batch_size: settings.events.relay_batch_size,
-                    max_attempts,
-                    backoff_base: Duration::from_millis(relay_policy.base_backoff_ms),
-                    backoff_max: Duration::from_millis(relay_policy.max_backoff_ms),
-                    max_concurrency: settings.events.relay_max_concurrency,
-                    claim_ttl: Duration::from_millis(settings.events.relay_claim_ttl_ms),
-                    // A dispatch must finish well inside its claim lease:
-                    // half the lease, capped at the relay default of 30s.
-                    publish_timeout: Duration::from_millis(
-                        (settings.events.relay_claim_ttl_ms / 2).clamp(1, 30_000),
-                    ),
-                    ..RelayConfig::default()
-                };
-            relay_policy_config.verify_execution_admission(&ctx.db_clone()).await
+                batch_size: settings.events.relay_batch_size,
+                max_attempts,
+                backoff_base: Duration::from_millis(relay_policy.base_backoff_ms),
+                backoff_max: Duration::from_millis(relay_policy.max_backoff_ms),
+                max_concurrency: settings.events.relay_max_concurrency,
+                claim_ttl: Duration::from_millis(settings.events.relay_claim_ttl_ms),
+                // A dispatch must finish well inside its claim lease:
+                // half the lease, capped at the relay default of 30s.
+                publish_timeout: Duration::from_millis(
+                    (settings.events.relay_claim_ttl_ms / 2).clamp(1, 30_000),
+                ),
+                ..RelayConfig::default()
+            };
+            relay_policy_config
+                .verify_execution_admission(&ctx.db_clone())
+                .await
                 .map_err(|error| Error::BadRequest(error.to_string()))?;
             let artifact_projector = ModuleControlPlane::new(ctx.db_clone())
                 .artifact_event_projector(ArtifactEventDeliveryConfig::default())
@@ -212,11 +214,19 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     // process on the same ports and split lifecycle ownership. Register it only
                     // after the rest of event-runtime construction succeeds.
                     iggy_transport_handle = Some(Arc::clone(&iggy_transport));
-                    let route = format!("server-iggy-fanout:{}", iggy_transport.admitted_route_fingerprint());
+                    let route = format!(
+                        "server-iggy-fanout:{}",
+                        iggy_transport.admitted_route_fingerprint()
+                    );
                     let transport: Arc<dyn EventTransport> = iggy_transport.clone();
-                    let checkpoint_enabled = iggy_config.mode == rustok_iggy::config::IggyMode::External;
-                    let (transport, listener_bus) =
-                        transport_with_local_delivery_policy(transport, channel_capacity, checkpoint_enabled, Some(iggy_transport));
+                    let checkpoint_enabled =
+                        iggy_config.mode == rustok_iggy::config::IggyMode::External;
+                    let (transport, listener_bus) = transport_with_local_delivery_policy(
+                        transport,
+                        channel_capacity,
+                        checkpoint_enabled,
+                        Some(iggy_transport),
+                    );
                     (transport, listener_bus, Some(iggy_config.mode), route)
                 }
             };
@@ -229,7 +239,9 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             let relay_target = tenant_generation_transport(ctx, &cache, relay_target);
             let relay_config = RelayRuntimeConfig {
                 interval: Duration::from_millis(settings.events.relay_interval_ms),
-                relay: OutboxRelay::new(ctx.db_clone(), relay_target).with_config(relay_policy_config).with_delivery_route(delivery_route),
+                relay: OutboxRelay::new(ctx.db_clone(), relay_target)
+                    .with_config(relay_policy_config)
+                    .with_delivery_route(delivery_route),
             };
 
             EventRuntime {
@@ -633,7 +645,12 @@ fn transport_with_local_delivery_policy(
 ) -> (Arc<dyn EventTransport>, EventBus) {
     let local = MemoryTransport::with_capacity(channel_capacity);
     let listener_bus = local.event_bus();
-    let transport = LocalDeliveryFanoutTransport { primary, local, checkpoint_enabled, broker_identity };
+    let transport = LocalDeliveryFanoutTransport {
+        primary,
+        local,
+        checkpoint_enabled,
+        broker_identity,
+    };
     (Arc::new(transport), listener_bus)
 }
 
@@ -711,7 +728,13 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         if let Some(broker) = &self.broker_identity {
             broker.verify_admitted_route().await?;
         }
-        rustok_outbox::publish_primary_with_checkpoint(envelope.id, true, self.checkpoint_enabled, self.primary.publish(envelope.clone())).await?;
+        rustok_outbox::publish_primary_with_checkpoint(
+            envelope.id,
+            true,
+            self.checkpoint_enabled,
+            self.primary.publish(envelope.clone()),
+        )
+        .await?;
         let event_id = envelope.id;
         let event_type = envelope.event.event_type();
         rustok_core::events::check_event_dispatch(&event_id.to_string()).await?;
@@ -748,7 +771,13 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         if let Some(broker) = &self.broker_identity {
             broker.verify_admitted_route().await?;
         }
-        rustok_outbox::publish_primary_with_checkpoint(envelope.id(), deliver_locally, self.checkpoint_enabled, self.primary.publish_contract(envelope.clone())).await?;
+        rustok_outbox::publish_primary_with_checkpoint(
+            envelope.id(),
+            deliver_locally,
+            self.checkpoint_enabled,
+            self.primary.publish_contract(envelope.clone()),
+        )
+        .await?;
         if deliver_locally {
             let event_id = envelope.id();
             let event_type = envelope.event_type().to_owned();
@@ -1099,17 +1128,25 @@ mod tests {
         use sea_orm::{Database, EntityTrait};
         use sea_orm_migration::{MigrationTrait, SchemaManager};
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         let primary = MemoryTransport::with_capacity(8);
         let mut primary_receiver = primary.subscribe();
         let primary: Arc<dyn EventTransport> = Arc::new(primary);
-        let (transport, listener_bus) = transport_with_local_delivery_policy(primary.clone(), 8, true, None);
+        let (transport, listener_bus) =
+            transport_with_local_delivery_policy(primary.clone(), 8, true, None);
         let handled = Arc::new(Mutex::new(vec![]));
         let fail = Arc::new(AtomicBool::new(true));
         let running = listen_root(listener_bus, handled.clone(), fail);
         let tenant_id = Uuid::new_v4();
-        let envelope = EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
-        OutboxTransport::new(db.clone()).publish(envelope.clone()).await.unwrap();
+        let envelope =
+            EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        OutboxTransport::new(db.clone())
+            .publish(envelope.clone())
+            .await
+            .unwrap();
         let config = RelayConfig {
             backoff_base: Duration::from_millis(1),
             backoff_max: Duration::from_millis(1),
@@ -1120,7 +1157,11 @@ mod tests {
             .with_delivery_route("server-external-test");
         assert_eq!(relay.process_pending_once(None).await.unwrap(), 1);
         assert_eq!(primary_receiver.try_recv().unwrap().id, envelope.id);
-        let pending = entity::Entity::find_by_id(envelope.id).one(&db).await.unwrap().unwrap();
+        let pending = entity::Entity::find_by_id(envelope.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(pending.status, entity::SysEventStatus::Pending);
         assert_eq!(pending.retry_count, 1);
         running.stop().await.unwrap();
@@ -1129,15 +1170,27 @@ mod tests {
         // guarded event-state graph by rewriting next_attempt_at.
         tokio::time::sleep(Duration::from_millis(10)).await;
 
-        let (transport, listener_bus) = transport_with_local_delivery_policy(primary, 8, true, None);
-        let running = listen_root(listener_bus, handled.clone(), Arc::new(AtomicBool::new(false)));
+        let (transport, listener_bus) =
+            transport_with_local_delivery_policy(primary, 8, true, None);
+        let running = listen_root(
+            listener_bus,
+            handled.clone(),
+            Arc::new(AtomicBool::new(false)),
+        );
         let restarted = OutboxRelay::new(db.clone(), transport)
             .with_config(config)
             .with_delivery_route("server-external-test");
         assert_eq!(restarted.process_pending_once(None).await.unwrap(), 1);
-        let delivered = entity::Entity::find_by_id(envelope.id).one(&db).await.unwrap().unwrap();
+        let delivered = entity::Entity::find_by_id(envelope.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(delivered.status, entity::SysEventStatus::Dispatched);
-        assert!(matches!(primary_receiver.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+        assert!(matches!(
+            primary_receiver.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
         assert_root_delivery(&handled.lock().unwrap(), &[&envelope, &envelope]);
         running.stop().await.unwrap();
     }

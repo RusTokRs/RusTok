@@ -263,10 +263,12 @@ impl SeaOrmSecurityEpochStore {
             tx.execute_unprepared(relation_lock).await?;
         }
         if backend == SupportedBackend::Sqlite {
-            let result = tx.execute_raw(Statement::from_string(
-                backend.db_backend(),
-                "UPDATE module_security_epoch SET epoch = epoch WHERE singleton_id = 1",
-            )).await?;
+            let result = tx
+                .execute_raw(Statement::from_string(
+                    backend.db_backend(),
+                    "UPDATE module_security_epoch SET epoch = epoch WHERE singleton_id = 1",
+                ))
+                .await?;
             if result.rows_affected() != 1 {
                 return Err(SecurityEpochStoreError::MissingRow);
             }
@@ -276,10 +278,13 @@ impl SeaOrmSecurityEpochStore {
             (SupportedBackend::Postgres, false) => " FOR SHARE",
             (SupportedBackend::Sqlite, _) => "",
         };
-        let row = tx.query_one_raw(Statement::from_string(
-            backend.db_backend(),
-            format!("SELECT epoch FROM module_security_epoch WHERE singleton_id = 1{lock}"),
-        )).await?.ok_or(SecurityEpochStoreError::MissingRow)?;
+        let row = tx
+            .query_one_raw(Statement::from_string(
+                backend.db_backend(),
+                format!("SELECT epoch FROM module_security_epoch WHERE singleton_id = 1{lock}"),
+            ))
+            .await?
+            .ok_or(SecurityEpochStoreError::MissingRow)?;
         let epoch: i64 = row.try_get("", "epoch")?;
         if epoch < 1 {
             return Err(SecurityEpochStoreError::InvalidStoredEpoch(epoch));
@@ -362,8 +367,10 @@ mod tests {
             "CREATE TABLE module_security_epoch (singleton_id INTEGER PRIMARY KEY,
                 epoch INTEGER NOT NULL, last_reason TEXT NOT NULL, updated_at TEXT NOT NULL);
              INSERT INTO module_security_epoch VALUES
-                (1, 9223372036854775807, 'last', '1970-01-01T00:00:00+00:00')"
-        ).await.unwrap();
+                (1, 9223372036854775807, 'last', '1970-01-01T00:00:00+00:00')",
+        )
+        .await
+        .unwrap();
         assert!(matches!(
             SeaOrmSecurityEpochStore::advance(&db, "overflow", Utc::now()).await,
             Err(SecurityEpochStoreError::AdvanceMatchedNoRow)
@@ -376,42 +383,63 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_epoch_commit_fence_serializes_advancement_in_both_orders() {
-        use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend};
+        use sea_orm::{
+            ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
+        };
         use std::time::Duration;
 
         async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
             let tx = crate::backend::begin_fenced_transaction(db).await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             tx
         }
 
-        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("security_epoch_test_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = transaction(&db, &schema).await;
-        setup.execute_unprepared(
-            "CREATE TABLE module_security_epoch (singleton_id INTEGER PRIMARY KEY,
+        setup
+            .execute_unprepared(
+                "CREATE TABLE module_security_epoch (singleton_id INTEGER PRIMARY KEY,
                 epoch BIGINT NOT NULL, last_reason TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL);
-             INSERT INTO module_security_epoch VALUES (1, 1, 'initial', now())"
-        ).await.unwrap();
+             INSERT INTO module_security_epoch VALUES (1, 1, 'initial', now())",
+            )
+            .await
+            .unwrap();
         setup.commit().await.unwrap();
 
         // A maintenance SHARE lock is compatible with the implicit ROW
         // SHARE of SELECT FOR UPDATE, but not with a later UPDATE. Reject
         // it at exclusive admission, before taking the epoch row.
         let maintenance = transaction(&db, &schema).await;
-        maintenance.execute_unprepared("LOCK TABLE module_security_epoch IN SHARE MODE").await.unwrap();
+        maintenance
+            .execute_unprepared("LOCK TABLE module_security_epoch IN SHARE MODE")
+            .await
+            .unwrap();
         let reader = transaction(&db, &schema).await;
         assert_eq!(
-            SeaOrmSecurityEpochStore::load_registry_for_commit(&reader).await.unwrap().current_epoch(),
+            SeaOrmSecurityEpochStore::load_registry_for_commit(&reader)
+                .await
+                .unwrap()
+                .current_epoch(),
             GlobalSecurityEpoch(1)
         );
         reader.rollback().await.unwrap();
         let writer = transaction(&db, &schema).await;
         let error = tokio::time::timeout(
-            Duration::from_secs(2), SeaOrmSecurityEpochStore::lock_for_advance(&writer),
-        ).await.expect("exclusive epoch relation admission must not wait").unwrap_err();
+            Duration::from_secs(2),
+            SeaOrmSecurityEpochStore::lock_for_advance(&writer),
+        )
+        .await
+        .expect("exclusive epoch relation admission must not wait")
+        .unwrap_err();
         assert!(matches!(error, SecurityEpochStoreError::Persistence(_)));
         writer.rollback().await.unwrap();
         maintenance.rollback().await.unwrap();
@@ -419,29 +447,48 @@ mod tests {
         // Once exclusive admission succeeds, a later SHARE lock cannot
         // slip in between the epoch row lock and the eventual UPDATE.
         let writer = transaction(&db, &schema).await;
-        SeaOrmSecurityEpochStore::lock_for_advance(&writer).await.unwrap();
+        SeaOrmSecurityEpochStore::lock_for_advance(&writer)
+            .await
+            .unwrap();
         let maintenance = transaction(&db, &schema).await;
-        assert!(maintenance.execute_unprepared(
-            "LOCK TABLE module_security_epoch IN SHARE MODE NOWAIT"
-        ).await.is_err());
+        assert!(
+            maintenance
+                .execute_unprepared("LOCK TABLE module_security_epoch IN SHARE MODE NOWAIT")
+                .await
+                .is_err()
+        );
         maintenance.rollback().await.unwrap();
-        assert_eq!(SeaOrmSecurityEpochStore::advance(&writer, "rollback probe", Utc::now()).await.unwrap(), GlobalSecurityEpoch(2));
+        assert_eq!(
+            SeaOrmSecurityEpochStore::advance(&writer, "rollback probe", Utc::now())
+                .await
+                .unwrap(),
+            GlobalSecurityEpoch(2)
+        );
         writer.rollback().await.unwrap();
 
         // Even read admission must not wait on a conflicting DDL lock
         // while earlier slug and authority fences are held.
         let maintenance = transaction(&db, &schema).await;
-        maintenance.execute_unprepared("LOCK TABLE module_security_epoch IN ACCESS EXCLUSIVE MODE").await.unwrap();
+        maintenance
+            .execute_unprepared("LOCK TABLE module_security_epoch IN ACCESS EXCLUSIVE MODE")
+            .await
+            .unwrap();
         let reader = transaction(&db, &schema).await;
         let error = tokio::time::timeout(
-            Duration::from_secs(2), SeaOrmSecurityEpochStore::load_registry_for_commit(&reader),
-        ).await.expect("shared epoch relation admission must not wait").unwrap_err();
+            Duration::from_secs(2),
+            SeaOrmSecurityEpochStore::load_registry_for_commit(&reader),
+        )
+        .await
+        .expect("shared epoch relation admission must not wait")
+        .unwrap_err();
         assert!(matches!(error, SecurityEpochStoreError::Persistence(_)));
         reader.rollback().await.unwrap();
         maintenance.rollback().await.unwrap();
 
         let reader = transaction(&db, &schema).await;
-        let snapshot = SeaOrmSecurityEpochStore::load_registry_for_commit(&reader).await.unwrap();
+        let snapshot = SeaOrmSecurityEpochStore::load_registry_for_commit(&reader)
+            .await
+            .unwrap();
         assert_eq!(snapshot.current_epoch(), GlobalSecurityEpoch(1));
         let writer_db = db.clone();
         let writer_schema = schema.clone();
@@ -449,36 +496,65 @@ mod tests {
         let mut writer = tokio::spawn(async move {
             let tx = transaction(&writer_db, &writer_schema).await;
             ready_tx.send(()).unwrap();
-            SeaOrmSecurityEpochStore::lock_for_advance(&tx).await.unwrap();
-            let next = SeaOrmSecurityEpochStore::advance(&tx, "quarantine", Utc::now()).await.unwrap();
+            SeaOrmSecurityEpochStore::lock_for_advance(&tx)
+                .await
+                .unwrap();
+            let next = SeaOrmSecurityEpochStore::advance(&tx, "quarantine", Utc::now())
+                .await
+                .unwrap();
             tx.commit().await.unwrap();
             next
         });
         ready_rx.await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(150), &mut writer).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut writer)
+                .await
+                .is_err()
+        );
         reader.commit().await.unwrap();
-        assert_eq!(tokio::time::timeout(Duration::from_secs(5), writer).await.unwrap().unwrap(), GlobalSecurityEpoch(2));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), writer)
+                .await
+                .unwrap()
+                .unwrap(),
+            GlobalSecurityEpoch(2)
+        );
 
         let writer = transaction(&db, &schema).await;
-        SeaOrmSecurityEpochStore::lock_for_advance(&writer).await.unwrap();
-        SeaOrmSecurityEpochStore::advance(&writer, "revoke", Utc::now()).await.unwrap();
+        SeaOrmSecurityEpochStore::lock_for_advance(&writer)
+            .await
+            .unwrap();
+        SeaOrmSecurityEpochStore::advance(&writer, "revoke", Utc::now())
+            .await
+            .unwrap();
         let reader_db = db.clone();
         let reader_schema = schema.clone();
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let mut reader = tokio::spawn(async move {
             let tx = transaction(&reader_db, &reader_schema).await;
             ready_tx.send(()).unwrap();
-            let snapshot = SeaOrmSecurityEpochStore::load_registry_for_commit(&tx).await.unwrap();
+            let snapshot = SeaOrmSecurityEpochStore::load_registry_for_commit(&tx)
+                .await
+                .unwrap();
             tx.rollback().await.unwrap();
             snapshot
         });
         ready_rx.await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(150), &mut reader).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut reader)
+                .await
+                .is_err()
+        );
         writer.commit().await.unwrap();
-        let snapshot = tokio::time::timeout(Duration::from_secs(5), reader).await.unwrap().unwrap();
+        let snapshot = tokio::time::timeout(Duration::from_secs(5), reader)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(snapshot.current_epoch(), GlobalSecurityEpoch(3));
         assert!(snapshot.validate_epoch(GlobalSecurityEpoch(2)).is_err());
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[test]

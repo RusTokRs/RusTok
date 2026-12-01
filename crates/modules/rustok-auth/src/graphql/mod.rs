@@ -181,7 +181,10 @@ mod tests {
         assert_eq!(response.errors.len(), 1);
         let error = &response.errors[0];
         let code = error.extensions.as_ref().and_then(|ext| ext.get("code"));
-        assert_eq!(code, Some(&async_graphql::Value::String("NOT_FOUND".into())));
+        assert_eq!(
+            code,
+            Some(&async_graphql::Value::String("NOT_FOUND".into()))
+        );
         assert_eq!(error.message, "Not found");
     }
 

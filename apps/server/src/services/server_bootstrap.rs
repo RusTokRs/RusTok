@@ -62,11 +62,17 @@ impl BootstrapAttempt {
             BootstrapPhase::Router => BootstrapStatus::RouterReady,
         };
         {
-            let mut status = progress.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut status = progress
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let allowed = match phase {
                 BootstrapPhase::Context => *status == BootstrapStatus::Fresh,
                 BootstrapPhase::Runtime | BootstrapPhase::Router => {
-                    matches!(*status, BootstrapStatus::Fresh | BootstrapStatus::ContextReady)
+                    matches!(
+                        *status,
+                        BootstrapStatus::Fresh | BootstrapStatus::ContextReady
+                    )
                 }
             };
             if !allowed {
@@ -85,7 +91,11 @@ impl BootstrapAttempt {
     }
 
     pub(super) fn complete(mut self) {
-        *self.progress.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = self.target;
+        *self
+            .progress
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = self.target;
         self.completed = true;
     }
 }
@@ -93,8 +103,11 @@ impl BootstrapAttempt {
 impl Drop for BootstrapAttempt {
     fn drop(&mut self) {
         if !self.completed {
-            *self.progress.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                BootstrapStatus::Failed;
+            *self
+                .progress
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = BootstrapStatus::Failed;
         }
     }
 }
@@ -103,12 +116,19 @@ impl Drop for BootstrapAttempt {
 /// bootstrap. Only report an observed incomplete/failed bootstrap attempt.
 pub(crate) fn bootstrap_readiness_failure(ctx: &ServerRuntimeContext) -> Option<&'static str> {
     let progress = ctx.shared_get::<BootstrapProgress>()?;
-    let status = *progress.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let status = *progress
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match status {
         BootstrapStatus::Starting => Some("runtime bootstrap is in progress"),
         BootstrapStatus::ContextReady => Some("application runtime bootstrap has not completed"),
-        BootstrapStatus::Failed => Some("runtime bootstrap failed or was cancelled; restart required"),
-        BootstrapStatus::Fresh | BootstrapStatus::RuntimeReady | BootstrapStatus::RouterReady => None,
+        BootstrapStatus::Failed => {
+            Some("runtime bootstrap failed or was cancelled; restart required")
+        }
+        BootstrapStatus::Fresh | BootstrapStatus::RuntimeReady | BootstrapStatus::RouterReady => {
+            None
+        }
     }
 }
 
@@ -589,12 +609,21 @@ mod tests {
         context.complete();
         assert!(bootstrap_readiness_failure(&clone).is_some());
         assert!(BootstrapAttempt::begin(&clone, BootstrapPhase::Context).is_err());
-        BootstrapAttempt::begin(&clone, BootstrapPhase::Router).unwrap().complete();
+        BootstrapAttempt::begin(&clone, BootstrapPhase::Router)
+            .unwrap()
+            .complete();
         assert!(bootstrap_readiness_failure(&ctx).is_none());
-        for phase in [BootstrapPhase::Context, BootstrapPhase::Runtime, BootstrapPhase::Router] {
+        for phase in [
+            BootstrapPhase::Context,
+            BootstrapPhase::Runtime,
+            BootstrapPhase::Router,
+        ] {
             assert!(BootstrapAttempt::begin(&ctx, phase).is_err());
         }
-        assert!(bootstrap_readiness_failure(&ctx).is_none(), "rejected replay must not poison the winner");
+        assert!(
+            bootstrap_readiness_failure(&ctx).is_none(),
+            "rejected replay must not poison the winner"
+        );
     }
 
     #[tokio::test]
@@ -614,9 +643,21 @@ mod tests {
         });
         assert!(futures_util::poll!(&mut startup).is_pending());
         drop(startup);
-        assert!(bootstrap_readiness_failure(&ctx).unwrap().contains("cancelled"));
-        assert_eq!(ctx.shared_get::<u32>(), Some(17), "published state remains owned by shutdown");
-        for phase in [BootstrapPhase::Context, BootstrapPhase::Runtime, BootstrapPhase::Router] {
+        assert!(
+            bootstrap_readiness_failure(&ctx)
+                .unwrap()
+                .contains("cancelled")
+        );
+        assert_eq!(
+            ctx.shared_get::<u32>(),
+            Some(17),
+            "published state remains owned by shutdown"
+        );
+        for phase in [
+            BootstrapPhase::Context,
+            BootstrapPhase::Runtime,
+            BootstrapPhase::Router,
+        ] {
             assert!(BootstrapAttempt::begin(&ctx, phase).is_err());
         }
         let fresh = super::ServerRuntimeContext::new(

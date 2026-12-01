@@ -191,16 +191,17 @@ impl rustok_api::graphql::GraphqlReadAuthority for HostGraphqlReadAuthority {
             RbacRequestScope, ensure_graphql_scope_binding, ensure_scope_authority,
         };
 
-        let unavailable = || <FieldError as GraphQLError>::internal_error(
-            "Request authority is temporarily unavailable",
-        );
+        let unavailable = || {
+            <FieldError as GraphQLError>::internal_error(
+                "Request authority is temporarily unavailable",
+            )
+        };
         let auth = ctx.data::<AuthContext>().map_err(|_| unavailable())?;
         let expected = ctx.data::<RbacRequestScope>().map_err(|_| unavailable())?;
         let principal = ctx
             .data_opt::<rustok_api::AuthPrincipalContext>()
             .map(|context| context.kind);
-        ensure_graphql_scope_binding(expected, Some(auth), principal)
-            .map_err(|_| unavailable())?;
+        ensure_graphql_scope_binding(expected, Some(auth), principal).map_err(|_| unavailable())?;
         ensure_scope_authority(
             ctx.data_opt::<sea_orm::DatabaseConnection>(),
             &auth.tenant_id,
@@ -208,8 +209,7 @@ impl rustok_api::graphql::GraphqlReadAuthority for HostGraphqlReadAuthority {
         )
         .await
         .map_err(|_| unavailable())?;
-        ensure_graphql_scope_binding(expected, Some(auth), principal)
-            .map_err(|_| unavailable())?;
+        ensure_graphql_scope_binding(expected, Some(auth), principal).map_err(|_| unavailable())?;
         Ok(())
     }
 }
@@ -237,9 +237,8 @@ impl Extension for GraphqlSecurityPolicyExtension {
             let principal = ctx
                 .data_opt::<rustok_api::AuthPrincipalContext>()
                 .map(|context| context.kind);
-            let binding_invalid = expected.is_some_and(|scope| {
-                ensure_graphql_scope_binding(scope, auth, principal).is_err()
-            });
+            let binding_invalid = expected
+                .is_some_and(|scope| ensure_graphql_scope_binding(scope, auth, principal).is_err());
             let authority_invalid = if binding_invalid {
                 true
             } else if let Some(auth) = auth {
@@ -268,12 +267,15 @@ impl Extension for GraphqlSecurityPolicyExtension {
                 error.locations.clear();
                 // A GraphQL name/alias cannot be numeric. Preserve list
                 // indices and every enclosing response field in the path.
-                error.path = info.path_node.to_string_vec().into_iter().map(|segment| {
-                    match segment.parse::<usize>() {
+                error.path = info
+                    .path_node
+                    .to_string_vec()
+                    .into_iter()
+                    .map(|segment| match segment.parse::<usize>() {
                         Ok(index) => PathSegment::Index(index),
                         Err(_) => PathSegment::Field(segment),
-                    }
-                }).collect();
+                    })
+                    .collect();
                 return Err(error);
             }
         }
@@ -400,7 +402,8 @@ mod tests {
 
         async fn fresh_read(&self, ctx: &Context<'_>) -> async_graphql::Result<Option<bool>> {
             rustok_api::graphql::require_live_graphql_read(ctx, self.tenant_id).await?;
-            ctx.data_unchecked::<Arc<AtomicUsize>>().fetch_add(1, Ordering::SeqCst);
+            ctx.data_unchecked::<Arc<AtomicUsize>>()
+                .fetch_add(1, Ordering::SeqCst);
             Ok(Some(true))
         }
     }
@@ -425,7 +428,10 @@ mod tests {
         async fn change_then_read(&self, ctx: &Context<'_>) -> ReadReceipt {
             let auth = ctx.data_unchecked::<AuthContext>();
             invalidate_current_rbac_request_scope(&auth.tenant_id, &auth.user_id);
-            ReadReceipt { committed: true, tenant_id: auth.tenant_id }
+            ReadReceipt {
+                committed: true,
+                tenant_id: auth.tenant_id,
+            }
         }
 
         async fn read_without_change(&self, ctx: &Context<'_>) -> ReadReceipt {
@@ -472,7 +478,9 @@ mod tests {
 
         let schema = Schema::build(QueryRoot, MutationRoot, EmptySubscription)
             .extension(GraphqlSecurityPolicy)
-            .data(GraphqlReadAuthorityHandle(Arc::new(super::HostGraphqlReadAuthority)))
+            .data(GraphqlReadAuthorityHandle(Arc::new(
+                super::HostGraphqlReadAuthority,
+            )))
             .finish();
         let auth = auth_context(vec![Permission::USERS_READ]);
         let tenant = rustok_api::TenantContext {
@@ -485,25 +493,43 @@ mod tests {
             is_active: true,
         };
         let scope = RbacRequestScope::new(
-            auth.tenant_id, auth.user_id, auth.permissions.clone(), UserRole::Admin,
+            auth.tenant_id,
+            auth.user_id,
+            auth.permissions.clone(),
+            UserRole::Admin,
         );
         let calls = Arc::new(AtomicUsize::new(0));
-        let request = |query| Request::new(query)
-            .data(auth.clone()).data(tenant.clone()).data(scope.clone()).data(calls.clone());
+        let request = |query| {
+            Request::new(query)
+                .data(auth.clone())
+                .data(tenant.clone())
+                .data(scope.clone())
+                .data(calls.clone())
+        };
 
-        let allowed = with_rbac_request_scope(Some(scope.clone()), schema.execute(
-            request("mutation { readWithoutChange { committed freshRead } }")
-        )).await;
+        let allowed = with_rbac_request_scope(
+            Some(scope.clone()),
+            schema.execute(request(
+                "mutation { readWithoutChange { committed freshRead } }",
+            )),
+        )
+        .await;
         assert!(allowed.errors.is_empty(), "{:?}", allowed.errors);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
-        let denied = with_rbac_request_scope(Some(scope.clone()), schema.execute(
-            request("mutation { changeThenRead { committed freshRead } }")
-        )).await;
+        let denied = with_rbac_request_scope(
+            Some(scope.clone()),
+            schema.execute(request(
+                "mutation { changeThenRead { committed freshRead } }",
+            )),
+        )
+        .await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(denied.errors.len(), 1);
-        assert_eq!(denied.data.into_json().unwrap()["changeThenRead"],
-            json!({"committed": true, "freshRead": null}));
+        assert_eq!(
+            denied.data.into_json().unwrap()["changeThenRead"],
+            json!({"committed": true, "freshRead": null})
+        );
     }
 
     #[tokio::test]
@@ -598,7 +624,11 @@ mod tests {
             auth.permissions.clone(),
             UserRole::Admin,
         );
-        let request = || Request::new("{ ping }").data(auth.clone()).data(scope.clone());
+        let request = || {
+            Request::new("{ ping }")
+                .data(auth.clone())
+                .data(scope.clone())
+        };
         assert_eq!(schema.execute(request()).await.errors.len(), 1);
         let wrong = RbacRequestScope::new(
             auth.tenant_id,
@@ -616,10 +646,12 @@ mod tests {
         assert_eq!(response.errors.len(), 1);
 
         let missing_auth = Request::new("{ ping }").data(scope.clone());
-        let response = with_rbac_request_scope(Some(scope.clone()), schema.execute(missing_auth)).await;
+        let response =
+            with_rbac_request_scope(Some(scope.clone()), schema.execute(missing_auth)).await;
         assert_eq!(response.errors.len(), 1);
 
-        let response = with_rbac_request_scope(Some(scope.clone()), schema.execute(request())).await;
+        let response =
+            with_rbac_request_scope(Some(scope.clone()), schema.execute(request())).await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
     }
 

@@ -329,9 +329,7 @@ mod tests {
             &RefreshTokenInput {
                 refresh_token: "RefreshTokenInput-refresh_token-sentinel".to_string(),
             },
-            &[
-                "RefreshTokenInput-refresh_token-sentinel",
-            ],
+            &["RefreshTokenInput-refresh_token-sentinel"],
         );
         assert_redacted(
             &ForgotPasswordInput {
@@ -363,9 +361,7 @@ mod tests {
             &ConfirmEmailChangeInput {
                 token: "ConfirmEmailChangeInput-token-sentinel".to_string(),
             },
-            &[
-                "ConfirmEmailChangeInput-token-sentinel",
-            ],
+            &["ConfirmEmailChangeInput-token-sentinel"],
         );
         assert_redacted(
             &ChangePasswordInput {

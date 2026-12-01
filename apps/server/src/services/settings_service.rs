@@ -1583,7 +1583,9 @@ mod tests {
                 .validate(&json!({ "provider": provider }))
                 .expect_err("an unimplemented provider must not be persisted as supported");
             assert!(
-                errors.iter().any(|error| error.contains("supported providers: smtp, none")),
+                errors
+                    .iter()
+                    .any(|error| error.contains("supported providers: smtp, none")),
                 "unexpected validation errors for '{provider}': {errors:?}"
             );
         }

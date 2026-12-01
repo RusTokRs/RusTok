@@ -371,16 +371,19 @@ where
             "INSERT INTO roles (id, tenant_id, name, slug, description, is_system) VALUES ($1, $2, $3, $4, NULL, TRUE) ON CONFLICT (tenant_id, slug) DO NOTHING"
         }
     };
-    let result = db.execute_raw(Statement::from_sql_and_values(
-        backend,
-        sql,
-        vec![
-            rustok_core::generate_id().into(),
-            tenant_id.into(),
-            slug.into(),
-            slug.into(),
-        ],
-    )).await.map_err(database_error)?;
+    let result = db
+        .execute_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            vec![
+                rustok_core::generate_id().into(),
+                tenant_id.into(),
+                slug.into(),
+                slug.into(),
+            ],
+        ))
+        .await
+        .map_err(database_error)?;
     match result.rows_affected() {
         0 => Ok(false),
         1 => Ok(true),
@@ -656,10 +659,22 @@ mod tests {
         )).await.unwrap();
         let tx = db.begin().await.unwrap();
         let mut report = RbacSystemRoleRepairReport::default();
-        repair_role(&tx, tenant, UserRole::Manager, true, &mut report,
-            &mut BTreeSet::new(), &mut HashSet::new()).await.unwrap();
+        repair_role(
+            &tx,
+            tenant,
+            UserRole::Manager,
+            true,
+            &mut report,
+            &mut BTreeSet::new(),
+            &mut HashSet::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(report.changes_total(), 0);
-        assert_eq!(find_role(&tx, tenant, "manager").await.unwrap(), Some((winner, true)));
+        assert_eq!(
+            find_role(&tx, tenant, "manager").await.unwrap(),
+            Some((winner, true))
+        );
         tx.commit().await.unwrap();
     }
 

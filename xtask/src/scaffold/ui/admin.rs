@@ -24,7 +24,10 @@ pub(super) fn render(opts: &ScaffoldOptions, module_stem: &str) -> Vec<(PathBuf,
         ("locales/ru.ftl", include_str!("admin/locales/ru.ftl.in")),
         ("src/lib.rs", include_str!("admin/src/lib.rs.in")),
         ("src/core/mod.rs", include_str!("admin/src/core/mod.rs.in")),
-        ("src/core/list.rs", include_str!("admin/src/core/list.rs.in")),
+        (
+            "src/core/list.rs",
+            include_str!("admin/src/core/list.rs.in"),
+        ),
         (
             "src/core/editor.rs",
             include_str!("admin/src/core/editor.rs.in"),

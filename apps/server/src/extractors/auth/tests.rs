@@ -255,7 +255,15 @@ async fn registered_service_token(
     app: &oauth_apps::Model,
     scopes: &[String],
 ) -> String {
-    registered_service_token_with_registration(db, config, app, scopes, serde_json::json!(scopes), Utc::now()).await
+    registered_service_token_with_registration(
+        db,
+        config,
+        app,
+        scopes,
+        serde_json::json!(scopes),
+        Utc::now(),
+    )
+    .await
 }
 
 // Insert a deliberately inconsistent legacy registration at birth rather
@@ -364,10 +372,14 @@ async fn oauth_service_token_rejects_future_registration() {
     );
 
     let token = registered_service_token_with_registration(
-        &db, runtime.require_auth_config().unwrap(), &app,
-        &["forum:*".to_string()], serde_json::json!(["forum:*"]),
+        &db,
+        runtime.require_auth_config().unwrap(),
+        &app,
+        &["forum:*".to_string()],
+        serde_json::json!(["forum:*"]),
         Utc::now() + Duration::minutes(1),
-    ).await;
+    )
+    .await;
     let error = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
         .await
         .expect_err("future registration must not authorize access");
@@ -418,9 +430,14 @@ async fn oauth_service_token_rejects_corrupt_or_mismatched_registered_scopes() {
         ),
     ] {
         let token = registered_service_token_with_registration(
-            &db, runtime.require_auth_config().unwrap(), &app,
-            &["forum:*".to_string()], stored, Utc::now(),
-        ).await;
+            &db,
+            runtime.require_auth_config().unwrap(),
+            &app,
+            &["forum:*".to_string()],
+            stored,
+            Utc::now(),
+        )
+        .await;
         let error = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
             .await
             .expect_err("inconsistent registration must fail closed");
@@ -905,7 +922,10 @@ async fn delegated_user_admin_rejects_revoked_registration_and_consent_epoch() {
         expires_at: Set((now + Duration::minutes(10)).into()),
         used_at: Set(Some(now.into())),
         created_at: Set(now.into()),
-    }.insert(&db).await.unwrap();
+    }
+    .insert(&db)
+    .await
+    .unwrap();
     let registration = oauth_tokens::ActiveModel {
         id: Set(id),
         app_id: Set(app.id),
@@ -964,19 +984,33 @@ async fn delegated_user_admin_rejects_revoked_registration_and_consent_epoch() {
         id: Set(consent.id),
         revoked_at: Set(Some(now.into())),
         ..Default::default()
-    }.update(&db).await.unwrap();
+    }
+    .update(&db)
+    .await
+    .unwrap();
     let mut replacement: oauth_consents::ActiveModel = consent.clone().into();
     replacement.id = Set(Uuid::new_v4());
     replacement.revoked_at = Set(None);
     replacement.insert(&db).await.unwrap();
-    assert!(resolve_current_user_from_access_token(&runtime, tenant.id, &token).await.is_err());
+    assert!(
+        resolve_current_user_from_access_token(&runtime, tenant.id, &token)
+            .await
+            .is_err()
+    );
     with_rbac_request_scope(Some(scope()), async {
         // Same-timestamp replacement of consent must also invalidate an
         // already admitted delegated RBAC snapshot, not just a new JWT.
-        assert!(crate::services::rbac_request_scope::ensure_scope_authority(
-            Some(&db), &tenant.id, &actor.id,
-        ).await.is_err());
-    }).await;
+        assert!(
+            crate::services::rbac_request_scope::ensure_scope_authority(
+                Some(&db),
+                &tenant.id,
+                &actor.id,
+            )
+            .await
+            .is_err()
+        );
+    })
+    .await;
     let denied = with_rbac_request_scope(
         Some(scope()),
         provider.create_user(&context, create("delegated-epoch@example.test")),
@@ -1496,7 +1530,8 @@ async fn websocket_lease_revalidates_live_authority_and_fails_closed() {
     );
 
     let current = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
-        .await.expect("resolve shortened authority");
+        .await
+        .expect("resolve shortened authority");
     let lease = WebSocketAuthLease::new(token, &current);
     assert!(lease.revalidate(&runtime).await.is_ok());
     rustok_rbac::RbacRoleAssignmentDbWriter::replace_role_on(
@@ -1703,110 +1738,225 @@ async fn equal_static_revision_does_not_authorize_uncovered_snapshot_grants() {
     };
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let runtime = test_auth_runtime(db.clone());
-    let tenant = tenants::ActiveModel::new("Restored grants", &format!("tenant-{}", Uuid::new_v4()))
-        .insert(&db).await.unwrap();
+    let tenant =
+        tenants::ActiveModel::new("Restored grants", &format!("tenant-{}", Uuid::new_v4()))
+            .insert(&db)
+            .await
+            .unwrap();
     let (user, session_id) = insert_user_with_session(&db, tenant.id, UserStatus::Active).await;
     rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(
-        &db, tenant.id, user.id, UserRole::Customer,
-    ).await.unwrap();
+        &db,
+        tenant.id,
+        user.id,
+        UserRole::Customer,
+    )
+    .await
+    .unwrap();
     let config = runtime.require_auth_config().unwrap();
-    let token = encode_access_token(config, user.id, tenant.id, UserRole::Customer, session_id).unwrap();
+    let token =
+        encode_access_token(config, user.id, tenant.id, UserRole::Customer, session_id).unwrap();
     let claims = crate::auth::decode_access_token(config, &token).unwrap();
     let mut admitted = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
-        .await.unwrap();
+        .await
+        .unwrap();
     let genuine = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
     with_rbac_request_scope(Some(genuine), async {
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_ok());
-    }).await;
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_ok()
+        );
+    })
+    .await;
 
     // Model a retained pre-restore snapshot whose revisions have been reused.
     // The current relation graph never grants this permission to the customer.
     assert!(!rustok_rbac::has_effective_permission_in_set(
-        &admitted.permissions, &Permission::SETTINGS_MANAGE,
+        &admitted.permissions,
+        &Permission::SETTINGS_MANAGE,
     ));
     admitted.permissions.push(Permission::SETTINGS_MANAGE);
     let revision = admitted.static_authority_revision.as_ref().unwrap();
-    assert!(super::revalidate_admitted_authority(
-        &runtime, tenant.id, &claims, &token, &admitted.user, &admitted.permissions,
-        &admitted.inferred_role, AuthPrincipalKind::DirectUser, None,
-        admitted.access_token_expires_at, Utc::now(), Some(revision.as_ref()),
-    ).await.is_err());
+    assert!(
+        super::revalidate_admitted_authority(
+            &runtime,
+            tenant.id,
+            &claims,
+            &token,
+            &admitted.user,
+            &admitted.permissions,
+            &admitted.inferred_role,
+            AuthPrincipalKind::DirectUser,
+            None,
+            admitted.access_token_expires_at,
+            Utc::now(),
+            Some(revision.as_ref()),
+        )
+        .await
+        .is_err()
+    );
     let scope = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
     with_rbac_request_scope(Some(scope), async {
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_err());
-        assert!(RbacService::get_user_permissions(&db, &tenant.id, &user.id).await.is_err());
-    }).await;
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
+        assert!(
+            RbacService::get_user_permissions(&db, &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
 #[serial_test::serial]
 async fn rest_current_user_retains_original_admission_and_rejects_revocation() {
-    use axum::{extract::FromRequestParts, http::{Request, StatusCode, header::AUTHORIZATION}};
-    use rustok_api::context::{AuthContext, AuthContextExtension, AuthPrincipalContext, AuthPrincipalContextExtension};
+    use super::{HttpUserAdmission, OptionalCurrentUser};
     use crate::middleware::auth_context::AdmittedHttpRbacScope;
     use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
-    use super::{HttpUserAdmission, OptionalCurrentUser};
+    use axum::{
+        extract::FromRequestParts,
+        http::{Request, StatusCode, header::AUTHORIZATION},
+    };
+    use rustok_api::context::{
+        AuthContext, AuthContextExtension, AuthPrincipalContext, AuthPrincipalContextExtension,
+    };
 
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let runtime = test_auth_runtime(db.clone());
     let tenant = tenants::ActiveModel::new("REST snapshot", &format!("tenant-{}", Uuid::new_v4()))
-        .insert(&db).await.unwrap();
+        .insert(&db)
+        .await
+        .unwrap();
     let (user, session_id) = insert_user_with_session(&db, tenant.id, UserStatus::Active).await;
     rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(
-        &db, tenant.id, user.id, UserRole::Manager,
-    ).await.unwrap();
+        &db,
+        tenant.id,
+        user.id,
+        UserRole::Manager,
+    )
+    .await
+    .unwrap();
     let token = encode_access_token(
-        runtime.require_auth_config().unwrap(), user.id, tenant.id, UserRole::Manager, session_id,
-    ).unwrap();
-    let admitted = resolve_current_user_from_access_token(&runtime, tenant.id, &token).await.unwrap();
+        runtime.require_auth_config().unwrap(),
+        user.id,
+        tenant.id,
+        UserRole::Manager,
+        session_id,
+    )
+    .unwrap();
+    let admitted = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
+        .await
+        .unwrap();
     let scope = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
-    let (mut parts, _) = Request::builder().header(AUTHORIZATION, format!("Bearer {token}"))
-        .body(()).unwrap().into_parts();
+    let (mut parts, _) = Request::builder()
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .body(())
+        .unwrap()
+        .into_parts();
     // Global operator admission is deliberately tenantless; the signed
     // tenant still belongs to the original authenticated user and scope.
-    parts.extensions.insert(HttpUserAdmission::authenticated(&parts, admitted.clone()).unwrap());
-    parts.extensions.insert(AdmittedHttpRbacScope(scope.clone()));
+    parts
+        .extensions
+        .insert(HttpUserAdmission::authenticated(&parts, admitted.clone()).unwrap());
+    parts
+        .extensions
+        .insert(AdmittedHttpRbacScope(scope.clone()));
     parts.extensions.insert(AuthContextExtension(AuthContext {
-        user_id: user.id, session_id, tenant_id: tenant.id,
-        permissions: admitted.permissions.clone(), client_id: admitted.client_id,
-        scopes: admitted.scopes.clone(), grant_type: admitted.grant_type.clone(),
+        user_id: user.id,
+        session_id,
+        tenant_id: tenant.id,
+        permissions: admitted.permissions.clone(),
+        client_id: admitted.client_id,
+        scopes: admitted.scopes.clone(),
+        grant_type: admitted.grant_type.clone(),
     }));
-    parts.extensions.insert(AuthPrincipalContextExtension(AuthPrincipalContext::new(admitted.principal_kind)));
+    parts
+        .extensions
+        .insert(AuthPrincipalContextExtension(AuthPrincipalContext::new(
+            admitted.principal_kind,
+        )));
 
-    assert_eq!(resolve_current_user(&mut parts, &runtime).await.unwrap_err().0,
-        StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        resolve_current_user(&mut parts, &runtime)
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
     with_rbac_request_scope(Some(scope.clone()), async {
         let original = resolve_current_user(&mut parts, &runtime).await.unwrap();
-        assert_eq!(RbacRequestScope::authenticated(&original, original.access_token_expires_at), scope);
-        assert_eq!(super::validate_native_http_admission(&mut parts, &runtime).await, Ok(true));
+        assert_eq!(
+            RbacRequestScope::authenticated(&original, original.access_token_expires_at),
+            scope
+        );
+        assert_eq!(
+            super::validate_native_http_admission(&mut parts, &runtime).await,
+            Ok(true)
+        );
         let header = parts.headers.remove(AUTHORIZATION).unwrap();
-        assert!(OptionalCurrentUser::from_request_parts(&mut parts, &runtime).await.is_err());
-        parts.headers.insert(AUTHORIZATION, "Bearer different".parse().unwrap());
-        assert_eq!(resolve_current_user(&mut parts, &runtime).await.unwrap_err().0, StatusCode::UNAUTHORIZED);
+        assert!(
+            OptionalCurrentUser::from_request_parts(&mut parts, &runtime)
+                .await
+                .is_err()
+        );
+        parts
+            .headers
+            .insert(AUTHORIZATION, "Bearer different".parse().unwrap());
+        assert_eq!(
+            resolve_current_user(&mut parts, &runtime)
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
         parts.headers.insert(AUTHORIZATION, header);
         sessions::ActiveModel {
             id: Set(session_id),
             revoked_at: Set(Some(Utc::now().into())),
             ..Default::default()
-        }.update(&db).await.unwrap();
+        }
+        .update(&db)
+        .await
+        .unwrap();
         // The native guard must also reject the revoked original session,
         // before any module-owned server function can read the extensions.
-        assert!(super::validate_native_http_admission(&mut parts, &runtime).await.is_err());
+        assert!(
+            super::validate_native_http_admission(&mut parts, &runtime)
+                .await
+                .is_err()
+        );
         assert!(resolve_current_user(&mut parts, &runtime).await.is_err());
-        assert!(crate::services::rbac_request_scope::permissions_for(&tenant.id, &user.id).is_none());
-    }).await;
+        assert!(
+            crate::services::rbac_request_scope::permissions_for(&tenant.id, &user.id).is_none()
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn anonymous_middleware_admission_cannot_be_replaced_by_later_credentials() {
     use axum::http::{Request, StatusCode, header::AUTHORIZATION};
     let runtime = ServerAuthRuntime::without_auth(ServerRuntimeContext::new(
-        DatabaseConnection::default(), RustokSettings::default(),
+        DatabaseConnection::default(),
+        RustokSettings::default(),
     ));
-    let (mut parts, _) = Request::builder().header(AUTHORIZATION, "Bearer injected")
-        .body(()).unwrap().into_parts();
+    let (mut parts, _) = Request::builder()
+        .header(AUTHORIZATION, "Bearer injected")
+        .body(())
+        .unwrap()
+        .into_parts();
     parts.extensions.insert(super::HttpUserAdmission::Anonymous);
-    assert_eq!(resolve_current_user(&mut parts, &runtime).await.unwrap_err().0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        resolve_current_user(&mut parts, &runtime)
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 #[tokio::test]
@@ -1819,34 +1969,65 @@ async fn admitted_direct_scope_rejects_revoked_session_without_rbac_notification
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let runtime = test_auth_runtime(db.clone());
     let tenant = tenants::ActiveModel::new("Scope session", &format!("tenant-{}", Uuid::new_v4()))
-        .insert(&db).await.unwrap();
+        .insert(&db)
+        .await
+        .unwrap();
     let (user, session_id) = insert_user_with_session(&db, tenant.id, UserStatus::Active).await;
     rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(
-        &db, tenant.id, user.id, UserRole::Manager,
-    ).await.unwrap();
+        &db,
+        tenant.id,
+        user.id,
+        UserRole::Manager,
+    )
+    .await
+    .unwrap();
     let token = encode_access_token(
-        runtime.require_auth_config().unwrap(), user.id, tenant.id, UserRole::Manager, session_id,
-    ).unwrap();
+        runtime.require_auth_config().unwrap(),
+        user.id,
+        tenant.id,
+        UserRole::Manager,
+        session_id,
+    )
+    .unwrap();
     let admitted = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
-        .await.unwrap();
+        .await
+        .unwrap();
     let scope = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
     with_rbac_request_scope(Some(scope), async {
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_ok());
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_ok()
+        );
         sessions::ActiveModel {
             id: Set(session_id),
             revoked_at: Set(Some(Utc::now().into())),
             ..Default::default()
-        }.update(&db).await.unwrap();
-        assert!(RbacService::get_user_permissions(&db, &tenant.id, &user.id).await.is_err());
-        assert!(RbacService::get_user_role(&db, &tenant.id, &user.id).await.is_err());
-        assert!(crate::services::rbac_request_scope::permissions_for(&tenant.id, &user.id).is_none());
-    }).await;
+        }
+        .update(&db)
+        .await
+        .unwrap();
+        assert!(
+            RbacService::get_user_permissions(&db, &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
+        assert!(
+            RbacService::get_user_role(&db, &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
+        assert!(
+            crate::services::rbac_request_scope::permissions_for(&tenant.id, &user.id).is_none()
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
 #[serial_test::serial]
 async fn admitted_scope_rejects_module_policy_drift_without_notification() {
-    use crate::models::tenant_modules;
+    use crate::models::_entities::tenant_modules;
     use crate::services::effective_module_policy::EffectiveModulePolicyService;
     use crate::services::rbac_request_scope::{
         RbacRequestScope, ensure_scope_authority, with_rbac_request_scope,
@@ -1856,30 +2037,50 @@ async fn admitted_scope_rejects_module_policy_drift_without_notification() {
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let runtime = test_auth_runtime(db.clone());
     let registry = crate::modules::build_registry();
-    let module_slug = registry.list().into_iter()
+    let module_slug = registry
+        .list()
+        .into_iter()
         .find(|module| !registry.is_core(module.slug()))
         .expect("optional module in composed registry")
         .slug();
     runtime.runtime_ctx().shared_insert(registry.clone());
-    let tenant = tenants::ActiveModel::new(
-        "Module authority", &format!("tenant-{}", Uuid::new_v4()),
-    ).insert(&db).await.unwrap();
+    let tenant =
+        tenants::ActiveModel::new("Module authority", &format!("tenant-{}", Uuid::new_v4()))
+            .insert(&db)
+            .await
+            .unwrap();
     let (user, session_id) = insert_user_with_session(&db, tenant.id, UserStatus::Active).await;
     rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(
-        &db, tenant.id, user.id, UserRole::Manager,
-    ).await.unwrap();
+        &db,
+        tenant.id,
+        user.id,
+        UserRole::Manager,
+    )
+    .await
+    .unwrap();
     let token = encode_access_token(
-        runtime.require_auth_config().unwrap(), user.id, tenant.id, UserRole::Manager, session_id,
-    ).unwrap();
+        runtime.require_auth_config().unwrap(),
+        user.id,
+        tenant.id,
+        UserRole::Manager,
+        session_id,
+    )
+    .unwrap();
     let admitted = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
-        .await.unwrap();
+        .await
+        .unwrap();
     assert!(admitted.module_policy_authority.is_some());
     let scope = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
     let lease = super::WebSocketAuthLease::new(token.clone(), &admitted);
     let enabled = EffectiveModulePolicyService::is_enabled(&db, &registry, tenant.id, module_slug)
-        .await.unwrap();
+        .await
+        .unwrap();
     with_rbac_request_scope(Some(scope), async {
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_ok());
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_ok()
+        );
         let override_row = tenant_modules::ActiveModel {
             id: Set(Uuid::new_v4()),
             tenant_id: Set(tenant.id),
@@ -1888,19 +2089,39 @@ async fn admitted_scope_rejects_module_policy_drift_without_notification() {
             settings: Set(serde_json::json!({})),
             created_at: Set(Utc::now().into()),
             updated_at: Set(Utc::now().into()),
-        }.insert(&db).await.unwrap();
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_err());
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
         assert!(lease.revalidate(&runtime).await.is_err());
-        tenant_modules::Entity::delete_by_id(override_row.id).exec(&db).await.unwrap();
+        tenant_modules::Entity::delete_by_id(override_row.id)
+            .exec(&db)
+            .await
+            .unwrap();
         // Restoration cannot resurrect the already invalidated scope.
-        assert!(RbacService::get_user_permissions(&db, &tenant.id, &user.id).await.is_err());
-    }).await;
+        assert!(
+            RbacService::get_user_permissions(&db, &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
+    })
+    .await;
     let fresh = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
-        .await.unwrap();
+        .await
+        .unwrap();
     let fresh_scope = RbacRequestScope::authenticated(&fresh, fresh.access_token_expires_at);
     let fresh_lease = super::WebSocketAuthLease::new(token.clone(), &fresh);
     with_rbac_request_scope(Some(fresh_scope), async {
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_ok());
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_ok()
+        );
         // Direct DML ABA completes before any further observation. Neither
         // the lifecycle cursor nor the final policy digest needs to change.
         let inserted = tenant_modules::ActiveModel {
@@ -1911,11 +2132,22 @@ async fn admitted_scope_rejects_module_policy_drift_without_notification() {
             settings: Set(serde_json::json!({})),
             created_at: Set(Utc::now().into()),
             updated_at: Set(Utc::now().into()),
-        }.insert(&db).await.unwrap();
-        tenant_modules::Entity::delete_by_id(inserted.id).exec(&db).await.unwrap();
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_err());
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        tenant_modules::Entity::delete_by_id(inserted.id)
+            .exec(&db)
+            .await
+            .unwrap();
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
         assert!(fresh_lease.revalidate(&runtime).await.is_err());
-    }).await;
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -1928,50 +2160,93 @@ async fn admitted_scope_rejects_restored_lifecycle_cursor_without_notification()
 
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let runtime = test_auth_runtime(db.clone());
-    runtime.runtime_ctx().shared_insert(crate::modules::build_registry());
-    let tenant = tenants::ActiveModel::new(
-        "Lifecycle authority", &format!("tenant-{}", Uuid::new_v4()),
-    ).insert(&db).await.unwrap();
+    runtime
+        .runtime_ctx()
+        .shared_insert(crate::modules::build_registry());
+    let tenant =
+        tenants::ActiveModel::new("Lifecycle authority", &format!("tenant-{}", Uuid::new_v4()))
+            .insert(&db)
+            .await
+            .unwrap();
     let (user, session_id) = insert_user_with_session(&db, tenant.id, UserStatus::Active).await;
     rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(
-        &db, tenant.id, user.id, UserRole::Manager,
-    ).await.unwrap();
+        &db,
+        tenant.id,
+        user.id,
+        UserRole::Manager,
+    )
+    .await
+    .unwrap();
     let token = encode_access_token(
-        runtime.require_auth_config().unwrap(), user.id, tenant.id, UserRole::Manager, session_id,
-    ).unwrap();
+        runtime.require_auth_config().unwrap(),
+        user.id,
+        tenant.id,
+        UserRole::Manager,
+        session_id,
+    )
+    .unwrap();
 
     // Exercise the canonical cursor owner, without delivering cache events.
     // The effective grant and policy projection stay identical throughout.
     let owner = SeaOrmModulePolicyRevisionConsumer::new(db.clone());
-    let initial = owner.cursor_state(tenant.id, "module.lifecycle").await.unwrap();
+    let initial = owner
+        .cursor_state(tenant.id, "module.lifecycle")
+        .await
+        .unwrap();
     let a = format!("sha256:{}", "a".repeat(64));
     let b = format!("sha256:{}", "b".repeat(64));
-    let issued = owner.resync_if_current(tenant.id, "module.lifecycle", &initial, &a)
-        .await.unwrap();
+    let issued = owner
+        .resync_if_current(tenant.id, "module.lifecycle", &initial, &a)
+        .await
+        .unwrap();
     let admitted = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
-        .await.unwrap();
+        .await
+        .unwrap();
     let scope = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
     let lease = super::WebSocketAuthLease::new(token.clone(), &admitted);
     with_rbac_request_scope(Some(scope), async {
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_ok());
-        let changed = owner.resync_if_current(tenant.id, "module.lifecycle", &issued, &b)
-            .await.unwrap();
-        let restored = owner.resync_if_current(tenant.id, "module.lifecycle", &changed, &a)
-            .await.unwrap();
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_ok()
+        );
+        let changed = owner
+            .resync_if_current(tenant.id, "module.lifecycle", &issued, &b)
+            .await
+            .unwrap();
+        let restored = owner
+            .resync_if_current(tenant.id, "module.lifecycle", &changed, &a)
+            .await
+            .unwrap();
         assert_eq!(issued.current_revision, restored.current_revision);
         assert!(restored.current_sequence > issued.current_sequence);
         // Neither check observed the intermediate state.
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_err());
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
         assert!(lease.revalidate(&runtime).await.is_err());
-        assert!(RbacService::get_user_permissions(&db, &tenant.id, &user.id).await.is_err());
-    }).await;
+        assert!(
+            RbacService::get_user_permissions(&db, &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
+    })
+    .await;
     let fresh = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
-        .await.unwrap();
+        .await
+        .unwrap();
     assert_eq!(fresh.permissions, admitted.permissions);
     let scope = RbacRequestScope::authenticated(&fresh, fresh.access_token_expires_at);
     with_rbac_request_scope(Some(scope), async {
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_ok());
-    }).await;
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_ok()
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -1985,43 +2260,81 @@ async fn admitted_service_scope_rejects_grant_loss_and_registration_revocation()
     ensure_oauth_apps_table(&db).await;
     let runtime = test_auth_runtime(db.clone());
     let tenant = tenants::ActiveModel::new("Scope service", &format!("tenant-{}", Uuid::new_v4()))
-        .insert(&db).await.unwrap();
+        .insert(&db)
+        .await
+        .unwrap();
     let app = insert_oauth_app(&db, tenant.id, "service", &["client_credentials"], true).await;
     let token = registered_service_token(
-        &db, runtime.require_auth_config().unwrap(), &app, &["forum:*".into()],
-    ).await;
+        &db,
+        runtime.require_auth_config().unwrap(),
+        &app,
+        &["forum:*".into()],
+    )
+    .await;
     let admitted = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
-        .await.unwrap();
+        .await
+        .unwrap();
     assert!(!admitted.permissions.is_empty());
     let scope = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
     let registration = admitted.oauth_credential.as_ref().unwrap().registration_id;
 
     with_rbac_request_scope(Some(scope.clone()), async {
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &app.id).await.is_ok());
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &app.id)
+                .await
+                .is_ok()
+        );
         oauth_apps::ActiveModel {
             id: Set(app.id),
             granted_permissions: Set(serde_json::json!([])),
             ..Default::default()
-        }.update(&db).await.unwrap();
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &app.id).await.is_err());
+        }
+        .update(&db)
+        .await
+        .unwrap();
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &app.id)
+                .await
+                .is_err()
+        );
         oauth_apps::ActiveModel {
             id: Set(app.id),
             granted_permissions: Set(app.granted_permissions.clone()),
             ..Default::default()
-        }.update(&db).await.unwrap();
+        }
+        .update(&db)
+        .await
+        .unwrap();
         // Restoring grants cannot resurrect this invalidated request.
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &app.id).await.is_err());
-    }).await;
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &app.id)
+                .await
+                .is_err()
+        );
+    })
+    .await;
 
     with_rbac_request_scope(Some(scope), async {
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &app.id).await.is_ok());
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &app.id)
+                .await
+                .is_ok()
+        );
         oauth_tokens::ActiveModel {
             id: Set(registration),
             revoked_at: Set(Some(Utc::now().into())),
             ..Default::default()
-        }.update(&db).await.unwrap();
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &app.id).await.is_err());
-    }).await;
+        }
+        .update(&db)
+        .await
+        .unwrap();
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &app.id)
+                .await
+                .is_err()
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -2041,7 +2354,10 @@ async fn admitted_static_scope_rejects_membership_and_grant_aba_without_notifica
         .unwrap();
     let (user, session_id) = insert_user_with_session(&db, tenant.id, UserStatus::Active).await;
     rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(
-        &db, tenant.id, user.id, UserRole::Manager,
+        &db,
+        tenant.id,
+        user.id,
+        UserRole::Manager,
     )
     .await
     .unwrap();
@@ -2059,16 +2375,26 @@ async fn admitted_static_scope_rejects_membership_and_grant_aba_without_notifica
     let original = RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
     let lease = super::WebSocketAuthLease::new(token.clone(), &admitted);
     with_rbac_request_scope(Some(original.clone()), async {
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_ok());
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_ok()
+        );
         for role in [UserRole::Customer, UserRole::Manager] {
-            rustok_rbac::RbacRoleAssignmentDbWriter::replace_role_on(
-                &db, tenant.id, user.id, role,
-            )
-            .await
-            .unwrap();
+            rustok_rbac::RbacRoleAssignmentDbWriter::replace_role_on(&db, tenant.id, user.id, role)
+                .await
+                .unwrap();
         }
-        assert!(RbacService::get_user_permissions(&db, &tenant.id, &user.id).await.is_err());
-        assert!(RbacService::get_user_role(&db, &tenant.id, &user.id).await.is_err());
+        assert!(
+            RbacService::get_user_permissions(&db, &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
+        assert!(
+            RbacService::get_user_role(&db, &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
     })
     .await;
     assert_eq!(
@@ -2094,7 +2420,10 @@ async fn admitted_static_scope_rejects_membership_and_grant_aba_without_notifica
         .unwrap()
         .unwrap();
     // Bypass the host writer and notification path; restore the exact grant.
-    role_permissions::Entity::delete_by_id(grant.id).exec(&db).await.unwrap();
+    role_permissions::Entity::delete_by_id(grant.id)
+        .exec(&db)
+        .await
+        .unwrap();
     role_permissions::Entity::insert(role_permissions::ActiveModel {
         id: Set(grant.id),
         role_id: Set(grant.role_id),
@@ -2104,15 +2433,21 @@ async fn admitted_static_scope_rejects_membership_and_grant_aba_without_notifica
     .await
     .unwrap();
     with_rbac_request_scope(Some(scope), async {
-        assert!(RbacService::has_permission(&db, &tenant.id, &user.id, &Permission::USERS_READ)
-            .await
-            .is_err());
-        assert!(RbacService::has_any_permission(&db, &tenant.id, &user.id, &[Permission::USERS_READ])
-            .await
-            .is_err());
-        assert!(RbacService::has_all_permissions(&db, &tenant.id, &user.id, &[Permission::USERS_READ])
-            .await
-            .is_err());
+        assert!(
+            RbacService::has_permission(&db, &tenant.id, &user.id, &Permission::USERS_READ)
+                .await
+                .is_err()
+        );
+        assert!(
+            RbacService::has_any_permission(&db, &tenant.id, &user.id, &[Permission::USERS_READ])
+                .await
+                .is_err()
+        );
+        assert!(
+            RbacService::has_all_permissions(&db, &tenant.id, &user.id, &[Permission::USERS_READ])
+                .await
+                .is_err()
+        );
     })
     .await;
     let fresh = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
@@ -2121,9 +2456,21 @@ async fn admitted_static_scope_rejects_membership_and_grant_aba_without_notifica
     assert_eq!(fresh.permissions, admitted.permissions);
     let scope = RbacRequestScope::authenticated(&fresh, fresh.access_token_expires_at);
     with_rbac_request_scope(Some(scope), async {
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_ok());
-        assert!(ensure_scope_authority(None, &tenant.id, &user.id).await.is_err());
-        assert!(ensure_scope_authority(Some(&db), &tenant.id, &user.id).await.is_err());
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_ok()
+        );
+        assert!(
+            ensure_scope_authority(None, &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
+        assert!(
+            ensure_scope_authority(Some(&db), &tenant.id, &user.id)
+                .await
+                .is_err()
+        );
     })
     .await;
 }
@@ -2140,25 +2487,45 @@ async fn rbac_transaction_rejects_loss_of_admitted_email_verification() {
     let mut settings = RustokSettings::default();
     settings.features.email_verification = false;
     let runtime = ServerAuthRuntime::new(
-        ServerRuntimeContext::new(db.clone(), settings), test_auth_config(),
+        ServerRuntimeContext::new(db.clone(), settings),
+        test_auth_config(),
     );
-    let tenant = tenants::ActiveModel::new("Verification fence", &format!("tenant-{}", Uuid::new_v4()))
-        .insert(&db).await.unwrap();
+    let tenant =
+        tenants::ActiveModel::new("Verification fence", &format!("tenant-{}", Uuid::new_v4()))
+            .insert(&db)
+            .await
+            .unwrap();
     let (actor, session_id) = insert_user_with_session(&db, tenant.id, UserStatus::Active).await;
     let verified_at = Utc::now();
     users::ActiveModel {
         id: Set(actor.id),
         email_verified_at: Set(Some(verified_at.into())),
         ..Default::default()
-    }.update(&db).await.unwrap();
+    }
+    .update(&db)
+    .await
+    .unwrap();
     rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(
-        &db, tenant.id, actor.id, UserRole::SuperAdmin,
-    ).await.unwrap();
+        &db,
+        tenant.id,
+        actor.id,
+        UserRole::SuperAdmin,
+    )
+    .await
+    .unwrap();
     let config = runtime.require_auth_config().unwrap();
-    let token = encode_access_token(config, actor.id, tenant.id, UserRole::SuperAdmin, session_id).unwrap();
+    let token = encode_access_token(
+        config,
+        actor.id,
+        tenant.id,
+        UserRole::SuperAdmin,
+        session_id,
+    )
+    .unwrap();
     let claims = crate::auth::decode_access_token(config, &token).unwrap();
     let admitted = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
-        .await.unwrap();
+        .await
+        .unwrap();
     assert!(admitted.user.is_email_verified());
     let scope = || RbacRequestScope::authenticated(&admitted, admitted.access_token_expires_at);
     let provider = ServerAuthAdminMutationProvider::new(runtime.runtime_ctx(), config.clone());
@@ -2166,8 +2533,11 @@ async fn rbac_transaction_rejects_loss_of_admitted_email_verification() {
     provider.prepare().await.unwrap();
     let tx = db.begin().await.unwrap();
     let authority = with_rbac_request_scope(
-        Some(scope()), provider.lock(&tx, tenant.id, actor.id, None, &required),
-    ).await.unwrap();
+        Some(scope()),
+        provider.lock(&tx, tenant.id, actor.id, None, &required),
+    )
+    .await
+    .unwrap();
     provider.ensure_deadline(&tx, &authority).await.unwrap();
     tx.rollback().await.unwrap();
 
@@ -2176,51 +2546,99 @@ async fn rbac_transaction_rejects_loss_of_admitted_email_verification() {
         id: Set(actor.id),
         email_verified_at: Set(None),
         ..Default::default()
-    }.update(&db).await.unwrap();
+    }
+    .update(&db)
+    .await
+    .unwrap();
     assert!(!unverified.is_email_verified());
-    assert_eq!(unverified.recovery_revision, admitted.user.recovery_revision);
-    assert_eq!(rustok_rbac::read_static_actor_authority_revision_on(&db, tenant.id, actor.id)
-        .await.unwrap(), *admitted.static_authority_revision.as_ref().unwrap().as_ref());
+    assert_eq!(
+        unverified.recovery_revision,
+        admitted.user.recovery_revision
+    );
+    assert_eq!(
+        rustok_rbac::read_static_actor_authority_revision_on(&db, tenant.id, actor.id)
+            .await
+            .unwrap(),
+        *admitted
+            .static_authority_revision
+            .as_ref()
+            .unwrap()
+            .as_ref()
+    );
     let revision = admitted.static_authority_revision.as_deref().unwrap();
-    assert_eq!(super::revalidate_admitted_authority(
-        &runtime, tenant.id, &claims, &token, &admitted.user, &admitted.permissions,
-        &admitted.inferred_role, AuthPrincipalKind::DirectUser, None,
-        admitted.access_token_expires_at, Utc::now(), Some(revision),
-    ).await.unwrap_err(), (axum::http::StatusCode::UNAUTHORIZED, "Credential authority changed during admission"));
+    assert_eq!(
+        super::revalidate_admitted_authority(
+            &runtime,
+            tenant.id,
+            &claims,
+            &token,
+            &admitted.user,
+            &admitted.permissions,
+            &admitted.inferred_role,
+            AuthPrincipalKind::DirectUser,
+            None,
+            admitted.access_token_expires_at,
+            Utc::now(),
+            Some(revision),
+        )
+        .await
+        .unwrap_err(),
+        (
+            axum::http::StatusCode::UNAUTHORIZED,
+            "Credential authority changed during admission"
+        )
+    );
 
     with_rbac_request_scope(Some(scope()), async {
         provider.prepare().await.unwrap();
         let tx = db.begin().await.unwrap();
         assert!(matches!(
-            provider.lock(&tx, tenant.id, actor.id, None, &required).await,
+            provider
+                .lock(&tx, tenant.id, actor.id, None, &required)
+                .await,
             Err(RbacGraphqlRoleWriteError::Forbidden(_))
         ));
         tx.rollback().await.unwrap();
-        assert!(crate::services::rbac_request_scope::ensure_scope_not_invalidated(
-            &tenant.id, &actor.id,
-        ).is_err());
+        assert!(
+            crate::services::rbac_request_scope::ensure_scope_not_invalidated(
+                &tenant.id, &actor.id,
+            )
+            .is_err()
+        );
         users::ActiveModel {
             id: Set(actor.id),
             email_verified_at: Set(Some(verified_at.into())),
             ..Default::default()
-        }.update(&db).await.unwrap();
+        }
+        .update(&db)
+        .await
+        .unwrap();
         // Restoring verification cannot resurrect the rejected request.
         provider.prepare().await.unwrap();
         let tx = db.begin().await.unwrap();
         assert!(matches!(
-            provider.lock(&tx, tenant.id, actor.id, None, &required).await,
+            provider
+                .lock(&tx, tenant.id, actor.id, None, &required)
+                .await,
             Err(RbacGraphqlRoleWriteError::Forbidden(_))
         ));
         tx.rollback().await.unwrap();
-    }).await;
+    })
+    .await;
     let fresh = resolve_current_user_from_access_token(&runtime, tenant.id, &token)
-        .await.unwrap();
+        .await
+        .unwrap();
     provider.prepare().await.unwrap();
     let tx = db.begin().await.unwrap();
     let authority = with_rbac_request_scope(
-        Some(RbacRequestScope::authenticated(&fresh, fresh.access_token_expires_at)),
+        Some(RbacRequestScope::authenticated(
+            &fresh,
+            fresh.access_token_expires_at,
+        )),
         provider.lock(&tx, tenant.id, actor.id, None, &required),
-    ).await.unwrap();
+    )
+    .await
+    .unwrap();
     provider.ensure_deadline(&tx, &authority).await.unwrap();
     tx.rollback().await.unwrap();
 }

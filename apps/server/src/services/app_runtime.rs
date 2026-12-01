@@ -1526,10 +1526,16 @@ mod tests {
             .err()
             .expect("repeat runtime bootstrap must be rejected");
         assert!(error.to_string().contains("fresh runtime context"));
-        assert!(std::sync::Arc::ptr_eq(&extensions, &runtime_ctx.module_runtime_extensions()));
+        assert!(std::sync::Arc::ptr_eq(
+            &extensions,
+            &runtime_ctx.module_runtime_extensions()
+        ));
         assert!(std::sync::Arc::ptr_eq(
             &runtime.graphql_schema,
-            &runtime_ctx.shared_get::<crate::graphql::SharedGraphqlSchema>().unwrap().0,
+            &runtime_ctx
+                .shared_get::<crate::graphql::SharedGraphqlSchema>()
+                .unwrap()
+                .0,
         ));
         crate::services::app_lifecycle::shutdown_runtime_workers(&runtime_ctx).await;
 

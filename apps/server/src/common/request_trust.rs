@@ -269,7 +269,10 @@ fn client_ip_from_forwarded_chain(
             b',',
             header_name.eq_ignore_ascii_case(FORWARDED.as_str()),
         ) {
-            if !trusted_nets.iter().any(|net| proxy_network_contains(net, current)) {
+            if !trusted_nets
+                .iter()
+                .any(|net| proxy_network_contains(net, current))
+            {
                 return Some(current);
             }
             if !entry.is_ascii() {
@@ -445,7 +448,10 @@ pub fn secure_cookie_required_for_environment(
 
 /// Final host-side cookie policy, shared by every composed HTTP transport.
 pub(crate) async fn enforce_response_cookie_security(
-    axum::extract::State((settings, production)): axum::extract::State<(RequestTrustSettings, bool)>,
+    axum::extract::State((settings, production)): axum::extract::State<(
+        RequestTrustSettings,
+        bool,
+    )>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
@@ -467,7 +473,8 @@ pub(crate) async fn enforce_response_cookie_security(
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             "response_cookie_security_failed",
             "Response cookie security unavailable",
-        ).into_response();
+        )
+        .into_response();
     }
     response
 }
@@ -482,7 +489,9 @@ fn protect_response_cookies(
         // Set-Cookie is a separate field for each cookie. Do not join fields
         // or split on commas (Expires may contain a comma). The first
         // segment is the name/value, never a Secure attribute.
-        let has_secure = cookie.as_bytes().split(|byte| *byte == b';')
+        let has_secure = cookie
+            .as_bytes()
+            .split(|byte| *byte == b';')
             .skip(1)
             .any(|attribute| attribute.trim_ascii().eq_ignore_ascii_case(b"secure"));
         let mut value = if require_secure && !has_secure {
@@ -548,12 +557,17 @@ mod tests {
             .unwrap();
         normalize_request_authority(&mut request).unwrap();
         assert_eq!(
-            extract_effective_host(request.headers(), None, &RequestTrustSettings::default()).as_deref(),
+            extract_effective_host(request.headers(), None, &RequestTrustSettings::default())
+                .as_deref(),
             Some("Tenant.Example.test:443"),
         );
-        request.headers_mut().insert(HOST, HeaderValue::from_static("tenant.example.test:443"));
+        request
+            .headers_mut()
+            .insert(HOST, HeaderValue::from_static("tenant.example.test:443"));
         assert!(normalize_request_authority(&mut request).is_ok());
-        request.headers_mut().insert(HOST, HeaderValue::from_static("other.test"));
+        request
+            .headers_mut()
+            .insert(HOST, HeaderValue::from_static("other.test"));
         assert!(normalize_request_authority(&mut request).is_err());
     }
 
@@ -572,7 +586,9 @@ mod tests {
             .header(HOST, "tenant.test")
             .body(())
             .unwrap();
-        request.headers_mut().append(HOST, HeaderValue::from_static("tenant.test"));
+        request
+            .headers_mut()
+            .append(HOST, HeaderValue::from_static("tenant.test"));
         assert!(normalize_request_authority(&mut request).is_err());
     }
 
@@ -581,23 +597,41 @@ mod tests {
         let mapped: IpAddr = "::ffff:10.1.2.3".parse().unwrap();
         let client: IpAddr = "203.0.113.8".parse().unwrap();
         let mut headers = HeaderMap::new();
-        headers.insert("x-forwarded-for", HeaderValue::from_static(
-            "198.51.100.1, ::ffff:203.0.113.8, ::ffff:10.0.0.4",
-        ));
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("198.51.100.1, ::ffff:203.0.113.8, ::ffff:10.0.0.4"),
+        );
         assert!(forwarded_headers_trusted(Some(mapped), &trusted_settings()));
-        assert_eq!(extract_effective_client_ip(&headers, Some(mapped), &trusted_settings()), Some(client));
+        assert_eq!(
+            extract_effective_client_ip(&headers, Some(mapped), &trusted_settings()),
+            Some(client)
+        );
         headers.remove("x-forwarded-for");
-        headers.insert(FORWARDED, HeaderValue::from_static("for=\"[::ffff:203.0.113.8]:443\""));
-        assert_eq!(extract_effective_client_ip(&headers, Some(mapped), &trusted_settings()), Some(client));
-        assert_eq!(extract_effective_client_ip(&headers, Some(mapped), &RequestTrustSettings::default()),
-            Some("10.1.2.3".parse().unwrap()));
+        headers.insert(
+            FORWARDED,
+            HeaderValue::from_static("for=\"[::ffff:203.0.113.8]:443\""),
+        );
+        assert_eq!(
+            extract_effective_client_ip(&headers, Some(mapped), &trusted_settings()),
+            Some(client)
+        );
+        assert_eq!(
+            extract_effective_client_ip(&headers, Some(mapped), &RequestTrustSettings::default()),
+            Some("10.1.2.3".parse().unwrap())
+        );
         let mut settings = trusted_settings();
         settings.trusted_proxy_cidrs = vec!["::ffff:10.0.0.0/104".into()];
-        assert!(forwarded_headers_trusted(Some("10.1.2.3".parse().unwrap()), &settings));
+        assert!(forwarded_headers_trusted(
+            Some("10.1.2.3".parse().unwrap()),
+            &settings
+        ));
         assert!(forwarded_headers_trusted(Some(mapped), &settings));
         settings.trusted_proxy_cidrs = vec!["::/0".into()];
         assert!(!forwarded_headers_trusted(Some(mapped), &settings));
-        assert!(forwarded_headers_trusted(Some("2001:db8::1".parse().unwrap()), &settings));
+        assert!(forwarded_headers_trusted(
+            Some("2001:db8::1".parse().unwrap()),
+            &settings
+        ));
     }
 
     #[test]
@@ -607,16 +641,38 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(HOST, HeaderValue::from_static("backend.internal"));
         headers.insert(FORWARDED, HeaderValue::from_static("host=other.test"));
-        for value in ["user@tenant.test", "tenant.test:bad", "tenant.test:", "tenant.test:65536", "tenant.test/path", "tenant.test?query"] {
+        for value in [
+            "user@tenant.test",
+            "tenant.test:bad",
+            "tenant.test:",
+            "tenant.test:65536",
+            "tenant.test/path",
+            "tenant.test?query",
+        ] {
             headers.insert("x-forwarded-host", HeaderValue::from_str(value).unwrap());
-            assert_eq!(extract_effective_host(&headers, peer, &settings), None, "{value}");
+            assert_eq!(
+                extract_effective_host(&headers, peer, &settings),
+                None,
+                "{value}"
+            );
         }
         headers.remove("x-forwarded-host");
-        headers.insert(FORWARDED, HeaderValue::from_static("host=\"user@tenant.test\""));
+        headers.insert(
+            FORWARDED,
+            HeaderValue::from_static("host=\"user@tenant.test\""),
+        );
         assert_eq!(extract_effective_host(&headers, peer, &settings), None);
-        for value in ["tenant.test:443", "[2001:db8::1]:443", "[2001:db8::1]", "Tenant.Example.test"] {
+        for value in [
+            "tenant.test:443",
+            "[2001:db8::1]:443",
+            "[2001:db8::1]",
+            "Tenant.Example.test",
+        ] {
             headers.insert("x-forwarded-host", HeaderValue::from_str(value).unwrap());
-            assert_eq!(extract_effective_host(&headers, peer, &settings).as_deref(), Some(value));
+            assert_eq!(
+                extract_effective_host(&headers, peer, &settings).as_deref(),
+                Some(value)
+            );
         }
     }
 
@@ -624,31 +680,58 @@ mod tests {
     fn response_cookie_security_preserves_fields_and_existing_attributes() {
         use axum::http::header::SET_COOKIE;
         let mut headers = HeaderMap::new();
-        headers.append(SET_COOKIE, HeaderValue::from_static(
-            "rustok-admin-refresh-v1=fixture; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
-        ));
-        headers.append(SET_COOKIE, HeaderValue::from_static(
-            "other=fixture; Expires=Wed, 21 Oct 2015 07:28:00 GMT; sEcUrE",
-        ));
-        headers.append(SET_COOKIE, HeaderValue::from_static("Secure=fixture; Path=/"));
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static(
+                "rustok-admin-refresh-v1=fixture; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+            ),
+        );
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static(
+                "other=fixture; Expires=Wed, 21 Oct 2015 07:28:00 GMT; sEcUrE",
+            ),
+        );
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("Secure=fixture; Path=/"),
+        );
         protect_response_cookies(&mut headers, true).unwrap();
         let cookies = headers.get_all(SET_COOKIE).iter().collect::<Vec<_>>();
         assert_eq!(cookies.len(), 3);
-        assert_eq!(cookies[0], "rustok-admin-refresh-v1=fixture; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure");
-        assert_eq!(cookies[1], "other=fixture; Expires=Wed, 21 Oct 2015 07:28:00 GMT; sEcUrE");
+        assert_eq!(
+            cookies[0],
+            "rustok-admin-refresh-v1=fixture; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"
+        );
+        assert_eq!(
+            cookies[1],
+            "other=fixture; Expires=Wed, 21 Oct 2015 07:28:00 GMT; sEcUrE"
+        );
         assert_eq!(cookies[2], "Secure=fixture; Path=/; Secure");
         assert!(cookies.iter().all(|cookie| cookie.is_sensitive()));
         let before = headers.clone();
         protect_response_cookies(&mut headers, true).unwrap();
         assert_eq!(headers, before);
         protect_response_cookies(&mut headers, false).unwrap();
-        assert_eq!(headers, before, "a handler's Secure attribute must never be removed");
+        assert_eq!(
+            headers, before,
+            "a handler's Secure attribute must never be removed"
+        );
     }
 
     #[tokio::test]
     async fn composed_cookie_guard_uses_host_trust_not_origin_or_raw_forwarding() {
-        use axum::{Router, body::Body, http::{Request, header::{SET_COOKIE, ORIGIN}},
-            middleware::from_fn_with_state, response::IntoResponse, routing::get};
+        use axum::{
+            Router,
+            body::Body,
+            http::{
+                Request,
+                header::{ORIGIN, SET_COOKIE},
+            },
+            middleware::from_fn_with_state,
+            response::IntoResponse,
+            routing::get,
+        };
         use tower::ServiceExt;
         for (production, peer, proto, expected_secure) in [
             (true, "192.0.2.1:1234", "http", true),
@@ -656,23 +739,39 @@ mod tests {
             (false, "10.1.2.3:1234", "http, https", true),
             (false, "10.1.2.3:1234", "https, http", false),
         ] {
-            let app = Router::new().route("/", get(|| async {
-                let mut response = "document".into_response();
-                response.headers_mut().append(SET_COOKIE,
-                    HeaderValue::from_static("rustok-admin-refresh-v1=fixture; HttpOnly; Path=/"));
-                response
-            })).layer(from_fn_with_state(
-                (trusted_settings(), production),
-                enforce_response_cookie_security,
-            ));
-            let mut request = Request::builder().uri("/")
+            let app = Router::new()
+                .route(
+                    "/",
+                    get(|| async {
+                        let mut response = "document".into_response();
+                        response.headers_mut().append(
+                            SET_COOKIE,
+                            HeaderValue::from_static(
+                                "rustok-admin-refresh-v1=fixture; HttpOnly; Path=/",
+                            ),
+                        );
+                        response
+                    }),
+                )
+                .layer(from_fn_with_state(
+                    (trusted_settings(), production),
+                    enforce_response_cookie_security,
+                ));
+            let mut request = Request::builder()
+                .uri("/")
                 .header("x-forwarded-proto", proto)
                 .header(ORIGIN, "https://untrusted.test")
-                .body(Body::empty()).unwrap();
-            request.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+                .body(Body::empty())
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
             let response = app.oneshot(request).await.unwrap();
             let cookie = &response.headers()[SET_COOKIE];
-            assert_eq!(cookie.to_str().unwrap().ends_with("; Secure"), expected_secure);
+            assert_eq!(
+                cookie.to_str().unwrap().ends_with("; Secure"),
+                expected_secure
+            );
             assert!(cookie.is_sensitive());
         }
     }

@@ -49,7 +49,10 @@ impl RbacService {
             // Recompute the locked target and continuity facts on each attempt.
             let result = async {
                 let changed = rustok_rbac::replace_persisted_user_role_on(
-                    &tx, *tenant_id, *user_id, role.clone(),
+                    &tx,
+                    *tenant_id,
+                    *user_id,
+                    role.clone(),
                 )
                 .await
                 .map_err(role_persistence_error)?;
@@ -72,7 +75,9 @@ impl RbacService {
                 Err(Error::Database(error)) => {
                     if rustok_core::resilience::retry::rollback_for_transaction_retry(
                         tx, &error, attempt,
-                    ).await? {
+                    )
+                    .await?
+                    {
                         attempt += 1;
                         continue;
                     }
@@ -258,7 +263,10 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), baseline);
+        assert_eq!(
+            read_rbac_invalidation_generation(&db).await.unwrap(),
+            baseline
+        );
     }
 
     #[tokio::test]
@@ -328,7 +336,10 @@ mod tests {
         .await
         .expect_err("last active super-admin demotion must be rejected");
         assert!(matches!(error, Error::BadRequest(_)));
-        assert_eq!(read_rbac_invalidation_generation(&db).await.unwrap(), baseline);
+        assert_eq!(
+            read_rbac_invalidation_generation(&db).await.unwrap(),
+            baseline
+        );
 
         let authoritative =
             RbacService::get_user_permissions_authoritative(&db, &tenant_id, &user_id)

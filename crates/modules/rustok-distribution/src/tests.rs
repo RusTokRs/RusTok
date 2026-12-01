@@ -163,7 +163,10 @@ fn selected_product_bridge_publishes_schema_and_source_factory() {
     let host = extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(
         sea_orm::DatabaseConnection::default(),
     ));
-    assert!(host.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>().is_some());
+    assert!(
+        host.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>()
+            .is_some()
+    );
 }
 
 #[cfg(feature = "ai-translation")]

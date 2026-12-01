@@ -22,17 +22,28 @@ pub(crate) async fn lock_active_auth_tenant(
     tenant_id: uuid::Uuid,
 ) -> Result<bool, sea_orm::DbErr> {
     match tx.get_database_backend() {
-        DbBackend::Postgres => Ok(tx.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT id FROM tenants WHERE id = $1 AND is_active = TRUE FOR SHARE",
-            [tenant_id.into()],
-        )).await?.is_some()),
+        DbBackend::Postgres => Ok(tx
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id FROM tenants WHERE id = $1 AND is_active = TRUE FOR SHARE",
+                [tenant_id.into()],
+            ))
+            .await?
+            .is_some()),
         DbBackend::Sqlite => Ok(tenants::Entity::update_many()
-            .col_expr(tenants::Column::UpdatedAt, Expr::col(tenants::Column::UpdatedAt))
+            .col_expr(
+                tenants::Column::UpdatedAt,
+                Expr::col(tenants::Column::UpdatedAt),
+            )
             .filter(tenants::Column::Id.eq(tenant_id))
             .filter(tenants::Column::IsActive.eq(true))
-            .exec(tx).await?.rows_affected == 1),
-        _ => Err(sea_orm::DbErr::Custom("unsupported auth tenant fence backend".into())),
+            .exec(tx)
+            .await?
+            .rows_affected
+            == 1),
+        _ => Err(sea_orm::DbErr::Custom(
+            "unsupported auth tenant fence backend".into(),
+        )),
     }
 }
 
@@ -182,16 +193,22 @@ pub(crate) async fn fence_invite_receipt(
 ) -> Result<(), sea_orm::DbErr> {
     match tx.get_database_backend() {
         DbBackend::Postgres => {
-            tx.execute_unprepared("LOCK TABLE auth_invite_consumptions IN ROW EXCLUSIVE MODE NOWAIT").await?;
+            tx.execute_unprepared(
+                "LOCK TABLE auth_invite_consumptions IN ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
             tx.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 "SELECT auth_fence_invite_consumption_digest($1)",
                 [token_hash.to_owned().into()],
-            )).await?;
+            ))
+            .await?;
             Ok(())
         }
         DbBackend::Sqlite => Ok(()), // caller already reserved the writer
-        _ => Err(sea_orm::DbErr::Custom("unsupported invite receipt backend".into())),
+        _ => Err(sea_orm::DbErr::Custom(
+            "unsupported invite receipt backend".into(),
+        )),
     }
 }
 
@@ -350,12 +367,18 @@ impl AuthLifecycleService {
             // the final authority even if another writer bypasses this fence.
             if tx.get_database_backend() == DbBackend::Postgres {
                 // Only a relation probe here; the digest gate follows RBAC.
-                if let Err(error) = tx.execute_unprepared(
-                    "LOCK TABLE auth_invite_consumptions IN ACCESS SHARE MODE NOWAIT",
-                ).await {
+                if let Err(error) = tx
+                    .execute_unprepared(
+                        "LOCK TABLE auth_invite_consumptions IN ACCESS SHARE MODE NOWAIT",
+                    )
+                    .await
+                {
                     if rustok_core::resilience::retry::rollback_for_transaction_retry(
                         tx, &error, attempt,
-                    ).await.map_err(|error| InviteAcceptanceError::Internal(error.into()))? {
+                    )
+                    .await
+                    .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
+                    {
                         attempt += 1;
                         continue;
                     }
@@ -399,10 +422,14 @@ impl AuthLifecycleService {
             if issued.issuer_membership_revision != Some(membership_revision) {
                 return Err(InviteAcceptanceError::InvalidToken);
             }
-            let role_binding =
-                rustok_rbac::lock_invite_role_grant_binding_on(&tx, tenant_id, issuer_id, &ledger_role)
-                    .await
-                    .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+            let role_binding = rustok_rbac::lock_invite_role_grant_binding_on(
+                &tx,
+                tenant_id,
+                issuer_id,
+                &ledger_role,
+            )
+            .await
+            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
             if role_binding.is_none() || issued.role_grant_binding != role_binding {
                 return Err(InviteAcceptanceError::InvalidToken);
             }
@@ -483,7 +510,9 @@ impl AuthLifecycleService {
             };
             if let Err(insert_error) = reservation_result {
                 if rustok_core::resilience::retry::rollback_for_transaction_retry(
-                    tx, &insert_error, attempt,
+                    tx,
+                    &insert_error,
+                    attempt,
                 )
                 .await
                 .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
@@ -682,10 +711,8 @@ pub(crate) async fn validate_invite_role_grant_on(
     // The invite ledger binds static grant revisions, not dynamic artifact
     // authority. Never delegate a dynamic grant through this bearer workflow,
     // including one attached after issuance but before acceptance.
-    rustok_rbac::ensure_role_artifact_delegation_on(
-        tx, tenant_id, &validated_slug, None, &[], &[],
-    )
-    .await?;
+    rustok_rbac::ensure_role_artifact_delegation_on(tx, tenant_id, &validated_slug, None, &[], &[])
+        .await?;
     Ok(validated_slug)
 }
 
@@ -860,9 +887,9 @@ mod tests {
         use sea_orm::{Database, Statement};
         use std::time::Duration;
 
-        let db = Database::connect(
-            std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap(),
-        ).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("auth_invite_tenant_{}", uuid::Uuid::new_v4().simple());
         let tenant_id = uuid::Uuid::new_v4();
@@ -870,15 +897,26 @@ mod tests {
             "CREATE SCHEMA {schema};
              CREATE TABLE {schema}.tenants (id UUID PRIMARY KEY, is_active BOOLEAN NOT NULL);
              INSERT INTO {schema}.tenants VALUES ('{tenant_id}', TRUE)"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
 
         let admission = db.begin().await.unwrap();
-        admission.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
-            .await.unwrap();
-        assert!(lock_active_auth_tenant(&admission, tenant_id).await.unwrap());
+        admission
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        assert!(
+            lock_active_auth_tenant(&admission, tenant_id)
+                .await
+                .unwrap()
+        );
 
         let deactivation = db.begin().await.unwrap();
-        deactivation.execute_unprepared("SET LOCAL lock_timeout = '100ms'").await.unwrap();
+        deactivation
+            .execute_unprepared("SET LOCAL lock_timeout = '100ms'")
+            .await
+            .unwrap();
         let error = tokio::time::timeout(
             Duration::from_secs(3),
             deactivation.execute_raw(Statement::from_sql_and_values(
@@ -886,10 +924,14 @@ mod tests {
                 format!("UPDATE {schema}.tenants SET is_active = FALSE WHERE id = $1"),
                 [tenant_id.into()],
             )),
-        ).await.expect("bounded lock timeout").unwrap_err();
+        )
+        .await
+        .expect("bounded lock timeout")
+        .unwrap_err();
         assert_eq!(
             rustok_core::resilience::retry::PostgresTransactionConflict::classify(
-                DbBackend::Postgres, &error,
+                DbBackend::Postgres,
+                &error,
             ),
             Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
         );
@@ -897,13 +939,18 @@ mod tests {
         admission.rollback().await.unwrap();
 
         db.execute_unprepared(&format!("UPDATE {schema}.tenants SET is_active = FALSE"))
-            .await.unwrap();
+            .await
+            .unwrap();
         let retry = db.begin().await.unwrap();
-        retry.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
-            .await.unwrap();
+        retry
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         assert!(!lock_active_auth_tenant(&retry, tenant_id).await.unwrap());
         retry.rollback().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -959,27 +1006,39 @@ mod tests {
             id: Set(tenant.id),
             is_active: Set(false),
             ..Default::default()
-        }.update(&db).await.unwrap();
+        }
+        .update(&db)
+        .await
+        .unwrap();
         let tx = db.begin().await.unwrap();
-        assert!(lock_invite_for_acceptance(&tx, tenant.id, &observed)
-            .await.unwrap().is_none());
+        assert!(
+            lock_invite_for_acceptance(&tx, tenant.id, &observed)
+                .await
+                .unwrap()
+                .is_none()
+        );
         tx.rollback().await.unwrap();
         tenants::ActiveModel {
             id: Set(tenant.id),
             is_active: Set(true),
             ..Default::default()
-        }.update(&db).await.unwrap();
-
-        // The durable ledger must reject issuer replacement. A stale
-        // locator still cannot authorize a different issuer.
-        assert!(auth_invites::ActiveModel {
-            id: Set(observed.id),
-            issued_by: Set(Some(other.id)),
-            ..Default::default()
         }
         .update(&db)
         .await
-        .is_err());
+        .unwrap();
+
+        // The durable ledger must reject issuer replacement. A stale
+        // locator still cannot authorize a different issuer.
+        assert!(
+            auth_invites::ActiveModel {
+                id: Set(observed.id),
+                issued_by: Set(Some(other.id)),
+                ..Default::default()
+            }
+            .update(&db)
+            .await
+            .is_err()
+        );
         let mut stale_locator = observed.clone();
         stale_locator.issued_by = Some(other.id);
         let tx = db.begin().await.unwrap();

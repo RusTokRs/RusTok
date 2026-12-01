@@ -81,12 +81,15 @@ impl OutboxTransport {
             ));
         }
         let event_type = envelope.event_type().to_string();
-        let now = crate::database_now(txn).await
+        let now = crate::database_now(txn)
+            .await
             .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
         let active_model = Self::model_from_contract_envelope(envelope.clone(), now)
             .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
 
-        let expected = active_model.clone().try_into_model()
+        let expected = active_model
+            .clone()
+            .try_into_model()
             .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
         let affected = entity::Entity::insert(active_model)
             .on_conflict(
@@ -98,13 +101,17 @@ impl OutboxTransport {
             .await
             .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
         if affected == 1 {
-            verify_inserted_event(txn, &expected).await
+            verify_inserted_event(txn, &expected)
+                .await
                 .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
             return Ok(envelope_id);
         }
         if affected != 0 {
-            return Err(write_once_unavailable(envelope_id, event_type.as_str(),
-                format!("unexpected affected row count: {affected}")));
+            return Err(write_once_unavailable(
+                envelope_id,
+                event_type.as_str(),
+                format!("unexpected affected row count: {affected}"),
+            ));
         }
 
         let stored = entity::Entity::find_by_id(envelope_id)
@@ -172,7 +179,10 @@ impl OutboxTransport {
         Self::write_contract_envelope_in_tx(txn, envelope).await
     }
 
-    fn model_from_envelope(envelope: EventEnvelope, now: DateTime<Utc>) -> Result<entity::ActiveModel> {
+    fn model_from_envelope(
+        envelope: EventEnvelope,
+        now: DateTime<Utc>,
+    ) -> Result<entity::ActiveModel> {
         envelope
             .validate_registered_schema()
             .map_err(|error| Error::Validation(error.to_string()))?;
@@ -200,7 +210,14 @@ impl OutboxTransport {
         let event_type = envelope.event_type().to_string();
         let schema_version = envelope.schema_version();
         let payload = serde_json::to_value(&envelope)?;
-        Self::model(id, Some(tenant_id), event_type, schema_version, payload, now)
+        Self::model(
+            id,
+            Some(tenant_id),
+            event_type,
+            schema_version,
+            payload,
+            now,
+        )
     }
 
     fn model(
@@ -259,7 +276,9 @@ fn require_inserted_event(affected: u64) -> Result<()> {
 // The caller owns the transaction and must roll it back on any write error.
 async fn insert_exact_event(txn: &impl ConnectionTrait, active: entity::ActiveModel) -> Result<()> {
     let expected = active.clone().try_into_model()?;
-    let affected = entity::Entity::insert(active).exec_without_returning(txn).await?;
+    let affected = entity::Entity::insert(active)
+        .exec_without_returning(txn)
+        .await?;
     require_inserted_event(affected)?;
     verify_inserted_event(txn, &expected).await
 }
@@ -268,7 +287,8 @@ async fn verify_inserted_event(txn: &impl ConnectionTrait, expected: &entity::Mo
     let stored = entity::Entity::find_by_id(expected.id).one(txn).await?;
     if stored.as_ref() != Some(expected) {
         return Err(Error::External(format!(
-            "outbox event {} insert readback mismatch", expected.id
+            "outbox event {} insert readback mismatch",
+            expected.id
         )));
     }
     Ok(())
@@ -340,7 +360,8 @@ impl EventTransport for OutboxTransport {
             ))
         })?;
         let payload_envelope = envelope.clone();
-        let active_model = Self::model_from_envelope(envelope, crate::database_now(&self.db).await?)?;
+        let active_model =
+            Self::model_from_envelope(envelope, crate::database_now(&self.db).await?)?;
         let expected = active_model.clone().try_into_model()?;
         // Keep insertion and readback in one transaction; otherwise an
         // altered insert can commit before its integrity is checked.
@@ -409,23 +430,30 @@ impl EventTransport for OutboxTransport {
             DbBackend::Postgres => {
                 // Row NOWAIT does not cover relation admission or a later
                 // UPDATE lock upgrade. Reserve the eventual write mode first.
-                txn.execute_unprepared("LOCK TABLE sys_events IN ROW EXCLUSIVE MODE NOWAIT").await?;
-                query.lock_with_behavior(LockType::Update, LockBehavior::Nowait)
-                    .one(&txn).await?
+                txn.execute_unprepared("LOCK TABLE sys_events IN ROW EXCLUSIVE MODE NOWAIT")
+                    .await?;
+                query
+                    .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+                    .one(&txn)
+                    .await?
             }
             DbBackend::Sqlite => {
-                txn.execute_unprepared(
-                    "UPDATE sys_events SET claimed_at = claimed_at WHERE 1 = 0",
-                ).await?;
+                txn.execute_unprepared("UPDATE sys_events SET claimed_at = claimed_at WHERE 1 = 0")
+                    .await?;
                 query.one(&txn).await?
             }
             _ => return Err(Error::Validation("unsupported outbox ACK backend".into())),
-        }.ok_or_else(|| Error::NotFound(format!("sys_event {event_id}")))?;
+        }
+        .ok_or_else(|| Error::NotFound(format!("sys_event {event_id}")))?;
         if txn.get_database_backend() == DbBackend::Postgres {
             // The state guard and both ACK predicates read dispatch history.
             // Never wait on a later relation while the source row is held.
-            txn.execute_unprepared("LOCK TABLE outbox_dispatch_attempts IN ACCESS SHARE MODE NOWAIT").await?;
-            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT").await?;
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_dispatch_attempts IN ACCESS SHARE MODE NOWAIT",
+            )
+            .await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
         }
         let now = crate::database_now(&txn).await?;
         let result = entity::Entity::update_many()
@@ -446,7 +474,9 @@ impl EventTransport for OutboxTransport {
             .exec(&txn)
             .await?;
         if result.rows_affected == 1 {
-            let stored = entity::Entity::find_by_id(event_id).one(&txn).await?
+            let stored = entity::Entity::find_by_id(event_id)
+                .one(&txn)
+                .await?
                 .ok_or_else(|| Error::NotFound(format!("sys_event {event_id}")))?;
             let mut expected = before;
             expected.status = SysEventStatus::Dispatched;
@@ -456,13 +486,17 @@ impl EventTransport for OutboxTransport {
             expected.last_error = None;
             expected.next_attempt_at = None;
             if stored != expected {
-                return Err(Error::External(format!("outbox event {event_id} ACK readback mismatch")));
+                return Err(Error::External(format!(
+                    "outbox event {event_id} ACK readback mismatch"
+                )));
             }
             txn.commit().await?;
             return Ok(());
         }
         if result.rows_affected != 0 {
-            return Err(Error::External(format!("outbox event {event_id} ACK affected an unexpected row count")));
+            return Err(Error::External(format!(
+                "outbox event {event_id} ACK affected an unexpected row count"
+            )));
         }
         // Status alone is not proof of completion: an unresolved attempt
         // must also block the idempotent ACK path. Read both in one snapshot.
