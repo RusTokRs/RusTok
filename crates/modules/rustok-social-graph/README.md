@@ -111,6 +111,11 @@ UI remain deferred until matching owner contracts are implemented.
   must never be treated as the source event UUID. Schema-validation failures are
   different: when an envelope decoded, its candidate tenant/UUID/type/payload is retained
   and accepted only after exact comparison with the canonical Outbox row.
+- A pre-registration Iggy backlog whose Social Graph Outbox source rows were pruned
+  before the consumer registered fails closed at live ACK. The Index transaction
+  rolls back and the broker cursor remains uncommitted; only trusted startup
+  backfill of an already-durable terminal receipt may accept a missing source.
+  Operator reconciliation is required before that backlog can advance.
 
 ## Verification
 
