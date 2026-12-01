@@ -35,6 +35,7 @@ mod m20261127_000208_fence_static_relation_rowids;
 mod m20261128_000004_fence_rbac_static_parent_cascades;
 mod m20261201_000216_fence_static_revision_write_modes;
 mod m20261201_000222_seal_artifact_release_vocabulary;
+mod m20261201_000233_verify_relation_generation_successor;
 mod membership_revision;
 pub mod module;
 pub mod ports;
