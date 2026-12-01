@@ -61,9 +61,10 @@ When both records share a database, the owner writes the Outbox acknowledgement 
 the same transaction. Prefer the exact-envelope or exact-payload variants: they
 verify source UUID, tenant, event type, and canonical payload against the sys_events
 row. The simpler ID/type API remains for owner contracts that already bind those
-facts elsewhere. A live consumer ACK requires the source row to exist; only trusted
-startup backfill of an already-durable terminal receipt may accept an absent event.
-Retryable failures do not acknowledge.
+facts elsewhere. A live new-effect ACK requires the source row to exist. The separate
+terminal-receipt backfill APIs may accept an absent event only after the caller proves
+a durable terminal owner/poison receipt; this covers startup sweeps before retention
+and post-commit cursor retries. Retryable failures do not acknowledge.
 Registration persists across worker shutdown and feature-flag disablement so an
 outage cannot silently release retained events. A consumer must be drained before
 its registration is explicitly retired. `OutboxConsumer::retire_if_drained` refuses
@@ -76,8 +77,9 @@ SQLite reserves the writer before scanning. Drain requires matching event-type
 receipts. ACK holds registry and source event authority through the owner
 transaction: PostgreSQL uses NOWAIT exclusive source-event and NOWAIT shared
 subscription locks, serializing concurrent ACKs for one event. Contention
-must roll back owner effects and be retried. Missing-event startup backfill
-requires an actively registered consumer. Event and receipt deletion batches
+must roll back owner effects and be retried. Missing-event terminal backfill
+requires an actively registered exact consumer/event-type subscription and a durable
+terminal owner/poison receipt; it is not a general live ACK fallback. Event and receipt deletion batches
 are capped at 10000 candidates, and direct receipt pruning observes the same
 3650-day retention limit.
 Unfenced transport ACK cannot complete a relay claim.
