@@ -147,8 +147,9 @@ fn postgres_session_retention_predicate(cutoff: &str, birth_cutoff: &str) -> Str
           OR s.created_at < {birth_cutoff})
          AND isfinite(s.created_at) AND isfinite(s.expires_at)
          AND (s.absolute_expires_at IS NULL OR isfinite(s.absolute_expires_at))
-         AND (s.revoked_at IS NULL OR s.revoked_at < {cutoff})
-         AND (s.previous_token_revoked_at IS NULL OR s.previous_token_revoked_at < {cutoff})
+         AND (s.revoked_at IS NULL OR (isfinite(s.revoked_at) AND s.revoked_at < {cutoff}))
+         AND (s.previous_token_revoked_at IS NULL OR
+             (isfinite(s.previous_token_revoked_at) AND s.previous_token_revoked_at < {cutoff}))
          AND NOT EXISTS (
              SELECT 1 FROM session_refresh_history h WHERE h.session_id = s.id
                AND h.rotated_at IS NOT NULL AND
@@ -199,13 +200,13 @@ async fn delete_expired_sessions(
     tx.execute_unprepared("LOCK TABLE sessions IN ROW EXCLUSIVE MODE NOWAIT").await?;
     tx.execute_unprepared("LOCK TABLE session_refresh_history IN ROW EXCLUSIVE MODE NOWAIT").await?;
     tx.execute_unprepared(
-        "DO $ BEGIN
+        "DO $$ BEGIN
             IF row_security_active('sessions'::regclass)
                OR row_security_active('session_refresh_history'::regclass) THEN
                 RAISE EXCEPTION 'Session retention requires complete evidence visibility'
                     USING ERRCODE = '42501';
             END IF;
-        END $;"
+        END $$;"
     ).await?;
     let predicate = postgres_session_retention_predicate("$1", "$2");
     let rows = tx.query_all_raw(Statement::from_sql_and_values(
@@ -528,8 +529,8 @@ mod tests {
              CREATE TABLE auth_credential_witnesses (kind TEXT, identity_key TEXT);
              INSERT INTO auth_credential_witnesses VALUES ('session_digest', 'old-history')"
         )).await.unwrap();
-        // Fixed cutoff 2026-06-01T00:00Z. Rows 1-3 are eligible; rows
-        // 4-8 retain recent evidence, a live deadline or the exact boundary.
+        // Fixed cutoff 2026-06-01T00:00Z. Rows 1-3 and 10 are eligible;
+        // the others retain recent evidence, a live deadline or the boundary.
         for (i, created, sliding, absolute, revoked, previous) in [
             (1, "2026-05-01", "2026-05-02", None, None, None),
             (2, "2026-01-01", "2027-01-01", None, None, None),
