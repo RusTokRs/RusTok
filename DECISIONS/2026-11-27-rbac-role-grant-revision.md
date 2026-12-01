@@ -198,3 +198,18 @@ visibility guard rejects stale PostgreSQL transaction isolation, active RLS on
 any participating table, and conflicting table locks without waiting. SQLite
 uses the existing writer fence. No schema or wire change. Source regressions
 cover the owner predicate; host runtime and PostgreSQL contention remain unrun.
+
+## Current artifact runtime grant visibility (2026-12-01)
+
+The runtime owner reads exact installation/scope/release permission keys on
+its caller's credential and ordered role-fenced transaction. PostgreSQL
+artifact grant changes do not advance static role revisions; acquiring the
+role row cannot refresh a REPEATABLE READ or SERIALIZABLE snapshot. The
+runtime grant read now requires READ COMMITTED, rejects active RLS on each
+joined relation, and reserves all five ACCESS SHARE relation modes with
+NOWAIT before observing grants. Conflicts and incomplete visibility deny the
+operation; the caller must discard the transaction. SQLite retains writer
+serialization. No new schema or transport field. This does not replace the
+lease, composition, installation or security-epoch fences. An isolated
+PostgreSQL regression models a revocation without a static revision advance
+and a conflicting definition table lock; source authored, unrun.

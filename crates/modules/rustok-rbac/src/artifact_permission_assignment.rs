@@ -223,7 +223,10 @@ impl SeaOrmArtifactPermissionAuthorizer {
     }
 
     /// Read exact admitted installation keys on the caller's credential
-    /// and role-fenced transaction. This is not an execution entitlement.
+    /// and role-fenced transaction (SQLite: writer fence). PostgreSQL
+    /// requires a current, complete view after those fences: artifact grant
+    /// DML does not update the static role revision. This is not an execution
+    /// entitlement.
     pub async fn authorized_keys_on(
         tx: &DatabaseTransaction,
         tenant_id: Uuid,
@@ -245,6 +248,29 @@ impl SeaOrmArtifactPermissionAuthorizer {
         }
         let backend = tx.get_database_backend();
         ensure_supported_backend(backend)?;
+        if backend == DbBackend::Postgres {
+            // Reserve every relation mode without waiting under the already
+            // held user and role rows. RLS must not hide membership/authority
+            // facts, and a role row lock cannot refresh an older MVCC snapshot.
+            tx.execute_unprepared(
+                "LOCK TABLE users, user_roles, roles, rbac_artifact_role_permissions, rbac_artifact_permission_definitions IN ACCESS SHARE MODE NOWAIT",
+            )
+            .await
+            .map_err(database_error)?;
+            let visibility = tx
+                .query_one_raw(Statement::from_string(
+                    backend,
+                    "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('users'::regclass) AND NOT row_security_active('user_roles'::regclass) AND NOT row_security_active('roles'::regclass) AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AND NOT row_security_active('rbac_artifact_permission_definitions'::regclass) AS complete",
+                ))
+                .await
+                .map_err(database_error)?
+                .ok_or_else(|| database_error("artifact runtime authority visibility unavailable"))?;
+            if !visibility.try_get::<bool>("", "complete").map_err(database_error)? {
+                return Err(database_error(
+                    "artifact runtime authority requires current and complete grant visibility",
+                ));
+            }
+        }
         let sql = placeholders(
             backend,
             "SELECT DISTINCT apd.permission_key FROM users u INNER JOIN user_roles ur ON ur.user_id = u.id INNER JOIN roles r ON r.id = ur.role_id INNER JOIN rbac_artifact_role_permissions arp ON arp.role_id = r.id AND arp.tenant_id = r.tenant_id INNER JOIN rbac_artifact_permission_definitions apd ON apd.id = arp.artifact_permission_id AND apd.scope_key = arp.permission_scope_key WHERE u.id = {user_id} AND u.tenant_id = {tenant_id} AND r.tenant_id = {tenant_id} AND apd.installation_id = {installation_id} AND apd.scope_key = {scope_key} AND apd.module_slug = {module_slug} AND apd.release_digest = {release_digest} ORDER BY apd.permission_key",
@@ -882,6 +908,106 @@ mod tests {
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_runtime_grants_reject_stale_snapshot_and_late_relation_contention() {
+        use sea_orm::{Database, IsolationLevel};
+        use std::time::Duration;
+
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+        let schema = format!("rbac_runtime_grants_{}", Uuid::new_v4().simple());
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let role = Uuid::new_v4();
+        let installation = Uuid::new_v4();
+        let permission = Uuid::new_v4();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        let setup = db.begin().await.unwrap();
+        setup.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema};
+             CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL);
+             CREATE TABLE roles (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, slug TEXT NOT NULL, grant_revision BIGINT NOT NULL);
+             CREATE TABLE user_roles (user_id UUID NOT NULL, role_id UUID NOT NULL);
+             CREATE TABLE rbac_artifact_role_permissions (role_id UUID NOT NULL, tenant_id UUID NOT NULL, artifact_permission_id UUID NOT NULL, permission_scope_key TEXT NOT NULL);
+             CREATE TABLE rbac_artifact_permission_definitions (id UUID PRIMARY KEY, scope_key TEXT NOT NULL, installation_id UUID NOT NULL, module_slug TEXT NOT NULL, release_digest TEXT NOT NULL, permission_key TEXT NOT NULL);
+             INSERT INTO users VALUES ('{actor}', '{tenant}');
+             INSERT INTO roles VALUES ('{role}', '{tenant}', 'custom', 0);
+             INSERT INTO user_roles VALUES ('{actor}', '{role}');
+             INSERT INTO rbac_artifact_permission_definitions VALUES ('{permission}', 'platform', '{installation}', 'sample', 'digest', 'sample.events.handle');
+             INSERT INTO rbac_artifact_role_permissions VALUES ('{role}', '{tenant}', '{permission}', 'platform')"
+        )).await.unwrap();
+        setup.commit().await.unwrap();
+
+        async fn fence(tx: &DatabaseTransaction, schema: &str, tenant: Uuid, actor: Uuid) {
+            tx.execute_unprepared(&format!(
+                "SET LOCAL search_path TO {schema}; SELECT id FROM users WHERE id = '{actor}' FOR UPDATE"
+            )).await.unwrap();
+            crate::lock_actor_role_grants_on(tx, tenant, actor).await.unwrap();
+        }
+
+        let fresh = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
+        fence(&fresh, &schema, tenant, actor).await;
+        assert_eq!(
+            SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
+                &fresh, tenant, actor, installation, ArtifactPermissionAssignmentScope::Platform,
+                "sample", "digest",
+            ).await.unwrap(),
+            vec!["sample.events.handle".to_string()]
+        );
+        fresh.rollback().await.unwrap();
+
+        // Establish a stale snapshot without holding row fences, then revoke
+        // under the same role lock used by the grant owner. Static revision
+        // deliberately does not change.
+        let stale = db.begin_with_config(Some(IsolationLevel::RepeatableRead), None).await.unwrap();
+        stale.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; SELECT 1 FROM rbac_artifact_role_permissions"
+        )).await.unwrap();
+        let writer = db.begin().await.unwrap();
+        writer.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; SELECT id FROM roles WHERE id = '{role}' FOR UPDATE;
+             DELETE FROM rbac_artifact_role_permissions"
+        )).await.unwrap();
+        writer.commit().await.unwrap();
+        fence(&stale, &schema, tenant, actor).await;
+        let error = SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
+            &stale, tenant, actor, installation, ArtifactPermissionAssignmentScope::Platform,
+            "sample", "digest",
+        ).await.unwrap_err();
+        assert!(error.to_string().contains("current and complete grant visibility"), "{error}");
+        stale.rollback().await.unwrap();
+
+        let fresh = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
+        fence(&fresh, &schema, tenant, actor).await;
+        let holder = db.begin().await.unwrap();
+        holder.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; LOCK TABLE rbac_artifact_permission_definitions IN ACCESS EXCLUSIVE MODE"
+        )).await.unwrap();
+        fresh.execute_unprepared("SET LOCAL lock_timeout = '8s'").await.unwrap();
+        let error = tokio::time::timeout(
+            Duration::from_secs(2),
+            SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
+                &fresh, tenant, actor, installation, ArtifactPermissionAssignmentScope::Platform,
+                "sample", "digest",
+            ),
+        ).await.expect("late definition relation fence must not wait").unwrap_err();
+        assert!(error.to_string().contains("could not obtain lock on relation"), "{error}");
+        fresh.rollback().await.unwrap();
+        holder.rollback().await.unwrap();
+
+        let fresh = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
+        fence(&fresh, &schema, tenant, actor).await;
+        assert!(SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
+            &fresh, tenant, actor, installation, ArtifactPermissionAssignmentScope::Platform,
+            "sample", "digest",
+        ).await.unwrap().is_empty());
+        fresh.rollback().await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
     }
 
     #[test]

@@ -210,6 +210,13 @@ regression evidence is authored but unrun.
   admitted/live module administration authority, even when dormant. The
   caller retains the user and ordered role fences; incomplete visibility
   and stale snapshot isolation fail closed. Self-service is unchanged.
+- `SeaOrmArtifactPermissionAuthorizer::authorized_keys_on` reads exact
+  runtime artifact grants only after the caller's user and role fences.
+  PostgreSQL requires READ COMMITTED and complete visibility of all five
+  joined relations, reserving their ACCESS SHARE modes with NOWAIT. Static
+  role revisions do not witness artifact grant changes; a stale snapshot
+  cannot authorize an effect. SQLite retains its existing writer fence.
+  This is not a substitute for the installation, policy or lease checks.
 - `lock_invite_role_grant_binding_on` locks all issuer membership roles and
   the requested role in stable identity order and returns their canonical
   revision binding. Static grants and role identity changes advance the role
