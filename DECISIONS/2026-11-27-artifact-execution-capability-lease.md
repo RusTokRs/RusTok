@@ -333,3 +333,18 @@ lock ordering.
 
 The existing PostgreSQL BEFORE gate/AFTER witness order is retained. Migration
 `m20261201_000218_require_registry_witness_effect` refuses a release change if a required platform fence insert or witness insert/update is suppressed. It verifies the returned PostgreSQL successor, rejects active RLS on the internal fence/witness tables and checks SQLite row effects under the serialized writer. Missing/invalid live witnesses block migration rather than being reseeded. This does not reconstruct already lost history, prohibit all maintenance DML, or prove global lock freedom. Regression sources unrun.
+
+## All activation scopes share the platform gate (2026-12-01)
+
+The canonical activation owner reserves the UPSERT's PostgreSQL relation mode
+(ROW EXCLUSIVE NOWAIT) and any existing exact fence row (FOR UPDATE NOWAIT)
+after the platform advisory gate. This prevents a maintenance table/tuple
+lock from introducing a late wait beneath the slug. Active RLS on the fence
+relation is rejected. Migration `m20261201_000220_fence_all_activation_scopes` extends the existing nonblocking
+platform advisory guard to raw tenant fence INSERT/UPDATE as well: a first
+birth cannot wait on a tenant unique key while holding an uncoordinated
+scope. Normal canonical callers still wait for the platform advisory gate;
+only late relation/tuple contention fails immediately. Roll back the complete
+transaction before retrying. No generation reset or SQLite behavior change.
+Drain old writers before migration. This does not certify global deadlock
+freedom or protect privileged DDL. PostgreSQL source regression unrun.

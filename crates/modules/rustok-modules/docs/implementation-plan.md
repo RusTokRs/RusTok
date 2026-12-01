@@ -3739,6 +3739,7 @@ worker/restart and Outbox/Iggy failure recovery. See the [API](../CRATE_API.md#s
 
 - Registry witness effect integrity: migration `m20261201_000218_require_registry_witness_effect` verifies actual fence creation and witness advancement, rejects suppressed effects and incomplete PostgreSQL RLS visibility, and validates extant release witnesses at cutover without repair. SQLite and opt-in PostgreSQL regression sources cover suppressed insert/update/delete effects and successful replay of release lifecycle changes. Execution pending.
 
+- Activation scope fence ordering: migration `m20261201_000220_fence_all_activation_scopes` extends the platform advisory gate to raw tenant fence births/updates. Canonical UPSERT reserves ROW EXCLUSIVE and any existing row with NOWAIT; active RLS denies. Normal advisory serialization remains, SQLite unchanged. PostgreSQL source regression covers late relation/tuple contention and raw tenant fence birth/update; execution pending.
 - Durable security epoch integrity: migration 000102 validates the existing
   singleton under writer admission, rejects ordinary SQL reset/removal/reinsert,
   non-successor updates and metadata-only changes. Exact unchanged updates

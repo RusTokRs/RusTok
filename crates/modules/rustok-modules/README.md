@@ -318,6 +318,13 @@ active RLS on the fence/witness tables; SQLite verifies affected witness rows
 and required row existence. Missing live release witnesses block cutover;
 no historical repair or reseeding is attempted. Source regressions are unrun.
 
+Migration `m20261201_000220_fence_all_activation_scopes` closes late PostgreSQL activation relation/row waits and
+raw tenant fence birth/update outside the platform slug gate. Canonical
+advisory serialization remains blocking, but the eventual UPSERT relation
+and existing tuple are reserved with NOWAIT and incomplete RLS visibility
+denies. Roll back the entire transaction on contention; drain old writers
+for rollout. SQLite unchanged. Source regression unrun.
+
 Security epoch migration 000102 protects the existing singleton from ordinary
 SQL deletion, replacement, reset, skipped successors and metadata-only changes.
 Exact no-op updates remain legal for SQLite writer admission. The baseline is

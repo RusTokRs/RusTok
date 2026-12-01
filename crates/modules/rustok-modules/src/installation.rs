@@ -7340,16 +7340,45 @@ pub(crate) async fn acquire_artifact_activation_lock<C: ConnectionTrait>(
         ModuleInstallationScope::Platform => ("platform", "platform".to_string()),
         ModuleInstallationScope::Tenant { tenant_id } => ("tenant", tenant_id.to_string()),
     };
-    // PostgreSQL registry row triggers must never wait for a platform
-    // fence after taking a release row lock. Take the matching transaction
-    // advisory gate before even the first insertion of the permanent row.
-    // Keep the key expression in sync with migration 000098.
-    if backend == SupportedBackend::Postgres && scope_kind == "platform" {
+    // Both platform and tenant rows share the slug's advisory gate. The
+    // canonical platform-first caller already owns it for tenant admission;
+    // reacquisition is transaction-local. Raw fence births use the same
+    // nonblocking gate, including tenant rows.
+    if backend == SupportedBackend::Postgres {
         connection
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 "SELECT pg_advisory_xact_lock(hashtextextended('rustok:module-artifact-platform:' || CAST($1 AS TEXT), 0))",
                 vec![slug.into()],
+            ))
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        // Reserve the eventual UPSERT relation mode without waiting. A
+        // maintenance transaction may hold the table and be waiting for
+        // our slug gate. Also avoid waiting on an explicit tuple lock
+        // acquired outside the canonical slug-first protocol.
+        connection
+            .execute_unprepared("LOCK TABLE module_artifact_activation_locks IN ROW EXCLUSIVE MODE NOWAIT")
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let visibility = connection
+            .query_one_raw(Statement::from_string(
+                backend.db_backend(),
+                "SELECT row_security_active('module_artifact_activation_locks'::regclass) AS restricted",
+            ))
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+            .ok_or_else(|| ModuleInstallationError::Store("artifact activation fence visibility unavailable".into()))?;
+        if visibility.try_get::<bool>("", "restricted")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+        {
+            return Err(ModuleInstallationError::Store("artifact activation fence visibility incomplete".into()));
+        }
+        connection
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                "SELECT 1 AS present FROM module_artifact_activation_locks WHERE scope_kind = $1 AND scope_tenant_key = $2 AND slug = $3 FOR UPDATE NOWAIT",
+                vec![scope_kind.into(), scope_tenant_key.clone().into(), slug.into()],
             ))
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;

@@ -1198,6 +1198,12 @@ Both backends preserve fence identities and allow only generation zero at
 birth, unchanged generation or an exact successor thereafter; deletion,
 truncation (PostgreSQL), reset and SQLite replacement are denied. SQLite
 lock reservation and registry witness triggers insert only absent fence rows.
+Migration `m20261201_000220_fence_all_activation_scopes` extends the same nonblocking platform advisory gate
+to tenant fence births and updates. The canonical reservation takes the
+eventual ROW EXCLUSIVE relation mode and the existing exact fence row with
+NOWAIT after the slug gate; active RLS fails closed. Normal slug serialization
+remains blocking. Late contention requires whole-transaction rollback.
+SQLite is unchanged; drain old writers at rollout. PostgreSQL regression unrun.
 Existing generations are retained, not reset or backfilled. A direct exact
 successor can still conservatively invalidate evidence; it is not supported
 as a serving-state writer. Stop old SQLite writers before migration because
