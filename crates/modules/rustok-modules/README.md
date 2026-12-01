@@ -311,7 +311,12 @@ witnesses, so implicit deletes cannot bypass the continuity trigger or destroy
 receipts. PostgreSQL release triggers fail rather than wait for contended
 activation/witness relation locks or an existing witness row. This is a DML
 integrity fence, not protection against privileged DDL or database restoration.
-Source regressions are unrun.
+Migration `m20261201_000218_require_registry_witness_effect` requires actual platform
+fence birth and registry witness advancement to succeed in the same statement
+as a release change. PostgreSQL verifies the returned successor and rejects
+active RLS on the fence/witness tables; SQLite verifies affected witness rows
+and required row existence. Missing live release witnesses block cutover;
+no historical repair or reseeding is attempted. Source regressions are unrun.
 
 Security epoch migration 000102 protects the existing singleton from ordinary
 SQL deletion, replacement, reset, skipped successors and metadata-only changes.

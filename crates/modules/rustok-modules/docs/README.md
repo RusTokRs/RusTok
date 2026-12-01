@@ -1182,6 +1182,12 @@ UPDATE. Direct monotonic witness advancement can only invalidate
 old evidence; it is not a supported release writer. PostgreSQL raw witness
 writes share the nonblocking slug advisory gate. The release guards also
 acquire their required table locks and existing witness row without waiting.
+Migration `m20261201_000218_require_registry_witness_effect` verifies that the fence and witness writes
+actually occurred; suppressed writes abort the release statement on both
+backends. PostgreSQL rejects active RLS on these internal tables and checks
+UPDATE/INSERT RETURNING against the expected successor. SQLite checks affected
+rows and required row existence under the writer. Cutover rejects missing or
+invalid witnesses for extant releases; it cannot reconstruct missed history.
 Migration 000107 closes a remaining bypass at the activation fence itself:
 platform row birth and updates also try the same PostgreSQL advisory gate,
 including direct SQL, before a conflicting unique-key insert can wait.

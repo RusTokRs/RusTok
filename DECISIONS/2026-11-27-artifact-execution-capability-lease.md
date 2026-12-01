@@ -328,3 +328,8 @@ metadata-only heartbeat writes. Existing FK actions remain authoritative;
 missing or invisible parents reject, and 55P03 requires a fresh transaction.
 This does not certify arbitrary SQL, other owner receipts, or full Auth/RBAC
 lock ordering.
+
+### Registry witness effect integrity (2026-12-01)
+
+The existing PostgreSQL BEFORE gate/AFTER witness order is retained. Migration
+`m20261201_000218_require_registry_witness_effect` refuses a release change if a required platform fence insert or witness insert/update is suppressed. It verifies the returned PostgreSQL successor, rejects active RLS on the internal fence/witness tables and checks SQLite row effects under the serialized writer. Missing/invalid live witnesses block migration rather than being reseeded. This does not reconstruct already lost history, prohibit all maintenance DML, or prove global lock freedom. Regression sources unrun.

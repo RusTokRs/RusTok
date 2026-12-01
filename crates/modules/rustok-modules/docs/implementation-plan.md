@@ -3737,6 +3737,8 @@ worker/restart and Outbox/Iggy failure recovery. See the [API](../CRATE_API.md#s
   contention evidence remain pending. Privileged DDL/restore and remaining
   cross-owner lock ordering are not covered by this change.
 
+- Registry witness effect integrity: migration `m20261201_000218_require_registry_witness_effect` verifies actual fence creation and witness advancement, rejects suppressed effects and incomplete PostgreSQL RLS visibility, and validates extant release witnesses at cutover without repair. SQLite and opt-in PostgreSQL regression sources cover suppressed insert/update/delete effects and successful replay of release lifecycle changes. Execution pending.
+
 - Durable security epoch integrity: migration 000102 validates the existing
   singleton under writer admission, rejects ordinary SQL reset/removal/reinsert,
   non-successor updates and metadata-only changes. Exact unchanged updates
