@@ -101,13 +101,28 @@ UI remain deferred until matching owner contracts are implemented.
   idempotency keys, expected revisions, locale, channel, claims, roles, or correlation ids;
 - missing/error owner state must not be converted into implicit allow.
 
+## Known Limitations / Pending Implementation
+
+- Raw contract deserialization failures have no trusted candidate envelope identity or
+  canonical payload. The neutral poison receipt can preserve exact broker bytes and the
+  worker can commit the exact Iggy cursor after its terminal poison result, but it cannot
+  safely write a generic Outbox retention ACK. A matching Social Graph source event
+  therefore remains retained for operator reconciliation; the connector delivery UUID
+  must never be treated as the source event UUID. Schema-validation failures are
+  different: when an envelope decoded, its candidate tenant/UUID/type/payload is retained
+  and accepted only after exact comparison with the canonical Outbox row.
+
 ## Verification
 
 ```bash
 cargo check -p rustok-events --all-targets
 cargo test -p rustok-events --test social_graph_contracts -- --nocapture
 cargo run -p rustok-events --example event_contract_digests
+cargo check -p rustok-index --all-targets
 cargo check -p rustok-social-graph --all-targets
+cargo check -p rustok-social-graph --features index-consumer --all-targets
+cargo test -p rustok-social-graph --features index-consumer index_consumer::tests -- --nocapture
+cargo test -p rustok-social-graph --features index-consumer index_dlq_receipt::tests -- --nocapture
 cargo check -p rustok-social-graph --features graphql --all-targets
 cargo check -p rustok-social-graph-cli --all-targets
 cargo test -p rustok-social-graph-cli -- --nocapture
