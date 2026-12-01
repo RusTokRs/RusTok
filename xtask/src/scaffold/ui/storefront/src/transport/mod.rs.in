@@ -1,14 +1,23 @@
 mod graphql_adapter;
 mod native_server_adapter;
 
+use rustok_ui_transport::{UiTransportPath, UiTransportResult, execute_selected_transport};
+
 use crate::model::{Route, View};
 
-pub(crate) async fn load(route: Route, locale: Option<String>) -> Result<View, String> {
-    if cfg!(any(feature = "ssr", feature = "hydrate")) {
-        native_server_adapter::load_public_records(route, locale)
-            .await
-            .map_err(|error| error.to_string())
+pub(crate) async fn load(route: Route, locale: Option<String>) -> UiTransportResult<View> {
+    let path = if cfg!(any(feature = "ssr", feature = "hydrate")) {
+        UiTransportPath::NativeServer
     } else {
-        graphql_adapter::load(route, locale).await
-    }
+        UiTransportPath::Graphql
+    };
+    let native_route = route.clone();
+    let native_locale = locale.clone();
+    execute_selected_transport(
+        "__SLUG__/storefront",
+        path,
+        move || native_server_adapter::load_public_records(native_route, native_locale),
+        move || graphql_adapter::load(route, locale),
+    )
+    .await
 }

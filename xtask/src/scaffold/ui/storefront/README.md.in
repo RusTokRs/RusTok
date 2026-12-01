@@ -4,7 +4,8 @@ Leptos public listing, ranked search and published record detail for `__SLUG__`.
 The host mounts the manifest route at `/{locale}/modules/__ROUTE__` for enabled tenants.
 Index continuation cursors and search page numbers use separate URL parameters.
 SSR and hydration select native server functions. Headless/CSR selects the
-owner's public GraphQL documents. All public reads check the current channel
+owner's public GraphQL documents. The facade uses `rustok-ui-transport` to
+preserve the selected path in errors. All public reads check the current channel
 and tenant discovery policy.
 
 For another display field, extend the owner response and operation documents
