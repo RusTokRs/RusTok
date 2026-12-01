@@ -79,6 +79,18 @@ these surfaces.
    consumer ACK contract; an Iggy cursor ACK is not automatically bridged to
    that receipt.
 
+   The Social Graph Index consumer now registers
+   `social_graph.relation.state_changed` before opening its Iggy group. Its
+   Index inbox/projection and exact tenant/type/payload-verified Outbox ACK share
+   one SQL transaction. Decoded DLQ receipt publication and the same ACK also
+   share one transaction. Schema-validation poison may release retention only
+   when its candidate envelope payload matches the canonical source row. Raw
+   deserialization failures still have no trusted candidate envelope and do
+   not release a Social Graph Outbox hold. This closes only the Social Graph
+   consumer slice; other remote consumers still require an owner-by-owner
+   retention decision and bridge. Source changes remain unverified until
+   scoped Rust and PostgreSQL/Iggy execution.
+
    **Depends on:** server event transport, `rustok-core` acknowledged dispatcher,
    remote consumer owners, and projection recovery contracts.
    **Done when:** local handler retry/idempotency and crash/restart behavior are
@@ -142,7 +154,7 @@ these surfaces.
 - Fixed in this pass: `P0 tenant isolation and authorization: tenant admins can no longer select or inspect another tenant's DLQ events; replay now requires logs:manage and a tenant-qualified event lookup; native operational counters require tenant context and are tenant-scoped`
 - Remaining risks or blockers: `P1: local module handlers are awaited before relay settlement but remain at-least-once without per-handler receipts; remote Iggy cursor ACK is owner-owned and not automatically bridged to generic Outbox retention receipts; crash/restart and projection idempotency runtime evidence remains pending`
 - Evidence: `server event_transport_factory source regressions cover awaited root/sealed handlers, primary checkpoint reuse on local retry, and failure propagation; scripts/verify/verify-outbox-dlq-tenant-rbac.mjs remains part of npm run verify:outbox:fba; same-SHA Actions are required before merge`
-- Next action: `verify local handler idempotency and crash/restart behavior; define the owner-receipt -> exact Iggy cursor ACK -> generic Outbox retention ACK bridge for remote consumers that require it; then run relay and restart E2E evidence`
+- Next action: `review remaining remote consumer owners for retention obligations; close unattributable raw poison reconciliation; then execute local handler idempotency, relay, broker restart and exact-cursor ACK evidence`
 - Resume command: `node scripts/verify/verify-outbox-dlq-tenant-rbac.mjs && npm run verify:outbox:fba && cargo test -p rustok-outbox && cargo test -p rustok-server admin_events`
 
 ## Unconditional publication row admission (2026-11-01; source only)
@@ -1261,3 +1273,31 @@ must persist a terminal receipt before acknowledging the exact broker cursor;
 Outbox retention protection additionally requires registering and acknowledging
 through the generic Outbox consumer contract. No generic Iggy-to-Outbox ACK
 bridge is implied by broker publication or by the local handler ACK path.
+
+
+## Remote consumer retention acknowledgement bridge (2026-12-01; source only)
+
+The optional Social Graph Index Iggy consumer now owns one required Outbox
+consumer registration for the exact sealed event type
+`social_graph.relation.state_changed`. Registration completes before the
+persistent Iggy group opens, so retention cannot race an unregistered worker.
+
+For validated relation events, `PostgresMutationStore::apply_in_transaction`
+commits the Index inbox/projection and exact tenant/type/payload-verified
+`OutboxConsumer::acknowledge_contract_envelope_in_transaction` receipt in
+one database transaction. Decoded poison settlement similarly commits the
+owner DLQ receipt and exact Outbox ACK together. Both paths commit the Outbox
+ACK before the exact Iggy cursor is acknowledged; acknowledgement-only
+recovery rechecks the exact source payload idempotently.
+
+Schema-validation decode failures retain a candidate envelope tenant/UUID/type
+and payload, and release retention only after the canonical `sys_events` row
+matches all four. Raw deserialization failures have no candidate envelope and
+therefore cannot release a Social Graph retention hold; their connector
+delivery UUID is not a domain event identity. The source row remains retained
+for reconciliation rather than being guessed or silently acknowledged.
+
+This is one owner integration, not proof that every remote consumer is
+registered. Other remote consumer owners and the raw-deserialization
+reconciliation path remain open. No Rust compilation, SQLite/PostgreSQL
+integration run, or live Iggy restart evidence is claimed.
