@@ -43,9 +43,18 @@ Per ADR `2026-11-12-mobile-admin-business-operator-boundary.md`, `rustok_admin_m
   propagate a redacted error. One manager coalesces overlapping reads; the
   service refuses a second operation on its last submitted token. Access
   expiry is exclusive and uses a conservative request-start deadline.
-  This is in-process protection, not durable recovery across app restarts
-  or coordination between independently constructed managers/stores.
-  Regression sources authored, not executed.
+  The session store owns a non-reused revision and an atomic one-attempt
+  refresh claim. Both successful and rejected responses settle conditionally
+  against that revision; local logout/login supersedes any pending response,
+  including clear/reinsert of the same token. A changed revision raises
+  AuthSessionSuperseded instead of returning a stale or unrelated identity.
+  Independently created managers sharing the same store cannot submit
+  competing refresh operations; an unconfirmed attempt retains its claim.
+  Store implementations must provide atomic claim/settlement, not a read
+  followed by a write. The shipped store remains in-memory: this does not
+  provide server-side logout, durable recovery across app restarts, or
+  coordination across separate stores/processes. Regression sources
+  authored, not executed.
 - Storefront catalog/cart GraphQL verifier ties Flutter operation documents to existing server storefront/search APIs and the commerce runtime parity test flow.
 
 ## Regenerate mobile manifests
