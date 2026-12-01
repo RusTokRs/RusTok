@@ -1186,6 +1186,15 @@ slug, header name or private validator detail is interpolated into the
 response body. This mirrors the already sanitized tenant-context load
 error surface and leaves internal typed errors intact.
 
+Subdomain resolution selects the longest matching configured base domain
+before validating the tenant label, regardless of typed settings order.
+A host exactly equal to any configured base is reserved and never resolves
+as a tenant beneath a broader base. Nested labels beneath the selected
+base remain invalid; they do not fall back to another base. This preserves
+the existing case-insensitive, segment-delimited host contract and the
+single-label rule for both deserialized and directly constructed settings.
+Unit and middleware integration regression sources are unrun.
+
 The HTTP root trace span now rejects malformed or oversized
 client-supplied `x-request-id`, `x-correlation-id` and W3C
 `traceparent` values. Only canonical UUID/32-hex correlation

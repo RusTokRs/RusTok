@@ -37,3 +37,13 @@ deletion and cascades; ordinary DML cannot reuse it or mutate the UUID.
 Slug/domain remain routing identifiers and can be reused with a new UUID.
 Previously deleted IDs cannot be recovered during backfill; database restore
 and privileged DDL remain separate trust boundaries. Source tests unrun.
+
+## Overlapping subdomain bases (2026-12-01)
+
+The canonical resolver selects the longest case-insensitive, label-delimited
+matching base before interpreting the tenant label. Configuration order and
+prior deserializer sorting are not routing authority. An exact configured
+base is reserved even if it is also a single label beneath a broader base;
+reject it without selecting a tenant. Reject multiple tenant labels beneath
+the selected base without retrying a broader match. No persistence or
+handshake contract changes. Unit and mounted middleware sources are unrun.

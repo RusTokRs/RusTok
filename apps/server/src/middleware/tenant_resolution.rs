@@ -429,43 +429,58 @@ pub(crate) fn subdomain_identifier(
     host: &str,
     base_domains: &[String],
 ) -> Result<String, TenantResolutionError> {
+    // Select the most specific matching base before interpreting the tenant
+    // label. Typed runtime settings need not have passed through the JSON
+    // loader's length sort. An exact configured base must never be treated
+    // as a tenant under a shorter configured base.
+    let mut selected: Option<(&str, &String, usize)> = None;
     for base_domain in base_domains {
         let normalized_base = base_domain
             .trim()
             .strip_suffix('.')
             .unwrap_or(base_domain.trim());
-        if host.eq_ignore_ascii_case(normalized_base) {
-            return Err(TenantResolutionError::BaseDomainRequiresTenantSlug {
-                host: host.to_string(),
-                base_domain: base_domain.clone(),
-            });
-        }
-
-        let suffix = format!(".{normalized_base}");
-        // Never byte-slice an untrusted host at a potentially invalid UTF-8
-        // boundary. The normal host validator restricts production input,
-        // but this helper must remain safe even for a raw malformed string.
-        let Some(suffix_start) = host.len().checked_sub(suffix.len()) else {
-            continue;
-        };
-        let Some(tail) = host.get(suffix_start..) else {
-            continue;
-        };
-        if suffix_start > 0 && tail.eq_ignore_ascii_case(&suffix) {
-            let candidate = &host[..suffix_start];
-            if candidate.is_empty() || candidate.contains('.') {
-                return Err(TenantResolutionError::NestedSubdomain {
-                    host: host.to_string(),
-                    base_domain: base_domain.clone(),
-                });
+        let candidate = if host.eq_ignore_ascii_case(normalized_base) {
+            ""
+        } else {
+            let suffix = format!(".{normalized_base}");
+            // Check the UTF-8 boundary before slicing an untrusted host.
+            let Some(suffix_start) = host.len().checked_sub(suffix.len()) else {
+                continue;
+            };
+            let Some(tail) = host.get(suffix_start..) else {
+                continue;
+            };
+            if suffix_start == 0 || !tail.eq_ignore_ascii_case(&suffix) {
+                continue;
             }
-            return Ok(candidate.to_ascii_lowercase());
+            &host[..suffix_start]
+        };
+        if selected
+            .as_ref()
+            .is_none_or(|(_, _, length)| normalized_base.len() > *length)
+        {
+            selected = Some((candidate, base_domain, normalized_base.len()));
         }
     }
 
-    Err(TenantResolutionError::NoBaseDomainMatch {
-        host: host.to_string(),
-    })
+    let Some((candidate, base_domain, _)) = selected else {
+        return Err(TenantResolutionError::NoBaseDomainMatch {
+            host: host.to_string(),
+        });
+    };
+    if candidate.is_empty() {
+        return Err(TenantResolutionError::BaseDomainRequiresTenantSlug {
+            host: host.to_string(),
+            base_domain: base_domain.clone(),
+        });
+    }
+    if candidate.contains('.') {
+        return Err(TenantResolutionError::NestedSubdomain {
+            host: host.to_string(),
+            base_domain: base_domain.clone(),
+        });
+    }
+    Ok(candidate.to_ascii_lowercase())
 }
 
 pub(crate) fn resolve_explicit_slug(
@@ -856,6 +871,37 @@ mod tests {
             subdomain_identifier("a.b.example.test", &domains),
             Err(TenantResolutionError::NestedSubdomain { .. })
         ));
+    }
+
+    #[test]
+    fn subdomain_resolution_selects_most_specific_base_independent_of_order() {
+        for domains in [
+            vec!["example.test".to_string(), "Division.Example.Test.".to_string()],
+            vec!["Division.Example.Test.".to_string(), "example.test".to_string()],
+        ] {
+            assert_eq!(
+                subdomain_identifier("store.division.example.test", &domains).unwrap(),
+                "store"
+            );
+            assert_eq!(
+                subdomain_identifier("store.example.test", &domains).unwrap(),
+                "store"
+            );
+            assert!(matches!(
+                subdomain_identifier("division.example.test", &domains),
+                Err(TenantResolutionError::BaseDomainRequiresTenantSlug { base_domain, .. })
+                    if base_domain == "Division.Example.Test."
+            ));
+            assert!(matches!(
+                subdomain_identifier("a.b.division.example.test", &domains),
+                Err(TenantResolutionError::NestedSubdomain { base_domain, .. })
+                    if base_domain == "Division.Example.Test."
+            ));
+            assert!(matches!(
+                subdomain_identifier("store.notexample.test", &domains),
+                Err(TenantResolutionError::NoBaseDomainMatch { .. })
+            ));
+        }
     }
 
     #[test]

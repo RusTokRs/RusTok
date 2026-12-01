@@ -20,7 +20,7 @@ Request-derived profiles use the typed `tenant.resolution` value:
 
 - `header`: resolve from `tenant.header_name`, with the compatibility `X-Tenant-Slug` assertion supported.
 - `host` and `domain`: resolve from the validated effective host.
-- `subdomain`: extract a tenant identifier only beneath an explicitly configured `tenant.base_domains` entry.
+- `subdomain`: select the most specific (longest matching) explicitly configured `tenant.base_domains` entry, independent of list order, then extract exactly one tenant label. An exact configured base is never a tenant, even when nested under another configured base. Reject nested labels without falling back to a less-specific base.
 
 Unknown modes fail configuration deserialization. There is no catch-all runtime fallback.
 
