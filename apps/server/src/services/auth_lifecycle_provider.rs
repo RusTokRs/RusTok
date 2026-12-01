@@ -324,10 +324,23 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         name: Option<String>,
     ) -> Result<AuthUserRecord, AuthLifecycleMutationError> {
         let user_id = Self::require_direct_user_id(context)?;
+        let session_id = Self::require_direct_session_id(context)?;
+        let authority = crate::services::rbac_request_scope::credential_for(
+            &context.tenant_id, &user_id,
+        )
+        .flatten()
+        .and_then(|evidence| evidence.typed())
+        .filter(|authority| matches!(
+            authority,
+            rustok_auth::CredentialAuthority::DirectSession { session_id: admitted, .. }
+                if *admitted == session_id
+        ))
+        .ok_or(AuthLifecycleMutationError::Unauthorized)?;
         let updated = AuthLifecycleService::update_profile_runtime(
             &self.runtime_ctx,
             context.tenant_id,
             user_id,
+            authority,
             name,
         )
         .await

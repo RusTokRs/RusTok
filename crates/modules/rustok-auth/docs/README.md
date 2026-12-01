@@ -738,6 +738,16 @@ admission time. The code's own expiry is checked before commit and after its
 acknowledgement; no code is published if the gate closes after commit (the
 committed grant cannot be rolled back at that point). Non-browser bearer
 authorization also uses this gate without gaining consent-grant authority.
+Self-service profile updates require the original admitted direct-session
+evidence (session ID, access deadline and account recovery revision). REST
+binds it from the common extractor; the GraphQL lifecycle provider binds it
+from the exact authenticated request scope. The profile transaction fences
+active tenant, user and current session in that order, rejects stale or
+expired evidence, and rechecks the deadline after the transactional event.
+Omitted and unchanged names cause no profile update or event; a supplied
+blank name clears the name. This is a profile effect fence, not global
+cancellation of admitted requests. Source regressions are authored, unrun.
+
 Direct registration, login and refresh preserve final tenant-admission denial
 across transports: REST returns not found; the lifecycle port returns
 `TenantUnavailable`, which GraphQL maps to a generic `NOT_FOUND` without

@@ -810,6 +810,16 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   Regression assertions cover a stale grant observation and mismatched
   prepared lineage. Source regressions unrun.
 
+- Self-service profile admission: REST and the host lifecycle provider pass
+  the admitted direct session, original access deadline and account recovery
+  revision to the profile transaction. The GraphQL adapter requires matching
+  authenticated scope evidence, not just a user or session UUID. Tenant, user
+  and session are fenced in that order; the original deadline is rechecked
+  after the transactional event. Unchanged/omitted names produce no profile
+  update or event. Source regressions authored, unrun; PostgreSQL contention
+  and mounted transport evidence remain pending. Password and other
+  self-service mutation boundaries require separate review.
+
 - Direct-session tenant admission error parity: the host lifecycle adapter
   now handles the tenant-inactive service error exhaustively and preserves
   the non-disclosing not-found result through the typed Auth port and GraphQL.

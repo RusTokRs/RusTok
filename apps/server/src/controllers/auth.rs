@@ -1008,11 +1008,22 @@ async fn update_profile(
     Json(params): Json<UpdateProfileParams>,
 ) -> Result<Response> {
     tracing::debug!(user_id = %current.user.id, "auth::update_profile entry");
+    if current.principal_kind != rustok_api::AuthPrincipalKind::DirectUser
+        || current.user.tenant_id != tenant.id
+    {
+        return Err(Error::from(AuthLifecycleError::InvalidCredentials));
+    }
+    let authority = rustok_auth::CredentialAuthority::DirectSession {
+        session_id: current.session_id,
+        expires_at: current.access_token_expires_at,
+        recovery_revision: current.user.recovery_revision,
+    };
     let runtime_ctx = ctx.runtime_ctx();
     let user = AuthLifecycleService::update_profile_runtime(
         runtime_ctx,
         tenant.id,
         current.user.id,
+        authority,
         params.name,
     )
     .await

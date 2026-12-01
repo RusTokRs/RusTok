@@ -1,5 +1,5 @@
 use crate::error::Error;
-use rustok_auth::AuthRefreshRetryKey;
+use rustok_auth::{AuthRefreshRetryKey, CredentialAuthority};
 use rustok_events::DomainEvent;
 
 use chrono::{Duration, Utc};
@@ -611,46 +611,73 @@ impl AuthLifecycleService {
         Ok(())
     }
 
-    #[instrument(skip(ctx, name))]
+    #[instrument(skip(ctx, authority, name))]
     pub async fn update_profile_runtime(
         ctx: &ServerRuntimeContext,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
+        authority: CredentialAuthority,
         name: Option<String>,
     ) -> std::result::Result<users::Model, AuthLifecycleError> {
-        Self::update_profile_db(ctx, tenant_id, user_id, name).await
+        Self::update_profile_db(ctx, tenant_id, user_id, authority, name).await
     }
 
     async fn update_profile_db(
         ctx: &ServerRuntimeContext,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
+        authority: CredentialAuthority,
         name: Option<String>,
     ) -> std::result::Result<users::Model, AuthLifecycleError> {
+        let CredentialAuthority::DirectSession {
+            session_id,
+            expires_at,
+            recovery_revision,
+        } = authority else {
+            return Err(AuthLifecycleError::InvalidCredentials);
+        };
+        if session_id.is_nil() || recovery_revision < 0 {
+            return Err(AuthLifecycleError::InvalidCredentials);
+        }
+        let next_name = name
+            .as_deref()
+            .map(|value| normalize_display_name(Some(value)))
+            .transpose()
+            .map_err(AuthLifecycleError::from)?;
+
+        rustok_auth::application_clock::admit_now(ctx.db()).await?;
         let tx = ctx.db().begin().await.map_err(AuthLifecycleError::from)?;
+        if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
+            return Err(AuthLifecycleError::TenantInactive);
+        }
         let user = Self::find_user_for_update_in_tx(&tx, tenant_id, user_id)
             .await?
             .ok_or(AuthLifecycleError::UserNotFound)?;
-
-        let next_name = match name {
-            Some(value) => {
-                Some(normalize_display_name(Some(&value)).map_err(AuthLifecycleError::from)?)
-            }
-            None => None,
-        };
-        let name_changed = next_name.as_ref().is_some_and(|next| user.name != *next);
-
-        let mut user_active: users::ActiveModel = user.into();
-        if let Some(next_name) = next_name {
-            user_active.name = Set(next_name);
+        if !user.is_active() {
+            return Err(AuthLifecycleError::UserInactive);
+        }
+        if user.recovery_revision != recovery_revision {
+            return Err(AuthLifecycleError::InvalidCredentials);
+        }
+        let session = Self::find_current_session_for_password_change_in_tx(
+            &tx, tenant_id, user_id, session_id,
+        )
+        .await?
+        .ok_or(AuthLifecycleError::SessionExpired)?;
+        let now = rustok_auth::application_clock::verified_now(&tx).await?;
+        if now >= expires_at
+            || !session.is_active_at(now)
+            || session.effective_expires_at() < expires_at
+        {
+            return Err(AuthLifecycleError::SessionExpired);
         }
 
-        let updated = user_active
-            .update(&tx)
-            .await
-            .map_err(AuthLifecycleError::from)?;
-
-        if name_changed {
+        // Omitted and unchanged names do not produce a profile update or event.
+        // A blank supplied name still explicitly clears the stored value.
+        let updated = if let Some(next_name) = next_name.filter(|next| user.name != *next) {
+            let mut active: users::ActiveModel = user.into();
+            active.name = Set(next_name);
+            let updated = active.update(&tx).await.map_err(AuthLifecycleError::from)?;
             Self::publish_user_event_in_tx(
                 ctx,
                 &tx,
@@ -659,8 +686,17 @@ impl AuthLifecycleService {
                 DomainEvent::UserUpdated { user_id },
             )
             .await?;
-        }
+            updated
+        } else {
+            user
+        };
 
+        // Include time spent persisting the profile and transactional event
+        // in the original credential's exclusive admission deadline.
+        let final_now = rustok_auth::application_clock::verified_now(&tx).await?;
+        if final_now >= expires_at || !session.is_active_at(final_now) {
+            return Err(AuthLifecycleError::SessionExpired);
+        }
         tx.commit().await.map_err(AuthLifecycleError::from)?;
         Ok(updated)
     }
@@ -3078,6 +3114,28 @@ mod tests {
         assert_eq!(persisted.status, UserStatus::Inactive);
     }
 
+    async fn profile_authority(
+        db: &sea_orm::DatabaseConnection,
+        user: &users::Model,
+    ) -> rustok_auth::CredentialAuthority {
+        let session = sessions::ActiveModel::new(
+            user.tenant_id,
+            user.id,
+            crate::auth::hash_refresh_token(&Uuid::new_v4().to_string()),
+            Utc::now() + Duration::hours(1),
+            None,
+            None,
+        )
+        .insert(db)
+        .await
+        .expect("profile session");
+        rustok_auth::CredentialAuthority::DirectSession {
+            session_id: session.id,
+            expires_at: Utc::now() + Duration::minutes(5),
+            recovery_revision: user.recovery_revision,
+        }
+    }
+
     #[tokio::test]
     async fn update_profile_trims_name_and_allows_clearing_with_blank_value() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
@@ -3099,10 +3157,12 @@ mod tests {
         .await
         .expect("failed to create user");
 
+        let authority = profile_authority(&db, &user).await;
         let updated = AuthLifecycleService::update_profile_db(
             &ServerRuntimeContext::new(db.clone(), Default::default()),
             tenant.id,
             user.id,
+            authority.clone(),
             Some("   Updated Name   ".to_string()),
         )
         .await
@@ -3114,12 +3174,75 @@ mod tests {
             &ServerRuntimeContext::new(db.clone(), Default::default()),
             tenant.id,
             user.id,
+            authority.clone(),
             Some("   ".to_string()),
         )
         .await
         .expect("blank profile name should clear value");
 
         assert_eq!(cleared.name, None);
+        let unchanged = AuthLifecycleService::update_profile_db(
+            &ServerRuntimeContext::new(db.clone(), Default::default()),
+            tenant.id,
+            user.id,
+            authority,
+            None,
+        )
+        .await
+        .expect("omitted name should succeed without a profile write");
+        assert_eq!(unchanged.updated_at, cleared.updated_at);
+    }
+
+    #[tokio::test]
+    async fn profile_update_rejects_stale_direct_authority_without_mutation() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Profile fence", "profile-fence")
+            .insert(&db).await.expect("tenant");
+        let user = AuthLifecycleService::create_user_db(
+            &db, tenant.id, "profile-fence@example.com", "Password123!",
+            Some("Original".to_string()), rustok_core::UserRole::Customer,
+            None, rustok_auth::MIN_PASSWORD_LENGTH_FLOOR_CHARS,
+        )
+        .await.expect("user");
+        let authority = profile_authority(&db, &user).await;
+        let rustok_auth::CredentialAuthority::DirectSession {
+            session_id, expires_at, recovery_revision,
+        } = authority.clone() else { panic!("direct session fixture") };
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+
+        for evidence in [
+            rustok_auth::CredentialAuthority::TrustedInternal,
+            rustok_auth::CredentialAuthority::DirectSession {
+                session_id: Uuid::new_v4(), expires_at, recovery_revision,
+            },
+            rustok_auth::CredentialAuthority::DirectSession {
+                session_id, expires_at: Utc::now() - Duration::seconds(1), recovery_revision,
+            },
+            rustok_auth::CredentialAuthority::DirectSession {
+                session_id, expires_at, recovery_revision: recovery_revision + 1,
+            },
+        ] {
+            let result = AuthLifecycleService::update_profile_runtime(
+                &ctx, tenant.id, user.id, evidence, Some("Denied".to_string()),
+            ).await;
+            assert!(matches!(
+                result,
+                Err(AuthLifecycleError::InvalidCredentials | AuthLifecycleError::SessionExpired)
+            ));
+        }
+
+        sessions::Entity::update_many()
+            .col_expr(sessions::Column::RevokedAt, sea_orm::sea_query::Expr::value(Utc::now()))
+            .filter(sessions::Column::Id.eq(session_id))
+            .exec(&db).await.expect("revoke proving session");
+        let result = AuthLifecycleService::update_profile_runtime(
+            &ctx, tenant.id, user.id, authority, Some("Denied".to_string()),
+        ).await;
+        assert!(matches!(result, Err(AuthLifecycleError::SessionExpired)));
+        let persisted = users::Entity::find_by_id(user.id)
+            .one(&db).await.expect("read user").expect("user");
+        assert_eq!(persisted.name, user.name);
+        assert_eq!(persisted.updated_at, user.updated_at);
     }
 
     #[tokio::test]
@@ -3182,10 +3305,12 @@ mod tests {
         let failing = Arc::new(FailingTransport::default());
         ctx.shared_insert(failing.clone() as Arc<dyn EventTransport>);
 
+        let authority = profile_authority(&db, &user).await;
         let result = AuthLifecycleService::update_profile_runtime(
             &ctx,
             tenant.id,
             user.id,
+            authority,
             Some("Changed".to_string()),
         )
         .await;
@@ -3228,6 +3353,7 @@ mod tests {
             &ServerRuntimeContext::new(db.clone(), Default::default()),
             tenant_b.id,
             user.id,
+            profile_authority(&db, &user).await,
             Some("Should fail".to_string()),
         )
         .await;
