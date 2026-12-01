@@ -298,3 +298,19 @@ lock. No schema or permission grant changes. Direct SQL metadata writers and
 arbitrary scoped definition DML are not certified by this gate. A continuity
 preview is still not transfer authority: actual grant carry/reconciliation
 and guarded rollback remain unwired. Regression sources authored, unrun.
+
+## Artifact grant state confirmation (2026-12-01)
+
+Before a new assignment receipt is reserved, the owner observes the exact
+role/definition grant under the existing identity fences. PostgreSQL reserves
+ROW EXCLUSIVE NOWAIT on the grant table and requires READ COMMITTED without
+active RLS; standalone assignment explicitly starts READ COMMITTED. A true
+no-op records confirmation without grant DML. A real change must affect one
+row and the exact requested state must be observed before generation flush
+and event publication. Suppressed INSERT/DELETE is not confirmation; failure
+requires whole-transaction rollback including the receipt and its permanent
+operation-key witness. Exact completed replay still returns the original
+receipt without reapplying a grant. No schema or wire changes. This is a
+prerequisite for trustworthy grant carry, not the stable scope-grant model or
+an activation/rollback transfer implementation. SQLite regression source
+covers suppressed changes and successful reuse of the unconsumed key; unrun.

@@ -283,8 +283,14 @@ regression evidence is authored but unrun.
   exact immutable permission definition and admitted scope, validate the exact
   installation and platform-or-tenant scope before writing, record the acting
   operator, and never mutate static `role_permissions`. Actual state changes
-  reserve the existing durable permission generation before event publication;
-  no-ops and exact retries do not. Actor identity and exact permission
+  flush the existing durable permission generation before event publication;
+  no-ops and exact retries do not. New operations observe the exact grant
+  under the retained role fence, distinguish a true no-op from suppressed
+  DML, require exactly one affected row for a change and verify the requested
+  postcondition before generation flush and publication. PostgreSQL requires
+  READ COMMITTED, complete grant-table visibility and ROW EXCLUSIVE NOWAIT.
+  Failure rolls back the receipt and operation-key witness as well as the
+  grant. Actor identity and exact permission
   definition remain protected through commit;
 - `SeaOrmArtifactPermissionAuthorizer` resolves a role-derived grant only when
   tenant, user, role, exact permission definition, admitted scope, installation

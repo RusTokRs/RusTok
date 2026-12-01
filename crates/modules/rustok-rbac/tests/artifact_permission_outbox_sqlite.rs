@@ -524,6 +524,51 @@ async fn publication_failure_rolls_back_grant_and_idempotency_receipt() {
 }
 
 #[tokio::test]
+async fn suppressed_grant_and_revoke_do_not_consume_operation_key() {
+    let db = setup_database().await;
+    let tenant = Uuid::new_v4();
+    let role = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let installation = Uuid::new_v4();
+    let key = "sample.events.handle";
+    insert_role_and_actor(&db, tenant, role, actor).await;
+    insert_definition(&db, &format!("tenant:{tenant}"), installation, key).await;
+    let service = RbacArtifactPermissionAssignmentService::new(
+        db.clone(),
+        Arc::new(SqliteArtifactPermissionEventPublisher { fail: false }),
+    );
+
+    for (granted, action, previous_count, generation, idempotency_key) in [
+        (true, "INSERT", 0_i64, 1_u64, "suppressed-grant"),
+        (false, "DELETE", 1_i64, 2_u64, "suppressed-revoke"),
+    ] {
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER suppress_grant_effect BEFORE {action}
+             ON rbac_artifact_role_permissions BEGIN SELECT RAISE(IGNORE); END"
+        )).await.unwrap();
+        let request = command(
+            tenant, role, ArtifactPermissionAssignmentScope::Tenant, installation,
+            key, actor, granted, idempotency_key,
+        );
+        let error = service.assign(request.clone()).await.unwrap_err();
+        assert!(error.to_string().contains("did not affect exactly one row"), "{error}");
+        assert_eq!(table_count(&db, "rbac_artifact_role_permissions").await, previous_count);
+        assert_eq!(table_count(&db, "rbac_artifact_role_permission_operations").await, previous_count);
+        assert_eq!(table_count(&db, "rbac_artifact_operation_witnesses").await, previous_count);
+        assert_eq!(table_count(&db, "rbac_artifact_permission_events").await, previous_count);
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation);
+
+        db.execute_unprepared("DROP TRIGGER suppress_grant_effect").await.unwrap();
+        assert!(service.assign(request.clone()).await.unwrap().applied);
+        assert!(!service.assign(request).await.unwrap().applied);
+    }
+    assert_eq!(table_count(&db, "rbac_artifact_role_permissions").await, 0);
+    assert_eq!(table_count(&db, "rbac_artifact_role_permission_operations").await, 2);
+    assert_eq!(event_grants(&db).await, vec![true, false]);
+    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 3);
+}
+
+#[tokio::test]
 async fn missing_generation_rolls_back_artifact_grant_and_receipt() {
     let db = setup_database().await;
     let tenant_id = Uuid::new_v4();

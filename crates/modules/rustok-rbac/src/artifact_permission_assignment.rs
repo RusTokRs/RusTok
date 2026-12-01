@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_events::RbacArtifactPermissionEvent;
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, IsolationLevel, Statement,
     TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
@@ -116,7 +116,12 @@ impl RbacArtifactPermissionAssignmentService {
         validate_command(&command)?;
         ensure_supported_backend(self.db.get_database_backend())?;
 
-        let transaction = self.db.begin().await.map_err(database_error)?;
+        let transaction = match self.db.get_database_backend() {
+            DbBackend::Postgres => self.db
+                .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                .await,
+            _ => self.db.begin().await,
+        }.map_err(database_error)?;
         match self.assign_in_transaction(&transaction, command).await {
             Ok(result) => {
                 transaction.commit().await.map_err(database_error)?;
@@ -166,6 +171,11 @@ impl RbacArtifactPermissionAssignmentService {
             return Err(ArtifactPermissionAssignmentError::OperationRetired);
         }
 
+        // Negative state is authority too: do not confuse a suppressed DML
+        // effect or a filtered view with an already satisfied command.
+        reserve_assignment_state_write(transaction).await?;
+        let previously_granted = assignment_state_on(transaction, &artifact_permission, &command).await?;
+
         let operation_id = match insert_operation(transaction, &artifact_permission, &command)
             .await?
         {
@@ -183,11 +193,23 @@ impl RbacArtifactPermissionAssignmentService {
             }
         };
 
-        let changed = if command.granted {
-            grant_permission(transaction, &artifact_permission, &command).await?
-        } else {
-            revoke_permission(transaction, &artifact_permission, &command).await?
-        };
+        let changed = previously_granted != command.granted;
+        if changed {
+            let affected = if command.granted {
+                grant_permission(transaction, &artifact_permission, &command).await?
+            } else {
+                revoke_permission(transaction, &artifact_permission, &command).await?
+            };
+            if !affected {
+                return Err(database_error("artifact grant mutation did not affect exactly one row"));
+            }
+        }
+        // Confirm the exact postcondition even if a trigger reported a
+        // successful row effect. A receipt must not confirm an absent grant
+        // or a still-present revocation. No-op confirmations remain silent.
+        if assignment_state_on(transaction, &artifact_permission, &command).await? != command.granted {
+            return Err(database_error("artifact grant mutation did not establish the requested state"));
+        }
         if changed {
             // Flush the actual queued owner increments before taking Outbox
             // locks. A contended generation now fails before publication,
@@ -729,6 +751,56 @@ async fn resolve_artifact_permission_identity(
         })
         .transpose()?
         .ok_or(ArtifactPermissionAssignmentError::PermissionNotRegistered)
+}
+
+/// The caller already holds the actor/target role and definition fences.
+/// Grant writers share the role fence. Reserve the actual DML relation mode
+/// and require a current complete view before reading the old state.
+async fn reserve_assignment_state_write(
+    tx: &DatabaseTransaction,
+) -> Result<(), ArtifactPermissionAssignmentError> {
+    if tx.get_database_backend() == DbBackend::Postgres {
+        tx.execute_unprepared(
+            "LOCK TABLE rbac_artifact_role_permissions IN ROW EXCLUSIVE MODE NOWAIT",
+        ).await.map_err(database_error)?;
+        let row = tx.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AS complete",
+        )).await.map_err(database_error)?
+            .ok_or_else(|| database_error("artifact grant visibility unavailable"))?;
+        if !row.try_get::<bool>("", "complete").map_err(database_error)? {
+            return Err(database_error("artifact grant mutation requires current and complete visibility"));
+        }
+    }
+    Ok(())
+}
+
+async fn assignment_state_on(
+    tx: &DatabaseTransaction,
+    artifact_permission: &ArtifactPermissionIdentity,
+    command: &ArtifactRolePermissionAssignmentCommand,
+) -> Result<bool, ArtifactPermissionAssignmentError> {
+    let backend = tx.get_database_backend();
+    let row = tx.query_one_raw(Statement::from_sql_and_values(
+        backend,
+        placeholders(backend,
+            "SELECT permission_scope_key FROM rbac_artifact_role_permissions WHERE tenant_id = {tenant_id} AND role_id = {role_id} AND artifact_permission_id = {artifact_permission_id}"),
+        vec![
+            uuid_value(backend, command.tenant_id),
+            uuid_value(backend, command.role_id),
+            uuid_value(backend, artifact_permission.id),
+        ],
+    )).await.map_err(database_error)?;
+    match row {
+        None => Ok(false),
+        Some(row) => {
+            let scope: String = row.try_get("", "permission_scope_key").map_err(database_error)?;
+            if scope != artifact_permission.scope_key {
+                return Err(database_error("artifact grant has contradictory permission scope"));
+            }
+            Ok(true)
+        }
+    }
 }
 
 async fn grant_permission(
