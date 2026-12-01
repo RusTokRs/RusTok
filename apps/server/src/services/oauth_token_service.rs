@@ -179,7 +179,7 @@ impl OAuthTokenService {
             runtime.runtime_ctx().settings().features.email_verification;
         let app = resolve_client(db, tenant_id, request).await?;
 
-        let (prepared, scopes) = match request.grant_type.as_str() {
+        let (prepared, scopes, recovery) = match request.grant_type.as_str() {
             CLIENT_CREDENTIALS_GRANT => {
                 require_grant(&app, CLIENT_CREDENTIALS_GRANT)?;
                 authenticate_client(&app, request, true).await?;
@@ -202,7 +202,7 @@ impl OAuthTokenService {
                 validate_prepared_deadlines(&prepared, now, None)?;
                 commit_oauth_transaction(tx, "oauth_client_credentials").await?;
 
-                (prepared, scopes)
+                (prepared, scopes, None)
             }
             AUTHORIZATION_CODE_GRANT => {
                 require_grant(&app, AUTHORIZATION_CODE_GRANT)?;
@@ -250,7 +250,7 @@ impl OAuthTokenService {
                     &clock,
                 )
                 .await?;
-                (prepared, scopes)
+                (prepared, scopes, None)
             }
             REFRESH_TOKEN_GRANT => {
                 require_grant(&app, REFRESH_TOKEN_GRANT)?;
@@ -317,16 +317,7 @@ impl OAuthTokenService {
                     &clock,
                 )
                 .await?;
-                if let Some(window) = recovery {
-                    check_application_clock()?;
-                    prepared.ensure_publishable_signature(auth_config)?;
-                    let now = clock()?;
-                    window.ensure_live(now)?;
-                    let response = prepared.into_response(&scopes, now)?;
-                    // Recovery is not another rotation; do not extend deadlines.
-                    return Ok(response);
-                }
-                (prepared, scopes)
+                (prepared, scopes, recovery)
             }
             other => {
                 return Err(OAuthTokenProtocolError::unsupported_grant(format!(
@@ -335,12 +326,20 @@ impl OAuthTokenService {
             }
         };
 
-        // No asynchronous telemetry or database work after a confirmed
-        // one-shot commit. Recheck the local gate, signature and lifetime
-        // immediately before returning the credentials.
+        // A confirmed issuance commit does not establish that the credential
+        // is still current. Observe a fresh coherent read-only snapshot;
+        // never retry, compensate, or classify a publication failure as replay.
+        revalidate_oauth_publication(
+            db, &app, &prepared, recovery.as_ref(), require_email_verification, &clock,
+        )
+        .await?;
         check_application_clock()?;
         prepared.ensure_publishable_signature(auth_config)?;
-        prepared.into_response(&scopes, clock()?)
+        let now = clock()?;
+        if let Some(window) = recovery {
+            window.ensure_live(now)?;
+        }
+        prepared.into_response(&scopes, now)
     }
 }
 
@@ -920,13 +919,13 @@ where
 async fn ensure_single_unrevoked_refresh<C>(
     db: &C,
     current: &oauth_tokens::Model,
-    family: &RefreshTokenFamily,
+    family_id: Uuid,
 ) -> Result<(), OAuthTokenProtocolError>
 where
     C: ConnectionTrait,
 {
     let heads = OAuthTokens::find()
-        .filter(oauth_tokens::Column::FamilyId.eq(family.family_id))
+        .filter(oauth_tokens::Column::FamilyId.eq(family_id))
         .filter(oauth_tokens::Column::TokenKind.eq(oauth_tokens::TOKEN_KIND_REFRESH))
         .filter(oauth_tokens::Column::RevokedAt.is_null())
         .limit(2)
@@ -1912,6 +1911,9 @@ async fn commit_authorization_code_exchange(
 struct OAuthRecoveryWindow {
     rotated_at: chrono::DateTime<Utc>,
     deadline: chrono::DateTime<Utc>,
+    // Recovery returns the already committed refresh bearer, not the
+    // transient prepared refresh row with a newly generated ID.
+    successor: oauth_tokens::Model,
 }
 
 impl OAuthRecoveryWindow {
@@ -1987,10 +1989,11 @@ async fn recover_refresh_in_tx<C: ConnectionTrait>(
             .ok_or_else(invalid)?
             .min(successor.expires_at.with_timezone(&Utc))
             .min(absolute_deadline),
+        successor: successor.clone(),
     };
     let now = verify_application_clock(db, clock).await?;
     window.ensure_live(now)?;
-    ensure_single_unrevoked_refresh(db, &successor, family).await?;
+    ensure_single_unrevoked_refresh(db, &successor, family.family_id).await?;
     let now = verify_application_clock(db, clock).await?;
     window.ensure_live(now)?;
     validate_prepared_deadlines(prepared, now, Some(absolute_deadline))?;
@@ -2006,7 +2009,7 @@ async fn recover_refresh_in_tx<C: ConnectionTrait>(
         })?;
     // The access insert must not change or remove the proven refresh head.
     // Re-read the exact persisted successor before settling recovery.
-    ensure_single_unrevoked_refresh(db, &successor, family).await?;
+    ensure_single_unrevoked_refresh(db, &successor, family.family_id).await?;
     verify_prepared_token_row(db, &prepared.access_model).await?;
     verify_oauth_token_row(db, stale).await?;
     let now = verify_application_clock(db, clock).await?;
@@ -2127,7 +2130,7 @@ async fn commit_refresh_rotation(
         now,
         Some(refresh_family_deadline(family.created_at)?),
     )?;
-    ensure_single_unrevoked_refresh(&tx, &stored, &family).await?;
+    ensure_single_unrevoked_refresh(&tx, &stored, family.family_id).await?;
     if stored.revoked_at.is_some() && allow_recovery {
         // Preflight admitted a live predecessor or a rotated one in grace.
         // If the request ages out while waiting, refuse recovery without
@@ -2265,18 +2268,154 @@ async fn verify_oauth_token_row(
     Ok(())
 }
 
+fn expected_prepared_token_row(
+    backend: DbBackend,
+    prepared: &oauth_tokens::ActiveModel,
+) -> Result<oauth_tokens::Model, OAuthTokenProtocolError> {
+    let mut expected: oauth_tokens::Model = prepared.clone().try_into_model().map_err(|_| {
+        OAuthTokenProtocolError::server_error("Incomplete prepared OAuth token settlement")
+    })?;
+    expected.created_at = oauth_persisted_timestamp(backend, expected.created_at)?;
+    expected.updated_at = oauth_persisted_timestamp(backend, expected.updated_at)?;
+    expected.expires_at = oauth_persisted_timestamp(backend, expected.expires_at)?;
+    Ok(expected)
+}
+
 async fn verify_prepared_token_row(
     db: &impl ConnectionTrait,
     prepared: &oauth_tokens::ActiveModel,
 ) -> Result<(), OAuthTokenProtocolError> {
-    let mut expected: oauth_tokens::Model = prepared.clone().try_into_model().map_err(|_| {
-        OAuthTokenProtocolError::server_error("Incomplete prepared OAuth token settlement")
-    })?;
-    let backend = db.get_database_backend();
-    expected.created_at = oauth_persisted_timestamp(backend, expected.created_at)?;
-    expected.updated_at = oauth_persisted_timestamp(backend, expected.updated_at)?;
-    expected.expires_at = oauth_persisted_timestamp(backend, expected.expires_at)?;
+    let expected = expected_prepared_token_row(db.get_database_backend(), prepared)?;
     verify_oauth_token_row(db, &expected).await
+}
+
+/// A single transaction snapshot brackets every post-commit authority read.
+/// This is intentionally read-only, with no row locks or durable clock writes.
+/// Failure withholds a response; it does not undo the already settled grant.
+async fn revalidate_oauth_publication(
+    db: &DatabaseConnection,
+    authenticated_app: &oauth_apps::Model,
+    prepared: &PreparedOAuthTokens,
+    recovery: Option<&OAuthRecoveryWindow>,
+    require_email_verification: bool,
+    clock: &OAuthClock<'_>,
+) -> Result<(), OAuthTokenProtocolError> {
+    use crate::models::tenants;
+    use sea_orm::{AccessMode, IsolationLevel};
+
+    let unavailable = |_| OAuthTokenProtocolError::server_error("OAuth publication state unavailable");
+    let changed = || OAuthTokenProtocolError::invalid_grant("OAuth credential is no longer current");
+    let tx = match db.get_database_backend() {
+        DbBackend::Postgres => db
+            .begin_with_config(Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly))
+            .await,
+        // SQLite holds its read snapshot for the transaction; no write fence.
+        DbBackend::Sqlite => db.begin().await,
+        _ => return Err(OAuthTokenProtocolError::server_error("Unsupported OAuth publication database")),
+    }
+    .map_err(unavailable)?;
+
+    let tenant = tenants::Entity::find_by_id(authenticated_app.tenant_id)
+        .one(&tx)
+        .await
+        .map_err(unavailable)?
+        .filter(|tenant| tenant.is_active)
+        .ok_or_else(|| OAuthTokenProtocolError::invalid_client("OAuth tenant is unavailable"))?;
+    let app = oauth_apps::Entity::find_by_id(authenticated_app.id)
+        .filter(oauth_apps::Column::TenantId.eq(tenant.id))
+        .one(&tx)
+        .await
+        .map_err(unavailable)?
+        .ok_or_else(|| OAuthTokenProtocolError::invalid_client("OAuth client is unavailable"))?;
+    ensure_authenticated_client_unchanged(authenticated_app, &app)?;
+
+    let access = expected_prepared_token_row(db.get_database_backend(), &prepared.access_model)?;
+    let refresh = match recovery {
+        Some(window) => Some(window.successor.clone()),
+        None => prepared.refresh_model.as_ref()
+            .map(|model| expected_prepared_token_row(db.get_database_backend(), model))
+            .transpose()?,
+    };
+    let scopes = access.decoded_scopes().map_err(|_| changed())?;
+    validate_scope_subset(&app.scopes_list(), &scopes)?;
+    if access.app_id != app.id || access.tenant_id != tenant.id
+        || access.token_kind != oauth_tokens::TOKEN_KIND_ACCESS
+    {
+        return Err(changed());
+    }
+    match access.user_id {
+        Some(user_id) => {
+            require_grant(&app, AUTHORIZATION_CODE_GRANT)?;
+            let user = Users::find_by_id(user_id)
+                .filter(users::Column::TenantId.eq(tenant.id))
+                .one(&tx)
+                .await
+                .map_err(unavailable)?
+                .ok_or_else(changed)?;
+            if !user.is_active()
+                || user.rejects_delegated_token_issued_at(access.created_at.with_timezone(&Utc))
+                || (require_email_verification && !user.is_email_verified())
+            {
+                return Err(changed());
+            }
+            // The same consent scope/epoch and consumed-code checks used
+            // under issuance locks also apply inside this coherent snapshot.
+            let consent_id = validate_locked_oauth_consent(
+                &tx, &app, tenant.id, user_id, &scopes, access.consent_granted_at,
+            ).await?;
+            validate_token_consent_generation(&tx, &access, consent_id).await?;
+        }
+        None => {
+            require_grant(&app, CLIENT_CREDENTIALS_GRANT)?;
+            if refresh.is_some() {
+                return Err(changed());
+            }
+        }
+    }
+
+    for expected in std::iter::once(&access).chain(refresh.iter()) {
+        let stored = OAuthTokens::find_by_id(expected.id)
+            .filter(oauth_tokens::Column::AppId.eq(app.id))
+            .filter(oauth_tokens::Column::TenantId.eq(tenant.id))
+            .one(&tx)
+            .await
+            .map_err(unavailable)?
+            .ok_or_else(changed)?;
+        if stored != *expected || stored.revoked_at.is_some() {
+            return Err(changed());
+        }
+    }
+    if let Some(refresh) = &refresh {
+        require_grant(&app, REFRESH_TOKEN_GRANT)?;
+        if refresh.token_kind != oauth_tokens::TOKEN_KIND_REFRESH
+            || refresh.user_id != access.user_id
+            || refresh.app_id != access.app_id
+            || refresh.tenant_id != access.tenant_id
+            || refresh.family_id != access.family_id
+            || refresh.authorization_code_id != access.authorization_code_id
+            || refresh.consent_granted_at != access.consent_granted_at
+            || refresh.scopes != access.scopes
+        {
+            return Err(changed());
+        }
+        ensure_single_unrevoked_refresh(&tx, refresh, refresh.family_id).await?;
+    }
+    // Close the read snapshot before the local publication gates. No
+    // credential or business state was written by this transaction.
+    tx.rollback().await.map_err(unavailable)?;
+    let now = clock()?;
+    validate_prepared_deadlines(prepared, now, None)?;
+    if let Some(refresh) = refresh {
+        if refresh.created_at.with_timezone(&Utc) > now
+            || refresh.expires_at.with_timezone(&Utc) <= now
+        {
+            return Err(changed());
+        }
+    }
+    if let Some(window) = recovery {
+        window.ensure_live(now)?;
+    }
+    Ok(())
 }
 
 async fn verify_consumed_authorization_code(
@@ -5071,6 +5210,11 @@ mod tests {
                 .expect("recovery window");
         assert!(window.ensure_live(window.rotated_at).is_ok());
         assert!(window.ensure_live(window.deadline).is_err());
+        super::revalidate_oauth_publication(
+            &db, &client, &recovery, Some(&window), false, &test_clock,
+        )
+        .await
+        .expect("recovery publication uses the actual committed successor");
         let retained = oauth_tokens::Entity::find_by_id(successor.id)
             .one(&db)
             .await
