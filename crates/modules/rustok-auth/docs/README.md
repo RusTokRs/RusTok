@@ -817,7 +817,10 @@ Retry the same request with the same scope and proof within 30 seconds.
 Only a matching live successor is returned; a fresh access row is registered,
 without another refresh row or expiry extension. Wrong proof, changed scope,
 revoked successor or elapsed grace fail closed. An admitted recovery that
-outlasts grace fails without revoking the lineage. The existing CORS
+outlasts grace fails without revoking the lineage, including loss of tenant
+or client admission and a failed consumption CAS. A newly presented stale
+bearer outside grace still triggers replay revocation even with a retry
+proof. Source regressions unrun. The existing CORS
 allowlist covers the header and the HTTP edge marks it sensitive before
 tracing for both direct and OAuth refresh. SDK adoption, generated reference
 verification, compilation and PostgreSQL

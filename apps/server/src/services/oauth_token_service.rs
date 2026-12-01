@@ -1893,7 +1893,12 @@ async fn commit_refresh_rotation(
                         "Failed to roll back rejected refresh-token issuance",
                     )
                 })?;
-                if error.error == "invalid_client" {
+                // Proof-bearing requests reach this function only after
+                // admission of a live predecessor or a rotation in grace.
+                // Losing tenant/client admission cannot turn that request
+                // into a fresh post-grace replay. New presentations are
+                // classified in validate_refresh_token instead.
+                if error.error == "invalid_client" && !allow_recovery {
                     match detect_oauth_refresh_reuse(
                         db,
                         authenticated_app,
@@ -2018,14 +2023,18 @@ async fn commit_refresh_rotation(
         tx.rollback().await.map_err(|_| {
             OAuthTokenProtocolError::server_error("Failed to roll back refresh-token rotation")
         })?;
-        detect_oauth_refresh_reuse(
-            db,
-            authenticated_app,
-            current.tenant_id,
-            &current.token_hash,
-            clock,
-        )
-        .await?;
+        // A lost CAS is not a fresh presentation of a proof-bearing
+        // credential; preserve the admission decision even if grace elapsed.
+        if !allow_recovery {
+            detect_oauth_refresh_reuse(
+                db,
+                authenticated_app,
+                current.tenant_id,
+                &current.token_hash,
+                clock,
+            )
+            .await?;
+        }
         return Err(OAuthTokenProtocolError::invalid_grant(
             "Refresh token is invalid, expired, or already used",
         ));
@@ -2961,7 +2970,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn inactive_tenant_after_refresh_preflight_still_revokes_replayed_family() {
+    async fn inactive_tenant_after_refresh_preflight_preserves_admitted_proof_and_revokes_unproved_replay() {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("SQLite database");
@@ -3035,7 +3044,9 @@ mod tests {
             created_at: Set(now.into()),
             updated_at: Set(now.into()),
         };
-        let current = make_token(family_id, stale_hash, None, None)
+        let mut predecessor = make_token(family_id, stale_hash, None, None);
+        predecessor.created_at = Set((now - chrono::Duration::minutes(3)).into());
+        let current = predecessor
             .insert(&db)
             .await
             .expect("preflight refresh snapshot");
@@ -3044,10 +3055,12 @@ mod tests {
         stored_stale.revoked_at = Set(Some(rotated_at.into()));
         stored_stale.last_used_at = Set(Some(rotated_at.into()));
         stored_stale.updated_at = Set(rotated_at.into());
-        stored_stale
+        let stored_stale = stored_stale
             .update(&db)
             .await
             .expect("simulate concurrent rotation");
+        assert!(super::within_refresh_rotation_grace(&stored_stale, rotated_at));
+        assert!(!super::within_refresh_rotation_grace(&stored_stale, now));
 
         let live_id = Uuid::new_v4();
         make_token(live_id, "live-successor", None, None)
@@ -3063,6 +3076,35 @@ mod tests {
             consent_granted_at: None,
             expires_in: 1,
         };
+        // Both admitted proof-bearing cases (a live predecessor and a
+        // predecessor observed in grace) may outlast grace before the
+        // tenant fence is acquired. Neither may revoke the live successor.
+        for admitted in [&current, &stored_stale] {
+            let error = super::commit_refresh_rotation(
+                &db,
+                &client,
+                admitted,
+                &prepared,
+                false,
+                true,
+                &test_clock,
+            )
+            .await
+            .expect_err("tenant deactivation must deny proof-bearing issuance");
+            assert_eq!(error.error, "invalid_client");
+            assert!(
+                oauth_tokens::Entity::find_by_id(live_id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .revoked_at
+                    .is_none(),
+                "an admitted proof-bearing request must not become replay evidence"
+            );
+            assert_eq!(oauth_tokens::Entity::find().count(&db).await.unwrap(), 2);
+        }
+
         let error = super::commit_refresh_rotation(
             &db,
             &client,
@@ -3074,7 +3116,7 @@ mod tests {
         )
         .await
         .expect_err(
-            "a concurrent refresh replay must revoke its family even after tenant deactivation",
+            "an unproved refresh replay must revoke its family even after tenant deactivation",
         );
         assert_eq!(error.error, "invalid_grant");
         assert!(
@@ -3221,16 +3263,19 @@ mod tests {
         db.execute_unprepared("DROP TRIGGER fail_refresh_reuse_revocation")
             .await
             .expect("remove fault injection");
+        // A newly presented stale bearer still triggers revocation even
+        // when a retry proof is supplied; admission is not granted by the
+        // presence of the header alone.
         let retry = super::validate_refresh_token(
             &db,
             &client,
             tenant_id,
             raw_stale_token,
-            false,
+            true,
             &test_clock,
         )
         .await
-        .expect_err("already-revoked stale token still cannot be used");
+        .expect_err("a new proof-bearing replay must not bypass revocation");
         assert_eq!(retry.error, "invalid_grant");
         assert!(
             oauth_tokens::Entity::find_by_id(live_id)

@@ -50,7 +50,11 @@ credential issuance and failed-login state updates.
   its locks.
 - OAuth code/refresh replay cleanup follows the same principle under its
   application/token-family fences: deactivation may deny issuance, but must
-  not erase replay evidence or suppress required revocation.
+  not erase replay evidence or suppress required revocation. Preserve the
+  existing [OAuth proof-bound admission contract](./2026-11-01-oauth-access-token-revocation-fence.md):
+  a proof-bearing request already admitted live or in grace is denied
+  without reclassifying it as a fresh post-grace replay. New post-grace
+  presentations still require revocation, even if they carry a proof.
 
 The tenant fence is an issuance boundary, not a global request-cancellation
 barrier. Security-reducing logout and revocation operations remain available

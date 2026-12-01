@@ -974,9 +974,13 @@ credentials. Reuse detection revokes the scoped OAuth token family; on a
 persistence error it returns `server_error` rather than swallowing the failed
 security effect. Automatic durable retry after the client stops retrying is
 not established. The 30-second reuse grace suppresses family revocation
-for a likely concurrent duplicate, but the request still receives `invalid_grant`;
-the replacement token is not replayed, so a lost successful response cannot
-be recovered from the old refresh token.
+for a likely concurrent duplicate; without proof the request receives
+`invalid_grant` and cannot recover the replacement. Proof-bound recovery
+returns only the matching live successor within the original grace window.
+A proof-bearing request already admitted while live or in grace cannot
+become fresh replay evidence merely by losing the tenant/client issuance
+fence or the consumption CAS. A new post-grace presentation still requires
+replay revocation, even with a proof header. Regression sources unrun.
 
 RBAC cache invalidation serializes local and Redis event application, periodic
 reconciliation and durable watchdog recovery through one runtime-owned gate.
