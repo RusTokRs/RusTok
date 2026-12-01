@@ -142,26 +142,27 @@ impl RelayConfig {
     // this lock. READ COMMITTED sees all preceding committed admissions.
     async fn lock_execution_policy(&self, txn: &DatabaseTransaction) -> Result<u64> {
         let backend = txn.get_database_backend();
-        if backend == DatabaseBackend::Postgres {
-            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+        match backend {
+            DatabaseBackend::Postgres => {
+                txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+                // Reserve the write relation mode before the row: initial
+                // binding and the claim guard may both write this singleton.
+                txn.execute_unprepared("LOCK TABLE outbox_execution_policy IN ROW EXCLUSIVE MODE").await?;
+                let locked = txn.query_one_raw(Statement::from_string(backend,
+                    "SELECT id FROM outbox_execution_policy WHERE id = 1 FOR UPDATE",
+                )).await?;
+                if locked.is_none() {
+                    return Err(Error::External("outbox execution policy is missing".into()));
+                }
+            }
+            DatabaseBackend::Sqlite => {
+                txn.execute_unprepared(
+                    "UPDATE outbox_execution_policy SET max_in_flight = max_in_flight WHERE 1 = 0",
+                ).await?;
+            }
+            _ => return Err(Error::Validation("unsupported outbox execution backend".into())),
         }
-        let locked = txn.execute_unprepared(
-            "UPDATE outbox_execution_policy SET max_in_flight = max_in_flight WHERE id = 1",
-        ).await?;
-        if locked.rows_affected() != 1 {
-            return Err(Error::External("outbox execution policy is missing".to_string()));
-        }
-        let read = || async {
-            let row = txn.query_one_raw(Statement::from_string(backend,
-                "SELECT max_in_flight, claim_ttl_ms, retry_max_attempts, retry_backoff_base_ms, retry_backoff_max_ms FROM outbox_execution_policy WHERE id = 1",
-            )).await?.ok_or_else(|| Error::External("outbox execution policy is missing".into()))?;
-            Ok::<_, Error>((row.try_get::<i64>("", "max_in_flight")?,
-                row.try_get::<Option<i64>>("", "claim_ttl_ms")?,
-                row.try_get::<Option<i64>>("", "retry_max_attempts")?,
-                row.try_get::<Option<i64>>("", "retry_backoff_base_ms")?,
-                row.try_get::<Option<i64>>("", "retry_backoff_max_ms")?))
-        };
-        let (cap, persisted_ttl, attempts, base, max) = read().await?;
+        let (cap, persisted_ttl, attempts, base, max) = Self::read_execution_policy(txn).await?;
         let ttl = i64::try_from(self.claim_ttl.as_millis())
             .map_err(|_| Error::Validation("outbox claim TTL is out of range".into()))?;
         let expected_attempts = i64::from(self.max_attempts);
@@ -189,12 +190,36 @@ impl RelayConfig {
             let changed = txn.execute_raw(Statement::from_sql_and_values(backend, sql,
                 [ttl.into(), expected_attempts.into(), expected_base.into(), expected_max.into()])).await?;
             if changed.rows_affected() != 1
-                || read().await? != (cap, Some(ttl), expected_retry.0, expected_retry.1, expected_retry.2)
+                || Self::read_execution_policy(txn).await? != (cap, Some(ttl), expected_retry.0, expected_retry.1, expected_retry.2)
             {
                 return Err(Error::External("outbox execution policy binding readback mismatch".into()));
             }
         }
         Ok(cap as u64)
+    }
+
+    async fn read_execution_policy(txn: &DatabaseTransaction) -> Result<(i64, Option<i64>, Option<i64>, Option<i64>, Option<i64>)> {
+        let row = txn.query_one_raw(Statement::from_string(txn.get_database_backend(),
+            "SELECT max_in_flight, claim_ttl_ms, retry_max_attempts, retry_backoff_base_ms, retry_backoff_max_ms FROM outbox_execution_policy WHERE id = 1",
+        )).await?.ok_or_else(|| Error::External("outbox execution policy is missing".into()))?;
+        Ok((row.try_get("","max_in_flight")?,
+            row.try_get("", "claim_ttl_ms")?,
+            row.try_get("", "retry_max_attempts")?,
+            row.try_get("", "retry_backoff_base_ms")?,
+            row.try_get("", "retry_backoff_max_ms")?))
+    }
+
+    // The admission transaction still owns the policy row. Verify that
+    // event writes (including their triggers) did not rewrite the budget.
+    async fn verify_locked_execution_policy(&self, txn: &DatabaseTransaction, cap: u64) -> Result<()> {
+        let millis = |duration: Duration| i64::try_from(duration.as_millis())
+            .map_err(|_| Error::Validation("outbox execution policy interval is out of range".into()));
+        let expected = (cap as i64, Some(millis(self.claim_ttl)?), Some(i64::from(self.max_attempts)),
+            Some(millis(self.backoff_base)?), Some(millis(self.backoff_max)?));
+        if Self::read_execution_policy(txn).await? != expected {
+            return Err(Error::External("outbox execution policy changed during claim admission".into()));
+        }
+        Ok(())
     }
 }
 
@@ -641,6 +666,7 @@ impl OutboxRelay {
                 )));
             }
         }
+        self.config.verify_locked_execution_policy(&txn, cap).await?;
         txn.commit().await?;
         Ok(claimed)
     }
@@ -655,7 +681,7 @@ impl OutboxRelay {
             )));
         }
         let txn = self.db.begin().await?;
-        self.config.lock_execution_policy(&txn).await?;
+        let cap = self.config.lock_execution_policy(&txn).await?;
         // PostgreSQL takes the source row NOWAIT; SQLite already owns the
         // database writer through execution-policy admission. Neither needs
         // a synthetic event UPDATE before sampling the lease.
@@ -700,6 +726,7 @@ impl OutboxRelay {
         expected.claimed_by = Some(token);
         expected.claimed_at = Some(now);
         Self::verify_event_state(&txn, &expected).await?;
+        self.config.verify_locked_execution_policy(&txn, cap).await?;
         txn.commit().await?;
         Ok(expected)
     }
@@ -1579,6 +1606,64 @@ mod tests {
         }
         db.execute_unprepared("DROP TRIGGER rewrite_retry_binding").await.unwrap();
         config.verify_execution_admission(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn execution_admission_does_not_update_an_already_bound_policy() {
+        let db = database().await;
+        let config = RelayConfig::default();
+        config.verify_execution_admission(&db).await.unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER reject_synthetic_policy_update BEFORE UPDATE OF max_in_flight ON outbox_execution_policy
+             BEGIN SELECT RAISE(ABORT, 'synthetic execution policy update'); END",
+        ).await.unwrap();
+        config.verify_execution_admission(&db).await.unwrap();
+        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish));
+        let envelope = EventEnvelope::new(
+            Uuid::new_v4(), None,
+            rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() },
+        );
+        crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
+        let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
+        let claimed = relay.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
+        relay.refresh_claim(&claimed).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn claim_and_refresh_reject_cross_trigger_execution_policy_rewrites() {
+        let db = database().await;
+        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish));
+        relay.config.verify_execution_admission(&db).await.unwrap();
+        let envelope = EventEnvelope::new(
+            Uuid::new_v4(), None,
+            rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() },
+        );
+        let id = envelope.id;
+        crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
+        let before = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
+
+        // Isolate independent transaction readback from SQL policy guards.
+        db.execute_unprepared("DROP TRIGGER outbox_execution_policy_guard").await.unwrap();
+        let rewrite = "CREATE TRIGGER rewrite_policy_on_claim AFTER UPDATE OF claimed_by ON sys_events
+             WHEN NEW.claimed_by IS NOT NULL AND NEW.claimed_by IS NOT OLD.claimed_by
+             BEGIN UPDATE outbox_execution_policy SET max_in_flight = max_in_flight + 1 WHERE id = 1; END";
+        db.execute_unprepared(rewrite).await.unwrap();
+        let error = relay.claim_batch(1, horizon, None).await.unwrap_err();
+        assert!(error.to_string().contains("execution policy changed during claim admission"));
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), Some(before));
+        db.execute_unprepared("DROP TRIGGER rewrite_policy_on_claim").await.unwrap();
+        let claimed = relay.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
+        db.execute_unprepared(rewrite).await.unwrap();
+        let error = relay.refresh_claim(&claimed).await.unwrap_err();
+        assert!(error.to_string().contains("execution policy changed during claim admission"));
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), Some(claimed.clone()));
+        let row = db.query_one_raw(Statement::from_string(DatabaseBackend::Sqlite,
+            "SELECT max_in_flight FROM outbox_execution_policy WHERE id = 1",
+        )).await.unwrap().unwrap();
+        assert_eq!(row.try_get::<i64>("", "max_in_flight").unwrap(), 8);
+        db.execute_unprepared("DROP TRIGGER rewrite_policy_on_claim").await.unwrap();
+        relay.refresh_claim(&claimed).await.unwrap();
     }
 
     #[tokio::test]

@@ -258,8 +258,15 @@ relays must match it before starting their brokers or claiming work.
 The local max_concurrency remains an upper bound, independent of the cluster
 budget. Existing sys_events claimed_by/claimed_at pairs are the only durable
 execution permits. Claim and refresh lock the policy before event rows;
-PostgreSQL uses READ COMMITTED, SKIP LOCKED for candidates and NOWAIT for
-refresh. The policy lock is released before any broker effect. Completed
+PostgreSQL uses READ COMMITTED, a write-compatible relation reservation and
+FOR UPDATE on the policy row, SKIP LOCKED for candidates and NOWAIT for
+refresh. SQLite reserves the writer without updating any policy row. The
+runtime does not fire synthetic singleton row updates to acquire admission;
+the PostgreSQL direct-claim guard retains its write-side snapshot fence.
+Claim and refresh read back the complete bound policy after event writes,
+rolling back on any change to capacity, TTL or retry settings. SQLite
+regression sources cover synthetic update rejection and cross-trigger policy
+rewrites; execution evidence remains pending. The policy lock is released before any broker effect. Completed
 claims release capacity through existing conditional state transitions.
 Cancelled or crashed publications may retain reservations until expiry;
 transport effects remain at-least-once and may outlive cancellation.
