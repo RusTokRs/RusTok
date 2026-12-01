@@ -453,8 +453,8 @@ impl OutboxConsumer {
         Self::acknowledge_on(txn, consumer_key, outbox_event_id, Some(event_type), None, None, false).await
     }
 
-    // Only trusted startup backfill of terminal receipts may accept a
-    // previously pruned event.
+    // A missing-source no-op is limited to the explicit if-present ACK or a
+    // trusted startup backfill; it always requires an active exact subscription.
     async fn acknowledge_on(
         txn: &DatabaseTransaction,
         consumer_key: &str,
@@ -830,6 +830,67 @@ mod tests {
             .try_get::<i64>("", "count")
             .expect("receipt count");
         assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn if_present_ack_requires_exact_registration_for_pruned_source() {
+        let db = test_db().await;
+        let key = "social_graph.index";
+        let tenant_id = Uuid::new_v4();
+        let envelope = ContractEventEnvelope::new(
+            tenant_id,
+            None,
+            SocialGraphRelationEvent::RelationStateChanged {
+                relation_id: Uuid::new_v4(),
+                source_user_id: Uuid::new_v4(),
+                target_user_id: Uuid::new_v4(),
+                relation_kind: "follow".to_string(),
+                active: true,
+                revision: 1,
+            },
+        )
+        .expect("sealed relation envelope");
+        let event_type = envelope.event_type().to_string();
+
+        let txn = db.begin().await.expect("begin unregistered no-op");
+        assert!(
+            OutboxConsumer::acknowledge_contract_envelope_if_present_in_transaction(
+                &txn,
+                key,
+                &envelope,
+            )
+            .await
+            .is_err(),
+            "a missing source must not bypass exact consumer registration"
+        );
+        txn.rollback().await.expect("rollback unregistered no-op");
+
+        OutboxConsumer::new(db.clone())
+            .register_required_event_types(key, std::slice::from_ref(&event_type))
+            .await
+            .expect("register exact event type");
+        let txn = db.begin().await.expect("begin pruned-source no-op");
+        let inserted = OutboxConsumer::acknowledge_contract_envelope_if_present_in_transaction(
+            &txn,
+            key,
+            &envelope,
+        )
+        .await
+        .expect("registered consumer may process already-pruned source");
+        assert!(!inserted, "a missing source must not create a synthetic receipt");
+        txn.commit().await.expect("commit pruned-source no-op");
+
+        let count = db
+            .query_one_raw(sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS count FROM sys_event_consumer_receipts".to_string(),
+            ))
+            .await
+            .expect("query receipt")
+            .expect("receipt count row")
+            .try_get::<i64>("", "count")
+            .expect("receipt count");
+        assert_eq!(count, 0);
     }
 
     #[tokio::test]
