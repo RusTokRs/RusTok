@@ -764,10 +764,11 @@ mod tests {
     use std::collections::HashSet;
 
     use super::{
-        ensure_supported_backend, render_insert_sql, stale_role_permission_ids,
-        validate_builtin_role,
+        ConnectionRoleAssignmentWriter, RbacRoleAssignmentDbWriter, ensure_supported_backend,
+        render_insert_sql, stale_role_permission_ids, validate_builtin_role,
     };
-    use sea_orm::DbBackend;
+    use rustok_core::UserRole;
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
     use uuid::Uuid;
 
     const ROLE_PERMISSION_INSERT: &str = "INSERT INTO role_permissions (id, role_id, permission_id) VALUES ({id}, {relation_role}, {permission}) ON CONFLICT (role_id, permission_id) DO NOTHING";
