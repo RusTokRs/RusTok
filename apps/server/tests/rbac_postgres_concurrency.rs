@@ -427,6 +427,75 @@ async fn standalone_replacement_locks_continuity_and_destination_in_uuid_order()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires PostgreSQL admin access"]
+async fn role_mutation_write_mode_rejects_late_table_upgrade() {
+    use std::time::Duration;
+
+    with_rbac_postgres_database("rustok_rbac_role_write_mode", |db_a, db_b| async move {
+        let tenant = insert_tenant(&db_a, "role-write-mode").await?;
+        let first = insert_user(&db_a, tenant, "mode-first@example.com").await?;
+        let second = insert_user(&db_a, tenant, "mode-second@example.com").await?;
+        let assignment = RbacRoleAssignmentDbWriter::new(db_a.clone());
+        assignment.assign_role_permissions(tenant, first, UserRole::SuperAdmin).await?;
+        assignment.assign_role_permissions(tenant, second, UserRole::SuperAdmin).await?;
+        let role = roles::Entity::find()
+            .filter(roles::Column::TenantId.eq(tenant))
+            .filter(roles::Column::Slug.eq(UserRole::SuperAdmin.to_string()))
+            .one(&db_a).await?.ok_or("missing continuity role")?;
+        let generation = rustok_rbac::read_permission_invalidation_generation(&db_a).await?;
+
+        // SHARE allows SELECT FOR UPDATE's ROW SHARE relation mode, but
+        // conflicts with the later UPDATE's ROW EXCLUSIVE mode.
+        let holder = db_a.begin().await?;
+        holder.execute_unprepared("LOCK TABLE roles IN SHARE MODE").await?;
+        for definition in [false, true] {
+            let tx = db_b.begin().await?;
+            tx.execute_unprepared("SET LOCAL lock_timeout = '8s'").await?;
+            let result = tokio::time::timeout(Duration::from_secs(2), async {
+                if definition {
+                    rustok_rbac::lock_role_definition_authority_on(&tx, tenant, first, Some(role.id)).await
+                } else {
+                    rustok_rbac::lock_user_admin_role_grants_on(
+                        &tx, tenant, first, Some(second), Some("super_admin"),
+                    ).await
+                }
+            }).await;
+            tx.rollback().await?;
+            let error = result.map_err(|_| "role mutation waited for a table-mode upgrade")?
+                .expect_err("conflicting write mode must reject admission");
+            assert!(error.to_string().contains("could not obtain lock on relation"), "{error}");
+        }
+        holder.rollback().await?;
+
+        // Even a direct continuity caller that already owns the role row
+        // must reject an incompatible relation lock without waiting.
+        let tx = db_b.begin().await?;
+        tx.execute_unprepared("SET LOCAL lock_timeout = '8s'").await?;
+        tx.execute_unprepared(&format!("SELECT id FROM roles WHERE id = '{}' FOR UPDATE", role.id)).await?;
+        let holder = db_a.begin().await?;
+        holder.execute_unprepared("LOCK TABLE roles IN SHARE MODE").await?;
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            rustok_rbac::count_remaining_active_super_admins_on(&tx, tenant, first),
+        ).await;
+        tx.rollback().await?;
+        holder.rollback().await?;
+        let error = result.map_err(|_| "continuity coordinator waited for a table-mode upgrade")?
+            .expect_err("late continuity write mode must reject contention");
+        assert!(matches!(error, rustok_rbac::RbacRolePersistenceError::Database(ref error)
+            if error.to_string().contains("could not obtain lock on relation")), "{error}");
+
+        // A fresh transaction after contention can still use the existing
+        // coordinator write fence; a logical no-op does not advance grants.
+        let tx = db_b.begin().await?;
+        assert_eq!(rustok_rbac::count_remaining_active_super_admins_on(&tx, tenant, first).await?, 1);
+        tx.commit().await?;
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db_a).await?, generation);
+        Ok(())
+    }).await.unwrap_or_else(|error| panic!("RBAC role write-mode evidence failed: {error}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires PostgreSQL admin access"]
 async fn lifecycle_cursor_observation_is_read_only_and_detects_committed_aba() {
     use rustok_modules::SeaOrmModulePolicyRevisionConsumer;
     use std::time::Duration;

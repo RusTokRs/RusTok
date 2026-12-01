@@ -41,6 +41,16 @@ The retained execution must prove:
 - exactly one super-admin assignment remains;
 - the durable generation advances only for the successful mutation.
 
+### Role mutation relation-mode contention (source only)
+
+The PostgreSQL regression `role_mutation_write_mode_rejects_late_table_upgrade`
+holds a competing SHARE relation lock and verifies that user administration,
+role-definition authority and a continuity counter with a prelocked role row
+reject the incompatible write mode immediately, before the configured lock
+timeout. After rollback, a fresh continuity check succeeds without advancing
+the durable grant generation. This is source-only evidence and does not
+establish complete global lock-order freedom.
+
 ### Unique monotonic generation allocation
 
 Eight independent transactions reserve and commit RBAC invalidation generations

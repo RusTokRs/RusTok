@@ -340,6 +340,9 @@ pub async fn count_remaining_active_super_admins_on(
     use sea_orm::ConnectionTrait;
     validate_identity("tenant_id", tenant_id)?;
     validate_identity("target_user_id", target_user_id)?;
+    // Public callers can reach this coordinator without the role-union
+    // helper. A held row lock is not permission to wait on a table upgrade.
+    crate::role_grant_revision::reserve_role_write_mode_on(db).await?;
     let sql = match db.get_database_backend() {
         sea_orm::DbBackend::Postgres | sea_orm::DbBackend::Sqlite => {
             // A row lock alone does not invalidate an older REPEATABLE READ

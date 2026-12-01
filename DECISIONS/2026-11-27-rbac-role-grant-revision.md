@@ -108,7 +108,13 @@ active members. PostgreSQL REPEATABLE READ/SERIALIZABLE transactions whose
 snapshot predates a committed continuity check cannot both authorize removals
 from the old active set; serialization failure requires whole-transaction
 retry. The no-op does not change grant_revision or the role's timestamp.
-SQLite retains its existing writer fence. Persisted role planners and the
+PostgreSQL user-administration and role-definition mutation admission reserve
+the roles table ROW EXCLUSIVE mode with NOWAIT before locking role rows.
+The standalone continuity counter repeats that reservation defensively before
+its no-op UPDATE; an existing ROW SHARE/row lock does not authorize waiting
+on an incompatible table-mode upgrade. Contention returns the typed database
+error (55P03), requiring a whole-transaction rollback. Read-only actor grant
+fences keep their existing lock mode. SQLite retains its existing writer fence. Persisted role planners and the
 standalone status/removal continuity boundary reserve the existing target
 membership, destination and continuity roles in canonical UUID order before
 reading hierarchy or membership facts. Missing custom destination fails
