@@ -52,7 +52,11 @@ impl ClockSample {
         if remaining.is_zero() {
             return None;
         }
-        with_timeout(remaining, || read).await.ok()
+        let result = with_timeout(remaining, || read).await.ok()?;
+        // A ready future may win over the timer after a delayed poll.
+        // Never accept a result beyond the original monotonic deadline.
+        let elapsed = Instant::now().checked_duration_since(self.mono)?;
+        (elapsed < MAX_DB_READ).then_some(result)
     }
 
     pub(crate) fn checked_add(self, duration: Duration) -> Option<Self> {

@@ -10,7 +10,7 @@
 //! Bounded observations of the application database clock, separate from the
 //! independent JWT signing authority. A detected discontinuity fences this
 //! process until operator remediation and restart; a slow read is inconclusive.
-use std::{sync::OnceLock, time::Duration};
+use std::{future::Future, sync::OnceLock, time::Duration};
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
@@ -56,6 +56,26 @@ pub(crate) fn application_clock() -> &'static ClockGuard {
 
 pub(crate) fn clock_unavailable() -> DbErr {
     DbErr::Custom("Auth application clock unavailable".into())
+}
+
+/// One budget covers the entire application observation, not just its
+/// final timestamp SELECT. The independent writer owns its transaction:
+/// pre-commit cancellation drops it, while ClockCommit fences an uncertain
+/// commit. A borrowed domain transaction remains owned by its caller.
+async fn bounded_observation<T>(
+    clock: &ClockGuard,
+    operation: impl Future<Output = Result<T, DbErr>>,
+) -> Result<T, DbErr> {
+    let before = clock
+        .credential_sample(ClockSample::now)
+        .ok_or_else(clock_unavailable)?;
+    let result = before.read_with_deadline(operation).await;
+    // A slow or failed operation is not evidence that the clock jumped,
+    // but must not conceal a local discontinuity or uncertain commit.
+    clock
+        .credential_sample(ClockSample::now)
+        .ok_or_else(clock_unavailable)?;
+    result.ok_or_else(clock_unavailable)?
 }
 
 pub(crate) struct ClockObservation {
@@ -443,6 +463,14 @@ async fn observe_durably(
     store: &LateClockStore,
     clock: &ClockGuard,
 ) -> Result<ClockObservation, DbErr> {
+    bounded_observation(clock, observe_durably_inner(source, store, clock)).await
+}
+
+async fn observe_durably_inner(
+    source: &impl ConnectionTrait,
+    store: &LateClockStore,
+    clock: &ClockGuard,
+) -> Result<ClockObservation, DbErr> {
     if source.get_database_backend() != store.source_backend {
         return Err(clock_unavailable());
     }
@@ -495,8 +523,11 @@ pub(crate) async fn admit_with_clock(
     let sample = match LATE_CLOCK_STORE.get() {
         Some(store) => observe_durably(db, store, clock).await?,
         None => {
-            ensure_legacy_allowed(db).await?;
-            persist_observation(db, clock, None, None, None).await?
+            bounded_observation(clock, async {
+                ensure_legacy_allowed(db).await?;
+                persist_observation(db, clock, None, None, None).await
+            })
+            .await?
         }
     };
     Ok(sample.host_after)
@@ -511,11 +542,14 @@ pub(crate) async fn observe_with_floor(
     }
     // Compatibility for unmanaged embedders and SQLite without a sidecar.
     // No independent late-observation guarantee in this mode.
-    ensure_legacy_allowed(db).await?;
-    let floor = read_floor(db, false).await?;
-    let sample = observe(db, clock).await?;
-    check_floor(floor, &sample, clock)?;
-    Ok(sample)
+    bounded_observation(clock, async {
+        ensure_legacy_allowed(db).await?;
+        let floor = read_floor(db, false).await?;
+        let sample = observe(db, clock).await?;
+        check_floor(floor, &sample, clock)?;
+        Ok(sample)
+    })
+    .await
 }
 
 /// Corroborate host time on the supplied connection or transaction and, when
@@ -564,6 +598,65 @@ pub fn check_local() -> Result<(), DbErr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn observation_timeout_before_commit_does_not_fence_clock() {
+        let clock = ClockGuard::new();
+        let result =
+            bounded_observation(&clock, std::future::pending::<Result<(), DbErr>>()).await;
+        assert!(result.is_err());
+        assert!(!clock.faulted());
+        assert!(bounded_observation(&clock, async { Ok(()) }).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn observation_timeout_during_uncertain_commit_fences_clock() {
+        let clock = ClockGuard::new();
+        let result = bounded_observation(&clock, async {
+            let _outcome = ClockCommit {
+                clock: &clock,
+                confirmed: false,
+            };
+            std::future::pending::<Result<(), DbErr>>().await
+        })
+        .await;
+        assert!(result.is_err());
+        assert!(clock.faulted());
+
+        let polled = std::cell::Cell::new(false);
+        assert!(
+            bounded_observation(&clock, async {
+                polled.set(true);
+                Ok(())
+            })
+            .await
+            .is_err()
+        );
+        assert!(!polled.get());
+    }
+
+    #[tokio::test]
+    async fn admission_pool_wait_is_bounded_and_does_not_poison_clock() {
+        let mut options = ConnectOptions::new("sqlite::memory:".to_string());
+        options
+            .max_connections(1)
+            .acquire_timeout(Duration::from_secs(10));
+        let db = Database::connect(options).await.unwrap();
+        db.execute_unprepared("CREATE TABLE auth_application_clock (id INTEGER PRIMARY KEY, host_ms BIGINT NOT NULL, database_ms BIGINT NOT NULL)").await.unwrap();
+        db.execute_unprepared("INSERT INTO auth_application_clock VALUES (1, 0, 0)")
+            .await
+            .unwrap();
+        let tx = db.begin().await.unwrap();
+        let clock = ClockGuard::new();
+        let result = tokio::time::timeout(Duration::from_secs(5), admit_with_clock(&db, &clock))
+            .await
+            .expect("clock admission must not wait for the pool acquisition timeout");
+        assert!(result.is_err());
+        assert!(!clock.faulted());
+        tx.rollback().await.unwrap();
+        assert_eq!(read_floor(&db, false).await.unwrap().host_ms, 0);
+        assert!(admit_with_clock(&db, &clock).await.is_ok());
+    }
 
     #[tokio::test]
     async fn admission_survives_business_rollback_and_new_guard() {

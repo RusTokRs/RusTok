@@ -917,12 +917,18 @@ JWT authority latch. Slow/inconclusive DB observations deny the operation
 without asserting a discontinuity; observed faults remain sticky. Application
 timestamp SELECTs and checked JWT authority loads enforce the remaining
 one-second observation deadline while awaiting IO, including pool acquisition.
-A timed-out future cannot provide admission evidence. The local clock is still
-checked after the wait; cancellation during an uncertain witnessed commit
-retains its sticky fault behavior. This is a caller-side deadline, not proof
-that a database statement was cancelled on the server. Other transaction
-phases and emergency raw revocation are not covered by this deadline.
-Focused deadline cancellation regressions are authored, unrun.
+The full application clock admission and late observation also share one
+original one-second budget across source-floor reads, pool acquisition,
+singleton locking, validation, floor writes and independent commit. The
+budget is not restarted after locking or between source and writer samples.
+Unmanaged read-only observations use the same outer budget. A timed-out or
+late-polled future cannot provide admission evidence. The local clock is
+still checked after the wait; cancellation during an uncertain application
+or witnessed commit retains its sticky fault behavior. This is a caller-side
+deadline, not proof that a database statement was cancelled on the server.
+Other domain transaction phases, JWT authority mutations and emergency raw
+revocation are not covered by this deadline. Focused deadline cancellation
+and exhausted application-pool regressions are authored, unrun.
 
 Committed application admission now persists host and database high-water
 marks in the trusted application primary before selected operations. The

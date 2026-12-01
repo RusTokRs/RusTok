@@ -40,8 +40,10 @@ Timeout is inconclusive, not itself proof of a clock jump; the post-wait
 local clock check still applies. If a checked witnessed read is cancelled
 during an uncertain commit, its existing commit-outcome guard fences the
 witness. Caller-side cancellation does not certify server-side SQL
-cancellation or bound unrelated transaction phases or emergency raw
-revocation. The same clock validation rules apply to operational observation. A grant response is checked again before local
+cancellation or bound unrelated domain transaction phases, JWT authority
+mutations or emergency raw revocation. The application clock's full
+observation budget is defined below. The same clock validation rules apply
+to operational observation. A grant response is checked again before local
 installation. CAS predicates, registry and conservative drain semantics
 remain unchanged: a delayed mutation based on a previously valid sample
 cannot advance the sampled expiry time. Never retry with an unverified
@@ -236,8 +238,19 @@ late observations during a domain transaction without rolling them back with
 that transaction. The writer's fresh millisecond host timestamp is the
 decision timestamp, not the prior domain sample or a later unpersisted wall
 reading. A bounded commit interval and the live credential gate are still
-required. A failed or cancelled clock commit trips the process-local sticky
-clock guard; no unknown commit outcome authorizes a domain decision.
+required. The complete application observation has a single original
+one-second monotonic budget, beginning before source-floor reads, pool
+acquisition and singleton locking. Source and writer samples, binding and
+durability validation, floor writes and independent commit all consume this
+budget. The same outer limit covers admission-only and unmanaged read-only
+observations. The deadline does not change lock order or restart after a
+lock is obtained; a late ready result is refused. Pre-commit cancellation
+does not by itself establish a clock fault. A failed or cancelled clock
+commit trips the process-local sticky clock guard; no unknown commit
+outcome authorizes a domain decision. Cancellation is a caller-side bound
+and does not certify server-side SQL cancellation. Source regressions
+cover pre-commit timeout, uncertain commit cancellation and exhausted
+application-pool recovery; they remain unrun.
 
 The PostgreSQL primary identity comparison is pinned to the startup sample
 for the process; a changed identity refuses admission and fences the local
