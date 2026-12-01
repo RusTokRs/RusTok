@@ -37,6 +37,16 @@ vocabulary, independent of default-role grants. This does not change parsing,
 bootstrap grants, the authority ceiling, or the typed tenant overlay.
 Regression sources are authored; execution is pending.
 
+## Administrative read parity
+
+GraphQL and native Leptos share the owner catalog reader and read permission gate.
+The native adapter uses the Modules definition catalog and requires the composed
+policy reader, preserving all stored role grants and marking inactive keys.
+Next.js selection keeps existing dormant grants when adding all available grants,
+shows exact stored SuperAdmin grants, and omits unchanged grant replacements on
+metadata-only edits. Native writes and Next.js navigation permission parity remain
+separate gates. Source regressions authored, unrun.
+
 ## Transaction-bound management alternatives
 
 GraphQL role update and deletion revalidate the requested tenant, role UUID

@@ -64,6 +64,7 @@ pub use catalog::BuiltinTenantRbacCatalog;
 pub use consistency::{RbacConsistencyStats, load_consistency_stats};
 pub use control_plane::{
     RbacControlPlaneAdmissionError, RbacControlPlanePrincipal, TenantRoleOverviewRecord,
+    TenantPermissionCatalogRecord, has_control_plane_read_permission, load_tenant_permission_catalog_on,
     load_tenant_roles_overview_on, require_direct_control_plane_user,
 };
 pub use error::RbacError;

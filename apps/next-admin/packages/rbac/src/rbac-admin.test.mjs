@@ -316,3 +316,39 @@ test('assignUserRole validates user UUID format and role slug', async () => {
     }
   });
 });
+
+// Exercise the transport-independent selection helpers without rendering React.
+const selectionSource = stripTypeScriptTypes(
+  readFileSync(new URL('./permission-selection.ts', import.meta.url), 'utf8')
+    .replace("import type { PlatformPermissionItem } from './api/roles';", '')
+    .replaceAll('export ', '')
+);
+const selection = {};
+compileFunction(
+  selectionSource + '\nObject.assign(selection, { addAvailablePermissions, changedPermissionSet });',
+  ['selection']
+)(selection);
+
+test('select all preserves existing dormant grants and does not add new dormant grants', () => {
+  const selected = ['posts:read', 'old:hidden'];
+  const catalog = [
+    { id: 'posts:read', moduleStatus: 'disabled' },
+    { id: 'posts:manage', moduleStatus: 'disabled' },
+    { id: 'users:read', moduleStatus: 'enabled' }
+  ];
+  assert.deepEqual(selection.addAvailablePermissions(selected, catalog), [
+    'posts:read', 'old:hidden', 'users:read'
+  ]);
+});
+
+test('metadata-only role edits omit grant replacement; intentional removal remains explicit', () => {
+  assert.equal(selection.changedPermissionSet(['a', 'b'], ['b', 'a', 'a']), undefined);
+  assert.deepEqual(selection.changedPermissionSet(['a'], []), []);
+  assert.deepEqual(selection.changedPermissionSet(['a'], ['b']), ['b']);
+});
+
+test('protected role matrix displays persisted selections, not synthetic all-checked state', () => {
+  const matrix = readFileSync(new URL('./components/permission-matrix.tsx', import.meta.url), 'utf8');
+  assert.match(matrix, /const isChecked = selectedSet\.has\(item\.id\)/);
+  assert.doesNotMatch(matrix, /isSuperAdmin \|\| selectedSet\.has/);
+});

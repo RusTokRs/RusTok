@@ -20,6 +20,7 @@ import {
   type RoleInfo
 } from '../api/roles';
 import { PermissionMatrix } from './permission-matrix';
+import { changedPermissionSet } from '../permission-selection';
 
 interface EditRoleDialogProps {
   role: RoleInfo | null;
@@ -49,12 +50,12 @@ export function EditRoleDialog({
   const [submitting, setSubmitting] = React.useState(false);
 
   React.useEffect(() => {
-    if (role) {
+    if (open && role) {
       setName(role.displayName);
       setDescription(role.description || '');
       setSelectedPermissions([...role.permissions]);
     }
-  }, [role]);
+  }, [open, role]);
 
   if (!role) return null;
 
@@ -70,7 +71,10 @@ export function EditRoleDialog({
       return;
     }
 
-    if (!isSuperAdmin && platformPermissions.length === 0) {
+    const permissionPatch = isSuperAdmin
+      ? undefined
+      : changedPermissionSet(role.permissions, selectedPermissions);
+    if (permissionPatch !== undefined && platformPermissions.length === 0) {
       toast.error(t('catalog-load-error'));
       return;
     }
@@ -82,7 +86,7 @@ export function EditRoleDialog({
           slug: role.slug,
           name: cleanName,
           description: description.trim() || null,
-          permissions: isSuperAdmin ? undefined : selectedPermissions
+          permissions: permissionPatch
         },
         { token, tenantSlug }
       );

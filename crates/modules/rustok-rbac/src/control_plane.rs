@@ -1,6 +1,6 @@
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 
-use rustok_api::{AuthPrincipalKind, StoredLocale};
+use rustok_api::{AuthPrincipalKind, Permission, StoredLocale, has_any_effective_permission};
 use rustok_core::UserRole;
 use sea_orm::{ConnectionTrait, DbBackend, Statement, Value};
 use thiserror::Error;
@@ -47,6 +47,21 @@ pub fn require_direct_control_plane_user(
     Ok(())
 }
 
+/// Shared read gate; callers separately admit a direct tenant-matching principal.
+pub fn has_control_plane_read_permission(permissions: &[Permission]) -> bool {
+    has_any_effective_permission(permissions, &[Permission::SETTINGS_READ, Permission::USERS_READ])
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TenantPermissionCatalogRecord {
+    pub id: String,
+    pub resource: String,
+    pub action: String,
+    pub description: Option<String>,
+    pub module_slug: Option<String>,
+    pub module_status: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TenantRoleOverviewRecord {
     pub id: Option<Uuid>,
@@ -86,6 +101,94 @@ fn builtin_seed_display_name(role: &UserRole) -> &'static str {
         UserRole::Manager => "Manager",
         UserRole::Customer => "Customer",
     }
+}
+
+/// Project the advertised vocabulary and tenant-persisted static permission
+/// descriptions using the typed runtime decoder and host availability snapshot.
+pub async fn load_tenant_permission_catalog_on<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    availability: Option<&PermissionAvailability>,
+) -> Result<Vec<TenantPermissionCatalogRecord>, sea_orm::DbErr> {
+    if tenant_id.is_nil() {
+        return Err(sea_orm::DbErr::Custom("tenant_id must not be nil when loading RBAC permission catalog".to_string()));
+    }
+    let availability_fields = |perm_id: &str| -> (Option<String>, String) {
+        match availability {
+            Some(snapshot) => {
+                let status = snapshot.status(perm_id);
+                (
+                    status.module_slug().map(ToString::to_string),
+                    status.as_str().to_string(),
+                )
+            }
+            None => (None, "core".to_string()),
+        }
+    };
+    let mut permissions_map: BTreeMap<String, TenantPermissionCatalogRecord> = BTreeMap::new();
+
+    // 1. Seed canonical platform catalog
+    for permission in Permission::CATALOG {
+        let perm_id = permission.to_string();
+        let (module_slug, module_status) = availability_fields(&perm_id);
+        permissions_map.insert(
+            perm_id.clone(),
+            TenantPermissionCatalogRecord {
+                id: perm_id,
+                resource: permission.resource.to_string(),
+                action: permission.action.to_string(),
+                description: None,
+                module_slug,
+                module_status,
+            },
+        );
+    }
+
+    // 2. Overlay persisted static vocabulary and descriptions. Artifact grants
+    // have a separate owner catalog and must not enter this typed surface.
+    let backend = db.get_database_backend();
+    let perm_query_sql = "SELECT DISTINCT resource, action, description FROM permissions WHERE tenant_id = ? ORDER BY resource ASC, action ASC";
+    let rows = db
+        .query_all_raw(prepare_control_plane_statement(
+            backend,
+            perm_query_sql,
+            vec![tenant_id.into()],
+        ))
+        .await?;
+    {
+        let mut overlaid = BTreeSet::new();
+        for row in rows {
+            let permission = decode_permission(&row)?;
+            let resource = permission.resource.to_string();
+            let action = permission.action.to_string();
+            let permission_id = permission.to_string();
+            let stored_resource: String = row
+                .try_get("", "resource")?;
+            let stored_action: String = row
+                .try_get("", "action")?;
+            // Prefer canonical metadata when stored spellings collide.
+            let first = overlaid.insert(permission_id.clone());
+            if !first && (stored_resource != resource || stored_action != action) {
+                continue;
+            }
+            let description: Option<String> = row
+                .try_get("", "description")?;
+            let (module_slug, module_status) = availability_fields(&permission_id);
+            permissions_map.insert(
+                permission_id.clone(),
+                TenantPermissionCatalogRecord {
+                    id: permission_id,
+                    resource,
+                    action,
+                    description,
+                    module_slug,
+                    module_status,
+                },
+            );
+        }
+    }
+
+    Ok(permissions_map.into_values().collect())
 }
 
 /// Read persisted tenant roles, permission grants, and localized built-in display
@@ -204,6 +307,15 @@ mod tests {
             tenant_id,
             principal_kind,
         }
+    }
+
+    #[test]
+    fn read_admission_accepts_either_read_or_its_manage_grant() {
+        for permission in [Permission::SETTINGS_READ, Permission::USERS_READ, Permission::SETTINGS_MANAGE, Permission::USERS_MANAGE] {
+            assert!(has_control_plane_read_permission(&[permission]));
+        }
+        assert!(!has_control_plane_read_permission(&[]));
+        assert!(!has_control_plane_read_permission(&[Permission::POSTS_MANAGE]));
     }
 
     #[test]

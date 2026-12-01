@@ -52,7 +52,7 @@
 
 - **Super Admin Immutability & Protection**: The `super_admin` role cannot be deleted via `deleteRole` or have its permissions revoked via `updateRole`.
 - **Reserved Built-in Slugs**: Custom roles cannot use reserved system slugs (`super_admin`, `admin`, `manager`, `customer`).
-- **Dormant Grant Integrity**: Permissions belonging to disabled tenant modules (`moduleStatus === 'disabled'`) can be removed from a role but cannot be newly granted while the module remains disabled.
+- **Dormant Grant Integrity**: Permissions belonging to disabled tenant modules (`moduleStatus === 'disabled'`) can be removed from a role but cannot be newly granted while the module remains disabled. Select-all adds available keys without dropping existing dormant keys. Protected-role inspection shows actual stored selections. Metadata-only edits omit unchanged permission sets; source regressions are not yet executed.
 - **Fail-Closed Input Validation**: Non-empty role names and slugs (>= 2 characters), as well as RFC 4122 UUID validation on user assignments, are enforced at the API boundary before issuing network requests.
 
 ## 5. Verification & Testing

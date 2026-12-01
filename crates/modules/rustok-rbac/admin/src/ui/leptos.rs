@@ -183,21 +183,28 @@ fn RbacRolesGridSection(roles: Vec<RbacRoleInfo>, locale: Option<String>) -> imp
             }
             "permissions_count" => {
                 let count = item.permissions.len();
+                let inactive = item.inactive_permissions.len();
                 view! {
                     <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-muted text-foreground">
                         {count}
+                        {if inactive > 0 { format!(" ({} {})", inactive, if is_ru { "неактивных" } else { "inactive" }) } else { String::new() }}
                     </span>
                 }
                 .into_any()
             }
             "preview" => {
                 let perms = item.permissions;
+                let inactive = item.inactive_permissions;
                 view! {
                     <div class="flex flex-wrap gap-1 max-h-16 overflow-y-auto py-1">
-                        {perms.into_iter().take(6).map(|p| view! {
-                            <span class="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
-                                {p}
-                            </span>
+                        {perms.into_iter().map(|p| {
+                            let dormant = inactive.contains(&p);
+                            let label = if dormant { format!("{} ({})", p, if is_ru { "неактивно" } else { "inactive" }) } else { p };
+                            view! {
+                                <span class="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+                                    {label}
+                                </span>
+                            }
                         }).collect_view()}
                     </div>
                 }
@@ -290,6 +297,7 @@ fn RbacPermissionsGridSection(
             "permission" => view! {
                 <span class="font-mono text-xs font-semibold text-foreground">
                     {item.permission}
+                    {if item.inactive { if is_ru { " (неактивно)" } else { " (inactive)" } } else { "" }}
                 </span>
             }
             .into_any(),

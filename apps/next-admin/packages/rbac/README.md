@@ -7,7 +7,7 @@ Module-owned Next.js administration package for the RusToK Role-Based Access Con
 This package provides the administration interface for tenant roles, permissions matrix, and role assignments:
 
 - **Roles Management**: View system and custom roles, grant counts, descriptions, and active/dormant status.
-- **Permission Matrix**: Inspect and edit granular permissions grouped by domain module, respecting dormant grant locks when modules are inactive.
+- **Permission Matrix**: Inspect exact stored grants (including protected SuperAdmin), preserve existing dormant grants when selecting all available keys, and omit unchanged grant replacements from metadata-only updates. Explicit removal remains possible.
 - **User Role Assignments**: Assign tenant roles to user accounts with fail-closed UUID validation.
 - **System Safeguards**: Protects system built-in roles (`super_admin`, `admin`, `manager`, `customer`) against unauthorized creation and prevents deletion of the core `super_admin` identity.
 
