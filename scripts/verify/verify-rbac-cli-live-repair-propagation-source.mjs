@@ -121,7 +121,8 @@ for (const marker of [
   "self.repair_system_roles(request.args).await",
   "apply_repair_with_generation(&db, tenant_id).await?",
   "apply_system_role_repair_in_transaction(&tx, tenant_id)",
-  "reserve_permission_invalidation_generation(&tx)",
+  "flush_static_relation_invalidation_generation(&tx)",
+  "report.role_permission_links_added != 0",
   "tx.commit().await",
   '"runtime_restart_required_if_applied"',
   '"durable_generation"',
@@ -131,6 +132,7 @@ for (const forbidden of [
   "publish_user_rbac_invalidation",
   "CacheService",
 ]) forbidText(sources.rbacCli, forbidden, `${files.rbacCli}: CLI has no fan-out handle`);
+forbidText(sources.rbacCli, "reserve_permission_invalidation_generation", `${files.rbacCli}: static triggers own repair generation`);
 
 for (const marker of [
   "listener.recover_generation_and_clear().await",

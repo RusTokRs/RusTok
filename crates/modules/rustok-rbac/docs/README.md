@@ -111,6 +111,20 @@ introduced; the existing static-relation generation triggers and host
 recovery protocol remain authoritative. The SQLite conflict simulation is
 authored; real PostgreSQL contention and compilation remain unverified.
 
+### Repair generation and notification
+
+The server and CLI repair adapters flush the static relation generation at
+the SQL-only transaction tail when actual grant links changed, regardless of
+the affected-user report. No additional generation is reserved. The server
+clears its local permission cache and current request scope before publishing
+the committed namespace watermark. On ambiguous commit failure it clears
+local authority but does not publish an unconfirmed generation; remote
+recovery remains the watchdog's responsibility. The CLI has no fan-out handle
+and reports a generation only for actual static relation effects.
+The older live CLI drift-removal packet predates the seed-only repair policy;
+its historical retained evidence is not current-revision validation. Source
+regressions for unused-role seeding and no-op repair are authored, unrun.
+
 ## Standalone role lock ordering
 
 PostgreSQL standalone replacement takes the target user fence, then the
@@ -351,9 +365,10 @@ thresholds and tune only after retaining workload evidence:
 1. Produce the read-only repair plan first and review the affected system roles.
 2. Execute the approved `rbac repair-system-roles --apply` command against the
    authoritative database.
-3. If the committed repair affects existing authorization snapshots, confirm
-   the repair transaction commits one new durable generation. A no-op or a
-   lost insert race must not claim another writer's change.
+3. Confirm actual static grant-link changes advance the durable watermark,
+   including seeds of roles with no members. The CLI reports the flushed
+   generation, not an extra reservation or a guessed increment. A no-op or
+   a lost insert race must not claim another writer's change.
 4. Confirm local invalidation occurs immediately and remote replicas recover to the
    committed generation without a restart.
 5. Verify representative allow and deny decisions. Do not infer success only from

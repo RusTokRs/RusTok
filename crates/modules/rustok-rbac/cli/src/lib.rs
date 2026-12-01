@@ -12,7 +12,7 @@ use rustok_cli_core::{
 };
 use rustok_rbac::{
     RbacSystemRoleRepairReport, apply_system_role_repair_in_transaction, load_consistency_stats,
-    plan_system_role_repair, reserve_permission_invalidation_generation,
+    flush_static_relation_invalidation_generation, plan_system_role_repair,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
@@ -159,13 +159,17 @@ async fn apply_repair_with_generation(
         Ok(report) => report,
         Err(error) => return Err(rollback_command_failure(tx, error).await),
     };
-    let durable_generation = if report.affected_users.is_empty() {
-        None
-    } else {
-        match reserve_permission_invalidation_generation(&tx).await {
+    // Report the generation produced by our actual static grant changes,
+    // even when newly seeded roles have no users. No-op repair has no marker.
+    let durable_generation = if report.role_permission_links_added != 0
+        || report.role_permission_links_removed != 0
+    {
+        match flush_static_relation_invalidation_generation(&tx).await {
             Ok(generation) => Some(generation),
             Err(error) => return Err(rollback_command_failure(tx, error).await),
         }
+    } else {
+        None
     };
     tx.commit().await.map_err(command_failed)?;
     report.applied = true;
@@ -283,6 +287,40 @@ mod tests {
             args,
             dry_run: false,
         }
+    }
+
+    #[tokio::test]
+    async fn repair_reports_static_generation_without_affected_users() {
+        use sea_orm::{ConnectionTrait, Database};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        // Minimal owner tables and a static-grant watermark trigger. The
+        // production trigger itself is covered by the RBAC migration tests.
+        db.execute_unprepared(&format!(
+            "CREATE TABLE tenants (id BLOB PRIMARY KEY);
+             CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, name TEXT, slug TEXT, description TEXT, is_system BOOLEAN, UNIQUE (tenant_id, slug));
+             CREATE TABLE permissions (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, resource TEXT, action TEXT, description TEXT, UNIQUE (tenant_id, resource, action));
+             CREATE TABLE role_permissions (id BLOB PRIMARY KEY, role_id BLOB NOT NULL, permission_id BLOB NOT NULL, UNIQUE (role_id, permission_id));
+             CREATE TABLE user_roles (id BLOB PRIMARY KEY, user_id BLOB NOT NULL, role_id BLOB NOT NULL);
+             CREATE TABLE rbac_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL, updated_at TEXT NOT NULL);
+             INSERT INTO tenants VALUES (X'{tenant}');
+             INSERT INTO rbac_invalidation_state VALUES ('permissions', 0, CURRENT_TIMESTAMP);
+             CREATE TRIGGER advance_grant_generation AFTER INSERT ON role_permissions
+             BEGIN UPDATE rbac_invalidation_state SET generation = generation + 1 WHERE scope = 'permissions'; END;",
+            tenant = tenant.simple(),
+        )).await.unwrap();
+        let (report, generation) = apply_repair_with_generation(&db, Some(tenant)).await.unwrap();
+        assert!(report.applied);
+        assert!(report.affected_users.is_empty());
+        assert!(report.role_permission_links_added > 0);
+        assert_eq!(generation, Some(report.role_permission_links_added));
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation.unwrap());
+
+        let (repeat, repeat_generation) = apply_repair_with_generation(&db, Some(tenant)).await.unwrap();
+        assert_eq!(repeat.changes_total(), 0);
+        assert_eq!(repeat_generation, None);
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation.unwrap());
     }
 
     #[tokio::test]
