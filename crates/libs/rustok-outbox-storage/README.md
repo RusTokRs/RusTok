@@ -661,3 +661,22 @@ relation/row acquisition or arbitrary external triggers. Drain writers for
 installation; rollback removes only the additive fence. PostgreSQL regression
 sources cover incremental reinstallation, direct child and relation contention,
 and successful retry; execution evidence remains pending.
+
+### Direct child and identity relation-lock admission (source only)
+
+Forward platform migration `m20261201_000219_fence_outbox_relation_locks`
+and standalone owner migration install additive PostgreSQL preflight triggers
+before the existing integrity guards. Direct attempt and checkpoint writes
+reserve the parent ROW SHARE and, where needed, sibling ACCESS SHARE modes
+with NOWAIT. Consumer receipt insertion reserves registry SHARE and parent
+ROW SHARE; retirement reserves the event SHARE and receipt ACCESS SHARE
+modes. Child deletion reserves parent ACCESS SHARE. Permanent identity
+insertion reserves parent ROW SHARE, and source insertion reserves identity
+ROW EXCLUSIVE before the existing AFTER INSERT reservation. All late relation
+admissions use NOWAIT; existing row ownership, FK, immutable history and
+identity checks remain authoritative. Ordinary independent writers remain
+compatible. This does not fence initial DML locks, arbitrary external triggers
+or all unique-index waits. SQLite is unchanged. Drain writers before migration;
+rollback removes only these additive triggers. PostgreSQL regression source
+covers direct inserts, updates, deletes, retirement, source insertion rollback,
+reinstallation and successful retry; execution evidence remains pending.

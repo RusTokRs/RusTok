@@ -39,10 +39,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_replay_generation_integrity(manager).await?;
         create_outbox_dlq_replay_audit(manager).await?;
         create_outbox_delete_lock_fence(manager).await?;
+        create_outbox_relation_lock_fences(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_relation_lock_fences(manager).await?;
         drop_outbox_delete_lock_fence(manager).await?;
         drop_outbox_dlq_replay_audit(manager).await?;
         drop_outbox_replay_generation_integrity(manager).await?;
@@ -130,6 +132,107 @@ impl MigrationTrait for OutboxDeleteLockFenceMigration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         drop_outbox_delete_lock_fence(manager).await
+    }
+}
+
+// Row NOWAIT in the existing integrity guards does not cover relation
+// acquisition. These additive preflight triggers reserve only the relation
+// modes used by the later guard/FK, before it can implicitly wait.
+const POSTGRES_RELATION_LOCK_FENCES: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_relation_locks() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+BEGIN
+    IF TG_TABLE_NAME = 'sys_events' THEN
+        -- Runs before the existing AFTER INSERT identity reservation.
+        EXECUTE format('LOCK TABLE %I.outbox_event_identities IN ROW EXCLUSIVE MODE NOWAIT', TG_TABLE_SCHEMA);
+    ELSIF TG_TABLE_NAME = 'sys_event_consumers' THEN
+        -- The retirement guard already reserves sys_events in SHARE mode.
+        EXECUTE format('LOCK TABLE %I.sys_events IN SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+        EXECUTE format('LOCK TABLE %I.sys_event_consumer_receipts IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    ELSIF TG_TABLE_NAME IN ('outbox_dispatch_attempts', 'outbox_delivery_checkpoints', 'sys_event_consumer_receipts', 'outbox_event_identities') THEN
+        IF TG_OP = 'DELETE' THEN
+            -- Existing deletion guards only inspect the source.
+            EXECUTE format('LOCK TABLE %I.sys_events IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+        ELSE
+            IF TG_TABLE_NAME = 'sys_event_consumer_receipts' THEN
+                EXECUTE format('LOCK TABLE %I.sys_event_consumers IN SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+            END IF;
+            EXECUTE format('LOCK TABLE %I.sys_events IN ROW SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+            IF TG_TABLE_NAME = 'outbox_dispatch_attempts' AND TG_OP = 'INSERT' THEN
+                EXECUTE format('LOCK TABLE %I.outbox_delivery_checkpoints IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+            ELSIF TG_TABLE_NAME = 'outbox_delivery_checkpoints' AND TG_OP = 'UPDATE' THEN
+                EXECUTE format('LOCK TABLE %I.outbox_dispatch_attempts IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+            END IF;
+        END IF;
+    ELSE
+        RAISE EXCEPTION 'unsupported outbox relation lock fence' USING ERRCODE = '23514';
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    RETURN NEW;
+END $body$;
+"#;
+
+// Name order precedes every existing guard on the same trigger event.
+const OUTBOX_RELATION_LOCK_TRIGGERS: &[(&str, &str)] = &[
+    ("sys_events", "AFTER INSERT"),
+    ("sys_event_consumers", "BEFORE DELETE"),
+    ("outbox_dispatch_attempts", "BEFORE INSERT OR UPDATE OR DELETE"),
+    ("outbox_delivery_checkpoints", "BEFORE INSERT OR UPDATE OR DELETE"),
+    ("sys_event_consumer_receipts", "BEFORE INSERT OR DELETE"),
+    ("outbox_event_identities", "BEFORE INSERT"),
+];
+
+async fn set_outbox_relation_lock_fences(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+    let db = manager.get_connection();
+    match db.get_database_backend() {
+        DbBackend::Postgres => {
+            let txn = db.begin().await?;
+            txn.execute_unprepared(
+                "LOCK TABLE sys_event_consumers, sys_events, outbox_dispatch_attempts, outbox_delivery_checkpoints, sys_event_consumer_receipts, outbox_event_identities IN ACCESS EXCLUSIVE MODE NOWAIT",
+            ).await?;
+            if install {
+                txn.execute_unprepared(POSTGRES_RELATION_LOCK_FENCES).await?;
+            }
+            for (table, timing) in OUTBOX_RELATION_LOCK_TRIGGERS {
+                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS outbox_00_relation_lock_fence ON {table}")).await?;
+                if install {
+                    txn.execute_unprepared(&format!(
+                        "CREATE TRIGGER outbox_00_relation_lock_fence {timing} ON {table} FOR EACH ROW EXECUTE FUNCTION outbox_guard_relation_locks()"
+                    )).await?;
+                }
+            }
+            if !install {
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_relation_locks()").await?;
+            }
+            txn.commit().await
+        }
+        DbBackend::Sqlite => Ok(()),
+        _ => Err(DbErr::Migration("unsupported outbox relation lock fence backend".into())),
+    }
+}
+
+pub async fn create_outbox_relation_lock_fences(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_relation_lock_fences(manager, true).await
+}
+
+pub async fn drop_outbox_relation_lock_fences(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_relation_lock_fences(manager, false).await
+}
+
+#[derive(DeriveMigrationName)]
+pub struct OutboxRelationLockFencesMigration;
+
+#[async_trait::async_trait]
+impl MigrationTrait for OutboxRelationLockFencesMigration {
+    fn use_transaction(&self) -> Option<bool> { Some(true) }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create_outbox_relation_lock_fences(manager).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_relation_lock_fences(manager).await
     }
 }
 

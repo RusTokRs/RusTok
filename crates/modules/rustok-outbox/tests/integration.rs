@@ -705,6 +705,104 @@ async fn assert_dispatch_attempt_history(db: &DatabaseConnection) -> TestResult<
 }
 
 #[tokio::test]
+async fn postgres_direct_child_writes_reject_late_relation_locks() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else { return Ok(()) };
+    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+
+    let schema = db.query_one_raw(Statement::from_string(
+        DatabaseBackend::Postgres, "SELECT current_schema() AS schema_name",
+    )).await?.expect("schema").try_get::<String>("", "schema_name")?;
+    assert!(schema.starts_with("rustok_outbox_test_"));
+    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))?;
+    let mut options = ConnectOptions::new(database_url);
+    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    let second = Database::connect(options).await?;
+    second.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#)).await?;
+
+    async fn denied(db: &DatabaseConnection, second: &DatabaseConnection, lock: &str, write: &str) -> TestResult<()> {
+        let blocker = db.begin().await?;
+        blocker.execute_unprepared(lock).await?;
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2), second.execute_unprepared(write),
+        ).await;
+        blocker.rollback().await?;
+        let error = result.expect("late relation acquisition must not wait")
+            .expect_err("late relation acquisition must fail");
+        assert!(error.to_string().contains("could not obtain lock on relation"), "{write}: {error}");
+        Ok(())
+    }
+
+    let event = seed_event(&db).await?;
+    let manager = SchemaManager::new(&db);
+    rustok_outbox::migration::drop_outbox_relation_lock_fences(&manager).await?;
+    rustok_outbox::migration::create_outbox_relation_lock_fences(&manager).await?;
+    rustok_outbox::migration::create_outbox_relation_lock_fences(&manager).await?;
+    RelayConfig::default().verify_execution_admission(&db).await?;
+    db.execute_unprepared(&format!(
+        "UPDATE sys_events SET claimed_by = 'raw-worker', claimed_at = clock_timestamp() WHERE id = '{}'", event.id,
+    )).await?;
+
+    let parent = "LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE";
+    let checkpoint = format!(
+        "INSERT INTO outbox_delivery_checkpoints (event_id, route_key) VALUES ('{}', 'raw-route')", event.id,
+    );
+    denied(&db, &second, parent, &checkpoint).await?;
+    assert_eq!(second.execute_unprepared(&checkpoint).await?.rows_affected(), 1);
+    let attempt = format!(
+        "INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) VALUES ('{}', '{}', 'raw-worker', clock_timestamp(), 'open')",
+        Uuid::new_v4(), event.id,
+    );
+    denied(&db, &second, parent, &attempt).await?;
+    denied(&db, &second, "LOCK TABLE outbox_delivery_checkpoints IN ACCESS EXCLUSIVE MODE", &attempt).await?;
+    assert_eq!(second.execute_unprepared(&attempt).await?.rows_affected(), 1);
+    let topology = format!("UPDATE outbox_delivery_checkpoints SET local_required = false WHERE event_id = '{}'", event.id);
+    denied(&db, &second, parent, &topology).await?;
+    denied(&db, &second, "LOCK TABLE outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE", &topology).await?;
+    assert_eq!(second.execute_unprepared(&topology).await?.rows_affected(), 1);
+
+    let consumer = OutboxConsumer::new(db.clone());
+    let key = "consumer.raw-relation";
+    consumer.register_required_event_types(key, &[event.event_type.clone()]).await?;
+    let ack = format!(
+        "INSERT INTO sys_event_consumer_receipts (outbox_event_id, consumer_key, event_type, acknowledged_at) VALUES ('{}', '{key}', '{}', clock_timestamp())",
+        event.id, event.event_type,
+    );
+    denied(&db, &second, parent, &ack).await?;
+    denied(&db, &second, "LOCK TABLE sys_event_consumers IN ACCESS EXCLUSIVE MODE", &ack).await?;
+    assert_eq!(second.execute_unprepared(&ack).await?.rows_affected(), 1);
+    let retire = format!("DELETE FROM sys_event_consumers WHERE consumer_key = '{key}'");
+    denied(&db, &second, "LOCK TABLE sys_event_consumer_receipts IN ACCESS EXCLUSIVE MODE", &retire).await?;
+    assert_eq!(second.execute_unprepared(&retire).await?.rows_affected(), 1);
+
+    let identity = format!("INSERT INTO outbox_event_identities (event_id) VALUES ('{}')", event.id);
+    denied(&db, &second, parent, &identity).await?;
+    assert!(second.execute_unprepared(&identity).await.is_err(), "identity remains unique");
+    // The source INSERT must not wait while reserving its permanent UUID.
+    let blocker = db.begin().await?;
+    blocker.execute_unprepared("LOCK TABLE outbox_event_identities IN SHARE MODE").await?;
+    let result = tokio::time::timeout(std::time::Duration::from_secs(2), seed_event(&second)).await;
+    blocker.rollback().await?;
+    assert!(result.expect("source INSERT must not wait on identity relation").is_err());
+    let count = db.query_one_raw(Statement::from_string(
+        DatabaseBackend::Postgres, "SELECT COUNT(*) AS count FROM sys_events",
+    )).await?.expect("source count").try_get::<i64>("", "count")?;
+    assert_eq!(count, 1, "failed reservation rolls back source INSERT");
+    seed_event(&second).await?;
+
+    // Late parent admission on invalid child deletes also fails promptly;
+    // without contention the original immutability guards still reject them.
+    for table in ["outbox_dispatch_attempts", "outbox_delivery_checkpoints", "sys_event_consumer_receipts"] {
+        let delete = format!("DELETE FROM {table}");
+        denied(&db, &second, parent, &delete).await?;
+        assert!(second.execute_unprepared(&delete).await.is_err(), "{table}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn postgres_late_owner_and_consumer_admission_reject_table_contention() -> TestResult<()> {
     use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
     let _guard = test_lock().lock().await;
