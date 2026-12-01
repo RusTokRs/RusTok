@@ -963,3 +963,18 @@ the entire transition; do not adopt a rewritten child as the expected state.
 No schema or wire change. SQLite fault-injection regression sources isolate
 runtime readback from structural guards across topology, confirmation,
 success, failure and unpublished release. Compilation and execution pending.
+
+### Fresh execution capacity, fixed eligibility (2026-12-01; source only)
+
+A relay pass retains its initial SQL-clock horizon for due and reclaim
+eligibility and keeps its stable cursor. Each claim transaction independently
+samples current SQL time under the execution-policy fence for counting live
+reservations. An expired reservation releases capacity even if its own row
+is not reclaimable at the initial horizon. SQLite counts and selects claims
+using parsed millisecond timestamps (the same epoch conversion as the SQL
+capacity guard), not lexical timestamp comparison. Recheck clock monotonicity
+at the claim write. No change to cluster/local caps, retry semantics or wire
+format; no strict FIFO/fair-share guarantee across independent processes.
+SQLite source regression covers an offset-bearing live claim, capacity
+release during an old pass and unchanged reclaim eligibility. Runtime
+execution remains pending.

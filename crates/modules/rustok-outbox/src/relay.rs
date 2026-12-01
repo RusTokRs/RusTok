@@ -587,6 +587,31 @@ impl OutboxRelay {
         }
     }
 
+    // SQLite accepts offset-bearing and differently formatted timestamps.
+    // Use the same parsed millisecond epoch as the SQL capacity guard.
+    fn claim_live_after(backend: DatabaseBackend, cutoff: DateTime<Utc>) -> Condition {
+        if backend == DatabaseBackend::Sqlite {
+            Condition::all().add(sea_orm::sea_query::Expr::cust_with_values(
+                "CAST(ROUND((julianday(claimed_at) - 2440587.5) * 86400000) AS INTEGER) > ?",
+                [sea_orm::Value::from(cutoff.timestamp_millis())],
+            ))
+        } else {
+            Condition::all().add(entity::Column::ClaimedAt.gt(cutoff))
+        }
+    }
+
+    fn claim_reclaimable_at(backend: DatabaseBackend, cutoff: DateTime<Utc>) -> Condition {
+        let condition = Condition::any().add(entity::Column::ClaimedAt.is_null());
+        if backend == DatabaseBackend::Sqlite {
+            condition.add(sea_orm::sea_query::Expr::cust_with_values(
+                "CAST(ROUND((julianday(claimed_at) - 2440587.5) * 86400000) AS INTEGER) <= ?",
+                [sea_orm::Value::from(cutoff.timestamp_millis())],
+            ))
+        } else {
+            condition.add(entity::Column::ClaimedAt.lte(cutoff))
+        }
+    }
+
     async fn claim_batch(
         &self,
         batch_size: u64,
@@ -600,11 +625,18 @@ impl OutboxRelay {
             .map_err(|_| Error::Validation("outbox relay claim_ttl is out of range".to_string()))?;
         let stale_before = eligible_at.checked_sub_signed(claim_ttl)
             .ok_or_else(|| Error::Validation("outbox relay lease cutoff is out of range".to_string()))?;
-        // Count live reservations using the same conservative horizon
-        // as the reclaim query, under the shared policy writer lock.
+        // The pass horizon fixes due/reclaim eligibility, not capacity.
+        // An unrelated reservation expiring during a long pass must free
+        // a slot without making its own row reclaimable in that pass.
+        let admission_now = rustok_outbox_storage::database_now(&txn).await?;
+        if admission_now < eligible_at {
+            return Err(Error::External("outbox clock regressed within relay pass".to_string()));
+        }
+        let live_cutoff = admission_now.checked_sub_signed(claim_ttl)
+            .ok_or_else(|| Error::Validation("outbox relay capacity cutoff is out of range".to_string()))?;
         let active = entity::Entity::find()
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
-            .filter(entity::Column::ClaimedAt.gt(stale_before))
+            .filter(Self::claim_live_after(backend, live_cutoff))
             .count(&txn).await?;
         let batch_size = batch_size.min(cap.saturating_sub(active));
         if batch_size == 0 {
@@ -620,11 +652,7 @@ impl OutboxRelay {
         let mut candidates_query = entity::Entity::find()
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
             .filter(Self::retry_due_at(backend, eligible_at))
-            .filter(
-                Condition::any()
-                    .add(entity::Column::ClaimedAt.is_null())
-                    .add(entity::Column::ClaimedAt.lte(stale_before)),
-            )
+            .filter(Self::claim_reclaimable_at(backend, stale_before))
             .order_by_asc(entity::Column::CreatedAt)
             .order_by_asc(entity::Column::Id)
             .limit(batch_size);
@@ -653,18 +681,14 @@ impl OutboxRelay {
         }
 
         let now = rustok_outbox_storage::database_now(&txn).await?;
-        if now < eligible_at {
-            return Err(Error::External("outbox clock regressed within relay pass".to_string()));
+        if now < admission_now {
+            return Err(Error::External("outbox clock regressed during claim admission".to_string()));
         }
         let claimed_count = entity::Entity::update_many()
             .filter(entity::Column::Id.is_in(candidate_ids.clone()))
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
             .filter(Self::retry_due_at(backend, eligible_at))
-            .filter(
-                Condition::any()
-                    .add(entity::Column::ClaimedAt.is_null())
-                    .add(entity::Column::ClaimedAt.lte(stale_before)),
-            )
+            .filter(Self::claim_reclaimable_at(backend, stale_before))
             .set(entity::ActiveModel {
                 claimed_by: Set(Some(worker_id.clone())),
                 claimed_at: Set(Some(now)),
@@ -1893,6 +1917,57 @@ mod tests {
         }
         db.execute_unprepared("DROP TRIGGER rewrite_retry_binding").await.unwrap();
         config.verify_execution_admission(&db).await.unwrap();
+    }
+
+
+    #[tokio::test]
+    async fn live_capacity_uses_fresh_clock_without_advancing_pass_eligibility() {
+        let db = database().await;
+        db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 1 WHERE id = 1").await.unwrap();
+        let config = RelayConfig {
+            claim_ttl: Duration::from_secs(2),
+            publish_timeout: Duration::from_millis(200),
+            ..Default::default()
+        };
+        let first = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
+            .with_config(config.clone());
+        let second = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
+            .with_config(config);
+        first.config.verify_execution_admission(&db).await.unwrap();
+        let transport = crate::OutboxTransport::new(db.clone());
+        let envelope = EventEnvelope::new(Uuid::new_v4(), None,
+            rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() });
+        let reserved = envelope.id;
+        transport.publish(envelope).await.unwrap();
+        // Same instant, but a lexical timestamp twelve hours behind UTC.
+        db.execute_raw(Statement::from_sql_and_values(DatabaseBackend::Sqlite,
+            "UPDATE sys_events SET claimed_by = 'other-worker:live', claimed_at = strftime('%Y-%m-%dT%H:%M:%f', 'now', '-12 hours') || '-12:00' WHERE id = ?",
+            [reserved.into()])).await.unwrap();
+        let original = entity::Entity::find_by_id(reserved).one(&db).await.unwrap().unwrap();
+        let envelope = EventEnvelope::new(Uuid::new_v4(), None,
+            rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() });
+        let available = envelope.id;
+        transport.publish(envelope).await.unwrap();
+
+        let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
+        assert!(second.claim_batch(1, horizon, None).await.unwrap().is_empty());
+        assert_eq!(entity::Entity::find_by_id(reserved).one(&db).await.unwrap(), Some(original.clone()));
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        // The old reservation is expired now but was live at the pass horizon.
+        let claimed = second.claim_batch(1, horizon, None).await.unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].id, available);
+        assert_eq!(entity::Entity::find_by_id(reserved).one(&db).await.unwrap(), Some(original));
+        let fresh = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
+        assert!(first.claim_batch(1, fresh, None).await.unwrap().is_empty());
+        second.release_unpublished_claim(&claimed[0], None).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        let cutoff = fresh - chrono::Duration::seconds(2);
+        let expired = entity::Entity::find_by_id(reserved)
+            .filter(OutboxRelay::claim_reclaimable_at(DatabaseBackend::Sqlite, cutoff))
+            .one(&txn).await.unwrap();
+        assert!(expired.is_some());
+        txn.commit().await.unwrap();
     }
 
     #[tokio::test]
