@@ -13,7 +13,7 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 mod base;
 
 pub(crate) use base::{
-    artifact_channel_request, build_request_facts_for_context, resolve_channel_context_for_facts,
+    artifact_channel_request, build_request_facts_for_context, resolve_durable_channel_context,
 };
 
 // Server functions share the wildcard `/api/fn/{*fn_name}` route, so the host has to classify

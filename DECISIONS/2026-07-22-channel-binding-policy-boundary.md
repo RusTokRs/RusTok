@@ -53,3 +53,14 @@ transports that do not carry the middleware request scope, channel-specific
 durable background work, non-SQL effect fencing and operational maintenance
 authority remain open. No new generation or channel-table dependency in
 Modules is introduced.
+
+## Deferred GraphQL WebSocket snapshot revocation (2026-12-01)
+
+GraphQL WebSocket initialization uses an uncached Channel owner resolution
+bracketed by durable generation reads. The immutable connection lease binds
+that generation to auth evidence, including unresolved channel context.
+Existing transport authorization checkpoints before engine poll, periodically
+while idle, and after engine output reject any changed/unavailable generation;
+reconnect is required. This is conservative global invalidation, not a
+per-effect SQL fence or an extension of artifact authority to deferred callers.
+Source regressions are unrun.

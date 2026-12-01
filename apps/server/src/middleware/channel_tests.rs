@@ -508,6 +508,38 @@ async fn deferred_tenant_resolution_can_resolve_the_same_host_channel_as_http() 
 }
 
 #[tokio::test]
+async fn durable_channel_snapshot_does_not_relabel_stale_cache_with_new_generation() {
+    let db = setup_channel_db().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id, "tenant").await;
+    let service = ChannelService::new(db.clone());
+    let channel_id = create_channel(&service, tenant_id, "old-slug").await;
+    let facts = RequestFacts {
+        tenant_id,
+        header_channel_id: Some(channel_id),
+        ..Default::default()
+    };
+    let ctx = ServerRuntimeContext::new(db.clone(), test_settings());
+    let old = resolve_channel_context_for_facts(&ctx, facts.clone())
+        .await.unwrap().unwrap();
+    let before = rustok_channel::read_resolution_invalidation_generation(&db)
+        .await.unwrap();
+    // Simulate another replica's committed mutation without local fan-out.
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE channels SET slug = ? WHERE id = ?",
+        ["new-slug".into(), channel_id.into()],
+    )).await.unwrap();
+    let cached = resolve_channel_context_for_facts(&ctx, facts.clone())
+        .await.unwrap().unwrap();
+    assert_eq!(cached.slug, old.slug);
+    let (fresh, generation) = super::resolve_durable_channel_context(&ctx, facts)
+        .await.unwrap();
+    assert_ne!(generation, before);
+    assert_eq!(fresh.unwrap().slug, "new-slug");
+}
+
+#[tokio::test]
 async fn cached_host_resolution_preserves_non_primary_matched_target() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();

@@ -52,6 +52,7 @@ const WS_CONNECTION_INIT_TIMEOUT_REASON: &str = "Connection initialisation timeo
 const WS_MAX_ACTIVE_OPERATIONS: usize = 32;
 const WS_MAX_OPERATION_ID_LEN: usize = 128;
 const WS_AUTH_REVALIDATION_INTERVAL: Duration = Duration::from_secs(30);
+const WS_CHANNEL_GENERATION_TIMEOUT: Duration = Duration::from_secs(2);
 const WS_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const WS_CLOSE_DUPLICATE_OPERATION: u16 = 4409;
 const WS_CLOSE_TOO_MANY_OPERATIONS: u16 = 4429;
@@ -354,7 +355,7 @@ async fn handle_graphql_ws(
     let (mut sink, mut source) = socket.split();
     let (incoming_tx, incoming_rx) =
         tokio::sync::mpsc::channel::<String>(WS_INCOMING_QUEUE_CAPACITY);
-    let auth_lease = Arc::new(OnceLock::<WebSocketAuthLease>::new());
+    let auth_lease = Arc::new(OnceLock::<WsConnectionLease>::new());
     let connection_init_received = Arc::new(OnceLock::<()>::new());
     let operations = Arc::new(std::sync::Mutex::new(WsOperationTracker::default()));
     let (close_tx, mut close_rx) = tokio::sync::mpsc::channel::<WsCloseReason>(1);
@@ -524,7 +525,7 @@ async fn handle_graphql_ws(
                     close_ws_for_auth_change_observed(&mut sink).await;
                     break;
                 }
-                let remaining = auth_lease.get().map(WebSocketAuthLease::remaining);
+                let remaining = auth_lease.get().map(WsConnectionLease::remaining);
                 if !send_ws_message(&mut sink, message, remaining).await {
                     break;
                 }
@@ -831,6 +832,57 @@ fn ws_server_terminal_id(text: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Keep authorization and the durable channel snapshot in one publication.
+struct WsConnectionLease {
+    auth: WebSocketAuthLease,
+    channel_generation: u64,
+}
+
+impl WsConnectionLease {
+    fn remaining(&self) -> Duration {
+        self.auth.remaining()
+    }
+
+    fn ensure_local_authority(&self, auth_runtime: &ServerAuthRuntime) -> Result<(), ()> {
+        self.auth.ensure_local_authority(auth_runtime).map_err(|_| ())
+    }
+
+    async fn revalidate(&self, auth_runtime: &ServerAuthRuntime) -> Result<RbacRequestScope, ()> {
+        let scope = self.auth.revalidate(auth_runtime).await.map_err(|_| ())?;
+        require_ws_channel_generation(
+            auth_runtime.runtime_ctx().db(),
+            self.channel_generation,
+            self.remaining(),
+        ).await?;
+        // A slow generation lookup cannot extend the credential lifetime
+        // or revive locally revoked authority.
+        self.ensure_local_authority(auth_runtime)?;
+        Ok(scope)
+    }
+}
+
+async fn require_ws_channel_generation(
+    db: &sea_orm::DatabaseConnection,
+    expected: u64,
+    remaining: Duration,
+) -> Result<(), ()> {
+    let budget = remaining.min(WS_CHANNEL_GENERATION_TIMEOUT);
+    if budget.is_zero() {
+        return Err(());
+    }
+    let generation = tokio::time::timeout(
+        budget,
+        rustok_channel::read_resolution_invalidation_generation(db),
+    )
+    .await
+    .map_err(|_| ())?
+    .map_err(|_| ())?;
+    if generation != expected {
+        return Err(());
+    }
+    Ok(())
+}
+
 async fn build_ws_connection_data(
     runtime_ctx: ServerRuntimeContext,
     auth_runtime: ServerAuthRuntime,
@@ -838,7 +890,7 @@ async fn build_ws_connection_data(
     headers: HeaderMap,
     query: Option<String>,
     peer_ip: Option<IpAddr>,
-    auth_lease: Arc<OnceLock<WebSocketAuthLease>>,
+    auth_lease: Arc<OnceLock<WsConnectionLease>>,
     payload: serde_json::Value,
 ) -> async_graphql::Result<Data> {
     let payload: GraphqlWsInitPayload = serde_json::from_value(payload)
@@ -887,13 +939,16 @@ async fn build_ws_connection_data(
             async_graphql::Error::new("Channel resolution failed")
         }
     })?;
-    let channel =
-        crate::middleware::channel::resolve_channel_context_for_facts(&runtime_ctx, channel_facts)
+    let (channel, channel_generation) =
+        crate::middleware::channel::resolve_durable_channel_context(&runtime_ctx, channel_facts)
             .await
             .map_err(|_| async_graphql::Error::new("Channel resolution failed"))?;
     ensure_ws_channel_tenant(channel.as_ref(), tenant_ctx.id)?;
 
-    let lease = WebSocketAuthLease::new(access_token, &current_user);
+    let lease = WsConnectionLease {
+        auth: WebSocketAuthLease::new(access_token, &current_user),
+        channel_generation,
+    };
     lease
         .ensure_local_authority(&auth_runtime)
         .map_err(|_| async_graphql::Error::new("WebSocket credential is no longer admissible"))?;
@@ -1157,6 +1212,30 @@ mod tests {
                 .all(|protocol| protocol.parse::<WebSocketProtocols>().is_ok()),
             "all advertised GraphQL websocket protocols must be parseable"
         );
+    }
+
+    #[tokio::test]
+    async fn websocket_generation_revalidation_rejects_drift_and_missing_authority() {
+        use sea_orm::ConnectionTrait;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE channel_resolution_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL)",
+        ).await.unwrap();
+        db.execute_unprepared(
+            "INSERT INTO channel_resolution_invalidation_state (scope, generation) VALUES ('resolution', 7)",
+        ).await.unwrap();
+        let budget = std::time::Duration::from_secs(2);
+        assert!(super::require_ws_channel_generation(&db, 7, budget).await.is_ok());
+        assert!(super::require_ws_channel_generation(&db, 7, std::time::Duration::ZERO).await.is_err());
+        db.execute_unprepared(
+            "UPDATE channel_resolution_invalidation_state SET generation = 9",
+        ).await.unwrap();
+        assert!(super::require_ws_channel_generation(&db, 7, budget).await.is_err());
+        assert!(super::require_ws_channel_generation(&db, 9, budget).await.is_ok());
+        db.execute_unprepared("DELETE FROM channel_resolution_invalidation_state")
+            .await.unwrap();
+        assert!(super::require_ws_channel_generation(&db, 9, budget).await.is_err());
     }
 
     #[test]

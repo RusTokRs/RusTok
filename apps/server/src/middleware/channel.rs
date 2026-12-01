@@ -455,6 +455,41 @@ pub(crate) async fn resolve_channel_context_for_facts(
         }
     }).await?;
 
+    channel_context_from_resolution(cached, tenant_id)
+}
+
+/// Durable snapshot for deferred, long-lived transports. A TTL cache entry
+/// cannot be paired with a newly read generation: resolve through the owner
+/// between two reads of its authoritative invalidation state.
+pub(crate) async fn resolve_durable_channel_context(
+    ctx: &ServerRuntimeContext,
+    facts: RequestFacts,
+) -> Result<(Option<ChannelContext>, u64), axum::http::StatusCode> {
+    let unavailable = axum::http::StatusCode::SERVICE_UNAVAILABLE;
+    let generation = rustok_channel::read_resolution_invalidation_generation(ctx.db())
+        .await
+        .map_err(|_| unavailable)?;
+    let decision = ChannelResolver::new(ctx.db_clone())
+        .resolve(&facts)
+        .await
+        .map_err(|_| unavailable)?;
+    if rustok_channel::read_resolution_invalidation_generation(ctx.db())
+        .await
+        .map_err(|_| unavailable)? != generation
+    {
+        return Err(unavailable);
+    }
+    let context = channel_context_from_resolution(
+        CachedChannelResolution::from_decision(decision, &facts),
+        facts.tenant_id,
+    )?;
+    Ok((context, generation))
+}
+
+fn channel_context_from_resolution(
+    cached: CachedChannelResolution,
+    tenant_id: Uuid,
+) -> Result<Option<ChannelContext>, axum::http::StatusCode> {
     match cached {
         CachedChannelResolution::Found(context) if context.tenant_id == tenant_id => {
             Ok(Some(*context))

@@ -1,5 +1,22 @@
 # Documentation: `apps/server`
 
+## Durable GraphQL WebSocket channel snapshot
+
+Connection initialization resolves Channel directly through its owner between
+two reads of the durable resolution invalidation generation, never attaching
+a fresh generation to a TTL-cached result. The authenticated connection lease
+publishes the generation together with auth evidence, including unresolved
+channel context. The existing pre-poll, periodic and post-output auth
+revalidation checkpoints also read the Channel generation, bounded by two
+seconds and credential lifetime. Drift, missing generation or read failure
+closes the connection through the existing authorization-changed path;
+reconnect is required. The global owner generation conservatively invalidates
+unrelated connections too. This is snapshot revocation at transport
+checkpoints, not a transaction fence for every resolver/effect or a guarantee
+that a write already admitted cannot commit. Existing artifact SQL fences
+and selector precedence remain unchanged. OAuth association is not newly
+interpreted as a global deny rule. Focused regression sources are unrun.
+
 ## Channel resolution in-flight invalidation fence
 
 HTTP and deferred GraphQL WebSocket resolution recheck the runtime-local
@@ -2398,8 +2415,9 @@ at the user's request.
 GraphQL WebSocket handshakes resolve their tenant from `connection_init`, after
 HTTP tenant/channel middleware has run. Channel resolution is therefore deferred
 until the tenant and authenticated principal are known, using the same selector
-parsing, trusted-host policy, cache generation fence, and cross-tenant check as
-HTTP requests. Host, `X-Channel-ID`, `X-Channel-Slug`, and `channel` query
+parsing, trusted-host policy and cross-tenant check as HTTP requests. Deferred
+connections now use an uncached durable-generation snapshot rather than the
+ordinary HTTP cache. Host, `X-Channel-ID`, `X-Channel-Slug`, and `channel` query
 selectors now work for WebSocket connections as well. Source regressions were
 added; tests and formatting were not run at the user's request.
 
