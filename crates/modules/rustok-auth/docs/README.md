@@ -1112,6 +1112,21 @@ acknowledgement. Source regression for error classification is unrun.
 
 ## Account recovery revision
 
+Password reset, email verification and successful email change re-read the
+expected account authority after mutation and outbox writes, before the final
+clock/credential checks and commit. Exact recovery revision, mailbox, status,
+password hash/epoch, verification state and lockout state must match; newly
+written timestamps use the database's supported precision. Reset clears
+lockout in its conditional password write. Verification idempotence preserves
+the locked original timestamp and revision. Email-change deletion checks
+the digest is absent, including after successful confirmation's outbox write.
+A settlement mismatch is a terminal internal failure of the transaction,
+not a new grant or a confirmed commit; no automatic replay is introduced.
+SQLite AFTER-trigger rollback regressions for reset and verification are
+authored, unrun. Invite settlement and administrative replacement are
+separate paths.
+
+
 Before dispatching a recovery email, the tracked host task independently
 admits application time after account/challenge reads, then revalidates
 reset/verification JWTs using the live keyring or checks the committed

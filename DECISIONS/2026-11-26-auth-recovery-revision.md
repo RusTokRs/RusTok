@@ -36,6 +36,19 @@ uses the revision in the conditional write. Only active users may verify
 or reset. Repeated verification is idempotent in the same revision.
 Successful reset changes the hash and hence advances the revision.
 
+Reset, verification and successful email change verify the retained account
+authority by a fresh read inside the owner transaction after the outbox
+writes. Reset expects exactly one revision advance and the new password
+hash/epoch with cleared lockout; verification expects the same revision and
+exact verification timestamp (including idempotent confirmation); email
+change expects one revision advance and the new verified mailbox. Other
+credential authority fields must remain unchanged. Normalize newly written
+timestamps to database precision only. Email-change consumption must leave
+no row for the digest, including after the successful outbox write. A
+mismatch aborts the transaction; it is not an uncertain outer commit or
+permission to replay. SQLite fault-injection regressions for reset and
+verification are authored, unrun.
+
 The same revision also governs stored email-change challenges. Issuance
 compares the pre-reauthentication snapshot with the locked user and stores
 its current revision. Confirmation compares the stored revision with the

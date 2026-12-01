@@ -475,6 +475,16 @@ impl AuthLifecycleService {
         )
         .await?;
 
+        let mut expected = user;
+        expected.email = new_email.clone();
+        expected.email_verified_at = Some(
+            super::auth_lifecycle::recovery_persisted_timestamp(&tx, transition_at)?,
+        );
+        expected.recovery_revision = expected.recovery_revision.checked_add(1)
+            .ok_or(AuthLifecycleError::Internal(crate::error::Error::InternalServerError))?;
+        super::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected).await?;
+        ensure_email_change_consumed(&tx, token_hash).await?;
+
         // The mailbox uniqueness check, revocations and outbox writes may
         // block. Roll back every side effect if admission expired meanwhile.
         let final_now = rustok_auth::application_clock::verified_now(&tx).await?;
@@ -774,6 +784,28 @@ async fn delete_email_change_request(
         .map_err(AuthLifecycleError::from)?;
     if deleted.rows_affected != 1 {
         return Err(AuthLifecycleError::InvalidEmailChangeToken);
+    }
+    ensure_email_change_consumed(tx, token_hash).await
+}
+
+async fn ensure_email_change_consumed(
+    tx: &DatabaseTransaction,
+    token_hash: &str,
+) -> Result<(), AuthLifecycleError> {
+    // The digest is globally unique; do not accept DELETE row count if an
+    // AFTER trigger or later write resurrected that credential.
+    if AuthEmailChangeRequests::find()
+        .filter(auth_email_change_requests::Column::TokenHash.eq(token_hash))
+        .select_only()
+        .column(auth_email_change_requests::Column::Id)
+        .into_tuple::<Uuid>()
+        .one(tx)
+        .await?
+        .is_some()
+    {
+        return Err(AuthLifecycleError::Internal(crate::error::Error::Message(
+            "Email change settlement retained a consumed challenge".into(),
+        )));
     }
     Ok(())
 }
