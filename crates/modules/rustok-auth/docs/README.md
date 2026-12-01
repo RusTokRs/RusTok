@@ -981,8 +981,15 @@ valid creation/expiry ordering and nonnegative elapsed duration less than 30
 seconds. Ordinary revocation is not rotation evidence. Source regression
 definitions are unrun. Refresh descendants also require committed root
 rotation evidence, matching consent/code identities and root-bounded scopes.
-A forked family with multiple live refresh branches fails closed under the
-mutation lock. Proof-bound OAuth refresh recovery is source-wired at the token endpoint.
+A family with multiple unrevoked refresh branches, including expired ones,
+fails closed under the mutation lock, matching the database uniqueness rule.
+A live predecessor or recovered successor must be the exact sole unrevoked
+head; a foreign or inconsistent head cannot authorize issuance. Recovery
+rechecks that persisted head after registering the access token and before
+commit, rolling back if the refresh head changed. These checks are admission
+and transaction-settlement fences, not atomic revocation of a delivered bearer.
+Expired-fork and recovery-write fault regression sources are unrun.
+Proof-bound OAuth refresh recovery is source-wired at the token endpoint.
 Clients may retain the original refresh bearer and an independently generated
 secret singleton `x-rustok-refresh-retry-key` (64 lowercase nonzero hex).
 Retry the same request with the same scope and proof within 30 seconds.

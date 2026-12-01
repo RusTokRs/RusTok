@@ -915,36 +915,45 @@ where
     })
 }
 
-/// Rotation is serialized by the app/subject mutation fences. Reject a
-/// forked family before consuming anything; choosing one branch would hide
-/// inconsistent durable state and allow the other branch to survive.
-async fn ensure_single_live_refresh<C>(
+/// Rotation is serialized by the app/subject mutation fences. Match the
+/// database's family-wide uniqueness rule, including expired but unrevoked
+/// rows. A live predecessor/successor must be the exact sole family head;
+/// a revoked predecessor may have no head (or one matching its lineage).
+async fn ensure_single_unrevoked_refresh<C>(
     db: &C,
     current: &oauth_tokens::Model,
     family: &RefreshTokenFamily,
-    now: chrono::DateTime<Utc>,
 ) -> Result<(), OAuthTokenProtocolError>
 where
     C: ConnectionTrait,
 {
-    let live = OAuthTokens::find()
-        .filter(oauth_tokens::Column::AppId.eq(current.app_id))
-        .filter(oauth_tokens::Column::TenantId.eq(current.tenant_id))
-        .filter(oauth_tokens::Column::UserId.eq(current.user_id))
-        .filter(oauth_tokens::Column::GrantType.eq(AUTHORIZATION_CODE_GRANT))
+    let heads = OAuthTokens::find()
+        .filter(oauth_tokens::Column::FamilyId.eq(family.family_id))
         .filter(oauth_tokens::Column::TokenKind.eq(oauth_tokens::TOKEN_KIND_REFRESH))
         .filter(oauth_tokens::Column::RevokedAt.is_null())
-        .filter(oauth_tokens::Column::ExpiresAt.gt(now))
-        .filter(oauth_tokens::Column::FamilyId.eq(family.family_id))
         .limit(2)
         .all(db)
         .await
         .map_err(|_| {
             OAuthTokenProtocolError::server_error("Failed to validate OAuth refresh lineage")
         })?;
-    if live.len() > 1 {
+    if heads.len() > 1 {
         return Err(OAuthTokenProtocolError::invalid_grant(
-            "Refresh token family has multiple live branches",
+            "Refresh token family has multiple unrevoked branches",
+        ));
+    }
+    let head = heads.first();
+    if head.is_some_and(|head| {
+        head.app_id != current.app_id
+            || head.tenant_id != current.tenant_id
+            || head.user_id != current.user_id
+            || head.grant_type != AUTHORIZATION_CODE_GRANT
+            || head.authorization_code_id != current.authorization_code_id
+            || head.consent_granted_at != current.consent_granted_at
+    }) || (current.revoked_at.is_none() && head != Some(current))
+    {
+        return Err(OAuthTokenProtocolError::invalid_grant(
+            "Refresh token family head changed or is inconsistent",
         ));
     }
     Ok(())
@@ -1908,7 +1917,7 @@ async fn recover_refresh_in_tx<C: ConnectionTrait>(
     };
     let now = verify_application_clock(db, clock).await?;
     window.ensure_live(now)?;
-    ensure_single_live_refresh(db, &successor, family, now).await?;
+    ensure_single_unrevoked_refresh(db, &successor, family).await?;
     let now = verify_application_clock(db, clock).await?;
     window.ensure_live(now)?;
     validate_prepared_deadlines(prepared, now, Some(absolute_deadline))?;
@@ -1922,6 +1931,9 @@ async fn recover_refresh_in_tx<C: ConnectionTrait>(
         .map_err(|_| {
             OAuthTokenProtocolError::server_error("Failed to register recovered OAuth access token")
         })?;
+    // The access insert must not change or remove the proven refresh head.
+    // Re-read the exact persisted successor before settling recovery.
+    ensure_single_unrevoked_refresh(db, &successor, family).await?;
     let now = verify_application_clock(db, clock).await?;
     window.ensure_live(now)?;
     validate_prepared_deadlines(prepared, now, Some(absolute_deadline))?;
@@ -2040,7 +2052,7 @@ async fn commit_refresh_rotation(
         now,
         Some(refresh_family_deadline(family.created_at)?),
     )?;
-    ensure_single_live_refresh(&tx, &stored, &family, now).await?;
+    ensure_single_unrevoked_refresh(&tx, &stored, &family).await?;
     if stored.revoked_at.is_some() && allow_recovery {
         // Preflight admitted a live predecessor or a rotated one in grace.
         // If the request ages out while waiting, refuse recovery without
@@ -2069,6 +2081,7 @@ async fn commit_refresh_rotation(
         .filter(oauth_tokens::Column::TenantId.eq(current.tenant_id))
         .filter(oauth_tokens::Column::TokenKind.eq(oauth_tokens::TOKEN_KIND_REFRESH))
         .filter(oauth_tokens::Column::RevokedAt.is_null())
+        .filter(oauth_tokens::Column::CreatedAt.lte(now))
         .filter(oauth_tokens::Column::ExpiresAt.gt(now))
         .exec(&tx)
         .await
@@ -4265,6 +4278,14 @@ mod tests {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("SQLite database");
+        db.execute_unprepared(
+            "CREATE TABLE auth_application_clock (id INTEGER PRIMARY KEY, host_ms BIGINT NOT NULL, database_ms BIGINT NOT NULL)",
+        )
+        .await
+        .expect("application clock table");
+        db.execute_unprepared("INSERT INTO auth_application_clock VALUES (1, 0, 0)")
+            .await
+            .expect("application clock floor");
         let backend = db.get_database_backend();
         let schema = Schema::new(backend);
         db.execute_raw(backend.build(&schema.create_table_from_entity(tenants::Entity)))
@@ -4467,7 +4488,7 @@ mod tests {
         .await
         .expect_err("a forked lineage must not rotate either live branch");
         assert_eq!(error.error, "invalid_grant");
-        assert!(error.description.contains("multiple live branches"));
+        assert!(error.description.contains("multiple unrevoked branches"));
         for id in [successor.id, fork_id] {
             assert!(
                 oauth_tokens::Entity::find_by_id(id)
@@ -4479,6 +4500,39 @@ mod tests {
                     .is_none()
             );
         }
+        // The schema rejects even expired unrevoked forks. The runtime
+        // must not silently ignore one in a legacy/corrupt store.
+        let mut expired_fork: oauth_tokens::ActiveModel = oauth_tokens::Entity::find_by_id(fork_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+        expired_fork.created_at = Set((now - chrono::Duration::minutes(2)).into());
+        expired_fork.expires_at = Set((now - chrono::Duration::minutes(1)).into());
+        expired_fork.update(&db).await.expect("expire injected fork");
+        let error = commit_refresh_rotation(
+            &db,
+            &client,
+            &successor,
+            &replacement("replacement-expired-fork"),
+            false,
+            true,
+            &test_clock,
+        )
+        .await
+        .expect_err("expired unrevoked branch must block rotation");
+        assert_eq!(error.error, "invalid_grant");
+        assert!(error.description.contains("multiple unrevoked branches"));
+        assert_eq!(oauth_tokens::Entity::find().count(&db).await.unwrap(), 4);
+        assert_eq!(
+            oauth_tokens::Entity::find_by_id(successor.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap(),
+            successor
+        );
         oauth_tokens::Entity::delete_by_id(fork_id)
             .exec(&db)
             .await
@@ -4614,6 +4668,42 @@ mod tests {
             .await
             .is_err()
         );
+        // An access-row insertion may have side effects inside the same
+        // transaction (fault injection here). Never commit recovery if the
+        // previously proven successor was revoked by that write.
+        db.execute_unprepared(
+            "CREATE TRIGGER revoke_successor_on_recovery AFTER INSERT ON oauth_tokens
+             WHEN NEW.token_kind = 'access'
+             BEGIN UPDATE oauth_tokens SET revoked_at = NEW.created_at
+             WHERE token_hash = 'replacement-1'; END;",
+        )
+        .await
+        .expect("inject successor mutation");
+        let error = commit_refresh_rotation(
+            &db,
+            &client,
+            &current,
+            &replacement("replacement-1"),
+            false,
+            true,
+            &test_clock,
+        )
+        .await
+        .expect_err("changed refresh head must abort recovery");
+        assert_eq!(error.error, "invalid_grant");
+        assert_eq!(oauth_tokens::Entity::find().count(&db).await.unwrap(), 3);
+        assert_eq!(
+            oauth_tokens::Entity::find_by_id(successor.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap(),
+            successor
+        );
+        db.execute_unprepared("DROP TRIGGER revoke_successor_on_recovery")
+            .await
+            .expect("remove successor mutation");
+
         let mut recovery = replacement("replacement-1");
         recovery.access_model.token_hash = Set("recovered-access-hash".to_string());
         let window =
