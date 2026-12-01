@@ -840,3 +840,7 @@ lock while holding relation rows. Read-only role/permission parents retain
 unchanged. Cutover requires quiescent relation writers. Source regression
 covers INSERT/UPDATE/DELETE under conflicting SHARE locks, compatible
 read-only parent locks and rollback. PostgreSQL execution pending.
+
+### Localized presentation write integrity
+
+Localized role/permission presentation writes are copy-only, tenant/resource/locale-bound operations. Creation relies on the persisted unique identity (duplicate creation returns `AlreadyExists`). Copy CAS checks a positive revision, advances it using checked integer arithmetic, and reads back the exact written copy within the same transaction before returning a committed result. An exact replay does not advance the revision; an exhausted revision rejects changed copy without mutation. Readback mismatches roll back the owner write. SQLite reserves the writer before observing the CAS revision. These checks do not change grant authority or the durable permission invalidation generation. Regression sources are present; runtime verification remains pending.

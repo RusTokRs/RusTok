@@ -4,8 +4,8 @@ use rustok_api::{RuntimeLocale, StoredLocale, TenantRbacCatalog};
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait, QueryFilter,
-    QueryOrder, Set,
+    ActiveModelTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
+    EntityTrait, QueryFilter, QueryOrder, Set, SqlErr, TransactionTrait,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -221,13 +221,6 @@ impl SeaOrmRbacPresentationStore {
     {
         Self::ensure_known_resource(tenant_id, resource_kind, resource_key)?;
         let locale = StoredLocale::from(source_locale);
-        if Self::load_model_on(connection, tenant_id, resource_kind, resource_key, &locale)
-            .await?
-            .is_some()
-        {
-            return Err(RbacPresentationStoreError::AlreadyExists);
-        }
-
         let now = Utc::now().fixed_offset();
         let row = ActiveModel {
             tenant_id: Set(tenant_id),
@@ -241,13 +234,17 @@ impl SeaOrmRbacPresentationStore {
             updated_at: Set(now),
         }
         .insert(connection)
-        .await?;
+        .await
+        .map_err(|error| match error.sql_err() {
+            Some(SqlErr::UniqueConstraintViolation(_)) => RbacPresentationStoreError::AlreadyExists,
+            _ => error.into(),
+        })?;
 
         try_into_domain(row)
     }
 
-    async fn compare_and_set_source_on<C>(
-        connection: &C,
+    async fn compare_and_set_source_on(
+        connection: &DatabaseTransaction,
         tenant_id: Uuid,
         resource_kind: RbacPresentationResourceKind,
         resource_key: &str,
@@ -256,15 +253,25 @@ impl SeaOrmRbacPresentationStore {
         name: String,
         description: Option<String>,
     ) -> Result<RbacLocalizedPresentation, RbacPresentationStoreError>
-    where
-        C: ConnectionTrait,
     {
         Self::ensure_known_resource(tenant_id, resource_kind, resource_key)?;
         let locale = StoredLocale::from(source_locale.clone());
+        // SQLite cannot upgrade a stale read snapshot to a writer. Admit the
+        // write transaction before observing the revision, even for a replay.
+        if connection.get_database_backend() == DbBackend::Sqlite {
+            connection
+                .execute_unprepared("UPDATE rbac_localized_presentations SET copy_revision = copy_revision WHERE 0")
+                .await?;
+        }
         let current =
             Self::load_model_on(connection, tenant_id, resource_kind, resource_key, &locale)
                 .await?
                 .ok_or(RbacPresentationStoreError::NotFound)?;
+        if current.copy_revision < 1 {
+            return Err(RbacPresentationStoreError::Storage(
+                "invalid RBAC presentation copy revision".into(),
+            ));
+        }
         if current.copy_revision != expected_copy_revision {
             return Err(RbacPresentationStoreError::RevisionConflict {
                 expected: expected_copy_revision,
@@ -274,11 +281,14 @@ impl SeaOrmRbacPresentationStore {
             return try_into_domain(current);
         }
 
+        let next_revision = current.copy_revision.checked_add(1).ok_or_else(|| {
+            RbacPresentationStoreError::Storage("RBAC presentation copy revision exhausted".into())
+        })?;
         let now = Utc::now().fixed_offset();
         let result = Entity::update_many()
-            .col_expr(Column::Name, Expr::value(name))
-            .col_expr(Column::Description, Expr::value(description))
-            .col_expr(Column::CopyRevision, Expr::col(Column::CopyRevision).add(1))
+            .col_expr(Column::Name, Expr::value(name.clone()))
+            .col_expr(Column::Description, Expr::value(description.clone()))
+            .col_expr(Column::CopyRevision, Expr::value(next_revision))
             .col_expr(Column::UpdatedAt, Expr::value(now))
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::ResourceKind.eq(resource_kind.as_str()))
@@ -305,9 +315,25 @@ impl SeaOrmRbacPresentationStore {
             };
         }
 
-        Self::find_exact_on(connection, tenant_id, resource_kind, resource_key, &locale)
+        if result.rows_affected != 1 {
+            return Err(RbacPresentationStoreError::Storage(
+                "RBAC presentation update affected an unexpected number of rows".into(),
+            ));
+        }
+        // Keep the write lock through readback and commit. A later writer
+        // cannot substitute its revision or copy for this operation's result.
+        let updated = Self::find_exact_on(connection, tenant_id, resource_kind, resource_key, &locale)
             .await?
-            .ok_or(RbacPresentationStoreError::NotFound)
+            .ok_or(RbacPresentationStoreError::NotFound)?;
+        if updated.copy_revision != next_revision
+            || updated.name != name
+            || updated.description != description
+        {
+            return Err(RbacPresentationStoreError::Storage(
+                "RBAC presentation update did not persist the requested copy".into(),
+            ));
+        }
+        Ok(updated)
     }
 }
 
@@ -350,8 +376,9 @@ impl RbacPresentationStore for SeaOrmRbacPresentationStore {
         name: String,
         description: Option<String>,
     ) -> Result<RbacLocalizedPresentation, RbacPresentationStoreError> {
-        Self::create_source_on(
-            &self.db,
+        let tx = self.db.begin().await?;
+        let result = Self::create_source_on(
+            &tx,
             tenant_id,
             resource_kind,
             resource_key,
@@ -359,7 +386,8 @@ impl RbacPresentationStore for SeaOrmRbacPresentationStore {
             name,
             description,
         )
-        .await
+        .await;
+        finish_presentation_write(tx, result).await
     }
 
     async fn compare_and_set_source(
@@ -372,8 +400,9 @@ impl RbacPresentationStore for SeaOrmRbacPresentationStore {
         name: String,
         description: Option<String>,
     ) -> Result<RbacLocalizedPresentation, RbacPresentationStoreError> {
-        Self::compare_and_set_source_on(
-            &self.db,
+        let tx = self.db.begin().await?;
+        let result = Self::compare_and_set_source_on(
+            &tx,
             tenant_id,
             resource_kind,
             resource_key,
@@ -382,11 +411,37 @@ impl RbacPresentationStore for SeaOrmRbacPresentationStore {
             name,
             description,
         )
-        .await
+        .await;
+        finish_presentation_write(tx, result).await
+    }
+}
+
+async fn finish_presentation_write(
+    tx: DatabaseTransaction,
+    result: Result<RbacLocalizedPresentation, RbacPresentationStoreError>,
+) -> Result<RbacLocalizedPresentation, RbacPresentationStoreError> {
+    match result {
+        Ok(value) => {
+            tx.commit().await?;
+            Ok(value)
+        }
+        Err(error) => {
+            tx.rollback().await.map_err(|rollback_error| {
+                RbacPresentationStoreError::Storage(format!(
+                    "RBAC presentation write failed: {error}; rollback failed: {rollback_error}"
+                ))
+            })?;
+            Err(error)
+        }
     }
 }
 
 fn try_into_domain(model: Model) -> Result<RbacLocalizedPresentation, RbacPresentationStoreError> {
+    if model.copy_revision < 1 {
+        return Err(RbacPresentationStoreError::Storage(
+            "invalid RBAC presentation copy revision".into(),
+        ));
+    }
     let resource_kind = RbacPresentationResourceKind::from_stored(&model.resource_kind)
         .ok_or(RbacPresentationStoreError::InvalidStoredResourceKind)?;
     let locale = StoredLocale::new(&model.locale)
@@ -490,5 +545,75 @@ mod tests {
             .expect("copy-only update should succeed");
         assert_eq!(changed.copy_revision, 2);
         assert_eq!(changed.locale, stored_locale);
+        assert!(matches!(
+            store.compare_and_set_source(
+                tenant_id, RbacPresentationResourceKind::Role, "admin", &source_locale,
+                1, "Stale".into(), None,
+            ).await,
+            Err(RbacPresentationStoreError::RevisionConflict { expected: 1 })
+        ));
+        assert!(matches!(
+            store.create_source(
+                tenant_id, RbacPresentationResourceKind::Role, "admin", source_locale,
+                "Duplicate".into(), None,
+            ).await,
+            Err(RbacPresentationStoreError::AlreadyExists)
+        ));
+        assert_eq!(
+            store.find_exact(tenant_id, RbacPresentationResourceKind::Role, "admin", &stored_locale)
+                .await.unwrap().unwrap(),
+            changed
+        );
+    }
+
+    #[tokio::test]
+    async fn exhausted_copy_revision_rejects_changes_without_corrupting_storage() {
+        let store = store().await;
+        let tenant_id = Uuid::new_v4();
+        let locale = RuntimeLocale::new("en").unwrap();
+        let kind = RbacPresentationResourceKind::Role;
+        store.create_source(tenant_id, kind, "admin", locale.clone(), "Original".into(), None)
+            .await.unwrap();
+        store.db.execute_unprepared(
+            "UPDATE rbac_localized_presentations SET copy_revision = 9223372036854775807",
+        ).await.unwrap();
+
+        assert!(matches!(
+            store.compare_and_set_source(
+                tenant_id, kind, "admin", &locale, i64::MAX, "Changed".into(), None,
+            ).await,
+            Err(RbacPresentationStoreError::Storage(_))
+        ));
+        let unchanged = store.compare_and_set_source(
+            tenant_id, kind, "admin", &locale, i64::MAX, "Original".into(), None,
+        ).await.unwrap();
+        assert_eq!(unchanged.copy_revision, i64::MAX);
+        assert_eq!(unchanged.name, "Original");
+    }
+
+    #[tokio::test]
+    async fn rewritten_copy_readback_rolls_back_the_update() {
+        let store = store().await;
+        let tenant_id = Uuid::new_v4();
+        let locale = RuntimeLocale::new("en").unwrap();
+        let kind = RbacPresentationResourceKind::Role;
+        let original = store.create_source(
+            tenant_id, kind, "admin", locale.clone(), "Original".into(), None,
+        ).await.unwrap();
+        store.db.execute_unprepared(
+            "CREATE TRIGGER rewrite_rbac_copy AFTER UPDATE OF name ON rbac_localized_presentations \
+             BEGIN UPDATE rbac_localized_presentations SET name = 'Rewritten' WHERE tenant_id = NEW.tenant_id; END",
+        ).await.unwrap();
+        assert!(matches!(
+            store.compare_and_set_source(
+                tenant_id, kind, "admin", &locale, 1, "Changed".into(), None,
+            ).await,
+            Err(RbacPresentationStoreError::Storage(_))
+        ));
+        assert_eq!(
+            store.find_exact(tenant_id, kind, "admin", &StoredLocale::from(locale))
+                .await.unwrap().unwrap(),
+            original
+        );
     }
 }

@@ -407,3 +407,7 @@ children and surviving revision owners without waiting. Deferred durable
 generation advancement is unchanged. This does not implement a public hard
 user/tenant delete workflow or change artifact RESTRICT constraints. Source
 regression unrun; tenant-wide and other-owner FK edges remain open.
+
+### Localized presentation write integrity
+
+Localized role/permission presentation writes are copy-only, tenant/resource/locale-bound operations. Creation relies on the persisted unique identity (duplicate creation returns `AlreadyExists`). Copy CAS checks a positive revision, advances it using checked integer arithmetic, and reads back the exact written copy within the same transaction before returning a committed result. An exact replay does not advance the revision; an exhausted revision rejects changed copy without mutation. Readback mismatches roll back the owner write. SQLite reserves the writer before observing the CAS revision. These checks do not change grant authority or the durable permission invalidation generation. Regression sources are present; runtime verification remains pending.
