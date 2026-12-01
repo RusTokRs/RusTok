@@ -1288,6 +1288,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn confirmation_rolls_back_if_deleted_challenge_is_reinserted() {
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        ensure_email_change_table(&db).await;
+        let tenant = tenants::ActiveModel::new("Tenant", "email-change-settlement")
+            .insert(&db).await.unwrap();
+        let user = users::ActiveModel::new(tenant.id, "old-settlement@example.com", "password-hash")
+            .insert(&db).await.unwrap();
+        let token_hash = "a".repeat(64);
+        insert_pending_request(&db, tenant.id, &user, "new-settlement@example.com", &token_hash).await;
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        db.execute_unprepared(
+            "CREATE TRIGGER email_change_settlement_fault AFTER DELETE ON auth_email_change_requests
+             BEGIN
+                 INSERT INTO auth_email_change_requests
+                     (id, tenant_id, user_id, current_email, new_email, password_changed_at,
+                      recovery_revision, token_hash, expires_at, created_at)
+                 VALUES (OLD.id, OLD.tenant_id, OLD.user_id, OLD.current_email, OLD.new_email,
+                         OLD.password_changed_at, OLD.recovery_revision, OLD.token_hash,
+                         OLD.expires_at, OLD.created_at);
+             END"
+        ).await.unwrap();
+        assert!(matches!(
+            AuthLifecycleService::confirm_email_change_db(&ctx, tenant.id, &token_hash, None).await,
+            Err(AuthLifecycleError::Internal(_))
+        ));
+        let stored = Users::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(stored.email, user.email);
+        assert_eq!(stored.recovery_revision, user.recovery_revision);
+        assert!(AuthEmailChangeRequests::find()
+            .filter(auth_email_change_requests::Column::TokenHash.eq(&token_hash))
+            .one(&db).await.unwrap().is_some());
+        db.execute_unprepared("DROP TRIGGER email_change_settlement_fault").await.unwrap();
+        AuthLifecycleService::confirm_email_change_db(&ctx, tenant.id, &token_hash, None)
+            .await.expect("challenge remains usable after rollback");
+    }
+
+    #[tokio::test]
     async fn confirmation_changes_and_verifies_mailbox_and_consumes_token() {
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
         ensure_email_change_table(&db).await;

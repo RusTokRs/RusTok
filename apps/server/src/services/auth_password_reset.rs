@@ -1,8 +1,7 @@
 use chrono::Utc;
 use rustok_events::DomainEvent;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
-    TransactionTrait, sea_query::Expr,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait, sea_query::Expr,
 };
 
 use crate::auth::{
@@ -155,7 +154,7 @@ impl AuthLifecycleService {
         )
         .await?;
 
-         Self::publish_user_event_in_tx(
+        Self::publish_user_event_in_tx(
             ctx,
             &tx,
             tenant_id,
@@ -228,7 +227,7 @@ async fn update_password_if_active<C: ConnectionTrait>(
 mod tests {
     use super::*;
     use chrono::Duration;
-    use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait};
+    use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait, Set};
     use serial_test::serial;
 
     use crate::auth::{encode_password_reset_token, hash_password, verify_password};

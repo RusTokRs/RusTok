@@ -1122,8 +1122,8 @@ the locked original timestamp and revision. Email-change deletion checks
 the digest is absent, including after successful confirmation's outbox write.
 A settlement mismatch is a terminal internal failure of the transaction,
 not a new grant or a confirmed commit; no automatic replay is introduced.
-SQLite AFTER-trigger rollback regressions for reset and verification are
-authored, unrun. Invite settlement and administrative replacement are
+SQLite AFTER-trigger rollback regressions for reset, verification and
+email-change challenge reinsertion are authored, unrun. Invite settlement and administrative replacement are
 separate paths.
 
 

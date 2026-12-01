@@ -46,8 +46,8 @@ credential authority fields must remain unchanged. Normalize newly written
 timestamps to database precision only. Email-change consumption must leave
 no row for the digest, including after the successful outbox write. A
 mismatch aborts the transaction; it is not an uncertain outer commit or
-permission to replay. SQLite fault-injection regressions for reset and
-verification are authored, unrun.
+permission to replay. SQLite fault-injection regressions for reset,
+verification and email-change challenge reinsertion are authored, unrun.
 
 The same revision also governs stored email-change challenges. Issuance
 compares the pre-reauthentication snapshot with the locked user and stores
