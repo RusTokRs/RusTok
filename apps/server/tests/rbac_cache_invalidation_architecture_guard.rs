@@ -108,6 +108,7 @@ fn rbac_invalidation_uses_one_transactionally_reserved_generation_sequence() {
         "read_rbac_invalidation_generation",
         "RbacInvalidationGenerationState",
         "durable_state.observe_applied(generation)",
+        "contiguous_reused_generation_clears_actual_subject",
         "RBAC_PERMISSION_RECONCILE_INTERVAL",
         "RBAC_PERMISSION_INVALIDATE_ALL_KEY",
         "RbacInvalidationTarget::All",

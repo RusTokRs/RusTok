@@ -3520,3 +3520,23 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
 - **Evidence:** [Host endpoint resolution](../../apps/server/src/host.rs),
   [port regressions](../../apps/server/src/host.rs). Source regressions
   authored, not executed.
+
+### P-WATERMARK-TARGET-IDENTITY — A scalar checkpoint cannot authenticate an event target
+
+- **Category:** distributed authorization and cache recovery.
+  **Logic dimensions:** side-effect completeness, identity and concurrency.
+- **Observed defect:** An in-order RBAC notification could name a different user
+  from the mutation that reused its generation after database restore. Matching
+  the database generation and process predecessor did not prove target coverage;
+  the global checkpoint could suppress subsequent watchdog recovery.
+- **Canonical correction:** Apply a namespace-wide fence before acknowledging a
+  scalar watermark unless durable evidence binds the exact event to its target.
+  Keep target-specific invalidation only where the committing owner knows the
+  mutation. Do not treat the counter as a database-incarnation witness.
+  In the listener: `invalidate_all_user_permissions_cache().await` precedes
+  `acknowledge_rbac_applied_generation` and the process checkpoint update.
+- **Doctor detection:** `rg -n 'InOrder|observe_applied|parse_rbac_invalidation_target' apps/server/src/services/rbac_cache_invalidation.rs`.
+- **Regression:** Deliver a delayed notification for another subject at the
+  reused durable generation; verify the actual subject's cache and old epoch
+  are fenced before the checkpoint advances. Source regression authored, unrun.
+- **Evidence:** [RBAC listener](../../apps/server/src/services/rbac_cache_invalidation.rs).

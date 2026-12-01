@@ -1,5 +1,18 @@
 # Implementation plan for `rustok-rbac`
 
+## Reused-generation notification coverage (verification pending; 2026-12-01)
+
+The host no longer treats a matching scalar generation and predecessor as
+proof of the notification target. In-order notification handling validates the
+key and globally fences cached permissions and request scopes before advancing
+the checkpoint. This closes the delayed pre-restore notification / reused
+new generation case without changing the owner schema or wire format. The
+regression exercises cache eviction, request epoch change, rejection of a
+pre-recovery fill and the acknowledged generation. The original writer's local
+targeted invalidation remains; remote event-driven invalidation is now broader.
+A restore with no observable generation transition still needs coordinated
+recovery. Compile and runtime verification remain pending.
+
 ## Read-only coherent role overview (verification pending; 2026-11-27)
 
 Removed GraphQL read-triggered system-role repair and unified GraphQL/native

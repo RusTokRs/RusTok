@@ -19,9 +19,7 @@ use crate::services::rbac_invalidation_generation::{
     RbacInvalidationGenerationState, ensure_rbac_invalidation_generation_state,
     read_rbac_invalidation_generation_for_cache_recovery,
 };
-use crate::services::rbac_runtime::{
-    invalidate_all_user_permissions_cache, invalidate_user_permissions_cache,
-};
+use crate::services::rbac_runtime::invalidate_all_user_permissions_cache;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
 
@@ -321,14 +319,13 @@ impl RbacCacheInvalidationListener {
                     }
                     return Ok(());
                 }
-                match parse_rbac_invalidation_target(&event.key)? {
-                    RbacInvalidationTarget::All => {
-                        invalidate_all_user_permissions_cache().await;
-                    }
-                    RbacInvalidationTarget::User { tenant_id, user_id } => {
-                        invalidate_user_permissions_cache(&tenant_id, &user_id).await;
-                    }
-                }
+                // The scalar watermark cannot bind a generation to an event
+                // target. After restore, a delayed event can match both the
+                // durable generation and its predecessor but name the wrong
+                // user. Validate the wire key, then fence the whole namespace
+                // before acknowledging the global checkpoint.
+                parse_rbac_invalidation_target(&event.key)?;
+                invalidate_all_user_permissions_cache().await;
                 acknowledge_rbac_applied_generation(&self.tracker, generation)?;
                 self.durable_state.observe_applied(generation);
             }
@@ -1050,6 +1047,73 @@ mod tests {
         assert_eq!(listener.reconcile_generation_if_advanced().await.unwrap(), Some(6));
         assert_eq!(state.current(), Some(6));
         assert!(cache.get(&tenant, &user).await.is_none());
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn contiguous_reused_generation_clears_actual_subject() {
+        use crate::services::rbac_runtime::{MokaPermissionCache, request_authority_epoch};
+        use rustok_api::Permission;
+        use rustok_rbac::PermissionCache;
+        use sea_orm::ConnectionTrait;
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE rbac_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL);
+             INSERT INTO rbac_invalidation_state VALUES ('permissions', 5)",
+        )
+        .await
+        .unwrap();
+        let state = RbacInvalidationGenerationState::default();
+        state.record_full_cache_recovery(5);
+        let listener = RbacCacheInvalidationListener::new(db.clone(), state.clone());
+        listener
+            .tracker
+            .seed(RBAC_PERMISSION_INVALIDATION_CHANNEL, 5)
+            .unwrap();
+
+        let tenant = Uuid::new_v4();
+        let actual_subject = Uuid::new_v4();
+        let stale_subject = Uuid::new_v4();
+        let cache = MokaPermissionCache;
+        cache
+            .insert(&tenant, &actual_subject, vec![Permission::USERS_READ])
+            .await;
+        let old_epoch = request_authority_epoch(tenant, actual_subject).unwrap();
+        assert!(cache.get(&tenant, &actual_subject).await.is_some());
+
+        // The restored database has reused generation 6 for another subject.
+        // Its own notification is lost; only the old notification is delivered.
+        db.execute_unprepared(
+            "UPDATE rbac_invalidation_state SET generation = 6 WHERE scope = 'permissions'",
+        )
+        .await
+        .unwrap();
+        let message = VersionedCacheInvalidation::new(
+            RBAC_PERMISSION_INVALIDATION_CHANNEL,
+            rbac_invalidation_key(tenant, stale_subject),
+            6,
+            1,
+        )
+        .unwrap()
+        .to_message()
+        .unwrap();
+        listener.handle_message(message).await.unwrap();
+
+        assert_eq!(state.current(), Some(6));
+        assert_eq!(
+            listener.tracker.last_generation(RBAC_PERMISSION_INVALIDATION_CHANNEL),
+            Some(6)
+        );
+        assert!(cache.get(&tenant, &actual_subject).await.is_none());
+        assert_ne!(request_authority_epoch(tenant, actual_subject), Some(old_epoch));
+        assert!(
+            !cache
+                .insert_if_current(&tenant, &actual_subject, old_epoch, vec![Permission::USERS_READ])
+                .await,
+            "a pre-recovery fill must not be admitted"
+        );
+        assert_eq!(listener.reconcile_generation_if_advanced().await.unwrap(), None);
     }
 
     #[tokio::test]

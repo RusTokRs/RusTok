@@ -115,7 +115,11 @@ permission generation in the same transaction as the grant write. After commit,
 a generation-aware host callback supports cache clearing and best-effort fan-out;
 its compatibility default calls the legacy membership callback. Recovery is
 eventual and depends on healthy generation watchers; this is not a transactional
-outbox or a revocation fence. Metadata-only edits do not advance the generation.
+outbox or a revocation fence. A listener clears the namespace before acknowledging
+an in-order generation: the scalar watermark does not prove which target changed,
+including after restore and generation reuse. The committing writer may still
+invalidate its known local target. Equal-checkpoint restore needs coordinated
+recovery. Metadata-only edits do not advance the generation.
 The reservation is a late transaction-held row write returning its exact
 successor and rejecting invalid or exhausted integer storage. PostgreSQL
 reserves its table and singleton with NOWAIT: contention aborts the owner

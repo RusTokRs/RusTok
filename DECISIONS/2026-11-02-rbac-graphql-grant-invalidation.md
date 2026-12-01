@@ -30,10 +30,17 @@ publication using that generation. Publication is a latency optimization, not th
 authoritative record: existing generation watchers reconcile a missed signal.
 Contiguous delivery alone does not authorize checkpoint advancement: the
 listener corroborates the current database marker and shared process
-predecessor. On disagreement it clears the namespace through the database
-observation, never acknowledging a future event offset. This is not a
-database-incarnation witness; equal-generation restore requires coordinated
-recovery. Source regressions unrun.
+predecessor. Even on agreement, the scalar marker cannot bind the event key
+to the committed mutation: a delayed pre-restore notification can reuse a
+generation for a different subject. The listener validates the key and clears
+the entire namespace before acknowledging that global checkpoint. On disagreement
+it clears through the database observation, never acknowledging a future event
+offset. The originating writer may still invalidate its known local target.
+This deliberately trades remote cache locality for correct checkpoint coverage,
+without new schema or transport changes. A restore that reproduces an already
+acknowledged generation without an observable transition still requires
+coordinated recovery; this is not a database-incarnation witness. Source
+regressions unrun.
 Host callback failure must not change a successful committed mutation into an
 error that implies rollback. A caller still needs idempotency-aware recovery if
 execution is cancelled or the response is lost after commit.
