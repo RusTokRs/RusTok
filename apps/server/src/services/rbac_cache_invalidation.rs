@@ -919,20 +919,17 @@ mod tests {
 
     #[tokio::test]
     async fn duplicate_and_stale_offsets_do_not_restore_a_pre_restore_checkpoint() {
-        use crate::services::rbac_invalidation_generation::reserve_rbac_invalidation_generation;
-        use rustok_migrations::SqliteTestMigrator as Migrator;
-        use rustok_test_utils::db::setup_test_db_with_migrations;
-        use sea_orm::TransactionTrait;
+        use sea_orm::ConnectionTrait;
 
-        let db = setup_test_db_with_migrations::<Migrator>().await;
-        let tx = db.begin().await.unwrap();
-        for generation in 1..=2 {
-            assert_eq!(
-                reserve_rbac_invalidation_generation(&tx).await.unwrap(),
-                generation
-            );
-        }
-        tx.commit().await.unwrap();
+        // This listener fixture models a restored checkpoint directly.
+        // Production migrations may advance the initial watermark at cutover.
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE rbac_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL);
+             INSERT INTO rbac_invalidation_state VALUES ('permissions', 2)",
+        )
+        .await
+        .unwrap();
         let durable_state = RbacInvalidationGenerationState::default();
         durable_state.observe_applied(5);
         let listener = RbacCacheInvalidationListener::new(db, durable_state.clone());
@@ -1074,8 +1071,24 @@ mod tests {
 
         let tenant = Uuid::new_v4();
         let actual_subject = Uuid::new_v4();
-        let stale_subject = Uuid::new_v4();
         let cache = MokaPermissionCache;
+        // The targeted cache epoch is striped. Select an unrelated stripe
+        // through the invalidation behavior so a collision cannot make the
+        // former targeted implementation accidentally pass this regression.
+        let mut stale_subject = None;
+        for _ in 0..128 {
+            let candidate = Uuid::new_v4();
+            if candidate == actual_subject {
+                continue;
+            }
+            let before = request_authority_epoch(tenant, actual_subject).unwrap();
+            cache.invalidate(&tenant, &candidate).await;
+            if request_authority_epoch(tenant, actual_subject) == Some(before) {
+                stale_subject = Some(candidate);
+                break;
+            }
+        }
+        let stale_subject = stale_subject.expect("an unrelated cache epoch stripe");
         cache
             .insert(&tenant, &actual_subject, vec![Permission::USERS_READ])
             .await;
