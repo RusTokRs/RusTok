@@ -844,7 +844,12 @@ fn validate_redis_health_probe(
     let (second_count, _) = decode_redis_rate_limit_result(
         second.0, second.1, RATE_LIMIT_REDIS_HEALTH_WINDOW_MS,
     ).map_err(|_| invalid())?;
-    if first_count != 1 || second_count != 2 || second.1 > first.1 {
+    if first_count != 1
+        || second_count != 2
+        || first.1 != RATE_LIMIT_REDIS_HEALTH_WINDOW_MS
+        || second.1 <= 0
+        || second.1 > first.1
+    {
         return Err(invalid());
     }
     Ok(())
@@ -1160,7 +1165,7 @@ mod diagnostic_tests {
         assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("redis.call('SET', KEYS[1], '1', 'PX', ARGV[1], 'NX')"));
         assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("redis.call('PEXPIRE'"));
         assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("redis.call('PTTL'"));
-        assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("if ttl < 0 then"));
+        assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("if ttl < 0 or ttl > window then"));
         assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("redis.error_reply"));
     }
 

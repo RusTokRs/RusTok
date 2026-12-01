@@ -3,7 +3,7 @@
 ## Redis rate-limit counter creation and readiness
 
 A missing counter is created with SET NX PX in one command, avoiding an
-unexpired orphan if setting a TTL fails after a write. Existing positive
+persistent orphan if setting a TTL fails after a write. Existing positive
 counters retain their expiry; persistent legacy keys still receive the
 configured expiry before GET/INCR. TTL above the configured window denies
 admission before charging, and the host independently checks returned TTL.

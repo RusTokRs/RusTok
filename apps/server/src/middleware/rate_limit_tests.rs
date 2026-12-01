@@ -513,6 +513,8 @@ fn redis_health_probe_requires_creation_increment_and_nonextended_expiry() {
         ((1, 4998), (2, 4999)),
         ((1, 5001), (2, 4999)),
         ((1, 5000), (2, -1)),
+        ((1, 5000), (2, 0)),
+        ((1, 4999), (2, 4998)),
     ] {
         assert!(validate_redis_health_probe(first, second).is_err());
     }
