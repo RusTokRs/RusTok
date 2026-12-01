@@ -25,8 +25,12 @@
 - `OutboxConsumer::acknowledge_contract_envelope_in_transaction(...)` and
   `acknowledge_payload_in_transaction(...)` verify source UUID, tenant, event type,
   and the complete canonical payload inside the owner's transaction
-- Live consumer ACK requires an existing canonical source row; only trusted startup
-  backfill of an already-durable terminal receipt may accept an absent event
+- `OutboxConsumer::backfill_contract_acknowledgement(...)` and
+  `backfill_payload_acknowledgement(...)` accept an absent source only after the caller
+  proves a durable terminal owner/poison receipt; present rows still verify tenant/type
+  and, for payload backfill, the complete canonical payload
+- Live new-effect ACK requires an existing canonical source row; terminal backfill is a
+  separate, explicitly trusted path for startup sweeps and post-commit cursor retries
 - `pub trait TransactionalEventWriter`
 - `pub struct SysEventsMigration`
 - `pub struct OutboxRetention`, `pub struct OutboxRetentionConfig`, `pub struct OutboxPruneReport`
