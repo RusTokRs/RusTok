@@ -212,7 +212,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     // process on the same ports and split lifecycle ownership. Register it only
                     // after the rest of event-runtime construction succeeds.
                     iggy_transport_handle = Some(Arc::clone(&iggy_transport));
-                    let route = format!("server-iggy-fanout-v2:{}", iggy_transport.admitted_route_fingerprint());
+                    let route = format!("server-iggy-fanout-v3:{}", iggy_transport.admitted_route_fingerprint());
                     let transport: Arc<dyn EventTransport> = iggy_transport.clone();
                     let checkpoint_enabled = iggy_config.mode == rustok_iggy::config::IggyMode::External;
                     let (transport, listener_bus) =

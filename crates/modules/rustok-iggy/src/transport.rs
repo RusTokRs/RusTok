@@ -87,7 +87,8 @@ impl IggyTransport {
     fn route_from_identity(config: &IggyConfig, observed: &str) -> String {
         use sha2::{Digest, Sha256};
         let evidence = serde_json::json!({
-            "version": 2,
+            "version": 3,
+            "tenant_partition_routing": rustok_iggy_connector::TENANT_PARTITION_ROUTING_VERSION,
             "configured": config.outbox_route_fingerprint(),
             "observed": observed,
         });

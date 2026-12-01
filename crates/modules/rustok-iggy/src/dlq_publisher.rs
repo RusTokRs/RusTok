@@ -100,7 +100,8 @@ impl IggyDlqPublisher {
             ));
         }
 
-        let partition = partition_for_message_id(message_id, self.partitions);
+        let partition = partition_for_message_id(message_id, self.partitions)
+            .ok_or_else(|| DlqPublisherError::Configuration("DLQ partition count must be positive".into()))?;
         let broker_partition =
             rustok_iggy_connector::broker_partition_id(partition).ok_or_else(|| {
                 DlqPublisherError::Configuration("invalid DLQ partition number".to_owned())
@@ -143,9 +144,13 @@ fn publish_error(error: IggyError) -> DlqPublisherError {
     DlqPublisherError::Publish(error.to_string())
 }
 
-fn partition_for_message_id(message_id: Uuid, partitions: u32) -> u32 {
-    debug_assert!(partitions > 0);
-    (message_id.as_u128() % u128::from(partitions)) as u32 + 1
+// Separate deployed poison-DLQ routing contract: UUID numeric modulo,
+// one-based connector number. Do not replace with tenant-key hashing.
+fn partition_for_message_id(message_id: Uuid, partitions: u32) -> Option<u32> {
+    if partitions == 0 {
+        return None;
+    }
+    Some((message_id.as_u128() % u128::from(partitions)) as u32 + 1)
 }
 
 fn connection_strings(config: &ExternalConfig) -> Result<Vec<String>, DlqPublisherError> {
@@ -242,7 +247,10 @@ mod tests {
         let first = partition_for_message_id(message_id, 8);
         let second = partition_for_message_id(message_id, 8);
         assert_eq!(first, second);
-        assert!((1..=8).contains(&first));
+        assert_eq!(first, Some(3));
+        assert_eq!(partition_for_message_id(Uuid::from_u128(42), 7), Some(1));
+        assert_eq!(partition_for_message_id(Uuid::from_u128(u128::MAX), 8), Some(8));
+        assert_eq!(partition_for_message_id(message_id, 0), None);
     }
 
     #[test]

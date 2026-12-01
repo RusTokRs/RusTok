@@ -15925,6 +15925,7 @@ dependencies = [
  "sea-orm-migration",
  "serde",
  "serde_json",
+ "siphasher",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

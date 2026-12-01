@@ -808,3 +808,34 @@ Regression sources use a real lease expiry after primary confirmation and
 inject a checkpoint rewrite during failure settlement to verify rollback.
 The remote acceptance/SQL checkpoint crash window remains at-least-once;
 no broker-native exactly-once guarantee is implied. Runtime checks pending.
+
+## Stable partition routing authority (source only)
+
+Ordinary tenant-keyed publications use the single connector-owned
+`tenant_partition_index` function, with routing version
+`siphash13-zero-utf8-ff-mod-v1`: SipHash-1-3 with keys (0, 0), over the exact
+UTF-8 partition-key bytes followed by byte 0xff, then unsigned 64-bit digest
+modulo the nonzero configured partition count. The result is a zero-based SDK
+partition index; one-based connector receipt/log numbering is a separate
+projection. Tenant UUID keys retain the existing canonical string encoding.
+The pinned siphasher dependency is already present in the lockfile. No
+standard-library Hash/DefaultHasher behavior is part of the new wire contract.
+The mapping is intended to preserve existing deployments using Rust's
+SipHash-1-3/str encoding; older or different mappings are not inferred.
+Fixed regression vectors cover UUIDs, UTF-8, multiple counts and zero count.
+The legacy public calculate_partition helper delegates to the same authority
+but retains its zero-count compatibility return; real send rejects zero.
+
+The effective Outbox route fingerprint now includes the explicit algorithm
+version and is version 3 (embedded server and standalone keys remain distinct).
+Drain or reconcile V1/V2-bound pending and failed events before rollout; do not
+rewrite checkpoints or assume that an unknown historical hash is equivalent.
+Unbound rows can use V3 without rewriting their UUID. A partition count change
+still requires coordinated reconciliation. This is not a migration of broker
+messages or consumer offsets, nor a proof of historical ordering/deduplication.
+
+The deterministic poison-DLQ path intentionally retains its separate
+numeric UUID modulo mapping (one-based connector number), with explicit
+zero-count rejection and fixed vectors. It is not changed to tenant routing.
+Source tests added; compilation, live Iggy tests and old/new deployment
+equivalence verification remain pending.

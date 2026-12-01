@@ -1041,7 +1041,10 @@ impl IggyConnector for ExternalConnector {
             if partitions == 0 {
                 return Err(ConnectorError::Config("Iggy partition count must be positive".to_string()));
             }
-            let partition = calculate_partition(&request.partition_key, partitions);
+            let broker_partition = tenant_partition_index(&request.partition_key, partitions)
+                .ok_or_else(|| ConnectorError::Config("Iggy partition count must be positive".into()))?;
+            let partition = connector_partition_number(broker_partition)
+                .ok_or_else(|| ConnectorError::Publish("invalid broker partition index".into()))?;
             let message_id = request.broker_message_id()?;
             let client_guard = self.client.read().await;
             let client: &IggyClient = client_guard.as_ref().ok_or(ConnectorError::NotConnected)?;
@@ -1055,11 +1058,7 @@ impl IggyConnector for ExternalConnector {
                 .producer(&request.stream, &request.topic)
                 .map_err(|e: IggyError| ConnectorError::Publish(e.to_string()))?
                 .direct(DirectConfig::builder().batch_length(1).build())
-                .partitioning(Partitioning::partition_id(
-                    broker_partition_id(partition).ok_or_else(|| {
-                        ConnectorError::Publish("invalid connector partition number".to_owned())
-                    })?,
-                ))
+                .partitioning(Partitioning::partition_id(broker_partition))
                 .do_not_create_stream_if_not_exists()
                 .do_not_create_topic_if_not_exists()
                 .build();
@@ -1784,16 +1783,22 @@ pub fn connector_partition_number(broker_id: u32) -> Option<u32> {
     broker_id.checked_add(1)
 }
 
-/// Calculate partition number based on key
-fn calculate_partition(key: &str, partitions: u32) -> u32 {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
+/// Versioned wire routing contract for ordinary tenant-keyed messages.
+pub const TENANT_PARTITION_ROUTING_VERSION: &str = "siphash13-zero-utf8-ff-mod-v1";
 
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    let hash = hasher.finish();
-
-    (hash % u64::from(partitions)) as u32 + 1
+/// Stable zero-based partition index. SipHash-1-3 with zero keys over
+/// UTF-8 bytes followed by 0xff preserves the historical Rust str hashing
+/// mapping on toolchains using that encoding. Do not use Hash/DefaultHasher:
+/// neither the standard-library algorithm nor its encoding is a wire contract.
+pub fn tenant_partition_index(key: &str, partitions: u32) -> Option<u32> {
+    use std::hash::Hasher;
+    if partitions == 0 {
+        return None;
+    }
+    let mut hasher = siphasher::sip::SipHasher13::new_with_keys(0, 0);
+    hasher.write(key.as_bytes());
+    hasher.write(&[0xff]);
+    Some((hasher.finish() % u64::from(partitions)) as u32)
 }
 
 // ============================================================================
@@ -1865,29 +1870,31 @@ mod tests {
     }
 
     #[test]
-    fn test_calculate_partition() {
-        let key1 = "tenant-123";
-        let key2 = "tenant-456";
-        let key3 = "tenant-123";
-
-        let p1 = calculate_partition(key1, 8);
-        let p2 = calculate_partition(key2, 8);
-        let p3 = calculate_partition(key3, 8);
-
-        assert_ne!(p1, p2);
-        assert_eq!(p1, p3);
+    fn tenant_partition_routing_matches_fixed_wire_vectors() {
+        for (key, count, expected) in [
+            ("", 8, 7),
+            ("tenant-123", 8, 5),
+            ("tenant-123", 7, 0),
+            ("tenant-123", 32, 29),
+            ("tenant-456", 8, 7),
+            ("550e8400-e29b-41d4-a716-446655440000", 8, 3),
+            ("00000000-0000-0000-0000-000000000000", 8, 1),
+            ("é", 8, 3),
+        ] {
+            assert_eq!(tenant_partition_index(key, count), Some(expected));
+            assert_eq!(connector_partition_number(expected), Some(expected + 1));
+            assert_eq!(broker_partition_id(expected + 1), Some(expected));
+        }
+        assert_eq!(tenant_partition_index("tenant", 0), None);
+        assert_eq!(tenant_partition_index("tenant", 1), Some(0));
     }
 
     #[test]
     fn test_partition_in_range() {
         for i in 0..1000 {
             let key = format!("tenant-{}", i);
-            let partition = calculate_partition(&key, 8);
-            assert!(
-                (1..=8).contains(&partition),
-                "Partition {} out of range",
-                partition
-            );
+            let partition = tenant_partition_index(&key, 8).unwrap();
+            assert!(partition < 8, "Partition {} out of range", partition);
         }
     }
 

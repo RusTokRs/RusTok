@@ -1,5 +1,4 @@
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+pub use rustok_iggy_connector::{tenant_partition_index, TENANT_PARTITION_ROUTING_VERSION};
 
 use uuid::Uuid;
 
@@ -7,15 +6,11 @@ pub fn partition_key(tenant_id: Uuid) -> String {
     tenant_id.to_string()
 }
 
+/// Compatibility projection. The old public helper returns zero for a
+/// zero partition count; actual publication must use tenant_partition_index
+/// and reject None rather than treating it as partition zero.
 pub fn calculate_partition(key: &str, num_partitions: u32) -> u32 {
-    if num_partitions == 0 {
-        return 0;
-    }
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    let hash = hasher.finish();
-
-    (hash % num_partitions as u64) as u32
+    tenant_partition_index(key, num_partitions).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -37,6 +32,8 @@ mod tests {
         let p2 = calculate_partition(key, 8);
 
         assert_eq!(p1, p2);
+        assert_eq!(p1, 5);
+        assert_eq!(tenant_partition_index(key, 8), Some(p1));
     }
 
     #[test]
