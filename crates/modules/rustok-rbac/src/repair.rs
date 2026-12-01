@@ -170,7 +170,18 @@ where
         }).collect();
         for (tenant_id, resource, action) in keys {
             if find_permission(db, tenant_id, &resource, &action).await?.is_none() {
-                let created = create_permission(db, tenant_id, &resource, &action).await?;
+                let created = match create_permission(db, tenant_id, &resource, &action).await {
+                    Ok(created) => created,
+                    Err(error) => {
+                        // Match role-birth recovery: an SQLite ABORT may mean
+                        // another writer committed this exact vocabulary key.
+                        if find_permission(db, tenant_id, &resource, &action).await?.is_some() {
+                            0
+                        } else {
+                            return Err(error);
+                        }
+                    }
+                };
                 report.permissions_created = report.permissions_created.saturating_add(created);
                 find_permission(db, tenant_id, &resource, &action).await?.ok_or_else(|| {
                     database_error("permission insert completed without a persisted permission")
@@ -221,7 +232,19 @@ where
         }
         None => {
             if apply {
-                let created = create_system_role(db, tenant_id, &slug).await?;
+                let created = match create_system_role(db, tenant_id, &slug).await {
+                    Ok(created) => created,
+                    Err(error) => {
+                        // SQLite aborts a natural-key conflict before REPLACE
+                        // can delete the winner. Re-read it in the still-live
+                        // transaction and never claim that this writer created it.
+                        if find_role(db, tenant_id, &slug).await?.is_some() {
+                            false
+                        } else {
+                            return Err(error);
+                        }
+                    }
+                };
                 let (role_id, is_system) =
                     find_role(db, tenant_id, &slug).await?.ok_or_else(|| {
                         RbacSystemRoleRepairError::Database(
@@ -738,14 +761,15 @@ mod tests {
         // Inject a winning row after the initial missing-role lookup.
         // No grant tables exist: the losing seed must never touch them.
         db.execute_unprepared(&format!(
-            "CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL,
+            "PRAGMA recursive_triggers = OFF;
+             CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL,
                  name TEXT, slug TEXT, description TEXT, is_system BOOLEAN,
                  UNIQUE (tenant_id, slug));
              CREATE TRIGGER competing_role BEFORE INSERT ON roles
              WHEN NEW.slug = 'manager' AND NEW.id <> X'{winner}'
              BEGIN
                INSERT INTO roles VALUES (X'{winner}', NEW.tenant_id, 'Tenant-owned manager', NEW.slug, NULL, TRUE);
-               SELECT RAISE(IGNORE);
+               SELECT RAISE(FAIL, 'simulated concurrent role winner');
              END",
             winner = winner.simple(),
         )).await.unwrap();
@@ -771,7 +795,8 @@ mod tests {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let tenant = Uuid::new_v4();
         db.execute_unprepared(&format!(
-            "CREATE TABLE tenants (id BLOB PRIMARY KEY);
+            "PRAGMA recursive_triggers = OFF;
+             CREATE TABLE tenants (id BLOB PRIMARY KEY);
              CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, name TEXT, slug TEXT, description TEXT, is_system BOOLEAN, UNIQUE (tenant_id, slug));
              CREATE TABLE permissions (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, resource TEXT, action TEXT, description TEXT, UNIQUE (tenant_id, resource, action));
              CREATE TABLE role_permissions (id BLOB PRIMARY KEY, role_id BLOB NOT NULL, permission_id BLOB NOT NULL, UNIQUE (role_id, permission_id));
@@ -838,7 +863,7 @@ mod tests {
              WHEN NEW.resource = '{resource}' AND NEW.action = '{action}' AND NEW.id <> X'{winner}'
              BEGIN
                INSERT INTO permissions VALUES (X'{winner}', NEW.tenant_id, NEW.resource, NEW.action, 'Winner');
-               SELECT RAISE(IGNORE);
+               SELECT RAISE(FAIL, 'simulated concurrent permission winner');
              END;",
             resource = permission.resource, action = permission.action, winner = winner.simple(),
         )).await.unwrap();
