@@ -581,6 +581,7 @@ where
         user_id = %user_id,
         "Resolving permissions with cache"
     );
+    let revision_aware = cache.supports_static_revisions();
     for _ in 0..MAX_PERMISSION_CACHE_RESOLUTION_ATTEMPTS {
         let PermissionCacheLookup { permissions: cached_permissions, token, revision } =
             cache.lookup(tenant_id, user_id).await;
@@ -590,6 +591,22 @@ where
                 Some(revision) => store
                     .cached_permissions_match_revision(tenant_id, user_id, &permissions, revision)
                     .await,
+                // An opted-in cache must not downgrade a nonempty hit to
+                // legacy exact-set validation when its revision is missing.
+                // Refill through the same revision-bound path as a miss.
+                None if revision_aware && !permissions.is_empty() => Ok(false),
+                None if revision_aware => {
+                    // Only a genuinely absent subject may have a reusable
+                    // unbound empty entry. An existing subject needs a revision
+                    // even when it currently has no grants.
+                    if store.read_static_revision(tenant_id, user_id).await
+                        .map_err(PermissionCacheResolutionError::Store)?.is_some()
+                    {
+                        Ok(false)
+                    } else {
+                        store.cached_permissions_are_current(tenant_id, user_id, &permissions).await
+                    }
+                }
                 None => store.cached_permissions_are_current(tenant_id, user_id, &permissions).await,
             }.map_err(PermissionCacheResolutionError::Store)?;
             if matches {
@@ -606,7 +623,6 @@ where
             // Refresh through the canonical reader and conditional publication.
         }
 
-        let revision_aware = cache.supports_static_revisions();
         let revision = if revision_aware {
             store.read_static_revision(tenant_id, user_id).await
                 .map_err(PermissionCacheResolutionError::Store)?
@@ -1439,6 +1455,7 @@ mod tests {
         #[derive(Default)]
         struct RevisionAwareCache {
             publications: AtomicUsize,
+            unbound_candidate: Option<Vec<Permission>>,
         }
 
         #[async_trait]
@@ -1448,7 +1465,7 @@ mod tests {
             }
 
             async fn get(&self, _: &uuid::Uuid, _: &uuid::Uuid) -> Option<Vec<Permission>> {
-                None
+                self.unbound_candidate.clone()
             }
 
             async fn insert(
@@ -1498,6 +1515,26 @@ mod tests {
             super::MAX_PERMISSION_CACHE_RESOLUTION_ATTEMPTS
         );
         assert_eq!(cache.publications.load(Ordering::SeqCst), 0);
+
+        // A preexisting unbound cache candidate must not bypass the same
+        // missing-revision rule merely because a transient grant read matches.
+        let store = AbsentRevisionStore {
+            reads: AtomicUsize::new(0),
+            transient_reads: usize::MAX,
+        };
+        let cache = RevisionAwareCache {
+            unbound_candidate: Some(vec![Permission::USERS_MANAGE]),
+            ..Default::default()
+        };
+        assert!(matches!(
+            resolve_permissions_with_cache(&store, &cache, &tenant, &actor).await,
+            Err(PermissionCacheResolutionError::Invalidated)
+        ));
+        assert_eq!(cache.publications.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            store.reads.load(Ordering::SeqCst),
+            super::MAX_PERMISSION_CACHE_RESOLUTION_ATTEMPTS
+        );
     }
 
     #[tokio::test]

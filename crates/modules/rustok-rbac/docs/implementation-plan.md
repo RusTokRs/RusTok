@@ -680,9 +680,12 @@ exists.
   then recheck the local epoch. Bound hits use the same validation. Raw spelling
   mismatches use a coherent typed observation, not a split grant/revision read.
   Source regression models unchanged counters with revoked grants and a parseable
-  wildcard spelling change during publication. Legacy entries
-  retain exact validation; missing/corrupt evidence and storage failure do not
-  authorize stale grants. Source regression covers raw grant ABA and mutation
+  wildcard spelling change during publication. Non-opted-in adapters retain
+  exact validation; opted-in caches refill unbound nonempty candidates and
+  require absent subject evidence for unbound empty hits. Source regressions
+  cover an unbound matching production candidate and repeated contradictory
+  unbound grants without a subject revision. Missing/corrupt evidence and
+  storage failure do not authorize stale grants. Source regression covers raw grant ABA and mutation
   during publication, plus transient subject visibility between absent
   revision observations and bounded rejection of repeated contradictions.
   Tests and performance evidence pending; revision-only

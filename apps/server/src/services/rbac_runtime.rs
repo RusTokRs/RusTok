@@ -686,6 +686,17 @@ mod tests {
         assert!(cached.revision.is_some());
         assert!(resolver.resolve_permissions(&tenant, &user).await.unwrap().cache_hit);
 
+        // A legacy/unbound entry with exactly the current grants is not
+        // reusable authority in the revision-aware production adapter.
+        let cache = MokaPermissionCache;
+        cache.insert(&tenant, &user, original.permissions.clone()).await;
+        assert!(USER_PERMISSION_CACHE.get(&(tenant, user)).await.unwrap().revision.is_none());
+        let rebound = resolver.resolve_permissions(&tenant, &user).await.unwrap();
+        assert!(!rebound.cache_hit);
+        assert_eq!(rebound.permissions, original.permissions);
+        assert!(USER_PERMISSION_CACHE.get(&(tenant, user)).await.unwrap().revision.is_some());
+        assert!(resolver.resolve_permissions(&tenant, &user).await.unwrap().cache_hit);
+
         let role = roles::Entity::find()
             .filter(roles::Column::TenantId.eq(tenant))
             .filter(roles::Column::Slug.eq(UserRole::Admin.to_string()))

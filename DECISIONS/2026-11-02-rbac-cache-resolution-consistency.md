@@ -78,8 +78,10 @@ hits must validate both its exact persisted vocabulary and revision.
 Bound hits and fills compare both using one SQL statement and the shared owner
 revision decoder. If raw vocabulary differs but the revision matches, a second
 single-statement observation compares typed grants and the same revision using
-the canonical parser; a change in representation alone is not a grant change. Equal grants after membership/grant ABA are a miss. Unknown subjects
-and legacy cache entries have no reusable revision and retain exact validation.
+the canonical parser; a change in representation alone is not a grant change. Equal grants after membership/grant ABA are a miss. Unknown subjects have no reusable revision. In an opted-in cache, an unbound
+nonempty candidate is a miss even when the exact grant set would match; an
+unbound empty hit requires absent subject evidence and exact empty-grant
+validation. Non-opted-in adapters retain legacy exact validation.
 In a revision-aware fill, a missing subject revision cannot witness nonempty
 grants: subject creation/deletion or tenant movement may occur between two
 absent observations. Retry before publishing any such contradictory read;

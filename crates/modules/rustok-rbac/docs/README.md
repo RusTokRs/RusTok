@@ -488,8 +488,10 @@ publication or lookup, respectively, and recheck the local epoch. The canonical
 SQL comparison reads both in one statement. A raw spelling mismatch with an
 unchanged revision falls back to a single typed grant/revision observation, using
 the same permission parser as the normal reader. ABA is a miss; equal counters
-with different grants after database replacement are also rejected. Missing subjects and legacy entries
-retain exact checks. A revision-aware miss with absent subject evidence may
+with different grants after database replacement are also rejected. In an
+opted-in cache, unbound nonempty candidates must refill; unbound empty hits
+require absent subject evidence and exact empty-grant validation. Adapters
+without revision support retain exact checks. A revision-aware miss with absent subject evidence may
 publish only empty grants: a nonempty read without a revision retries before
 publication, even if the subject would again be absent afterward. Revision
 storage counts toward the cache weight. Exact
