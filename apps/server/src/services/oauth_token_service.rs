@@ -82,6 +82,20 @@ impl OAuthTokenProtocolError {
         )
     }
 
+    /// A failed verifier execution is not a negative credential match.
+    /// Token exchange and RFC 7009 revocation share this protocol mapping.
+    pub(crate) fn client_secret_verification_failed(error: crate::error::Error) -> Self {
+        if auth::is_credential_work_unavailable(&error) {
+            Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "temporarily_unavailable",
+                "Credential processing is temporarily unavailable",
+            )
+        } else {
+            Self::server_error("Client credential verification failed")
+        }
+    }
+
     fn new(status: StatusCode, error: &'static str, description: impl Into<String>) -> Self {
         Self {
             status,
@@ -393,12 +407,7 @@ fn require_grant(
     app: &oauth_apps::Model,
     grant_type: &'static str,
 ) -> Result<(), OAuthTokenProtocolError> {
-    let incompatible_app_type = (app.app_type == "service"
-        && (grant_type == AUTHORIZATION_CODE_GRANT || grant_type == REFRESH_TOKEN_GRANT))
-        || (matches!(app.app_type.as_str(), "mobile" | "third_party")
-            && grant_type == CLIENT_CREDENTIALS_GRANT);
-
-    if app.supports_grant_type(grant_type) && !incompatible_app_type {
+    if app.supports_grant_type(grant_type) {
         Ok(())
     } else {
         Err(OAuthTokenProtocolError::unauthorized_client(format!(
@@ -436,17 +445,7 @@ async fn authenticate_client(
     let valid =
         OAuthAppService::verify_client_secret_async(secret.to_string(), secret_hash.to_string())
             .await
-            .map_err(|error| {
-                if auth::is_credential_work_unavailable(&error) {
-                    OAuthTokenProtocolError::new(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "temporarily_unavailable",
-                        "Credential processing is temporarily unavailable",
-                    )
-                } else {
-                    OAuthTokenProtocolError::server_error("Client credential verification failed")
-                }
-            })?;
+            .map_err(OAuthTokenProtocolError::client_secret_verification_failed)?;
 
     if valid {
         Ok(())

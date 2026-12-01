@@ -31,7 +31,7 @@ use crate::extractors::auth::{CurrentUser, resolve_current_user_from_access_toke
 use crate::services::oauth_app::{
     AuthorizationSession, OAuthAppService, redirect_response_query_is_unambiguous,
 };
-use crate::services::oauth_token_service::OAuthTokenService;
+use crate::services::oauth_token_service::{OAuthTokenProtocolError, OAuthTokenService};
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
 
 const OAUTH_BROWSER_SESSION_COOKIE: &str = "rustok_oauth_browser_session";
@@ -424,7 +424,9 @@ fn oauth_token_http_response(
     responses(
         (status = 200, description = "OAuth token response", body = TokenResponse),
         (status = 400, description = "Invalid OAuth request", body = TokenErrorResponse),
-        (status = 401, description = "Invalid client", body = TokenErrorResponse)
+        (status = 401, description = "Invalid client", body = TokenErrorResponse),
+        (status = 500, description = "Credential or server execution failure", body = TokenErrorResponse),
+        (status = 503, description = "Credential processing temporarily unavailable", body = TokenErrorResponse)
     )
 )]
 pub(crate) async fn token_handler(
@@ -1466,6 +1468,14 @@ fn escape_attr(value: &str) -> String {
 
 /// Public PKCE clients do not authenticate revocation with a secret. Service
 /// clients always do; other confidential clients require a configured secret.
+fn oauth_client_verification_error(error: crate::error::Error) -> TokenErrorResponse {
+    let protocol_error = OAuthTokenProtocolError::client_secret_verification_failed(error);
+    TokenErrorResponse {
+        error: protocol_error.error.to_string(),
+        error_description: protocol_error.description,
+    }
+}
+
 fn oauth_revocation_requires_client_secret(app: &crate::models::oauth_apps::Model) -> bool {
     if app.app_type == "service" {
         return true;
@@ -1492,7 +1502,9 @@ fn oauth_revocation_requires_client_secret(app: &crate::models::oauth_apps::Mode
     responses(
         (status = 200, description = "Token revoked"),
         (status = 400, description = "Invalid revocation request", body = TokenErrorResponse),
-        (status = 401, description = "Invalid client", body = TokenErrorResponse)
+        (status = 401, description = "Invalid client", body = TokenErrorResponse),
+        (status = 500, description = "Credential or server execution failure", body = TokenErrorResponse),
+        (status = 503, description = "Credential processing temporarily unavailable", body = TokenErrorResponse)
     )
 )]
 pub(crate) async fn revoke_handler(
@@ -1581,7 +1593,7 @@ async fn revoke_handler_inner(
             secret_hash.to_string(),
         )
         .await
-        .map_err(|_| oauth_invalid_client_error("Invalid client credentials"))?;
+        .map_err(oauth_client_verification_error)?;
         if !valid {
             return Err(oauth_invalid_client_error("Invalid client credentials"));
         }
@@ -2694,6 +2706,29 @@ mod tests {
                 .error,
             "invalid_client",
         );
+    }
+
+    #[test]
+    fn oauth_revocation_verifier_failure_is_not_an_invalid_client() {
+        for (error, expected, status) in [
+            (
+                crate::auth::auth_err(rustok_auth::AuthError::CredentialWorkUnavailable),
+                "temporarily_unavailable",
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (
+                crate::error::Error::InternalServerError,
+                "server_error",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+        ] {
+            let body = oauth_client_verification_error(error);
+            assert_eq!(body.error, expected);
+            let response = add_basic_auth_challenge(oauth_error_response(body));
+            assert_eq!(response.status(), status);
+            assert!(response.headers().get(WWW_AUTHENTICATE).is_none());
+            assert_eq!(response.headers().get(CACHE_CONTROL).unwrap(), "no-store");
+        }
     }
 
     #[test]
