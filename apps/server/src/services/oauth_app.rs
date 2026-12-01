@@ -1077,17 +1077,14 @@ impl OAuthAppService {
     /// transaction. Strict admin paths first
     /// lock the app and subject rows, then call this helper so a grant cannot
     /// commit against a client/user that became inactive during validation.
-    pub(crate) async fn grant_consent_in_transaction<C>(
-        db: &C,
+    pub(crate) async fn grant_consent_in_transaction(
+        db: &DatabaseTransaction,
         app_id: Uuid,
         user_id: Uuid,
         tenant_id: Uuid,
         scopes_json: &serde_json::Value,
         now: chrono::DateTime<Utc>,
-    ) -> std::result::Result<(), GrantConsentAttempt>
-    where
-        C: ConnectionTrait,
-    {
+    ) -> std::result::Result<(), GrantConsentAttempt> {
         // Every grant is a new identity, including an identical scope
         // re-grant. Never select or resurrect a terminal consent row.
         // Invalidate residual credentials even when no active consent exists:
@@ -1489,15 +1486,12 @@ where
     }
 }
 
-async fn revoke_oauth_app_credentials<C>(
-    db: &C,
+async fn revoke_oauth_app_credentials(
+    db: &DatabaseTransaction,
     app_id: Uuid,
     tenant_id: Uuid,
     now: chrono::DateTime<Utc>,
-) -> Result<()>
-where
-    C: ConnectionTrait,
-{
+) -> Result<()> {
     crate::services::oauth_token_service::lock_bulk_oauth_credentials(
         db, tenant_id, crate::services::oauth_token_service::BulkOAuthRevocationScope::Application(app_id),
     ).await.map_err(|error| {
@@ -1819,8 +1813,8 @@ async fn upsert_first_party_app(
     Ok(())
 }
 
-async fn update_first_party_app_from_manifest<C>(
-    db: &C,
+async fn update_first_party_app_from_manifest(
+    db: &DatabaseTransaction,
     app: &oauth_apps::Model,
     tenant_id: Uuid,
     slug: &str,
@@ -1830,10 +1824,7 @@ async fn update_first_party_app_from_manifest<C>(
     scopes: &[String],
     grant_types: &[String],
     granted_permissions: &[String],
-) -> Result<()>
-where
-    C: ConnectionTrait,
-{
+) -> Result<()> {
     ensure_manifest_app_ownership(app, slug, "first_party")?;
     if oauth_app_policy_changed(app, redirect_uris, scopes, grant_types, granted_permissions) {
         revoke_oauth_app_credentials(db, app.id, tenant_id, Utc::now()).await?;

@@ -590,14 +590,11 @@ impl AuthLifecycleService {
     /// Deactivate a tenant user without erasing records referenced by audits,
     /// orders, sessions, or permissions. Session revocation is coordinated by
     /// the administrative mutation in the same transaction.
-    pub(crate) async fn deactivate_user_in_tx<C>(
-        db: &C,
+    pub(crate) async fn deactivate_user_in_tx(
+        db: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
-    ) -> std::result::Result<(), AuthLifecycleError>
-    where
-        C: ConnectionTrait,
-    {
+    ) -> std::result::Result<(), AuthLifecycleError> {
         let user = users::Entity::find_by_id(user_id)
             .filter(users::Column::TenantId.eq(tenant_id))
             .one(db)

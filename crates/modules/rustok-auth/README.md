@@ -377,6 +377,13 @@ wall clock for session invalidation. Password epochs, session revocation and
 OAuth invalidation share the same transition instant where applicable.
 Independent logout and replay protection contracts are unchanged. Source
 regressions for timestamp equality are unrun.
+Compound OAuth revocation, consent replacement, first-party manifest policy
+updates and user deactivation require a concrete caller-owned
+`DatabaseTransaction`, not a generic connection. Owner fences, transaction-local
+RLS admission and dependent writes therefore cannot accidentally run in
+separate autocommit statements. A SQLite regression injects a failure during
+code invalidation after token revocation and verifies explicit rollback,
+then successful retry and idempotence. Source regression unrun.
 PostgreSQL session revocation and exact/bulk OAuth credential revocation
 set transaction-local `row_security = off` before their scope probes. This
 rejects RLS-filtered statements instead of silently leaving hidden credentials
