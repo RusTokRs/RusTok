@@ -56,6 +56,14 @@ Generate a module-owned migration and private mappings for each declared
 storage contract. An owner mutation commits its base row, locale rows and
 any declared durable event together. External work runs after durable delivery.
 
+The administration table uses the Search-owned embedded table predicate on
+the owner's current localized titles. PostgreSQL shares the Search engine's
+full-text query syntax and also supports literal substrings. The SQLite
+development profile supports literal substrings. For both profiles, the owner
+applies tenant and publication filters, counts distinct records and reads the
+page and translations in one snapshot. This query includes draft records and
+never uses the public discovery projection as its administrative corpus.
+
 ## Context dimensions
 
 Embedded owner calls consume tenant identity and an explicit locale. Published

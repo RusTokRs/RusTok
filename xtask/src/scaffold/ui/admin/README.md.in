@@ -7,6 +7,9 @@ ordering and pagination through the shared router. The editor creates
 drafts, opens and saves an explicit translation, and controls publication.
 
 With `--ui admin` the manifest registers this package at `/modules/__ROUTE__`.
+When the current tenant enables the module, the host adds Records, Settings
+and Record settings to the left sidebar. The host checks availability again
+for direct navigation.
 With `--ui dual`, the package remains a preview while the storefront is in
 development.
 
@@ -42,8 +45,14 @@ operator's input and requires a fresh owner read before another edit.
   current revisioned settings document.
 - src/model.rs owns framework-neutral client DTOs.
 - src/transport/ owns native and GraphQL reads and commands.
-- src/ui/leptos/ renders the record workspace.
+- src/ui/leptos/mod.rs dispatches host subpaths. src/ui/leptos/records.rs
+  loads the record workspace, table.rs binds the shared grid, and settings.rs
+  renders the settings sections and form.
 - locales/en.ftl and locales/ru.ftl contain operator copy.
+
+The manifest and route dispatch include a commented section example. The grid
+core and settings save command include a commented record ID column and display
+setting. Add the corresponding labels and controls in both admin clients.
 
 ## Verification
 

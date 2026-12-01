@@ -144,8 +144,11 @@ source contract. Storefront corpus admission belongs to the host.
 Hosts can also attach the platform cache with `with_public_cache`. The
 published reader checks the live owner revision before cache lookup, so edits
 and withdrawal take effect even if previous cache entries remain until expiry.
-The admin list combines literal search across translations, publication filters
-and stable sorting before paging. An embedding host can attach the platform
+The admin list uses `rustok-search::TableSearch` over the current owner titles,
+including drafts and all translations. PostgreSQL supports the platform's
+full-text syntax and literal substrings. SQLite supports literal substrings.
+Publication filters, a distinct record count and stable sorting apply before
+paging. An embedding host can attach the platform
 settings reader to apply the tenant's `admin_page_size`.
 
 The generated `tests/record/main.rs` suite declares separate fixtures, lifecycle,
@@ -201,6 +204,11 @@ workspace, a settings index and a record settings form. The generator
 registers the sidebar entries and both hosts use their existing enabled-module
 gate. The settings form updates the default record page size and public
 discovery flag using the platform's revision-checked settings operation.
+The same generated page list supplies both sidebar registrations. The module
+group appears when the current tenant enables the module. Settings reads and
+writes are subject to the platform's `modules:manage` permission. The
+manifest, route and navigation entrypoints, grid column definitions and
+settings save commands contain commented examples for extending the workspace.
 The owner requires an explicitly enabled tenant and a true discovery flag
 before a public read, including a cache hit. Search installs a gated audience
 from the same owner contribution and checks that policy and current publication

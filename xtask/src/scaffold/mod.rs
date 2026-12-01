@@ -721,22 +721,53 @@ mod tests {
         );
         let ui = &manifest["provides"]["admin_ui"];
         assert_eq!(ui["route_segment"].as_str(), Some(route.as_str()));
-        assert_eq!(
-            ui["child_pages"][2]["nav_label_key"].as_str(),
-            Some("settings-records-nav")
-        );
 
         let host_registry = planned(&root.join(super::next_admin::HOST_REGISTRY));
         assert!(host_registry.contains(&format!("import '@rustok/{route}-admin/register';")));
         let next_root = root.join("apps/next-admin/src/app/dashboard").join(&route);
+        let next_package = root.join("apps/next-admin/packages").join(&route);
+        let register = planned(&next_package.join("src/register.ts"));
+        assert!(register.contains(&format!("id: '{}'", opts.slug)));
+        assert!(register.contains("group: 'modulePlugins'"));
+        assert!(!register.contains("access:"));
+        let leptos = module_dir.join("admin/src/ui/leptos");
+        let leptos_root = planned(&leptos.join("mod.rs"));
+        let children = ui["child_pages"].as_array().unwrap();
+        assert_eq!(children.len(), 3);
+        for (page, (subpath, key)) in children.iter().zip([
+            ("records", "records-heading"),
+            ("settings", "settings-heading"),
+            ("settings/records", "settings-records-nav"),
+        ]) {
+            assert_eq!(page["subpath"].as_str(), Some(subpath));
+            assert_eq!(page["nav_label_key"].as_str(), Some(key));
+            assert!(leptos_root.contains(&format!("{subpath:?}")));
+            assert!(register.contains(&format!("url: '/dashboard/{route}/{subpath}'")));
+            assert!(register.contains(&format!("i18nKey: '{route}-{key}'")));
+            assert!(!planned(&next_root.join(subpath).join("page.tsx")).is_empty());
+            for catalog in super::next_admin::CATALOGS {
+                assert!(planned(&root.join(catalog))
+                    .contains(&format!("app-nav-{route}-{key} = {{ {route}-{key} }}")));
+            }
+        }
         assert!(planned(&next_root.join("layout.tsx")).contains(&format!("slug='{}'", opts.slug)));
         assert!(planned(&next_root.join("settings/page.tsx")).contains("showRecords={false}"));
         assert!(
             planned(&next_root.join("settings/records/page.tsx")).contains("showRecords={true}")
         );
-        let next_table = root.join("apps/next-admin/packages").join(&route);
-        assert!(planned(&next_table.join("src/components/record-table.tsx"))
+        assert!(leptos_root.contains("mod records;") && leptos_root.contains("mod table;"));
+        assert!(planned(&leptos.join("records.rs")).contains("<RecordTable"));
+        assert!(planned(&leptos.join("table.rs")).contains("<DataGrid"));
+        assert!(planned(&leptos.join("settings.rs")).contains("client.save_settings("));
+        let next_table = planned(&next_package.join("src/components/record-table.tsx"));
+        assert!(next_table
             .contains("serverPagination={{ pageIndex: page.page - 1, pageSize: page.perPage }}"));
+        assert!(next_table.contains("totalItems={page.total}"));
+        assert!(
+            planned(&next_package.join("src/components/settings-form.tsx"))
+                .contains("mergeSettingsJson(snapshot.settings, {")
+        );
+        assert!(planned(&module_dir.join("rustok-module.toml")).contains("# show_record_id = "));
         assert!(planned(&root.join(super::registration_toml::ADMIN_HOST))
             .contains(&format!("{package}-admin/ssr")));
         assert!(!module_dir.exists());

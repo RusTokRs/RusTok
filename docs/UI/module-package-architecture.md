@@ -253,6 +253,9 @@ With a persisted record and an explicit platform admin resource, `--ui admin`
 installs both host bindings. The module manifest drives the Leptos registry,
 and the Next host imports the module's side-effect-only `/register` entry for
 navigation. Both bindings use the matching module slug for availability.
+The generator derives Records, Settings and Record settings from one page list.
+Both sidebars expose the group for an enabled tenant module. The settings
+operation checks `modules:manage` for the current actor.
 `--ui dual` with a draft storefront remains in the `future_ui` profile.
 
 An admin child page may declare `nav_label_key` alongside its fallback
@@ -338,6 +341,10 @@ The GraphQL adapter uses the same operation documents as other headless clients.
 The Next Admin package uses the host GraphQL client, Fluent catalogs and
 `DataTableShell`. The scaffold installs both host bindings for `--ui admin`
 and declares `admin_only`. Profiles with a draft storefront use `future_ui`.
+The generated source places the Leptos route dispatcher, record workspace
+and table binding in separate files. The manifest and the relevant source
+files include commented examples for adding a sidebar page, a display column
+and a typed module setting.
 
 Blog and Product use the same [native module standard](../modules/module-authoring.md#reference-modules).
 Blog illustrates the full source layout. Product's mounted catalog illustrates

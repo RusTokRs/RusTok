@@ -195,10 +195,10 @@ impl SearchRankingProfile {
             Self::Balanced => {
                 r#"
                 GREATEST(
-                    similarity(lower(sd.title), $3),
-                    similarity(lower(COALESCE(sd.slug, '')), $3),
-                    similarity(lower(COALESCE(sd.handle, '')), $3),
-                    similarity(lower(COALESCE(sd.keywords_text, '')), $3)
+                    similarity(lower(sd.title), lower($3)),
+                    similarity(lower(COALESCE(sd.slug, '')), lower($3)),
+                    similarity(lower(COALESCE(sd.handle, '')), lower($3)),
+                    similarity(lower(COALESCE(sd.keywords_text, '')), lower($3))
                 )
                 + CASE
                     WHEN lower(sd.title) LIKE ($3 || '%') THEN 0.18
@@ -209,9 +209,9 @@ impl SearchRankingProfile {
             Self::Exact => {
                 r#"
                 GREATEST(
-                    similarity(lower(sd.title), $3),
-                    similarity(lower(COALESCE(sd.slug, '')), $3),
-                    similarity(lower(COALESCE(sd.handle, '')), $3)
+                    similarity(lower(sd.title), lower($3)),
+                    similarity(lower(COALESCE(sd.slug, '')), lower($3)),
+                    similarity(lower(COALESCE(sd.handle, '')), lower($3))
                 )
                 + CASE
                     WHEN lower(sd.title) LIKE ($3 || '%') THEN 0.28
@@ -224,10 +224,10 @@ impl SearchRankingProfile {
             Self::Fresh => {
                 r#"
                 GREATEST(
-                    similarity(lower(sd.title), $3),
-                    similarity(lower(COALESCE(sd.slug, '')), $3),
-                    similarity(lower(COALESCE(sd.handle, '')), $3),
-                    similarity(lower(COALESCE(sd.keywords_text, '')), $3)
+                    similarity(lower(sd.title), lower($3)),
+                    similarity(lower(COALESCE(sd.slug, '')), lower($3)),
+                    similarity(lower(COALESCE(sd.handle, '')), lower($3)),
+                    similarity(lower(COALESCE(sd.keywords_text, '')), lower($3))
                 )
                 + LEAST(
                     0.35,
@@ -241,10 +241,10 @@ impl SearchRankingProfile {
             Self::Catalog => {
                 r#"
                 GREATEST(
-                    similarity(lower(sd.title), $3),
-                    similarity(lower(COALESCE(sd.handle, '')), $3),
-                    similarity(lower(COALESCE(sd.slug, '')), $3),
-                    similarity(lower(COALESCE(sd.keywords_text, '')), $3)
+                    similarity(lower(sd.title), lower($3)),
+                    similarity(lower(COALESCE(sd.handle, '')), lower($3)),
+                    similarity(lower(COALESCE(sd.slug, '')), lower($3)),
+                    similarity(lower(COALESCE(sd.keywords_text, '')), lower($3))
                 )
                 + CASE
                     WHEN sd.entity_type = 'product' THEN 0.25
@@ -255,9 +255,9 @@ impl SearchRankingProfile {
             Self::Content => {
                 r#"
                 GREATEST(
-                    similarity(lower(sd.title), $3),
-                    similarity(lower(COALESCE(sd.slug, '')), $3),
-                    similarity(lower(COALESCE(sd.keywords_text, '')), $3)
+                    similarity(lower(sd.title), lower($3)),
+                    similarity(lower(COALESCE(sd.slug, '')), lower($3)),
+                    similarity(lower(COALESCE(sd.keywords_text, '')), lower($3))
                 )
                 + CASE
                     WHEN sd.entity_type = 'node' THEN 0.22

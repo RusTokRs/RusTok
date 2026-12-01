@@ -18,6 +18,7 @@
     embedded owner sources that opt in to the `source:<module-slug>` reindex target
 - **Search Ports & Transports**:
   - `SearchQueryPort` (`execute_search`)
+  - `TableSearch` for embedded owner-table filtering before count and paging
   - `SearchSuggestionPort` (`suggest`)
   - Storefront channel authority & category scoping
 - **Search Tuning & Diagnostics**:

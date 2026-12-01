@@ -10,7 +10,7 @@ pub(super) const PUBLIC_DISCOVERY_KEY: &str = "public_discovery_enabled";
 
 pub(super) fn record_settings_manifest() -> String {
     format!(
-        "\n[settings]\n{PAGE_SIZE_KEY} = {{ type = \"integer\", default = {DEFAULT_PAGE_SIZE}, min = 1, max = {MAX_PAGE_SIZE}, description = \"Default number of records per page in the admin table\" }}\n{PUBLIC_DISCOVERY_KEY} = {{ type = \"boolean\", default = false, description = \"Expose published records to public reads\" }}\n"
+        "\n[settings]\n# A display option starts with a typed manifest key. Add the field to both\n# admin forms and apply the option to their presentation models.\n# show_record_id = {{ type = \"boolean\", default = false, description = \"Show record IDs in the admin table\" }}\n{PAGE_SIZE_KEY} = {{ type = \"integer\", default = {DEFAULT_PAGE_SIZE}, min = 1, max = {MAX_PAGE_SIZE}, description = \"Default number of records per page in the admin table\" }}\n{PUBLIC_DISCOVERY_KEY} = {{ type = \"boolean\", default = false, description = \"Expose published records to public reads\" }}\n"
     )
 }
 
@@ -142,7 +142,7 @@ pub(super) fn documentation(
     };
     let graphql_doc = options.admin_resource.as_ref().map_or_else(String::new, |resource| {
         format!(
-            "\n## GraphQL\n\nThe server's module feature selects the `graphql` contribution. Its admin list, detail, draft, title edit and publication operations use `Resource::{resource}` with the required action. Tenant and actor come from authenticated request context. Edit revisions are decimal strings.\n\nThe public records operation uses the host-resolved tenant, channel and exact locale. It checks Channel availability and reads currently published rows through Index. The module's discovery setting must be enabled for the tenant. The operation accepts a bounded page size and an opaque continuation cursor. [Operation documents](./contracts/graphql/)\n"
+            "\n\n## GraphQL\n\nThe server's module feature selects the `graphql` contribution. Its admin list, detail, draft, title edit and publication operations use `Resource::{resource}` with the required action. Tenant and actor come from authenticated request context. Edit revisions are decimal strings.\n\nThe public records operation uses the host-resolved tenant, channel and exact locale. It checks Channel availability and reads currently published rows through Index. The module's discovery setting must be enabled for the tenant. The operation accepts a bounded page size and an opaque continuation cursor. [Operation documents](./contracts/graphql/)"
         )
     });
     let readme = format!(
@@ -255,7 +255,7 @@ Platform identity owns tenant records. The generated owner owns record identity 
 
 `Save{name}Title` contains a required locale and title. Use `create` for a draft, `save_title` for explicit-locale edits, `set_publication` for lifecycle changes, and `get` or `get_published` for reads.
 
-`List{name}Records` accepts a one-based page, optional page size, publication filter, order by update time, and literal title search. The service searches the stored titles in every locale, then returns the requested or fallback title for each result. The total covers the full filtered tenant scope. Count and rows share one read snapshot. An explicit page size overrides the tenant setting.
+`List{name}Records` accepts a one-based page, optional page size, publication filter, order by update time, and title search through `rustok-search::TableSearch`. PostgreSQL supports shared full-text syntax and literal substrings. SQLite supports literal substrings. The service searches the stored titles in every locale, then returns the requested or fallback title for each result. The total counts each matching record once. Count and rows share one read snapshot. An explicit page size overrides the tenant setting.
 
 `get_published` checks `public_discovery_allowed` before reading records or cache entries. The check requires an explicit enablement intent and a true `public_discovery_enabled` setting from the same static settings snapshot. Missing configuration denies public access. A read error or malformed enabled policy is reported to the caller.
 
@@ -269,8 +269,7 @@ Publication, withdrawal and edits to published copy append the Search and sealed
 
 ### Errors / Failure Codes
 
-`RecordError` distinguishes invalid input, denial, missing records, revision conflicts, database and Outbox failures. Future transports map owner errors into their typed public envelope.
-{graphql_doc}
+`RecordError` distinguishes invalid input, denial, missing records, revision conflicts, database and Outbox failures.{graphql_doc}
 "#
     );
     (readme, docs, plan, api)

@@ -15,5 +15,11 @@ authenticated request context and localized application messages.
 For `--ui admin`, the generator installs the package routes at
 `/dashboard/__ROUTE__`, `/records`, `/settings`, and `/settings/records` under
 that module root. The host's module guard and navigation availability policy
-use the owner slug. For `--ui dual`, the package is a preview while the
-storefront surface is in development.
+use the owner slug. Enabling the module for the current tenant exposes the
+Records, Settings and Record settings entries in the left sidebar. The platform
+settings operation checks the current actor's `modules:manage` permission.
+For `--ui dual`, the package is a preview while the storefront is in development.
+
+The generated source includes commented extensions beside the sidebar
+registration, table columns and revisioned settings save. Start from the
+manifest's matching section or key and add labels to both owner catalogs.

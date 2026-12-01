@@ -357,7 +357,7 @@ reference. The compact profile keeps its existing identity and selected
 capabilities.
 
 The owner list query is implemented in the persisted profile. It authorizes
-`List`, applies literal title search across stored translations and publication
+`List`, applies Search-owned title matching across stored translations and publication
 filters before pagination, and returns the count and localized rows from one
 database snapshot. The manifest declares `admin_page_size`; the owner reads
 its tenant value through the platform settings-reader port when the request
@@ -481,6 +481,22 @@ Actual host build scripts generated the Leptos Admin binding and excluded the
 draft packages and the admin-only module from Storefront. The scaffold rollback
 test covers the generated route and TypeScript alias file in addition to both
 packages and the catalog.
+
+The scaffold derives the Leptos manifest child pages, Next Admin navigation
+entries and Next Fluent navigation keys from one page list. Module availability
+controls both sidebars, and the settings operation checks `modules:manage`
+against the current principal. The generated Leptos package separates route
+dispatch, the record workspace and the shared-grid binding, following the Blog
+layout. Generated source comments show how to add a sidebar page, a display
+column and a typed settings field across both clients.
+
+On Linux, `scaffold_admin_probe` passed native layout verification and its
+generated Leptos package checked with `--lib --features ssr`. The Next Admin
+registry and navigation hook displayed all three generated entries for the
+enabled module and removed the group when disabled. This used controlled
+tenant availability and session inputs. All 16 generated Next TypeScript
+files parsed. Authenticated browser interaction and hydration-independent
+Leptos actions remain separate verification gates.
 
 Both generated settings forms now edit `public_discovery_enabled` together
 with the page-size default, using the shared revision-checked settings route.

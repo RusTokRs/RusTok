@@ -15,6 +15,8 @@ or host-specific UI wiring.
 - `search_documents` and related search-owned dictionaries/analytics storage;
 - search query parsing, ranking, filter presets, typo tolerance and merchandising rules;
 - admin/storefront query surfaces and module-owned UI packages;
+- embedded table text matching for owner-authorized live reads. The owner
+  applies its tenant and record filters and counts before pagination.
 - observability, rebuild and diagnostics for search state;
 - optional connector model for external search engines.
 

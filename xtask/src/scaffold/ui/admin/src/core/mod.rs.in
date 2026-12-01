@@ -9,6 +9,7 @@ pub(crate) mod settings;
 
 pub(crate) fn columns(locale: Option<&str>) -> Vec<GridColumnDef> {
     vec![
+        // GridColumnDef::new("record_id", t(locale, "records-id", "Record ID")),
         GridColumnDef::new("title", t(locale, "records-title", "Title")),
         GridColumnDef::new("publication", t(locale, "records-status", "Status")),
         GridColumnDef::new("locale", t(locale, "records-locale", "Content language")),
@@ -18,6 +19,7 @@ pub(crate) fn columns(locale: Option<&str>) -> Vec<GridColumnDef> {
 
 pub(crate) fn cell(record: &Record, column: &str, locale: Option<&str>) -> String {
     match column {
+        // "record_id" => record.id.to_string(),
         "title" => record.title.clone(),
         "publication" if record.published => t(locale, "records-published", "Published"),
         "publication" => t(locale, "records-draft", "Draft"),

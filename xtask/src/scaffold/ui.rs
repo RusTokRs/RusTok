@@ -3,6 +3,16 @@ use std::path::PathBuf;
 
 mod admin;
 
+pub(super) const ADMIN_PAGES: &[(&str, &str, &str)] = &[
+    ("records", "Records", "records-heading"),
+    ("settings", "Settings", "settings-heading"),
+    (
+        "settings/records",
+        "Record settings",
+        "settings-records-nav",
+    ),
+];
+
 /// Render Leptos packages for preview and apply. An authenticated persisted
 /// admin profile gets a record workspace. Other surfaces start as drafts.
 /// Host registration remains independent of package generation.

@@ -79,6 +79,9 @@ export function SettingsForm({
         ? await saveSettings(
             snapshot,
             mergeSettingsJson(snapshot.settings, {
+              // Declare the new key in the owner manifest, add a form control
+              // and compare the acknowledged value below before showing success.
+              // show_record_id: fields.showRecordId,
               [PAGE_SIZE_KEY]: value,
               [PUBLIC_DISCOVERY_KEY]: fields.discoverable
             }),

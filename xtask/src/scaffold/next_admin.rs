@@ -4,7 +4,9 @@ use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use super::{options::ScaffoldOptions, transaction::require_vacant_directory, PlannedFile};
+use super::{
+    options::ScaffoldOptions, transaction::require_vacant_directory, ui::ADMIN_PAGES, PlannedFile,
+};
 
 pub(super) const PACKAGES: &str = "apps/next-admin/packages";
 pub(super) const DASHBOARD: &str = "apps/next-admin/src/app/dashboard";
@@ -160,11 +162,7 @@ pub(super) fn render(
                 }
             }
             if opts.mounts_record_admin() {
-                for key in [
-                    "records-heading",
-                    "settings-heading",
-                    "settings-records-nav",
-                ] {
+                for (_, _, key) in ADMIN_PAGES {
                     let id = format!("app-nav-{route}-{key}");
                     check_new_message(original, locale, &id)?;
                     messages.push_str(&format!("{id} = {{ {route}-{key} }}\n"));
@@ -228,6 +226,15 @@ fn render_mount(
     let routes = root.join(DASHBOARD).join(route);
     require_vacant_directory(&routes)?;
     let title = serde_json::to_string(&opts.title)?;
+    let nav_items = ADMIN_PAGES
+        .iter()
+        .map(|(subpath, label, key)| {
+            format!(
+                "{{ title: {label:?}, i18nKey: '{route}-{key}', url: '/dashboard/{route}/{subpath}' }}"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",\n        ");
     let mut files = [
         (
             package_root.join("src/register.ts"),
@@ -267,6 +274,7 @@ fn render_mount(
                     "__SHOW_RECORD_SETTINGS__",
                     if show_records { "true" } else { "false" },
                 )
+                .replace("// __NAV_ITEMS__", &nav_items)
                 .replace("__TITLE__", &title),
         }
     })

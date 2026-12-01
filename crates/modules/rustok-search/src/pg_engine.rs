@@ -1,5 +1,8 @@
 use async_trait::async_trait;
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, QueryResult, Statement, Value};
+use sea_orm::{
+    AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
+    IsolationLevel, QueryResult, Statement, TransactionTrait, Value,
+};
 
 use rustok_core::{Error, Result};
 
@@ -10,6 +13,7 @@ use crate::engine::{
 };
 use crate::ranking::SearchRankingProfile;
 use crate::storefront_product_channel_visibility::storefront_channel_visibility_sql;
+use crate::table_search::postgres_web_query;
 
 /// Per-request audience scope applied inside the SQL filter.
 ///
@@ -161,7 +165,8 @@ impl PgSearchEngine {
         }
         let locale = query.locale.clone().unwrap_or_default();
         let limit = query.limit.clamp(1, 50) as i64;
-        let offset = query.offset as i64;
+        let offset = i64::try_from(query.offset)
+            .map_err(|_| Error::Validation("search offset exceeds the supported range".into()))?;
         let started_at = std::time::Instant::now();
         let request = RankedSearchRequest {
             tenant_id,
@@ -173,12 +178,23 @@ impl PgSearchEngine {
             offset,
             limit,
         };
-        let mut result = run_fts_search(&self.db, &request).await?;
+        // Count, page membership, facets and the FTS-to-typo decision must
+        // observe the same version of the projection.
+        let tx = self
+            .db
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await
+            .map_err(Error::Database)?;
+        let mut result = run_fts_search(&tx, &request).await?;
 
         if result.total == 0 && should_run_typo_fallback(&trimmed_query) {
-            result = run_typo_tolerant_search(&self.db, &request).await?;
+            result = run_typo_tolerant_search(&tx, &request).await?;
         }
 
+        tx.commit().await.map_err(Error::Database)?;
         result.took_ms = started_at.elapsed().as_millis() as u64;
         Ok(result)
     }
@@ -392,7 +408,7 @@ struct RankedSearchRequest<'a> {
 }
 
 async fn run_fts_search(
-    db: &DatabaseConnection,
+    db: &DatabaseTransaction,
     request: &RankedSearchRequest<'_>,
 ) -> Result<SearchResult> {
     let filters = build_filter_clause(
@@ -424,7 +440,7 @@ async fn run_fts_search(
 }
 
 async fn run_typo_tolerant_search(
-    db: &DatabaseConnection,
+    db: &DatabaseTransaction,
     request: &RankedSearchRequest<'_>,
 ) -> Result<SearchResult> {
     let filters = build_filter_clause(
@@ -442,7 +458,7 @@ async fn run_typo_tolerant_search(
             base_values: build_base_values(
                 request.tenant_id,
                 request.locale,
-                &request.trimmed_query.to_ascii_lowercase(),
+                request.trimmed_query,
                 &filters.values,
             ),
             filters: &filters,
@@ -466,7 +482,7 @@ struct RankedSearchPlan<'a> {
 }
 
 async fn finalize_ranked_search(
-    db: &DatabaseConnection,
+    db: &DatabaseTransaction,
     plan: RankedSearchPlan<'_>,
 ) -> Result<SearchResult> {
     let RankedSearchPlan {
@@ -589,7 +605,7 @@ async fn finalize_ranked_search(
 }
 
 async fn query_product_attribute_facets(
-    db: &DatabaseConnection,
+    db: &DatabaseTransaction,
     cte: &str,
     base_values: Vec<Value>,
     filters: &FilterClause,
@@ -638,11 +654,12 @@ fn build_fts_cte(profile: SearchRankingProfile) -> String {
     let score_sql = profile.fts_score_sql();
     r#"
         WITH q AS (
-            SELECT websearch_to_tsquery('simple', $3) AS ts_query
+            SELECT __TEXT_QUERY__ AS ts_query
         ),
         ranked AS (
             SELECT
                 sd.document_id AS id,
+                sd.document_key AS document_key,
                 sd.document_id AS document_id,
                 sd.entity_type AS entity_type,
                 sd.source_module AS source_module,
@@ -662,6 +679,7 @@ fn build_fts_cte(profile: SearchRankingProfile) -> String {
               AND sd.search_vector @@ q.ts_query
         )
     "#
+    .replace("__TEXT_QUERY__", &postgres_web_query("$3"))
     .replace("__SCORE_SQL__", score_sql)
 }
 
@@ -673,29 +691,30 @@ fn build_typo_cte(profile: SearchRankingProfile) -> String {
             FROM search_documents
             WHERE tenant_id = $1
               AND ($2 = '' OR locale = $2)
-              AND lower(title) % $3
+              AND lower(title) % lower($3)
             UNION
             SELECT document_key
             FROM search_documents
             WHERE tenant_id = $1
               AND ($2 = '' OR locale = $2)
-              AND lower(COALESCE(slug, '')) % $3
+              AND lower(COALESCE(slug, '')) % lower($3)
             UNION
             SELECT document_key
             FROM search_documents
             WHERE tenant_id = $1
               AND ($2 = '' OR locale = $2)
-              AND lower(COALESCE(handle, '')) % $3
+              AND lower(COALESCE(handle, '')) % lower($3)
             UNION
             SELECT document_key
             FROM search_documents
             WHERE tenant_id = $1
               AND ($2 = '' OR locale = $2)
-              AND lower(COALESCE(keywords_text, '')) % $3
+              AND lower(COALESCE(keywords_text, '')) % lower($3)
         ),
         ranked AS (
             SELECT
                 sd.document_id AS id,
+                sd.document_key AS document_key,
                 sd.document_id AS document_id,
                 sd.entity_type AS entity_type,
                 sd.source_module AS source_module,
@@ -783,7 +802,7 @@ fn build_order_by_clause(
     sort_channel_param: usize,
 ) -> String {
     if normalized_sort_attribute_code(query).is_none() {
-        return "ORDER BY score DESC, updated_at DESC".to_string();
+        return "ORDER BY score DESC, updated_at DESC, document_key ASC".to_string();
     }
 
     let direction = if query.sort_desc { "DESC" } else { "ASC" };
@@ -809,7 +828,7 @@ fn build_order_by_clause(
               AND iav.is_detached = FALSE
             ORDER BY iav.sort_value {direction}
             LIMIT 1
-        ) {direction} {null_direction}, score DESC, updated_at DESC"
+        ) {direction} {null_direction}, score DESC, updated_at DESC, document_key ASC"
     )
 }
 
@@ -836,7 +855,10 @@ fn build_paged_values_from_base(mut values: Vec<Value>, offset: i64, limit: i64)
 
 fn should_run_typo_fallback(query: &str) -> bool {
     let normalized = query.trim();
-    normalized.len() >= 4 && normalized.split_whitespace().all(|token| token.len() >= 3)
+    normalized.chars().count() >= 4
+        && normalized
+            .split_whitespace()
+            .all(|token| token.chars().count() >= 3)
 }
 
 fn map_row_to_result_item(row: QueryResult) -> Result<SearchResultItem> {
@@ -970,7 +992,10 @@ fn empty_facets() -> Vec<SearchFacetGroup> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SearchAudienceDocumentScope, build_filter_clause, should_run_typo_fallback};
+    use super::{
+        SearchAudienceDocumentScope, build_filter_clause, build_fts_cte, build_order_by_clause,
+        build_typo_cte, should_run_typo_fallback,
+    };
     use crate::{SearchRankingProfile, engine::SearchQuery};
     use uuid::Uuid;
 
@@ -1155,8 +1180,90 @@ mod tests {
     #[test]
     fn typo_fallback_requires_meaningful_query_length() {
         assert!(!should_run_typo_fallback("tv"));
+        assert!(!should_run_typo_fallback("ёж"));
+        assert!(!should_run_typo_fallback("красный ёж"));
         assert!(!should_run_typo_fallback("red tv"));
         assert!(should_run_typo_fallback("iphnoe"));
+        assert!(should_run_typo_fallback("поикс"));
         assert!(should_run_typo_fallback("samsnug phone"));
+    }
+
+    #[test]
+    fn both_ranked_queries_break_page_ties_with_the_unique_document_key() {
+        let mut query = query_with_categories(Vec::new());
+        assert!(build_order_by_clause(&query, 6, 7).ends_with("updated_at DESC, document_key ASC"));
+        query.sort_attribute_code = Some("price".into());
+        assert!(build_order_by_clause(&query, 6, 7).ends_with("updated_at DESC, document_key ASC"));
+        assert!(build_fts_cte(query.ranking_profile).contains("sd.document_key AS document_key"));
+        let typo = build_typo_cte(query.ranking_profile);
+        assert!(typo.contains("sd.document_key AS document_key"));
+        assert!(typo.contains("lower(title) % lower($3)"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated RUSTOK_SEARCH_TEST_DATABASE_URL"]
+    async fn postgres_returns_stable_pages_across_equal_ranks() {
+        use crate::{PgSearchEngine, SearchEngine};
+        use rustok_core::Error;
+        use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend};
+
+        let url = std::env::var("RUSTOK_SEARCH_TEST_DATABASE_URL").unwrap();
+        let mut options = ConnectOptions::new(url);
+        options.min_connections(1).max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+        db.execute_unprepared(
+            r#"
+            CREATE TEMP TABLE search_documents (
+                document_key text PRIMARY KEY, tenant_id uuid, document_id uuid,
+                entity_type text, source_module text, status text, locale text,
+                title text, snippet text, subtitle text, slug text, handle text,
+                body text, keywords_text text, payload jsonb, facets jsonb,
+                is_public boolean, created_at timestamptz, updated_at timestamptz,
+                published_at timestamptz, search_vector tsvector
+            );
+            INSERT INTO search_documents (
+                document_key, tenant_id, document_id, entity_type, source_module,
+                status, locale, title, body, payload, facets, is_public, updated_at,
+                search_vector
+            )
+            SELECT key, '00000000-0000-0000-0000-000000000001'::uuid, id::uuid,
+                'article', 'fixture', 'published', 'en', 'quantum', '',
+                '{}'::jsonb, '{}'::jsonb, TRUE, '2026-01-01'::timestamptz,
+                to_tsvector('simple', 'quantum')
+            FROM (VALUES
+                ('b', '00000000-0000-0000-0000-000000000003'),
+                ('a', '00000000-0000-0000-0000-000000000002')
+            ) AS docs(key, id)
+            "#,
+        )
+        .await
+        .unwrap();
+        let engine = PgSearchEngine::new(db);
+        let mut query = query_with_categories(Vec::new());
+        query.tenant_id = Some(Uuid::from_u128(1));
+        query.query = "quantum".into();
+        query.original_query = query.query.clone();
+        query.limit = 1;
+        let first = engine.search(query.clone()).await.unwrap();
+        assert_eq!(first.total, 2);
+        assert_eq!(first.items[0].id, Uuid::from_u128(2));
+        query.offset = 1;
+        let second = engine.search(query.clone()).await.unwrap();
+        assert_eq!(second.total, 2);
+        assert_eq!(second.items[0].id, Uuid::from_u128(3));
+        assert_eq!(first.facets, second.facets);
+
+        query.query = "QUANTUMM".into();
+        query.original_query = query.query.clone();
+        let typo = engine.search(query.clone()).await.unwrap();
+        assert_eq!(typo.total, 2);
+        if let Ok(offset) = usize::try_from(u64::MAX) {
+            query.offset = offset;
+            assert!(matches!(
+                engine.search(query).await,
+                Err(Error::Validation(_))
+            ));
+        }
     }
 }

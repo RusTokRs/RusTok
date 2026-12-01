@@ -17,7 +17,7 @@ pub(crate) fn render_backend(opts: &ScaffoldOptions, pascal: &str) -> Vec<(PathB
     let module_type = format!("{pascal}Module");
     let entity = opts.entity.as_deref();
     let storage_dependencies = if entity.is_some() {
-        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache.workspace = true\nrustok-events.workspace = true\nrustok-outbox-storage.workspace = true\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-search.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n"
+        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache.workspace = true\nrustok-events.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n"
     } else {
         ""
     };
@@ -100,7 +100,7 @@ default = []
     });
     let admin_manifest = if opts.mounts_record_admin() {
         let route = opts.kebab_name();
-        format!(
+        let mut admin = format!(
             r#"
 [provides.admin_ui]
 leptos_crate = "{crate_name}-admin"
@@ -113,25 +113,21 @@ default_locale = "en"
 supported_locales = ["en", "ru"]
 leptos_locales_path = "admin/locales"
 
-[[provides.admin_ui.child_pages]]
-subpath = "records"
-title = "Records"
-nav_label = "Records"
-nav_label_key = "records-heading"
-
-[[provides.admin_ui.child_pages]]
-subpath = "settings"
-title = "Settings"
-nav_label = "Settings"
-nav_label_key = "settings-heading"
-
-[[provides.admin_ui.child_pages]]
-subpath = "settings/records"
-title = "Record settings"
-nav_label = "Record settings"
-nav_label_key = "settings-records-nav"
+# To add a sidebar page, mount the subpath in both admin clients and add the
+# navigation key to both Fluent catalogs. Keep route segments in kebab-case.
+# [[provides.admin_ui.child_pages]]
+# subpath = "review"
+# title = "Review"
+# nav_label = "Review"
+# nav_label_key = "review-heading"
 "#
-        )
+        );
+        for (subpath, title, label_key) in super::ui::ADMIN_PAGES {
+            admin.push_str(&format!(
+                "\n[[provides.admin_ui.child_pages]]\nsubpath = {subpath:?}\ntitle = {title:?}\nnav_label = {title:?}\nnav_label_key = {label_key:?}\n"
+            ));
+        }
+        admin
     } else {
         String::new()
     };

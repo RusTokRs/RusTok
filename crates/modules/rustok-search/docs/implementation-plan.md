@@ -642,6 +642,19 @@ rebuild behavior through replayable event transport.
    connectors must not bypass Search ports, owner URL mapping, or PostgreSQL
    baseline selection.
 
+## Owner table search
+
+The generated record list consumes the embedded `TableSearch` contract on
+current owner titles. PostgreSQL uses the same full-text query syntax as the
+ranked engine and supports exact literal substrings. The SQLite profile
+matches literal substrings. The owner applies its authorization, tenant scope
+and publication filter before the distinct record count, ordering and page.
+
+The ranked PostgreSQL engine reads count, items and facets in one repeatable
+read transaction. It rejects non-representable offsets and breaks rank ties on
+the unique projection key. Typo admission uses Unicode character counts and
+the SQL session's case-folding semantics for the stored text and the query.
+
 ## Verification
 
 Execution is intentionally not recorded by this source-only update. Maintainers

@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
+use rustok_search::TableSearch;
 use sea_orm::{
     AccessMode, ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, IsolationLevel,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, TransactionTrait,
-    sea_query::{Alias, Expr, ExprTrait, Func},
 };
 use uuid::Uuid;
 
@@ -16,7 +16,7 @@ pub(in crate::services::record) struct ListPageQuery<'a> {
     pub tenant_id: Uuid,
     pub requested_locale: &'a str,
     pub fallback_locale: Option<&'a str>,
-    pub search: Option<&'a str>,
+    pub search: Option<TableSearch<'a>>,
     pub publication: Option<RecordPublication>,
     pub order: RecordOrder,
     pub page: u32,
@@ -48,24 +48,14 @@ impl ListPageQuery<'_> {
                 RecordPublication::Published => record::Column::PublishedAt.is_not_null(),
             });
         }
-        if let Some(term) = search {
-            let function = if backend == DbBackend::Postgres {
-                "strpos"
-            } else {
-                "instr"
-            };
+        if let Some(search) = search {
+            // Match on the owner rows before count and paging. The subquery
+            // admits each record once even when several translations match.
             let matching_records = translation::Entity::find()
                 .select_only()
                 .column(translation::Column::RecordId)
                 .filter(translation::Column::TenantId.eq(tenant_id))
-                .filter(
-                    Expr::expr(
-                        Func::cust(Alias::new(function))
-                            .arg(Expr::col((translation::Entity, translation::Column::Title)))
-                            .arg(Expr::value(term)),
-                    )
-                    .gt(0),
-                )
+                .filter(search.condition(backend, (translation::Entity, translation::Column::Title))?)
                 .into_query();
             query = query.filter(record::Column::Id.in_subquery(matching_records));
         }

@@ -11,7 +11,7 @@ use rustok_api::{
     StaticModuleSettingsReader, StaticModuleSettingsSnapshot,
 };
 use rustok_core::{SecurityContext, UserRole};
-use sea_orm::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend};
 use uuid::Uuid;
 
 use super::fixtures::{seed, title};
@@ -51,6 +51,7 @@ async fn lists_filtered_owner_pages_in_sqlite() {
 }
 
 pub(super) async fn assert_list_contract(db: DatabaseConnection, tenant: Uuid, foreign: Uuid) {
+    let postgres = db.get_database_backend() == DbBackend::Postgres;
     let settings = Arc::new(TenantSettings {
         tenant,
         page_size: AtomicU16::new(1),
@@ -172,6 +173,26 @@ pub(super) async fn assert_list_contract(db: DatabaseConnection, tenant: Uuid, f
         .unwrap();
     assert_eq!(only_draft.total, 1);
     assert_eq!(only_draft.items[0].id, draft.id);
+
+    let live_match = List__ENTITY__Records {
+        search: Some("review archive".into()),
+        publication: Some(RecordPublication::Draft),
+        ..Default::default()
+    };
+    owner
+        .save_title(tenant, &system, draft.id, 1, title("en", "100% review project archive"))
+        .await
+        .unwrap();
+    let matched = owner
+        .list(tenant, &system, "en", None, live_match)
+        .await
+        .unwrap();
+    if postgres {
+        assert_eq!(matched.total, 1);
+        assert_eq!(matched.items[0].id, draft.id);
+    } else {
+        assert_eq!(matched.total, 0);
+    }
 
     settings.page_size.store(2, Ordering::Relaxed);
     let resized = owner

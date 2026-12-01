@@ -13,10 +13,8 @@ use crate::core::settings::{
     MAX_SIZE, PAGE_SIZE, PUBLIC_DISCOVERY, SaveSettings, Settings, SettingsFields, message,
 };
 use crate::i18n::t;
-use crate::model::{Rejection, RequestFailure};
+use crate::model::{Principal, Rejection, RequestFailure};
 use crate::transport::AdminClient;
-
-use super::Principal;
 
 #[component]
 pub(super) fn SettingsPage(locale: Option<String>, show_records: bool) -> impl IntoView {

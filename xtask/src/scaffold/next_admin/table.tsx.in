@@ -39,6 +39,10 @@ export function RecordTable({
   );
   const columns = useMemo<ColumnDef<StockFeatures, RecordView, unknown>[]>(
     () => [
+      // An existing owner field can be displayed without changing the list API:
+      // { id: 'record_id', accessorKey: 'id', header: t('records-id'), enableSorting: false },
+      // Add records-id to both catalogs. For server sorting, extend the owner
+      // list query, both client filters and the GraphQL input together.
       {
         id: 'search',
         accessorKey: 'title',
@@ -86,6 +90,7 @@ export function RecordTable({
     ],
     [t, search]
   );
+  // The owner uses one-based pages. DataTableShell uses a zero-based index.
   return (
     <DataTableShell
       data={page.items}

@@ -79,6 +79,14 @@ pub(super) fn render(opts: &ScaffoldOptions, module_stem: &str) -> Vec<(PathBuf,
             include_str!("admin/src/ui/leptos/mod.rs.in"),
         ),
         (
+            "src/ui/leptos/records.rs",
+            include_str!("admin/src/ui/leptos/records.rs.in"),
+        ),
+        (
+            "src/ui/leptos/table.rs",
+            include_str!("admin/src/ui/leptos/table.rs.in"),
+        ),
+        (
             "src/ui/leptos/editor.rs",
             include_str!("admin/src/ui/leptos/editor.rs.in"),
         ),
