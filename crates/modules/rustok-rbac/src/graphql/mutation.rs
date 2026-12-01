@@ -299,6 +299,80 @@ fn normalize_description(value: &str) -> Result<Option<String>> {
     }
 }
 
+// Read back the exact tenant-scoped relation set after DML. A successful
+// statement count alone does not establish that a trigger persisted the
+// requested grant identity. Do not deduplicate malformed duplicate links.
+async fn verify_role_grants_in_tx(
+    tx: &sea_orm::DatabaseTransaction,
+    backend: sea_orm::DbBackend,
+    tenant_id: Uuid,
+    role_id: Uuid,
+    expected: &[String],
+) -> std::result::Result<Vec<String>, RoleAttemptError> {
+    let rows = tx
+        .query_all_raw(prepare_statement(
+            backend,
+            "SELECT p.resource, p.action FROM role_permissions rp LEFT JOIN permissions p ON p.id = rp.permission_id AND p.tenant_id = ? WHERE rp.role_id = ?",
+            vec![tenant_id.into(), role_id.into()],
+        ))
+        .await?;
+    let mut actual = rows
+        .iter()
+        .map(|row| decode_permission(row).map(|permission| permission.to_string()))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    actual.sort();
+    let mut expected = expected.to_vec();
+    expected.sort();
+    if actual != expected {
+        return Err(internal_db_error(
+            "rbac role grant readback",
+            "persisted grant set differs from requested grants",
+        )
+        .into());
+    }
+    Ok(actual)
+}
+
+struct ExpectedRoleDefinition<'a> {
+    slug: &'a str,
+    name: &'a str,
+    description: Option<&'a str>,
+    is_system: bool,
+}
+
+async fn verify_role_definition_in_tx(
+    tx: &sea_orm::DatabaseTransaction,
+    backend: sea_orm::DbBackend,
+    tenant_id: Uuid,
+    role_id: Uuid,
+    expected: ExpectedRoleDefinition<'_>,
+) -> std::result::Result<(), RoleAttemptError> {
+    let row = tx
+        .query_one_raw(prepare_statement(
+            backend,
+            "SELECT slug, name, description, is_system FROM roles WHERE tenant_id = ? AND id = ?",
+            vec![tenant_id.into(), role_id.into()],
+        ))
+        .await?
+        .ok_or_else(|| internal_db_error("rbac role readback", "role is missing"))?;
+    let slug: String = row.try_get("", "slug")?;
+    let name: String = row.try_get("", "name")?;
+    let description: Option<String> = row.try_get("", "description")?;
+    let is_system: bool = row.try_get("", "is_system")?;
+    if slug != expected.slug
+        || name != expected.name
+        || description.as_deref() != expected.description
+        || is_system != expected.is_system
+    {
+        return Err(internal_db_error(
+            "rbac role readback",
+            "persisted role definition differs from requested definition",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 async fn grant_role_permissions_in_tx(
     tx: &sea_orm::DatabaseTransaction,
     backend: sea_orm::DbBackend,
@@ -375,7 +449,7 @@ async fn grant_role_permissions_in_tx(
 
         granted.push(format!("{resource}:{action}"));
     }
-    Ok(granted)
+    verify_role_grants_in_tx(tx, backend, tenant_id, role_id, &granted).await
 }
 
 #[Object]
@@ -487,7 +561,7 @@ impl RbacMutation {
                 }
 
                 let insert_role_sql = "INSERT INTO roles (id, tenant_id, name, slug, description, is_system) VALUES (?, ?, ?, ?, ?, FALSE)";
-                if let Err(error) = tx
+                let inserted = match tx
                     .execute_raw(prepare_statement(
                         backend,
                         insert_role_sql,
@@ -501,16 +575,31 @@ impl RbacMutation {
                     ))
                     .await
                 {
-                    if is_unique_violation(&error) {
+                    Ok(result) => result,
+                    Err(error) if is_unique_violation(&error) => {
                         return Err(<FieldError as GraphQLError>::bad_user_input(&format!(
                             "A role with slug '{slug}' already exists in this tenant"
                         )).into());
                     }
-                    return Err(error.into());
+                    Err(error) => return Err(error.into()),
+                };
+                if inserted.rows_affected() != 1 {
+                    return Err(internal_db_error("rbac role insert", "role was not inserted").into());
                 }
 
-                grant_role_permissions_in_tx(&tx, backend, tenant.id, role_id, &validated_permissions)
-                    .await
+                let grants =
+                    grant_role_permissions_in_tx(&tx, backend, tenant.id, role_id, &validated_permissions)
+                        .await?;
+                verify_role_definition_in_tx(
+                    &tx, backend, tenant.id, role_id,
+                    ExpectedRoleDefinition {
+                        slug: &slug,
+                        name,
+                        description: normalized_description.as_deref(),
+                        is_system: false,
+                    },
+                ).await?;
+                Ok(grants)
             }
             .await;
 
@@ -840,11 +929,11 @@ impl RbacMutation {
                         .await?;
                         loc_name
                     } else {
-                        new_name
+                        new_name.clone()
                     };
 
                 let final_permissions = if let Some(grants) = unchanged_grants {
-                    grants
+                    verify_role_grants_in_tx(&tx, backend, tenant.id, role_id, &grants).await?
                 } else if let Some(new_permissions) = parsed_update_permissions.as_ref()
                 {
                     let del_links_sql = "DELETE FROM role_permissions WHERE role_id = ?";
@@ -875,6 +964,16 @@ impl RbacMutation {
                     }
                     existing_permissions
                 };
+
+                verify_role_definition_in_tx(
+                    &tx, backend, tenant.id, role_id,
+                    ExpectedRoleDefinition {
+                        slug: &slug,
+                        name: &new_name,
+                        description: new_desc.as_deref(),
+                        is_system,
+                    },
+                ).await?;
 
                 // The relation triggers own actual grant changes. Finish their
                 // deferred PostgreSQL effects at the SQL-only tail, before

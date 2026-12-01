@@ -133,8 +133,12 @@ invalidate its known local target. Equal-checkpoint restore needs coordinated
 recovery. Metadata-only edits do not advance the generation.
 Actual grant-link changes use the static relation triggers' resulting
 watermark: PostgreSQL flushes the named deferred constraints before commit,
-SQLite has already advanced. A supplied empty-to-empty replacement retains
-one explicit marker. Suppressed grant insert/delete effects reject the write.
+SQLite has already advanced. Exact grant-set replays, including empty-to-empty,
+do not rewrite links or advance the marker. GraphQL creation and update verify
+the persisted role definition, and grant creation/replacement reads back the
+exact typed relation set (including empty sets and duplicate-link detection).
+Suppressed or rewritten effects reject the entire transaction before notification.
+SQLite regression sources are authored, unrun.
 The explicit reservation is a late transaction-held row write returning its exact
 successor and rejecting invalid or exhausted integer storage. Explicit owner reservation observes the predecessor under the existing PostgreSQL NOWAIT singleton lock (SQLite reserves the writer before the read). It verifies both the returned and persisted generation equal exactly predecessor + 1 before exposing the marker. A rewritten or suppressed successor is a failed reservation: roll back the entire owner transaction, never publish or retry the reservation alone. Deliberate forward-only recovery and deferred relation-owned generation triggers retain their separate contracts. SQLite and opt-in PostgreSQL regression sources are unrun.
 PostgreSQL

@@ -1137,6 +1137,104 @@ async fn suppressed_role_grant_insert_or_delete_rolls_back() {
 }
 
 #[tokio::test]
+async fn role_create_rejects_suppressed_or_rewritten_definition() {
+    for trigger in [
+        "CREATE TRIGGER broken_role BEFORE INSERT ON roles BEGIN SELECT RAISE(IGNORE); END",
+        "CREATE TRIGGER broken_role AFTER INSERT ON roles BEGIN UPDATE roles SET name = 'Rewritten' WHERE id = NEW.id; END",
+    ] {
+        let db = setup_test_db().await;
+        let schema = test_schema(
+            db.clone(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            vec![Permission::SETTINGS_MANAGE],
+        );
+        db.execute_unprepared(trigger).await.unwrap();
+        let response = schema.execute(
+            r#"mutation { createRole(input: {name: "Empty Role", slug: "empty_role", permissions: []}) { success } }"#,
+        ).await;
+        assert!(!response.errors.is_empty(), "{trigger}");
+        let roles = schema.execute("{ roles { slug } }").await;
+        assert!(roles.errors.is_empty(), "{:?}", roles.errors);
+        assert!(roles.data.into_json().unwrap()["roles"].as_array().unwrap().is_empty());
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(),
+            0
+        );
+    }
+}
+
+#[tokio::test]
+async fn role_grant_readback_rejects_successful_insert_with_missing_effect() {
+    for create in [true, false] {
+        let db = setup_test_db().await;
+        let schema = test_schema(
+            db.clone(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+        );
+        if !create {
+            create_editor(&schema).await;
+        }
+        let generation = rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER erase_grant AFTER INSERT ON role_permissions BEGIN DELETE FROM role_permissions WHERE id = NEW.id; END",
+        ).await.unwrap();
+        let mutation = if create {
+            r#"mutation { createRole(input: {name: "Editor", slug: "editor", permissions: ["posts:read"]}) { success } }"#
+        } else {
+            r#"mutation { updateRole(input: {slug: "editor", name: "Must Roll Back", permissions: ["posts:update"]}) { success } }"#
+        };
+        let response = schema.execute(mutation).await;
+        assert!(!response.errors.is_empty(), "create={create}");
+        if create {
+            let roles = schema.execute("{ roles { slug } }").await;
+            assert!(roles.errors.is_empty(), "{:?}", roles.errors);
+            assert!(roles.data.into_json().unwrap()["roles"].as_array().unwrap().is_empty());
+        } else {
+            assert_eq!(
+                editor_state(&db).await,
+                ("Editor".to_string(), vec!["posts:read".to_string()])
+            );
+        }
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+    }
+}
+
+#[tokio::test]
+async fn role_update_rejects_rewritten_definition() {
+    let db = setup_test_db().await;
+    let schema = test_schema(
+        db.clone(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+    );
+    create_editor(&schema).await;
+    db.execute_unprepared(
+        "CREATE TRIGGER rewrite_name AFTER UPDATE OF name ON roles WHEN NEW.name = 'Requested' BEGIN UPDATE roles SET name = 'Rewritten' WHERE id = NEW.id; END",
+    ).await.unwrap();
+    let response = schema.execute(
+        r#"mutation { updateRole(input: {slug: "editor", name: "Requested", permissions: ["posts:update"]}) { success } }"#,
+    ).await;
+    assert!(!response.errors.is_empty());
+    assert_eq!(
+        editor_state(&db).await,
+        ("Editor".to_string(), vec!["posts:read".to_string()])
+    );
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(),
+        2
+    );
+}
+
+#[tokio::test]
 async fn role_grant_edit_callback_failure_does_not_undo_commit() {
     use rustok_rbac::graphql::RbacGraphqlRoleWriterHandle;
     let db = setup_test_db().await;

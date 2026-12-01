@@ -368,7 +368,12 @@ rewrite links, advance grant revisions or reserve a marker. Authorization and
 dormant-grant checks still run against the locked persisted set; orphan or
 cross-tenant links cannot qualify as a no-op. Metadata-only edits do not
 advance the marker. Incomplete grant inserts/deletes
-reject the transaction. The post-commit callback uses the resulting watermark. The server then clears its local
+reject the transaction. GraphQL role creation requires one inserted role row
+even for an empty grant set. Creation and update read back the exact role
+identity and metadata, and new/replaced or explicitly replayed grant sets are
+checked against the typed persisted relation set before commit. No successful
+DML count alone constitutes proof of the requested effect. Mismatch rolls back
+role, grants and generation together; SQLite regression sources are unrun. The post-commit callback uses the resulting watermark. The server then clears its local
 cache and attempts all-users fan-out; the generation watchdog can reconcile missed
 notifications. This is eventual recovery rather than an outbox or synchronous
 revocation fence; the added regression tests have not yet run. See the
