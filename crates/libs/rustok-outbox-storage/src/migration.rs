@@ -55,10 +55,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_replay_audit_time_integrity(manager).await?;
         create_outbox_trigger_schema_fence(manager).await?;
         create_outbox_settlement_lock_fence(manager).await?;
+        create_outbox_receipt_and_admission_clock_fence(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_receipt_and_admission_clock_fence(manager).await?;
         drop_outbox_settlement_lock_fence(manager).await?;
         drop_outbox_trigger_schema_fence(manager).await?;
         drop_outbox_replay_audit_time_integrity(manager).await?;
@@ -5744,4 +5746,104 @@ pub async fn create_outbox_settlement_lock_fence(manager: &SchemaManager<'_>) ->
 
 pub async fn drop_outbox_settlement_lock_fence(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     set_outbox_settlement_lock_fence(manager, false).await
+}
+
+// A wall-clock check alone can admit time-dependent DML after the SQL
+// clock has regressed. Consult the same committed floor as database_now.
+// PostgreSQL runs this after the structural guards (including ACK's source
+// and subscription locks), so the observation follows late admission.
+const POSTGRES_RECEIPT_ADMISSION_CLOCK_FENCE: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_receipt_admission_clock() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE floor_ms bigint;
+BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox receipt/admission clock requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('LOCK TABLE %I.outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT high_water_ms FROM %I.outbox_temporal_clock WHERE id = 1', TG_TABLE_SCHEMA)
+        INTO floor_ms;
+    IF floor_ms IS NULL OR floor(extract(epoch FROM clock_timestamp()) * 1000) < floor_ms THEN
+        RAISE EXCEPTION 'outbox receipt/admission clock is behind its durable floor' USING ERRCODE = '23514';
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    RETURN NEW;
+END $body$;
+"#;
+
+const RECEIPT_ADMISSION_CLOCK_TRIGGERS: &[(&str, &str, &str)] = &[
+    ("owner_operation_receipts", "outbox_zz_receipt_clock_insert", "INSERT"),
+    ("owner_operation_receipts", "outbox_zz_receipt_clock_update", "UPDATE"),
+    ("sys_event_consumers", "outbox_zz_registry_clock_insert", "INSERT"),
+    ("sys_event_consumers", "outbox_zz_registry_clock_delete", "DELETE"),
+    ("sys_event_consumer_receipts", "outbox_zz_ack_clock_insert", "INSERT"),
+    ("outbox_admission_waiters", "outbox_zz_waiter_clock_insert", "INSERT"),
+    ("outbox_admission_waiters", "outbox_zz_waiter_clock_update", "UPDATE"),
+];
+
+async fn set_outbox_receipt_and_admission_clock_fence(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let backend = txn.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared(
+                "LOCK TABLE sys_event_consumers, sys_event_consumer_receipts, owner_operation_receipts, outbox_admission_waiters IN ACCESS EXCLUSIVE MODE NOWAIT",
+            ).await?;
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT",
+            ).await?;
+            if install {
+                txn.execute_unprepared(POSTGRES_RECEIPT_ADMISSION_CLOCK_FENCE).await?;
+            }
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared(
+                "UPDATE owner_operation_receipts SET lease_token = lease_token WHERE 1 = 0",
+            ).await?;
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox receipt/admission clock backend".into())),
+    }
+    for (table, name, operation) in RECEIPT_ADMISSION_CLOCK_TRIGGERS {
+        let drop = match backend {
+            DbBackend::Postgres => format!("DROP TRIGGER IF EXISTS {name} ON {table}"),
+            _ => format!("DROP TRIGGER IF EXISTS {name}"),
+        };
+        txn.execute_unprepared(&drop).await?;
+        if install {
+            let create = match backend {
+                DbBackend::Postgres => format!(
+                    "CREATE TRIGGER {name} BEFORE {operation} ON {table} FOR EACH ROW EXECUTE FUNCTION outbox_guard_receipt_admission_clock()"
+                ),
+                _ => format!(
+                    "CREATE TRIGGER {name} BEFORE {operation} ON {table}
+                     WHEN NOT EXISTS (SELECT 1 FROM outbox_temporal_clock
+                         WHERE id = 1 AND typeof(high_water_ms) = 'integer'
+                         AND high_water_ms <= CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+                     BEGIN SELECT RAISE(ABORT, 'outbox receipt/admission clock is behind its durable floor'); END"
+                ),
+            };
+            txn.execute_unprepared(&create).await?;
+        }
+    }
+    if backend == DbBackend::Postgres && !install {
+        txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_receipt_admission_clock()")
+            .await?;
+    }
+    txn.commit().await
+}
+
+pub async fn create_outbox_receipt_and_admission_clock_fence(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
+    set_outbox_receipt_and_admission_clock_fence(manager, true).await
+}
+
+pub async fn drop_outbox_receipt_and_admission_clock_fence(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
+    set_outbox_receipt_and_admission_clock_fence(manager, false).await
 }

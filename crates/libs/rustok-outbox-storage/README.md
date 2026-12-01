@@ -1083,3 +1083,23 @@ workers before migration; the standalone schema installs the same
 reversible fence. PostgreSQL regression source covers both relation
 and row contention, rollback, migration reinstallation and valid
 two-statement settlement. Compilation and execution pending.
+
+
+### Receipt and admission temporal floor (2026-12-01; source only)
+
+Append-only migration `m20261201_000236_fence_outbox_receipt_admission_clock`
+adds the committed temporal floor to direct owner receipt INSERT/UPDATE,
+consumer registration INSERT/DELETE, acknowledgement INSERT and FIFO
+waiter INSERT/UPDATE. PostgreSQL requires READ COMMITTED for these
+time-sensitive writes and takes the clock relation ACCESS SHARE NOWAIT
+after structural guards, without acquiring the earlier clock row.
+SQLite checks the same integer millisecond expression as its durable
+clock under writer serialization. Missing or future floor fails closed;
+the migration never resets it. Existing receipt and registration
+read-only replay paths and waiter withdrawal remain unchanged; ordinary
+retention already has its own floor checks. Raw SQL no-op writes are
+also subject to the fence. Callers completing owner receipts inside an
+outer PostgreSQL transaction must use READ COMMITTED. No data rewrite
+or wire change. Stop/drain writers before migration. Regression sources
+cover valid writes and simulated clock regression on both backends;
+compilation and execution pending.

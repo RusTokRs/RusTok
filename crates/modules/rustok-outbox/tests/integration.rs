@@ -728,6 +728,116 @@ async fn postgres_retention_skips_locked_delivered_and_failed_events() -> TestRe
     Ok(())
 }
 
+async fn assert_receipt_admission_clock_fence(db: &DatabaseConnection) -> TestResult<()> {
+    use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
+
+    let manager = SchemaManager::new(db);
+    rustok_outbox::migration::drop_outbox_receipt_and_admission_clock_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_receipt_and_admission_clock_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_receipt_and_admission_clock_fence(&manager).await?;
+
+    RelayConfig::default().verify_execution_admission(db).await?;
+    let event = seed_event(db).await?;
+    let consumer = rustok_outbox::OutboxConsumer::new(db.clone());
+    consumer.register_required_event_types(
+        "clock-ack", &[event.event_type.clone()],
+    ).await?;
+    consumer.register_required_event_types(
+        "clock-retire", &[event.event_type.clone()],
+    ).await?;
+    consumer.acknowledge_existing("clock-retire", event.id).await?;
+    match idempotency::admit(
+        db, OwnerOperationScope::Platform, "clock-owner", "existing",
+        "write", &serde_json::json!({"request": true}),
+    ).await.unwrap() {
+        Admission::Run(_) => {},
+        _ => panic!("fresh receipt"),
+    };
+
+    let backend = db.get_database_backend();
+    let (now_ms, clock_guard) = match backend {
+        DatabaseBackend::Postgres => (
+            "CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000) AS BIGINT)",
+            "DROP TRIGGER outbox_temporal_clock_guard ON outbox_temporal_clock",
+        ),
+        DatabaseBackend::Sqlite => (
+            "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)",
+            "DROP TRIGGER outbox_temporal_clock_guard",
+        ),
+        _ => panic!("unsupported test backend"),
+    };
+    let waiter = Uuid::new_v4();
+    db.execute_unprepared(&format!(
+        "INSERT INTO outbox_admission_waiters (ticket, incarnation, expires_at_ms) VALUES (1, '{waiter}', {now_ms} + 3000)"
+    )).await?;
+    // Use a real persisted timestamp/UUID representation on both engines.
+    // These are otherwise-valid DML statements; prove that first with
+    // individual rollback transactions before injecting clock regression.
+    let writes = [
+        format!(
+            "INSERT INTO owner_operation_receipts (id, scope_key, owner_slug, idempotency_key, operation, request_hash, lease_token, status, created_at, updated_at) SELECT '{}', scope_key, owner_slug, 'new', operation, request_hash, '{}', 'processing', created_at, created_at FROM owner_operation_receipts WHERE owner_slug = 'clock-owner' AND idempotency_key = 'existing'",
+            Uuid::new_v4(), Uuid::new_v4(),
+        ),
+        format!(
+            "UPDATE owner_operation_receipts SET status = 'released', lease_token = '{}' WHERE owner_slug = 'clock-owner' AND idempotency_key = 'existing'",
+            Uuid::new_v4(),
+        ),
+        "INSERT INTO sys_event_consumers (event_type, consumer_key, created_at) SELECT event_type, 'clock-new', created_at FROM sys_event_consumers WHERE consumer_key = 'clock-ack'".to_string(),
+        "DELETE FROM sys_event_consumers WHERE consumer_key = 'clock-retire'".to_string(),
+        "INSERT INTO sys_event_consumer_receipts (outbox_event_id, consumer_key, event_type, acknowledged_at) SELECT id, 'clock-ack', event_type, created_at FROM sys_events".to_string(),
+        format!(
+            "INSERT INTO outbox_admission_waiters (ticket, incarnation, expires_at_ms) VALUES (2, '{}', {now_ms} + 3000)",
+            Uuid::new_v4(),
+        ),
+        format!("UPDATE outbox_admission_waiters SET expires_at_ms = {now_ms} + 4000 WHERE ticket = 1"),
+    ];
+    for sql in &writes {
+        let txn = db.begin().await?;
+        assert_eq!(txn.execute_unprepared(sql).await?.rows_affected(), 1, "{sql}");
+        txn.rollback().await?;
+    }
+
+    // Fault injection: a floor from the future models a wall-clock rollback.
+    // Reinstall the real monotonicity guard without resetting that floor.
+    db.execute_unprepared(clock_guard).await?;
+    db.execute_unprepared(&format!(
+        "UPDATE outbox_temporal_clock SET high_water_ms = {now_ms} + 600000 WHERE id = 1"
+    )).await?;
+    rustok_outbox::migration::create_outbox_temporal_clock_integrity(&manager).await?;
+    for sql in &writes {
+        let error = db.execute_unprepared(sql).await.expect_err("clock regression must reject DML");
+        assert!(
+            error.to_string().contains("receipt/admission clock is behind its durable floor"),
+            "{sql}: {error}"
+        );
+    }
+    // A waiter may still withdraw without relying on a time decision.
+    assert_eq!(
+        db.execute_unprepared("DELETE FROM outbox_admission_waiters WHERE ticket = 1")
+            .await?.rows_affected(),
+        1,
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_receipt_admission_clock_fence_rejects_regression() -> TestResult<()> {
+    let db = setup_sqlite_db().await?;
+    assert_receipt_admission_clock_fence(&db).await
+}
+
+#[tokio::test]
+async fn postgres_receipt_admission_clock_fence_rejects_regression() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
+    assert_receipt_admission_clock_fence(&db).await
+}
+
 #[tokio::test]
 async fn postgres_owner_receipt_integrity_and_retention_lock_order() -> TestResult<()> {
     use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
