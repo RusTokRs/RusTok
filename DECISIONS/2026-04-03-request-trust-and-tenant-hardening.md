@@ -37,3 +37,5 @@ These two behaviors weakened tenant isolation and made production safety depend 
 ## Canonical tenant context loading
 
 HTTP middleware and self-resolving transports such as GraphQL WebSocket use the same cache-aware tenant read-port pipeline. Transport code may choose an identifier, but it must not query tenant persistence directly or reconstruct `TenantContext` independently. Resolution policy remains internal to the server crate; the public middleware facade exposes only the middleware and operational cache controls.
+
+The common HTTP edge normalizes request-target authority (including HTTP/2 `:authority`) into Host before request trust resolution. Duplicate or conflicting direct authorities fail closed; trusted forwarding remains a separate policy. Explicit blank tenant headers are invalid, not missing. In the single-tenant profile, self-resolving WebSocket handshakes select the configured default UUID and verify the provided slug against that tenant, never use it to select another tenant.

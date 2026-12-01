@@ -260,6 +260,42 @@ fn parse_forwarded_element_ip(element: &str) -> Option<IpAddr> {
         .and_then(parse_forwarded_for_ip)
 }
 
+/// Normalize the HTTP request-target authority into the header snapshot used
+/// by all host resolvers (including upgraded WebSockets). Never allow two
+/// conflicting direct authorities, even behind a trusted proxy.
+pub(crate) fn normalize_request_authority<B>(
+    request: &mut axum::http::Request<B>,
+) -> Result<(), ()> {
+    let authority = request.uri().authority().cloned();
+    let mut hosts = request.headers().get_all(HOST).iter();
+    let host = hosts.next();
+    if hosts.next().is_some() {
+        return Err(());
+    }
+    if let Some(host) = host {
+        let host = host.to_str().map_err(|_| ())?;
+        let parsed = host.parse::<axum::http::uri::Authority>().map_err(|_| ())?;
+        if parsed.host().is_empty() || host.contains('@') || host.contains(',') {
+            return Err(());
+        }
+        if let Some(authority) = authority.as_ref()
+            && !authority.as_str().eq_ignore_ascii_case(parsed.as_str())
+        {
+            return Err(());
+        }
+    } else if let Some(authority) = authority {
+        if authority.host().is_empty()
+            || authority.as_str().contains('@')
+            || authority.as_str().contains(',')
+        {
+            return Err(());
+        }
+        let value = axum::http::HeaderValue::from_str(authority.as_str()).map_err(|_| ())?;
+        request.headers_mut().insert(HOST, value);
+    }
+    Ok(())
+}
+
 pub fn extract_effective_host(
     headers: &HeaderMap,
     peer_ip: Option<IpAddr>,
@@ -395,6 +431,44 @@ mod tests {
             forwarded_headers_mode: ForwardedHeadersMode::TrustedOnly,
             trusted_proxy_cidrs: vec!["10.0.0.0/8".to_string()],
         }
+    }
+
+    #[test]
+    fn request_target_authority_is_canonicalized_without_trusting_forwarded_values() {
+        let mut request = axum::http::Request::builder()
+            .version(axum::http::Version::HTTP_2)
+            .uri("https://Tenant.Example.test:443/api/graphql")
+            .header("x-forwarded-host", "untrusted.test")
+            .body(())
+            .unwrap();
+        normalize_request_authority(&mut request).unwrap();
+        assert_eq!(
+            extract_effective_host(request.headers(), None, &RequestTrustSettings::default()).as_deref(),
+            Some("Tenant.Example.test:443"),
+        );
+        request.headers_mut().insert(HOST, HeaderValue::from_static("tenant.example.test:443"));
+        assert!(normalize_request_authority(&mut request).is_ok());
+        request.headers_mut().insert(HOST, HeaderValue::from_static("other.test"));
+        assert!(normalize_request_authority(&mut request).is_err());
+    }
+
+    #[test]
+    fn ambiguous_direct_authority_is_rejected_even_without_request_target_authority() {
+        for value in ["", "one.test,two.test", "user@tenant.test"] {
+            let mut request = axum::http::Request::builder()
+                .uri("/")
+                .header(HOST, value)
+                .body(())
+                .unwrap();
+            assert!(normalize_request_authority(&mut request).is_err());
+        }
+        let mut request = axum::http::Request::builder()
+            .uri("/")
+            .header(HOST, "tenant.test")
+            .body(())
+            .unwrap();
+        request.headers_mut().append(HOST, HeaderValue::from_static("tenant.test"));
+        assert!(normalize_request_authority(&mut request).is_err());
     }
 
     #[test]

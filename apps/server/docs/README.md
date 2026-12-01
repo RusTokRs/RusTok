@@ -1,5 +1,20 @@
 # Documentation: `apps/server`
 
+## Request authority and tenant transport parity
+
+The canonical HTTP edge validates direct request authority before CORS or
+tenant/channel/auth resolution. A request-target authority (including HTTP/2
+`:authority`) supplies Host when no Host field exists; conflicting direct
+authorities (case-insensitive exact authority spelling, including port),
+duplicate Host fields and malformed explicit Host values fail with a fixed
+400 error. Forwarded-header trust still follows the configured proxy policy.
+The normalized header snapshot is also consumed by WebSocket channel resolution.
+Blank explicit tenant headers fail instead of selecting another header or
+the development default. GraphQL WebSocket SingleTenant initialization
+loads only the configured default UUID and correlates the supplied slug as
+an assertion; multi-tenant self-resolving handshake behavior is unchanged.
+Focused regression sources are unrun.
+
 ## Single-generation runtime bootstrap
 
 Each ServerRuntimeContext admits at most one context initialization and one

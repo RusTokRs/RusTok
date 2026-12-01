@@ -288,6 +288,20 @@ pub(crate) fn trace_path_family(path: &str) -> &'static str {
     }
 }
 
+/// Keep direct HTTP authority consistent before CORS, tenant resolution,
+/// channel resolution and any protocol-specific authentication.
+async fn normalize_http_authority(mut request: Request, next: Next) -> Response {
+    if crate::common::request_trust::normalize_request_authority(&mut request).is_err() {
+        return rustok_web::HttpError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_authority",
+            "Invalid or conflicting request authority",
+        )
+        .into_response();
+    }
+    next.run(request).await
+}
+
 /// Standalone adaptive request timeout middleware. The canonical edge stack
 /// uses a router-local immutable policy instead of these compatibility defaults.
 pub async fn adaptive_timeout(request: Request, next: Next) -> Response {
@@ -570,7 +584,7 @@ fn unmatched_metrics_path(path: &str) -> &'static str {
 ///    `x-rustok-host-token`, and `x-rustok-setup-token` BEFORE tracing so credentials never leak to logs or spans)
 /// 4. `TraceLayer` (per-request spans with latency in ms, status, and embedded `x-request-id` + `x-correlation-id`)
 /// 5. `record_http_metrics` (populates `HTTP_REQUESTS_TOTAL` and `HTTP_REQUEST_DURATION_SECONDS` with cardinality guards)
-/// 6. `CorsLayer` (explicit restricted origin preflight handling, credentials enabled, comprehensive headers)
+/// 6. Direct authority validation, then `CorsLayer` (restricted origin policy)
 /// 7. `scoped_adaptive_timeout` (router-local request budget with extended timeout for upload mutations)
 /// 8. `limit_http_concurrency` (one shared budget through response body completion)
 /// 9. `CompressionLayer` (transparent response compression)
@@ -631,6 +645,7 @@ fn apply_http_edge_stack_with_concurrency_limit(
         .layer(sensitive_headers_layer)
         .layer(trace_layer)
         .layer(from_fn(record_http_metrics))
+        .layer(from_fn(normalize_http_authority))
         .layer(cors_layer)
         .layer(from_fn_with_state(timeouts, scoped_adaptive_timeout))
         // Capture one semaphore for all route services. Admission occurs
@@ -656,6 +671,35 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use axum::routing::get;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn edge_authority_guard_precedes_downstream_handlers() {
+        let app = apply_http_edge_stack(
+            Router::new().route("/", get(|headers: axum::http::HeaderMap| async move {
+                headers.get(header::HOST).unwrap().to_str().unwrap().to_owned()
+            })),
+            false, None, 10,
+        );
+        let valid = Request::builder()
+            .version(axum::http::Version::HTTP_2)
+            .uri("https://tenant.test/")
+            .body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(valid).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(&to_bytes(response.into_body(), 128).await.unwrap()[..], b"tenant.test");
+
+        let conflict = Request::builder()
+            .version(axum::http::Version::HTTP_2)
+            .uri("https://tenant.test/")
+            .header(header::HOST, "other.test")
+            .body(Body::empty()).unwrap();
+        let response = app.oneshot(conflict).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body = std::str::from_utf8(&body).unwrap();
+        assert!(body.contains("invalid_request_authority"));
+        assert!(!body.contains("other.test"));
+    }
 
     #[tokio::test]
     async fn request_timeout_uses_the_canonical_gateway_timeout_envelope() {
