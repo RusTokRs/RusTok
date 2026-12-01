@@ -40,10 +40,16 @@ if (!JSON.stringify(registry).includes('relay_metrics_projection_preserved')) fa
 if (!ports.includes('Serialize, Deserialize')) fail('FBA DTOs must be serializable');
 const [consumer] = registry.consumers ?? [];
 if (!consumer || consumer.consumer_source !== 'apps/server/src/services/event_transport_factory.rs' || consumer.consumer_operation !== 'OutboxRelayPort::process_pending_once') fail('relay worker consumer metadata drift');
-for (const marker of ['OutboxRelayPort::process_pending_once(', 'outbox_relay_worker_context()', 'OutboxRelayRunOnceRequest {', '.with_idempotency_key(', '.with_deadline(Duration::from_secs(30))']) {
-  if (!serverRelayWorker.includes(marker)) fail(`relay worker typed consumer marker missing ${marker}`);
+const worker = /^pub fn spawn_outbox_relay_worker\([\s\S]*?^}/m.exec(serverRelayWorker)?.[0];
+const workerContext = /^fn outbox_relay_worker_context\([\s\S]*?^}/m.exec(serverRelayWorker)?.[0];
+if (!worker || !workerContext) fail('relay worker or its PortContext builder is missing');
+for (const marker of ['OutboxRelayPort::process_pending_once(', 'outbox_relay_worker_context()', 'OutboxRelayRunOnceRequest {']) {
+  if (!worker.includes(marker)) fail(`relay worker typed consumer marker missing ${marker}`);
 }
-if (serverRelayWorker.includes('relay.process_pending_once(None).await')) fail('relay worker bypasses OutboxRelayPort');
+for (const marker of ['.with_idempotency_key(', '.with_deadline(']) {
+  if (!workerContext.includes(marker)) fail(`relay worker PortContext marker missing ${marker}`);
+}
+if (/(?:\.|OutboxRelay::)process_pending_once\s*\(/.test(worker)) fail('relay worker bypasses OutboxRelayPort');
 if (!plan.includes('- FBA status: `boundary_ready`') || !plan.includes(registryPath) || !plan.includes('OutboxRelayPort') || !plan.includes('outbox-contract-test-static-matrix.json') || !plan.includes(registry.evidence.runtime_order_smoke)) fail('local plan FBA evidence drift');
 if (!central.includes('| `outbox` |') || !central.includes(registryPath) || !central.includes(registry.evidence.runtime_order_smoke) || !central.includes('`in_progress` | `boundary_ready`')) fail('central readiness board drift');
 if (evidence.schema_version !== 1 || evidence.module !== 'outbox' || evidence.status !== 'static_matrix_locked') fail('evidence identity drift');

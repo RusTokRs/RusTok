@@ -8,6 +8,17 @@
   "degraded_modes": ["pause_relay_worker", "surface_dlq_retry_needed"],
   "source_markers": ["fn require_outbox_relay_policy", "require_policy(PortCallPolicy::write())", "outbox.idempotency_required", "outbox.deadline_required"],
   "cases": [
-    { "operation": "process_pending_once", "write": true, "source_order": ["require_outbox_relay_policy(&context)?", ".process_pending_once(request.max_batch_hint)", ".map_err(map_outbox_error)?", "let metrics = self.metrics()", "Ok(OutboxRelayRunOnceProjection {"] }
+    {
+      "operation": "process_pending_once",
+      "write": true,
+      "source_order": [
+        "require_outbox_relay_policy(&context)?",
+        "request.validate()?",
+        "let run = self.process_pending_once_report(request.max_batch_hint)",
+        "tokio::time::timeout_at(deadline, run).await",
+        "result.map_err(map_outbox_error)",
+        "\"outbox.deadline_exceeded\""
+      ]
+    }
   ]
 }
