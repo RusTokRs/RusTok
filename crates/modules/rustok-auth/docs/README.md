@@ -958,7 +958,7 @@ The application clock latch is shared with retention within one process,
 assuming a single trusted application primary; it is independent of the
 JWT authority latch. Slow/inconclusive DB observations deny the operation
 without asserting a discontinuity; observed faults remain sticky. Application
-timestamp SELECTs and checked JWT authority loads enforce the remaining
+timestamp SQL reads and checked JWT authority loads enforce the remaining
 one-second observation deadline while awaiting IO, including pool acquisition.
 The full application clock admission and late observation also share one
 original one-second budget across source-floor reads, pool acquisition,
