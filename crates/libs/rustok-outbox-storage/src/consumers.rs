@@ -4,13 +4,32 @@ use sea_orm::{
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
     EntityTrait, QueryFilter, QuerySelect, QueryTrait, TransactionTrait,
-    sea_query::{LockBehavior, LockType, OnConflict},
+    sea_query::{Expr, LockBehavior, LockType, OnConflict},
 };
 use uuid::Uuid;
 
 use rustok_core::{Error, Result};
 
 use crate::entity as sys_event;
+
+/// Correlated ACK time predicate for queries over sys_events and the receipt
+/// table under its canonical name. Bind the already validated SQL time.
+pub fn receipt_time_predicate(
+    backend: DatabaseBackend,
+    now: chrono::DateTime<chrono::Utc>,
+) -> (&'static str, sea_orm::Value) {
+    if backend == DatabaseBackend::Sqlite {
+        (
+            "julianday(sys_event_consumer_receipts.acknowledged_at) >= julianday(sys_events.created_at) AND CAST(ROUND((julianday(sys_event_consumer_receipts.acknowledged_at) - 2440587.5) * 86400000) AS INTEGER) <= ?",
+            now.timestamp_millis().into(),
+        )
+    } else {
+        (
+            "sys_event_consumer_receipts.acknowledged_at >= sys_events.created_at AND sys_event_consumer_receipts.acknowledged_at <= ?",
+            now.into(),
+        )
+    }
+}
 
 mod subscription {
     use chrono::{DateTime, Utc};
@@ -207,19 +226,24 @@ impl OutboxConsumer {
             // an event writer may need to acknowledge in its owner transaction.
             txn.execute_unprepared("LOCK TABLE sys_events IN SHARE MODE NOWAIT")
                 .await?;
+            txn.execute_unprepared("LOCK TABLE sys_event_consumer_receipts, outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
         }
+        let now = crate::database_now(&txn).await?;
         let subscriptions = subscription::Entity::find()
             .filter(subscription::Column::ConsumerKey.eq(consumer_key))
             .all(&txn)
             .await?;
 
         let expected = subscriptions.len() as u64;
+        let (time_sql, time_value) = receipt_time_predicate(txn.get_database_backend(), now);
         for subscription in subscriptions {
             let acknowledgements = receipt::Entity::find()
                 .select_only()
                 .column(receipt::Column::OutboxEventId)
                 .filter(receipt::Column::ConsumerKey.eq(consumer_key))
                 .filter(receipt::Column::EventType.eq(subscription.event_type.as_str()))
+                .filter(Expr::cust_with_values(time_sql, [time_value.clone()]))
                 .into_query();
             let pending = sys_event::Entity::find()
                 .filter(sys_event::Column::EventType.eq(subscription.event_type))
