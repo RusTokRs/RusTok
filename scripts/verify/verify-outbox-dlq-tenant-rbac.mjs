@@ -33,6 +33,9 @@ requireMarkers(controller, [
   "CASE WHEN json_type(payload, '$.tenant_id') IS NOT NULL THEN json_extract(payload, '$.tenant_id') ELSE json_extract(payload, '$.event.tenant_id') END) = ?",
   'replay_readback_mismatch_rolls_back_on_plain_connection',
   'retained_replay_receipt_does_not_requeue_a_later_dlq_cycle',
+  'replay_generation_rejects_direct_reset_and_unfenced_state_edge',
+  'Query(query): Query<DlqReplayQuery>',
+  'query.replay_generation',
   'replay_refusal_is_retained_after_event_fails_again',
   'optional_uuid_header(&headers)',
   'idempotency::lock_current(&txn, lease)',
@@ -65,6 +68,10 @@ requireMarkers(helperRegion, [
   '.filter(sys_event_tenant_condition(backend, tenant_id))',
   'LockBehavior::Nowait',
   'saved.as_ref() != Some(&expected)',
+  'replay_generation = replay_generation + 1',
+  'replay_generation = $4',
+  'replay_generation = ?4',
+  'Some(next_generation)',
   'txn.commit().await',
 ], 'DLQ replay transaction');
 if (/find_by_id\(id\)/u.test(replayRegion + helperRegion)) {

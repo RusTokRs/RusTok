@@ -10,7 +10,7 @@ use rustok_outbox::{entity::{self, SysEventStatus}, idempotency::{self, Admissio
 use rustok_telemetry::metrics;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::{Expr, LockBehavior, LockType},
+    QueryOrder, QuerySelect, Statement, TransactionTrait, sea_query::{Expr, LockBehavior, LockType},
 };
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -28,12 +28,13 @@ pub struct DlqQuery {
     pub limit: u64,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, ToSchema, sea_orm::FromQueryResult)]
 pub struct DlqEventItem {
     pub id: Uuid,
     pub event_type: String,
     pub schema_version: i16,
     pub retry_count: i32,
+    pub replay_generation: i64,
     pub last_error: Option<String>,
     pub created_at: DateTime<Utc>,
 }
@@ -112,8 +113,16 @@ pub async fn list_dlq(
         .count(ctx.db())
         .await
         .map_err(Error::Database)?;
-    let models = db_query
+    // Read the cycle token in the same statement as the listed event.
+    let items = db_query
+        .select_only()
+        .columns([
+            entity::Column::Id, entity::Column::EventType, entity::Column::SchemaVersion,
+            entity::Column::RetryCount, entity::Column::LastError, entity::Column::CreatedAt,
+        ])
+        .column_as(Expr::cust("replay_generation"), "replay_generation")
         .limit(limit)
+        .into_model::<DlqEventItem>()
         .all(ctx.db())
         .await
         .map_err(Error::Database)?;
@@ -122,20 +131,8 @@ pub async fn list_dlq(
         "admin.list_dlq",
         "dlq_page",
         query_started_at.elapsed().as_secs_f64(),
-        models.len() as u64,
+        items.len() as u64,
     );
-
-    let items = models
-        .into_iter()
-        .map(|model| DlqEventItem {
-            id: model.id,
-            event_type: model.event_type,
-            schema_version: model.schema_version,
-            retry_count: model.retry_count,
-            last_error: model.last_error,
-            created_at: model.created_at,
-        })
-        .collect::<Vec<_>>();
 
     metrics::record_read_path_budget(
         "http",
@@ -151,12 +148,23 @@ pub async fn list_dlq(
     }))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct DlqReplayQuery {
+    pub replay_generation: i64,
+}
+
+#[derive(sea_orm::FromQueryResult)]
+struct ReplayGeneration {
+    replay_generation: i64,
+}
+
 #[utoipa::path(
     post,
     path = "/api/admin/events/dlq/{id}/replay",
     params(
         ("id" = Uuid, Path, description = "Tenant-owned DLQ event UUID to replay"),
         ("Idempotency-Key" = Uuid, Header, description = "Required non-nil UUID; reuse for retries of the same operator command"),
+        ("replay_generation" = i64, Query, description = "Required generation from the DLQ listing"),
     ),
     responses(
         (status = 200, description = "Event requeued for processing", body = DlqReplayResponse),
@@ -164,7 +172,7 @@ pub async fn list_dlq(
         (status = 401, description = "Unauthorized"),
         (status = 403, description = "logs:manage required"),
         (status = 404, description = "Tenant-owned event not found"),
-        (status = 409, description = "Idempotency key conflicts with another command"),
+        (status = 409, description = "Stale replay generation or conflicting idempotency key"),
         (status = 503, description = "Replay admission or settlement is temporarily unavailable"),
     ),
     security(("bearer_auth" = [])),
@@ -175,6 +183,7 @@ pub async fn replay_dlq_event(
     CurrentTenant(tenant): CurrentTenant,
     user: CurrentUser,
     Path(id): Path<Uuid>,
+    Query(query): Query<DlqReplayQuery>,
     headers: HeaderMap,
 ) -> Result<Json<DlqReplayResponse>> {
     tracing::debug!(
@@ -190,7 +199,7 @@ pub async fn replay_dlq_event(
 
     let key = crate::common::idempotency::optional_uuid_header(&headers)?
         .ok_or_else(|| Error::BadRequest("Idempotency-Key header is required".into()))?;
-    replay_with_receipt(ctx.db(), tenant.id, user.user.id, user.client_id, id, key)
+    replay_with_receipt(ctx.db(), tenant.id, user.user.id, user.client_id, id, key, query.replay_generation)
         .await.map_err(|error| http_error(rustok_web::port_error_to_http_error(error)))?;
 
     Ok(Json(DlqReplayResponse {
@@ -207,7 +216,11 @@ async fn replay_with_receipt(
     client_id: Option<Uuid>,
     id: Uuid,
     key: Uuid,
+    generation: i64,
 ) -> std::result::Result<(), PortError> {
+    if generation < 0 {
+        return Err(PortError::validation("outbox.dlq_replay_generation_invalid", "Replay generation must be nonnegative"));
+    }
     if tenant_id.is_nil() || actor_id.is_nil() || id.is_nil() || key.is_nil() {
         return Err(PortError::validation("outbox.dlq_replay_identity_invalid", "DLQ replay identities must not be nil"));
     }
@@ -216,7 +229,7 @@ async fn replay_with_receipt(
     );
     // Bind the key to the event and OAuth client; a changed subject is a
     // conflict, not a second command under the same actor's key.
-    let request = serde_json::json!({"event_id": id, "actor_id": actor_id, "client_id": client_id});
+    let request = serde_json::json!({"event_id": id, "actor_id": actor_id, "client_id": client_id, "replay_generation": generation});
     let response = serde_json::json!({"id": id, "status": "requeued"});
     let lease = match idempotency::admit(
         db, OwnerOperationScope::Tenant(tenant_id), "outbox", &receipt_key, "dlq-replay", &request,
@@ -231,7 +244,7 @@ async fn replay_with_receipt(
     let unavailable = || PortError::unavailable("outbox.dlq_replay_unavailable", "DLQ replay is temporarily unavailable");
     let txn = db.begin().await.map_err(|_| unavailable())?;
     idempotency::lock_current(&txn, lease).await?;
-    match requeue_failed_event(&txn, tenant_id, id).await {
+    match requeue_failed_event(&txn, tenant_id, id, generation).await {
         Ok(()) => {
             idempotency::complete(&txn, lease, &response).await?;
             txn.commit().await.map_err(|_| unavailable())?;
@@ -239,11 +252,12 @@ async fn replay_with_receipt(
                 operation_id = %lease.operation_id, "DLQ replay committed");
             Ok(())
         }
-        Err(error @ (Error::NotFound | Error::BadRequest(_))) => {
+        Err(error @ (Error::NotFound | Error::BadRequest(_) | Error::Conflict(_))) => {
             // The nested requeue transaction has rolled back. Record the
             // terminal refusal before releasing the receipt lock.
             let terminal = match error {
                 Error::NotFound => PortError::not_found("outbox.dlq_replay_not_found", "Not found"),
+                Error::Conflict(_) => PortError::conflict("outbox.dlq_replay_generation_conflict", "DLQ generation changed; refresh the listing before issuing a new command"),
                 _ => PortError::validation("outbox.dlq_replay_not_failed", "Only failed (DLQ) events without unresolved attempts can be replayed"),
             };
             idempotency::fail(&txn, lease, &terminal).await?;
@@ -265,7 +279,11 @@ async fn requeue_failed_event(
     db: &(impl ConnectionTrait + TransactionTrait),
     tenant_id: Uuid,
     id: Uuid,
+    generation: i64,
 ) -> Result<()> {
+    let next_generation = generation.checked_add(1)
+        .filter(|_| generation >= 0)
+        .ok_or_else(|| Error::Conflict("DLQ replay generation exhausted or invalid".into()))?;
     // Own the transaction even for plain-connection callers.
     let txn = db.begin().await.map_err(Error::Database)?;
     let backend = txn.get_database_backend();
@@ -294,6 +312,14 @@ async fn requeue_failed_event(
         return Err(Error::NotFound);
     };
 
+    let generation_row = scoped().select_only()
+        .column_as(Expr::cust("replay_generation"), "replay_generation")
+        .into_model::<ReplayGeneration>().one(&txn).await.map_err(Error::Database)?;
+    if generation_row.map(|row| row.replay_generation) != Some(generation) {
+        txn.rollback().await.map_err(Error::Database)?;
+        return Err(Error::Conflict("DLQ replay generation changed".into()));
+    }
+
     if model.status != SysEventStatus::Failed
         || model.claimed_by.is_some() || model.claimed_at.is_some()
     {
@@ -308,26 +334,16 @@ async fn requeue_failed_event(
             .await.map_err(Error::Database)?;
     }
 
-    let result = entity::Entity::update_many()
-        .filter(entity::Column::Id.eq(id))
-        .filter(sys_event_tenant_condition(backend, tenant_id))
-        .filter(entity::Column::Status.eq(SysEventStatus::Failed))
-        .filter(entity::Column::ClaimedBy.is_null())
-        .filter(entity::Column::ClaimedAt.is_null())
-        .filter(Expr::cust("NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts WHERE event_id = sys_events.id AND state = 'open')"))
-        .set(entity::ActiveModel {
-            status: Set(SysEventStatus::Pending),
-            retry_count: Set(0),
-            next_attempt_at: Set(None),
-            last_error: Set(None),
-            claimed_by: Set(None),
-            claimed_at: Set(None),
-            dispatched_at: Set(None),
-            ..Default::default()
-        })
-        .exec(&txn)
-        .await
-        .map_err(Error::Database)?;
+    // The generation column belongs only to replay admission, not ordinary
+    // event writers. Update it in the same SQL statement as the state edge.
+    let sql = match backend {
+        DbBackend::Postgres => "UPDATE sys_events SET status = 'pending', retry_count = 0, next_attempt_at = NULL, last_error = NULL, claimed_by = NULL, claimed_at = NULL, dispatched_at = NULL, replay_generation = replay_generation + 1 WHERE id = $1 AND (tenant_id = $2 OR (tenant_id IS NULL AND (CASE WHEN payload->'tenant_id' IS NOT NULL THEN payload->>'tenant_id' ELSE payload->'event'->>'tenant_id' END) = $3)) AND replay_generation = $4 AND status = 'failed' AND claimed_by IS NULL AND claimed_at IS NULL AND NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts WHERE event_id = sys_events.id AND state = 'open')",
+        DbBackend::Sqlite => "UPDATE sys_events SET status = 'pending', retry_count = 0, next_attempt_at = NULL, last_error = NULL, claimed_by = NULL, claimed_at = NULL, dispatched_at = NULL, replay_generation = replay_generation + 1 WHERE id = ?1 AND (tenant_id = ?2 OR (tenant_id IS NULL AND (CASE WHEN json_type(payload, '$.tenant_id') IS NOT NULL THEN json_extract(payload, '$.tenant_id') ELSE json_extract(payload, '$.event.tenant_id') END) = ?3)) AND replay_generation = ?4 AND status = 'failed' AND claimed_by IS NULL AND claimed_at IS NULL AND NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts WHERE event_id = sys_events.id AND state = 'open')",
+        _ => return Err(Error::InternalServerError),
+    };
+    let result = txn.execute_raw(Statement::from_sql_and_values(
+        backend, sql, [id.into(), tenant_id.into(), tenant_id.to_string().into(), generation.into()],
+    )).await.map_err(Error::Database)?;
 
     if result.rows_affected != 1 {
         txn.rollback().await.map_err(Error::Database)?;
@@ -345,7 +361,12 @@ async fn requeue_failed_event(
     expected.claimed_at = None;
     expected.dispatched_at = None;
     let saved = scoped().one(&txn).await.map_err(Error::Database)?;
-    if saved.as_ref() != Some(&expected) {
+    let saved_generation = scoped().select_only()
+        .column_as(Expr::cust("replay_generation"), "replay_generation")
+        .into_model::<ReplayGeneration>().one(&txn).await.map_err(Error::Database)?;
+    if saved.as_ref() != Some(&expected)
+        || saved_generation.map(|row| row.replay_generation) != Some(next_generation)
+    {
         txn.rollback().await.map_err(Error::Database)?;
         return Err(Error::InternalServerError);
     }
@@ -504,7 +525,7 @@ mod tests {
         claimed.update(&db).await.expect("claim pending event");
 
         assert!(
-            requeue_failed_event(&db, tenant_id, event_id)
+            requeue_failed_event(&db, tenant_id, event_id, 0)
                 .await
                 .is_err()
         );
@@ -555,7 +576,7 @@ mod tests {
         txn.execute_unprepared(
             "CREATE TEMP TABLE sys_events (id uuid PRIMARY KEY, tenant_id uuid, \
              event_type varchar(255) NOT NULL, schema_version smallint NOT NULL, \
-             payload jsonb NOT NULL, status varchar(32) NOT NULL, retry_count integer NOT NULL, \
+             payload jsonb NOT NULL, status varchar(32) NOT NULL, retry_count integer NOT NULL, replay_generation bigint NOT NULL DEFAULT 0, \
              next_attempt_at timestamptz, last_error varchar(2048), claimed_by varchar(128), \
              claimed_at timestamptz, created_at timestamptz NOT NULL, dispatched_at timestamptz) \
              ON COMMIT DROP",
@@ -618,10 +639,10 @@ mod tests {
         assert_eq!(scoped(owner).count(&txn).await.expect("owner count"), 3);
         assert_eq!(scoped(foreign).count(&txn).await.expect("foreign count"), 0);
         for id in &ids {
-            assert!(requeue_failed_event(&txn, foreign, *id).await.is_err());
+            assert!(requeue_failed_event(&txn, foreign, *id, 0).await.is_err());
         }
         for id in &ids[..3] {
-            requeue_failed_event(&txn, owner, *id)
+            requeue_failed_event(&txn, owner, *id, 0)
                 .await
                 .expect("owner can requeue event");
         }
@@ -713,7 +734,7 @@ mod tests {
         // The foreign tenant cannot turn a failed event into a pending one
         // even when the caller knows the event UUID.
         assert!(
-            requeue_failed_event(&db, foreign_tenant, event_id)
+            requeue_failed_event(&db, foreign_tenant, event_id, 0)
                 .await
                 .is_err()
         );
@@ -727,7 +748,7 @@ mod tests {
             SysEventStatus::Failed
         );
 
-        requeue_failed_event(&db, owning_tenant, event_id)
+        requeue_failed_event(&db, owning_tenant, event_id, 0)
             .await
             .expect("canonical tenant can requeue its own failed event");
         assert_eq!(
@@ -751,15 +772,19 @@ mod tests {
         let id = seed_failed_event(
             &db, Some(tenant), "sample.failed", serde_json::json!({"tenant_id": tenant}),
         ).await;
-        super::replay_with_receipt(&db, tenant, actor, None, id, key).await.unwrap();
+        super::replay_with_receipt(&db, tenant, actor, None, id, key, 0).await.unwrap();
         let relay = OutboxRelay::new(db.clone(), Arc::new(OutboxTransport::new(db.clone())));
         assert_eq!(relay.process_pending_once(Some(1)).await.unwrap(), 1);
         let failed = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
         assert_eq!(failed.status, SysEventStatus::Failed);
-        super::replay_with_receipt(&db, tenant, actor, None, id, key).await.unwrap();
+        super::replay_with_receipt(&db, tenant, actor, None, id, key, 0).await.unwrap();
         assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), Some(failed));
-        assert!(super::replay_with_receipt(&db, tenant, actor, None, Uuid::new_v4(), key).await.is_err());
-        super::replay_with_receipt(&db, tenant, actor, None, id, Uuid::new_v4()).await.unwrap();
+        assert!(super::replay_with_receipt(&db, tenant, actor, None, Uuid::new_v4(), key, 0).await.is_err());
+        // A fresh key has no retained receipt: the old generation must
+        // independently reject it, including after receipt retention.
+        let stale = super::replay_with_receipt(&db, tenant, actor, None, id, Uuid::new_v4(), 0).await.unwrap_err();
+        assert_eq!(stale.kind, rustok_api::PortErrorKind::Conflict);
+        super::replay_with_receipt(&db, tenant, actor, None, id, Uuid::new_v4(), 1).await.unwrap();
         assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap().status, SysEventStatus::Pending);
     }
 
@@ -772,15 +797,39 @@ mod tests {
         let id = seed_failed_event(
             &db, Some(tenant), "sample.failed", serde_json::json!({"tenant_id": tenant}),
         ).await;
-        requeue_failed_event(&db, tenant, id).await.unwrap();
+        requeue_failed_event(&db, tenant, id, 0).await.unwrap();
         let key = Uuid::new_v4();
-        let first = super::replay_with_receipt(&db, tenant, actor, None, id, key).await.unwrap_err();
+        let first = super::replay_with_receipt(&db, tenant, actor, None, id, key, 1).await.unwrap_err();
         assert_eq!(first.kind, rustok_api::PortErrorKind::Validation);
         let relay = OutboxRelay::new(db.clone(), Arc::new(OutboxTransport::new(db.clone())));
         assert_eq!(relay.process_pending_once(Some(1)).await.unwrap(), 1);
-        let again = super::replay_with_receipt(&db, tenant, actor, None, id, key).await.unwrap_err();
+        let again = super::replay_with_receipt(&db, tenant, actor, None, id, key, 1).await.unwrap_err();
         assert_eq!(again.code, first.code);
         assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap().status, SysEventStatus::Failed);
+    }
+
+    #[tokio::test]
+    async fn replay_generation_rejects_direct_reset_and_unfenced_state_edge() {
+        use sea_orm::ConnectionTrait;
+        let db = Database::connect("sqlite::memory:").await.expect("connect sqlite");
+        SysEventsMigration.up(&SchemaManager::new(&db)).await.expect("create sys_events");
+        let tenant = Uuid::new_v4();
+        let id = seed_failed_event(
+            &db, Some(tenant), "sample.failed", serde_json::json!({"tenant_id": tenant}),
+        ).await;
+        for sql in [
+            "UPDATE sys_events SET replay_generation = 1",
+            "UPDATE sys_events SET status = 'pending', retry_count = 0, last_error = NULL",
+            "UPDATE sys_events SET status = 'pending', retry_count = 0, last_error = NULL, replay_generation = 2",
+        ] {
+            assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
+        }
+        requeue_failed_event(&db, tenant, id, 0).await.unwrap();
+        assert!(db.execute_unprepared("UPDATE sys_events SET replay_generation = 0").await.is_err());
+        let row = db.query_one_raw(sea_orm::Statement::from_string(
+            DbBackend::Sqlite, "SELECT replay_generation FROM sys_events",
+        )).await.unwrap().unwrap();
+        assert_eq!(row.try_get::<i64>("", "replay_generation").unwrap(), 1);
     }
 
     #[tokio::test]
@@ -800,10 +849,10 @@ mod tests {
              WHEN OLD.status = 'failed' AND NEW.status = 'pending'
              BEGIN UPDATE sys_events SET event_type = 'unexpected.rewrite' WHERE id = NEW.id; END",
         ).await.unwrap();
-        assert!(requeue_failed_event(&db, tenant_id, id).await.is_err());
+        assert!(requeue_failed_event(&db, tenant_id, id, 0).await.is_err());
         assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), Some(before));
         db.execute_unprepared("DROP TRIGGER rewrite_replay").await.unwrap();
-        requeue_failed_event(&db, tenant_id, id).await.unwrap();
+        requeue_failed_event(&db, tenant_id, id, 0).await.unwrap();
         let saved = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
         assert_eq!(saved.event_type, "sample.failed");
         assert_eq!(saved.status, SysEventStatus::Pending);
@@ -822,8 +871,8 @@ mod tests {
         ).await;
 
         let (first, second) = tokio::join!(
-            requeue_failed_event(&db, tenant_id, id),
-            requeue_failed_event(&db, tenant_id, id),
+            requeue_failed_event(&db, tenant_id, id, 0),
+            requeue_failed_event(&db, tenant_id, id, 0),
         );
         assert_ne!(first.is_ok(), second.is_ok(), "only one replay may win");
         let saved = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
@@ -862,7 +911,7 @@ mod tests {
                 .unwrap(),
             1
         );
-        requeue_failed_event(&db, tenant_id, id)
+        requeue_failed_event(&db, tenant_id, id, 0)
             .await
             .expect("legacy tenant fallback should remain usable");
     }
@@ -901,7 +950,7 @@ mod tests {
             .expect("create sys_events");
 
         let non_existent_id = Uuid::new_v4();
-        let result = requeue_failed_event(&db, Uuid::new_v4(), non_existent_id).await;
+        let result = requeue_failed_event(&db, Uuid::new_v4(), non_existent_id, 0).await;
         assert!(result.is_err());
     }
 }

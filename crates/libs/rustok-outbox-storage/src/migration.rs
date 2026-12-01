@@ -36,10 +36,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_consumer_receipt_integrity(manager).await?;
         create_outbox_owner_receipt_integrity(manager).await?;
         create_outbox_event_identity_authority(manager).await?;
+        create_outbox_replay_generation_integrity(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_replay_generation_integrity(manager).await?;
         drop_outbox_event_identity_authority(manager).await?;
         drop_outbox_owner_receipt_integrity(manager).await?;
         drop_outbox_event_retention_policy(manager).await?;
@@ -1954,7 +1956,7 @@ async fn drop_outbox_event_envelope_integrity(manager: &SchemaManager<'_>) -> Re
 
 
 const POSTGRES_EVENT_IDENTITY_AUTHORITY: &str = r#"
-CREATE OR REPLACE FUNCTION outbox_guard_reserved_identity() RETURNS TRIGGER LANGUAGE plpgsql AS $
+CREATE OR REPLACE FUNCTION outbox_guard_reserved_identity() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
 DECLARE source_id uuid;
 BEGIN
     IF TG_OP <> 'INSERT' THEN
@@ -1968,9 +1970,9 @@ BEGIN
         RAISE EXCEPTION 'outbox event identity reservation requires its source' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
-END $;
+END $body$;
 
-CREATE OR REPLACE FUNCTION outbox_reserve_event_identity() RETURNS TRIGGER LANGUAGE plpgsql AS $
+CREATE OR REPLACE FUNCTION outbox_reserve_event_identity() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
 DECLARE
     affected bigint;
     saved uuid;
@@ -1986,9 +1988,9 @@ BEGIN
         RAISE EXCEPTION 'outbox event identity reservation readback mismatch' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
-END $;
+END $body$;
 
-CREATE OR REPLACE FUNCTION outbox_require_reserved_identity() RETURNS TRIGGER LANGUAGE plpgsql AS $
+CREATE OR REPLACE FUNCTION outbox_require_reserved_identity() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
 DECLARE saved uuid;
 BEGIN
     EXECUTE format('SELECT event_id FROM %I.outbox_event_identities WHERE event_id = $1', TG_TABLE_SCHEMA)
@@ -1997,7 +1999,7 @@ BEGIN
         RAISE EXCEPTION 'outbox event identity reservation is missing' USING ERRCODE = '23514';
     END IF;
     RETURN OLD;
-END $;
+END $body$;
 
 CREATE TRIGGER outbox_event_identity_permanent BEFORE INSERT OR UPDATE OR DELETE ON outbox_event_identities
 FOR EACH ROW EXECUTE FUNCTION outbox_guard_reserved_identity();
@@ -2079,6 +2081,94 @@ pub async fn create_outbox_event_identity_authority(manager: &SchemaManager<'_>)
         _ => unreachable!(),
     }).await?;
     txn.commit().await
+}
+
+
+const POSTGRES_REPLAY_GENERATION_GUARD: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_replay_generation() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+BEGIN
+    IF NEW.replay_generation IS NULL OR NEW.replay_generation < 0 THEN
+        RAISE EXCEPTION 'invalid outbox replay generation' USING ERRCODE = '23514';
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.replay_generation <> 0 THEN
+            RAISE EXCEPTION 'outbox replay generation must start at zero' USING ERRCODE = '23514';
+        END IF;
+    ELSIF OLD.status = 'failed' AND NEW.status = 'pending' THEN
+        IF OLD.replay_generation = 9223372036854775807 THEN
+            RAISE EXCEPTION 'outbox replay generation exhausted' USING ERRCODE = '23514';
+        END IF;
+        IF NEW.replay_generation <> OLD.replay_generation + 1 THEN
+            RAISE EXCEPTION 'outbox replay must advance generation exactly once' USING ERRCODE = '23514';
+        END IF;
+    ELSIF NEW.replay_generation IS DISTINCT FROM OLD.replay_generation THEN
+        RAISE EXCEPTION 'outbox replay generation is immutable outside replay' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+CREATE TRIGGER outbox_replay_generation_guard BEFORE INSERT OR UPDATE ON sys_events
+FOR EACH ROW EXECUTE FUNCTION outbox_guard_replay_generation();
+"#;
+
+const SQLITE_REPLAY_GENERATION_GUARDS: &str = r#"
+CREATE TRIGGER outbox_replay_generation_insert_guard BEFORE INSERT ON sys_events
+WHEN typeof(NEW.replay_generation) <> 'integer' OR NEW.replay_generation <> 0
+BEGIN SELECT RAISE(ABORT, 'outbox replay generation must start at zero'); END;
+CREATE TRIGGER outbox_replay_generation_update_guard BEFORE UPDATE ON sys_events
+WHEN typeof(NEW.replay_generation) <> 'integer' OR NEW.replay_generation < 0
+ OR (OLD.status = 'failed' AND NEW.status = 'pending'
+     AND (OLD.replay_generation = 9223372036854775807
+          OR NEW.replay_generation <> OLD.replay_generation + 1))
+ OR (NOT (OLD.status = 'failed' AND NEW.status = 'pending')
+     AND NEW.replay_generation IS NOT OLD.replay_generation)
+BEGIN SELECT RAISE(ABORT, 'invalid outbox replay generation transition'); END;
+"#;
+
+/// Independent from the resettable retry counter. A replay consumes one
+/// generation in the source row; permanent event UUID reservations prevent
+/// reusing that source identity after retention.
+pub async fn create_outbox_replay_generation_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let nested = SchemaManager::new(&txn);
+    let backend = nested.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox replay generation backend".into())),
+    }
+    if !nested.has_column("sys_events", "replay_generation").await? {
+        // Establish the initial generation for existing live rows. Historical
+        // cycle counts cannot be reconstructed from resettable retry budgets.
+        txn.execute_unprepared("ALTER TABLE sys_events ADD COLUMN replay_generation BIGINT NOT NULL DEFAULT 0 CHECK (replay_generation >= 0)").await?;
+    }
+    drop_outbox_replay_generation_integrity(&nested).await?;
+    txn.execute_unprepared(match backend {
+        DbBackend::Postgres => POSTGRES_REPLAY_GENERATION_GUARD,
+        DbBackend::Sqlite => SQLITE_REPLAY_GENERATION_GUARDS,
+        _ => unreachable!(),
+    }).await?;
+    txn.commit().await
+}
+
+async fn drop_outbox_replay_generation_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let db = manager.get_connection();
+    let statements: &[&str] = match manager.get_database_backend() {
+        DbBackend::Postgres => &[
+            "DROP TRIGGER IF EXISTS outbox_replay_generation_guard ON sys_events",
+            "DROP FUNCTION IF EXISTS outbox_guard_replay_generation()",
+        ],
+        DbBackend::Sqlite => &[
+            "DROP TRIGGER IF EXISTS outbox_replay_generation_insert_guard",
+            "DROP TRIGGER IF EXISTS outbox_replay_generation_update_guard",
+        ],
+        _ => return Err(DbErr::Migration("unsupported outbox replay generation backend".into())),
+    };
+    for sql in statements { db.execute_unprepared(sql).await?; }
+    Ok(())
 }
 
 async fn drop_outbox_event_identity_guards(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

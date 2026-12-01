@@ -599,3 +599,24 @@ assessment is not runtime admission evidence and cannot authorize safe
 redelivery or imply exactly-once. Do not infer delivery from a missing
 checkpoint. Regression sources exercise failed SQL ACK, claim recovery,
 checkpoint reuse and settlement rewrite rollback; tests remain unrun.
+
+## Replay generation fencing (source only)
+
+The live source row has a nonnegative, monotonic `replay_generation` that
+starts at zero and advances exactly once on FAILED -> PENDING. PostgreSQL
+and SQLite guards forbid other changes, nonzero insertions and overflow.
+The REST DLQ list reads this value in the same projection as the event;
+POST replay requires the exact `replay_generation` query parameter in addition
+to the existing UUID Idempotency-Key. The owner receipt binds the generation
+and the state transition checks it under the tenant-scoped row lock, advances
+it atomically, and reads it back before commit. An old generation is a
+terminal conflict even with a fresh or expired receipt. Permanent UUID
+reservations fence retained/pruned source identity reuse; generation need
+not survive deletion of a source that can never be recreated. The new
+migration establishes generation zero for existing rows; pre-change HTTP
+requests lack the mandatory parameter and fail closed. Previously retained
+command receipts do not authorize a new request hash. Existing history,
+consumer acknowledgements and checkpoints remain unchanged. The PostgreSQL
+UUID reservation function delimiters are corrected in the shared installer.
+Regression sources cover stale generation without a matching receipt and
+direct SQL reset/skip attempts. Runtime and compilation checks remain pending.
