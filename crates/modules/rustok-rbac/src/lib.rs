@@ -37,6 +37,7 @@ mod m20261201_000216_fence_static_revision_write_modes;
 mod m20261201_000222_seal_artifact_release_vocabulary;
 mod m20261201_000233_verify_relation_generation_successor;
 mod m20261201_000241_verify_static_relation_revision_successors;
+mod m20261201_000242_verify_role_identity_revision_successor;
 mod membership_revision;
 pub mod module;
 pub mod ports;
