@@ -30,6 +30,9 @@ implements `EventTransport` and holds transport-level abstractions over
   before receiving another one;
 - exposes typed root poison delivery through `receive_delivery`, preserving
   exact bytes and source cursor metadata for owner-directed DLQ publication;
+- typed contract schema-validation failures may retain candidate envelope
+  tenant/UUID/type/canonical payload for an exact Outbox source-row check; raw
+  deserialization failures never invent a domain identity;
 - does not expose an in-memory consumer-group registry or a per-partition
   re-subscribe acknowledgement path, because either could acknowledge on a
   different broker cursor than the one that received the delivery;
