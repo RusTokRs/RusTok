@@ -424,16 +424,15 @@ fn graphql_grant_replacement_reserves_generation_before_commit_and_notifies_afte
     let flush = update
         .find("crate::flush_static_relation_invalidation_generation(&tx)")
         .unwrap();
-    let reserve = update
-        .find("crate::reserve_permission_invalidation_generation(&tx)")
-        .unwrap();
+    let compare = update.find("if current_grants == desired").unwrap();
     let commit = update.find("tx.commit()").unwrap();
     let notify = update
         .find(".role_permissions_committed(&tenant.id, &role_id, generation)")
         .unwrap();
-    assert!(grant_write < flush && flush < reserve && reserve < commit && commit < notify);
+    assert!(compare < grant_write && grant_write < flush && flush < commit && commit < notify);
     assert!(update.contains("if permissions_updated"));
-    assert!(update.contains("previous_grant_count != 0 || !final_permissions.is_empty()"));
+    assert!(update.contains("parsed_update_permissions.is_some() && unchanged_grants.is_none()"));
+    assert!(!update.contains("crate::reserve_permission_invalidation_generation(&tx)"));
     assert!(runtime.contains("self.invalidate_role_users(tenant_id, role_id).await"));
     let notify_host = host
         .split("    async fn role_permissions_committed(")

@@ -312,8 +312,11 @@ Release gates for changes in the module:
 The GraphQL `update_role` grant-edit path uses the durable generation of actual
 grant-link changes in the same transaction, flushing named deferred static
 constraints on PostgreSQL before the credential deadline check. SQLite already
-advances per row. An explicit empty-to-empty replacement alone reserves a
-separate marker; metadata-only edits do not. Incomplete grant inserts/deletes
+advances per row. Exact grant-set replays (including empty-to-empty) do not
+rewrite links, advance grant revisions or reserve a marker. Authorization and
+dormant-grant checks still run against the locked persisted set; orphan or
+cross-tenant links cannot qualify as a no-op. Metadata-only edits do not
+advance the marker. Incomplete grant inserts/deletes
 reject the transaction. The post-commit callback uses the resulting watermark. The server then clears its local
 cache and attempts all-users fan-out; the generation watchdog can reconcile missed
 notifications. This is eventual recovery rather than an outbox or synchronous

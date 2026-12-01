@@ -685,8 +685,6 @@ impl RbacMutation {
                 MaybeUndefined::Value(ref value) => Some(normalize_description(value)?),
             };
             let requested_name = input.name.as_ref().map(|n| n.trim().to_string());
-            let permissions_updated = parsed_update_permissions.is_some();
-
             let tx_outcome: std::result::Result<(
                 String,
                 Option<String>,
@@ -721,12 +719,13 @@ impl RbacMutation {
                     .try_get("", "is_system")?;
 
                 let mut previous_grant_count = 0;
+                let mut unchanged_grants = None;
                 if let Some(new_permissions) = parsed_update_permissions.as_ref() {
                     let current_rows = tx
                         .query_all_raw(prepare_statement(
                             backend,
-                            "SELECT p.resource, p.action FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? AND p.tenant_id = ?",
-                            vec![role_id.into(), tenant.id.into()],
+                            "SELECT p.resource, p.action FROM role_permissions rp LEFT JOIN permissions p ON p.id = rp.permission_id AND p.tenant_id = ? WHERE rp.role_id = ?",
+                            vec![tenant.id.into(), role_id.into()],
                         ))
                         .await?;
                     previous_grant_count = current_rows.len() as u64;
@@ -748,7 +747,16 @@ impl RbacMutation {
                         new_permissions,
                         &current_grants,
                     )?;
+                    // Compare the entire locked relation set, not just effective
+                    // permission coverage. Do not deduplicate persisted rows:
+                    // malformed duplicates must never qualify as an exact no-op.
+                    current_grants.sort();
+                    let desired: Vec<_> = new_permissions.iter().map(ToString::to_string).collect();
+                    if current_grants == desired {
+                        unchanged_grants = Some(current_grants);
+                    }
                 }
+                let permissions_updated = parsed_update_permissions.is_some() && unchanged_grants.is_none();
 
                 let name_updated = requested_name.is_some();
                 let desc_updated = requested_desc_patch.is_some();
@@ -835,7 +843,9 @@ impl RbacMutation {
                         new_name
                     };
 
-                let final_permissions = if let Some(new_permissions) = parsed_update_permissions.as_ref()
+                let final_permissions = if let Some(grants) = unchanged_grants {
+                    grants
+                } else if let Some(new_permissions) = parsed_update_permissions.as_ref()
                 {
                     let del_links_sql = "DELETE FROM role_permissions WHERE role_id = ?";
                     let deleted = tx.execute_raw(prepare_statement(
@@ -871,14 +881,7 @@ impl RbacMutation {
                 // the credential deadline check and commit. Do not publish
                 // an intermediate generation or reserve a redundant marker.
                 let committed_generation = if permissions_updated {
-                    let generation = if previous_grant_count != 0 || !final_permissions.is_empty() {
-                        crate::flush_static_relation_invalidation_generation(&tx).await?
-                    } else {
-                        // Preserve the supplied-empty replacement contract:
-                        // no relation changed, so only this branch reserves.
-                        crate::reserve_permission_invalidation_generation(&tx).await?
-                    };
-                    Some(generation)
+                    Some(crate::flush_static_relation_invalidation_generation(&tx).await?)
                 } else {
                     None
                 };
@@ -954,7 +957,7 @@ impl RbacMutation {
                 );
             }
 
-            tracing::info!(actor_id = %auth.user_id, tenant_id = %tenant.id, role_slug = %slug, permissions_updated, "rbac role updated");
+            tracing::info!(actor_id = %auth.user_id, tenant_id = %tenant.id, role_slug = %slug, permissions_updated = committed_generation.is_some(), "rbac role updated");
             final_permissions.sort();
             final_permissions.dedup();
 

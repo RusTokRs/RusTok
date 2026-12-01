@@ -252,3 +252,17 @@ rollback, exact callback observation, empty replacement and suppressed writes.
 No schema change; static coupling migration 000207 is a prerequisite. Repair
 notification markers and outbox-tail lock ordering remain separate work.
 Source regressions unrun.
+
+## Exact grant replacement replay (2026-12-01)
+
+Supersedes the identical-set rewrite and empty-to-empty explicit marker
+contract above. After locked current-grant reads and both actor ceilings
+plus dormant-grant validation, compare canonical keys without deduplicating
+persisted rows. A complete exact set is a grant no-op (including the empty
+set). No relation DML, grant revision advance, generation reservation or
+generation callback is needed. A malformed, orphan or cross-tenant relation
+must not disappear from the comparison. Actual differences retain the
+existing checked replacement and trigger-owned generation path.
+Metadata changes remain independently writable. This is state idempotency,
+not a mutation receipt or protection against a replay after an intervening
+different edit. Regression sources authored; execution pending.

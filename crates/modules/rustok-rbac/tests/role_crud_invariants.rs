@@ -984,25 +984,33 @@ async fn role_grant_edit_commits_generation_and_notifies_after_commit() {
         4
     );
 
-    // The current implementation rewrites even an identical set; this must
-    // still publish a fresh generation rather than pretending it was a no-op.
+    // Exact replay must not touch the relation, even when the input contains
+    // duplicate canonical keys. Rejecting DML makes a hidden rewrite fail.
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_replay_insert BEFORE INSERT ON role_permissions BEGIN SELECT RAISE(ABORT, 'unexpected replay insert'); END;
+         CREATE TRIGGER reject_replay_delete BEFORE DELETE ON role_permissions BEGIN SELECT RAISE(ABORT, 'unexpected replay delete'); END"
+    ).await.unwrap();
     let repeated = schema
         .execute(async_graphql::Request::new(update).data(writer.clone()))
         .await;
     assert!(repeated.errors.is_empty(), "{:?}", repeated.errors);
-    assert_eq!(*observations.lock().unwrap(), vec![(4, 4), (6, 6)]);
+    let duplicate = schema.execute(async_graphql::Request::new(
+        r#"mutation { updateRole(input: {slug: "editor", permissions: ["posts:update", "posts:update"]}) { success } }"#
+    ).data(writer.clone())).await;
+    assert!(duplicate.errors.is_empty(), "{:?}", duplicate.errors);
+    assert_eq!(*observations.lock().unwrap(), vec![(4, 4)]);
+    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 4);
+    db.execute_unprepared("DROP TRIGGER reject_replay_insert; DROP TRIGGER reject_replay_delete").await.unwrap();
 
     let clear = "mutation { updateRole(input: {slug: \"editor\", permissions: []}) { success } }";
-    for expected in [7, 8] {
+    for _ in 0..2 {
         let response = schema
             .execute(async_graphql::Request::new(clear).data(writer.clone()))
             .await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         assert!(editor_state(&db).await.1.is_empty());
-        assert_eq!(
-            observations.lock().unwrap().last(),
-            Some(&(expected, expected))
-        );
+        assert_eq!(*observations.lock().unwrap(), vec![(4, 4), (5, 5)]);
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 5);
     }
 }
 
