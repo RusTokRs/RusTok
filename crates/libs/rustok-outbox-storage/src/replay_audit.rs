@@ -120,6 +120,8 @@ pub struct ReplayHistorySnapshot {
     attempts: [u8; 32],
     checkpoint: [u8; 32],
     consumer_receipts: [u8; 32],
+    attempt_settlements: [u8; 32],
+    primary_attempts: [u8; 32],
 }
 
 const HISTORY_PAGE_SIZE: usize = 256;
@@ -176,12 +178,13 @@ async fn history_digest(
 }
 
 impl ReplayHistorySnapshot {
-    /// Capture the exact event's attempt, route/checkpoint and consumer ACK
-    /// history, including absence. Reserve only the read relation modes.
+    /// Capture the exact event's attempt, route/checkpoint, consumer ACK,
+    /// settlement and primary-attribution history, including absence.
+    /// Reserve only the read relation modes.
     pub async fn capture(txn: &DatabaseTransaction, event_id: Uuid) -> Result<Self, DbErr> {
         if txn.get_database_backend() == DbBackend::Postgres {
             txn.execute_unprepared(
-                "LOCK TABLE outbox_dispatch_attempts, outbox_delivery_checkpoints, sys_event_consumer_receipts IN ACCESS SHARE MODE NOWAIT",
+                "LOCK TABLE outbox_dispatch_attempts, outbox_delivery_checkpoints, sys_event_consumer_receipts, outbox_attempt_settlements, outbox_primary_attempts IN ACCESS SHARE MODE NOWAIT",
             ).await?;
         }
         Ok(Self {
@@ -200,6 +203,16 @@ impl ReplayHistorySnapshot {
                 "consumer_key",
                 "json_array(typeof(outbox_event_id), hex(outbox_event_id), consumer_key, event_type, acknowledged_at)",
             ).await?,
+            attempt_settlements: history_digest(
+                txn, event_id, "outbox_attempt_settlements", "event_id", "attempt_id::text",
+                "typeof(attempt_id) || ':' || hex(attempt_id)",
+                "json_array(typeof(attempt_id), hex(attempt_id), typeof(event_id), hex(event_id), expected_state)",
+            ).await?,
+            primary_attempts: history_digest(
+                txn, event_id, "outbox_primary_attempts", "event_id", "event_id::text",
+                "typeof(event_id) || ':' || hex(event_id)",
+                "json_array(typeof(event_id), hex(event_id), typeof(attempt_id), hex(attempt_id), legacy_inferred)",
+            ).await?,
         })
     }
 
@@ -208,5 +221,72 @@ impl ReplayHistorySnapshot {
             return Err(DbErr::Custom("outbox DLQ replay changed delivery history".into()));
         }
         Ok(())
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm::{Database, TransactionTrait};
+
+    // Isolate the witness from schema guards: even a same-transaction write
+    // that bypasses those guards must not pass replay's history comparison.
+    #[tokio::test]
+    async fn sqlite_replay_witness_covers_settlement_and_primary_identity() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let txn = db.begin().await.unwrap();
+        for sql in [
+            "CREATE TABLE outbox_dispatch_attempts (id UUID PRIMARY KEY, event_id UUID, claim_token TEXT, started_at TEXT, finished_at TEXT, state TEXT)",
+            "CREATE TABLE outbox_delivery_checkpoints (event_id UUID PRIMARY KEY, route_key TEXT, local_required BOOLEAN, primary_confirmed_at TEXT)",
+            "CREATE TABLE sys_event_consumer_receipts (outbox_event_id UUID, consumer_key TEXT, event_type TEXT, acknowledged_at TEXT, PRIMARY KEY (outbox_event_id, consumer_key))",
+            "CREATE TABLE outbox_attempt_settlements (attempt_id UUID PRIMARY KEY, event_id UUID, expected_state TEXT)",
+            "CREATE TABLE outbox_primary_attempts (event_id UUID PRIMARY KEY, attempt_id UUID, legacy_inferred BOOLEAN)",
+        ] {
+            txn.execute_unprepared(sql).await.unwrap();
+        }
+        let event_id = Uuid::new_v4();
+        let attempt_id = Uuid::new_v4();
+        let absent = ReplayHistorySnapshot::capture(&txn, event_id).await.unwrap();
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO outbox_attempt_settlements VALUES (?1, ?2, 'uncertain')",
+            [attempt_id.into(), event_id.into()],
+        )).await.unwrap();
+        assert!(absent.verify(&txn, event_id).await.is_err());
+        let settlement_only = ReplayHistorySnapshot::capture(&txn, event_id).await.unwrap();
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO outbox_primary_attempts VALUES (?1, ?2, false)",
+            [event_id.into(), attempt_id.into()],
+        )).await.unwrap();
+        assert!(settlement_only.verify(&txn, event_id).await.is_err());
+        let history = ReplayHistorySnapshot::capture(&txn, event_id).await.unwrap();
+        for sql in [
+            "UPDATE outbox_attempt_settlements SET expected_state = 'confirmed'",
+            "UPDATE outbox_primary_attempts SET legacy_inferred = true",
+            "UPDATE outbox_primary_attempts SET attempt_id = randomblob(16)",
+            "DELETE FROM outbox_attempt_settlements",
+            "DELETE FROM outbox_primary_attempts",
+        ] {
+            let nested = txn.begin().await.unwrap();
+            nested.execute_unprepared(sql).await.unwrap();
+            assert!(history.verify(&nested, event_id).await.is_err(), "{sql}");
+            nested.rollback().await.unwrap();
+            history.verify(&txn, event_id).await.unwrap();
+        }
+        let other_event = Uuid::new_v4();
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO outbox_attempt_settlements VALUES (?1, ?2, 'confirmed')",
+            [Uuid::new_v4().into(), other_event.into()],
+        )).await.unwrap();
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO outbox_primary_attempts VALUES (?1, ?2, true)",
+            [other_event.into(), Uuid::new_v4().into()],
+        )).await.unwrap();
+        history.verify(&txn, event_id).await.unwrap();
+        txn.rollback().await.unwrap();
     }
 }
