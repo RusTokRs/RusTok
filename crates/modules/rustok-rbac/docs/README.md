@@ -93,6 +93,15 @@ transaction owner must roll back on error; no additional identity locks or
 generation writes are introduced. SQLite regression sources exercise ignored
 inserts and deletes with rollback for both writers. Execution is pending.
 
+Initial built-in assignment also verifies the requested membership exists
+(conflict-do-nothing remains idempotent). Bootstrap reconciliation verifies
+the entire persisted grant ID set, including stale-link removal. Missing-role
+repair checks the exact tenant-owned canonical grant vocabulary before returning
+its report; existing tenant-owned role definitions are not reconciled.
+The caller-owned write transaction must roll back on a failed postcondition.
+SQLite regression sources cover suppressed inserts/deletes, rollback and
+idempotent retries; execution is pending.
+
 ## Standalone role lock ordering
 
 PostgreSQL standalone replacement takes the target user fence, then the

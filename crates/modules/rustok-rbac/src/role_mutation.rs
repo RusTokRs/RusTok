@@ -1978,11 +1978,16 @@ mod tests {
             )).await.unwrap();
 
             let tx = db.begin().await.unwrap();
+            let expected = if operation == "INSERT" {
+                "user role assignment"
+            } else {
+                "exact tenant role assignment"
+            };
             assert!(matches!(
                 replace_persisted_user_role_on(&tx, tenant, target, UserRole::Manager).await,
                 Err(RbacRolePersistenceError::Assignment(
-                    crate::RbacRoleAssignmentError::MissingPersistedRecord("exact tenant role assignment")
-                ))
+                    crate::RbacRoleAssignmentError::MissingPersistedRecord(record)
+                )) if record == expected
             ));
             tx.rollback().await.unwrap();
 

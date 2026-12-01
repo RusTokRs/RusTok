@@ -238,7 +238,7 @@ where
     }
 
     let mut tenant_permissions = load_tenant_permissions(db, tenant_id).await?;
-    for (resource, action) in expected_permissions {
+    for (resource, action) in expected_permissions.iter().cloned() {
         if existing_by_key.contains_key(&(resource.clone(), action.clone())) {
             continue;
         }
@@ -276,6 +276,21 @@ where
                 )
             })?;
             create_role_permission(db, role_id, permission_id).await?;
+        }
+    }
+
+    if apply && let Some(role_id) = role_id {
+        // Repair only seeds roles created by this transaction. Verify the
+        // complete persisted vocabulary before returning a successful report.
+        let links = load_role_permission_links(db, role_id).await?;
+        let actual: BTreeSet<_> = links.iter().filter_map(|link| {
+            if link.tenant_id != Some(tenant_id) {
+                return None;
+            }
+            Some((link.resource.clone()?, link.action.clone()?))
+        }).collect();
+        if links.len() != expected_permissions.len() || actual != expected_permissions {
+            return Err(database_error("system role repair did not persist the exact grant set"));
         }
     }
 
@@ -661,6 +676,41 @@ mod tests {
         assert_eq!(report.changes_total(), 0);
         assert_eq!(find_role(&tx, tenant, "manager").await.unwrap(), Some((winner, true)));
         tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn suppressed_seed_grants_abort_repair_instead_of_reporting_success() {
+        use super::*;
+        use sea_orm::Database;
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "CREATE TABLE tenants (id BLOB PRIMARY KEY);
+             CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, name TEXT, slug TEXT, description TEXT, is_system BOOLEAN, UNIQUE (tenant_id, slug));
+             CREATE TABLE permissions (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, resource TEXT, action TEXT, description TEXT, UNIQUE (tenant_id, resource, action));
+             CREATE TABLE role_permissions (id BLOB PRIMARY KEY, role_id BLOB NOT NULL, permission_id BLOB NOT NULL, UNIQUE (role_id, permission_id));
+             CREATE TABLE user_roles (id BLOB PRIMARY KEY, user_id BLOB NOT NULL, role_id BLOB NOT NULL);
+             INSERT INTO tenants VALUES (X'{tenant}');
+             CREATE TRIGGER suppress_grant BEFORE INSERT ON role_permissions BEGIN SELECT RAISE(IGNORE); END;",
+            tenant = tenant.simple(),
+        )).await.unwrap();
+        let options = RbacSystemRoleRepairOptions { tenant_id: Some(tenant), apply: true };
+        assert!(matches!(
+            repair_system_roles(&db, options).await,
+            Err(RbacSystemRoleRepairError::Database(message))
+                if message.contains("exact grant set")
+        ));
+        for role in built_in_roles() {
+            assert!(find_role(&db, tenant, &role.to_string()).await.unwrap().is_none());
+        }
+        assert!(load_tenant_permissions(&db, tenant).await.unwrap().is_empty());
+        db.execute_unprepared("DROP TRIGGER suppress_grant").await.unwrap();
+        let report = repair_system_roles(&db, options).await.unwrap();
+        assert!(report.applied);
+        assert_eq!(report.roles_created, 4);
+        assert!(report.role_permission_links_added > 0);
+        assert_eq!(repair_system_roles(&db, options).await.unwrap().changes_total(), 0);
     }
 
     #[test]
