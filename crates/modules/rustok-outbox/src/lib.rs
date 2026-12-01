@@ -33,7 +33,8 @@ mod attempts;
 mod checkpoints;
 pub mod module;
 pub mod ports;
-pub mod relay;
+pub mod admission;
+mod relay;
 pub mod retention;
 
 pub use module::OutboxModule;

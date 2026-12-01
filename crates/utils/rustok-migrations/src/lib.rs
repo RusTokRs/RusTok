@@ -101,6 +101,7 @@ mod composition {
     mod m20261201_000226_fence_outbox_attempt_accounting;
     mod m20261201_000227_fence_outbox_retry_deadline;
     mod m20261201_000228_bind_outbox_primary_attempt;
+    mod m20261201_000229_create_outbox_admission_waiters;
 
     #[cfg(test)]
     mod contract_tests;
@@ -587,6 +588,7 @@ mod composition {
         all.push(Box::new(m20261201_000226_fence_outbox_attempt_accounting::Migration));
         all.push(Box::new(m20261201_000227_fence_outbox_retry_deadline::Migration));
         all.push(Box::new(m20261201_000228_bind_outbox_primary_attempt::Migration));
+        all.push(Box::new(m20261201_000229_create_outbox_admission_waiters::Migration));
         all
     }
 
