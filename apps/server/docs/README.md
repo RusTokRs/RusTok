@@ -378,26 +378,32 @@ barrier or WebSocket drain expires, a cooperative worker fails or requires
 forced abort, or accepted installer/email work cannot finish within grace.
 Deliberately cancelled read-only listeners are successful only if their
 cancellation joins within the bound. A runtime-local failure set survives
-repeated drains, including cancellation of the drain itself; an empty
-registry cannot prove that discarded work completed. All downstream stages
-still run, including dispatcher and forwarder, and the executable returns
+repeated drains, including abnormal termination of the owned drain task; an
+empty registry cannot prove that discarded work completed. Cancelling only a
+caller awaiting shutdown is not a drain failure. Downstream stages still run
+after reported bounded worker failures, including dispatcher and forwarder,
+and the executable returns
 the original host failure when one already exists. This is process-local
 completion evidence, not a proof of durable business success or a hard
 process-exit bound. Regression sources are unrun.
 
 ## Concurrent runtime shutdown ownership
 
-The runtime owns a dedicated async shutdown-drain lock, separate from the
-bounded bootstrap-publication barrier. Repeated or concurrent shutdown calls
-publish the same terminal stop signal and serialize the complete ordered drain.
-A second caller cannot take the module dispatcher or event forwarder while
-another caller is still joining upstream producers, even if the bootstrap
-barrier expires. Cancellation releases the drain lock; existing task guards
-retain their abort-on-drop behavior and a subsequent drain can take remaining
-registered handles. This is process-local ordering, not a crash guarantee.
+The runtime owns the ordered shutdown task and its JoinHandle, independently
+of the bounded bootstrap-publication barrier. A dedicated async mutex serializes
+joining or replacing that handle. Callers await it by mutable reference; a
+cancelled waiter leaves the registered task running, including its current
+producer joins. The task proceeds through producers, dispatcher and event
+forwarder even with no waiter. A subsequent call rejoins it, rather than
+snapshotting a partially drained runtime. If the task itself panics or is
+cancelled, failure evidence is retained and a later drain may take remaining
+registered handles. Existing per-worker deadlines and abort-on-drop guards
+remain in force. This is process-local ordering, not a crash guarantee or
+protection against runtime destruction.
 
-A regression holds the bootstrap lock and an accepted installer job across
-concurrent shutdown attempts. The test and compilation remain unrun.
+Regressions hold the bootstrap lock across concurrent shutdown attempts,
+cancel waiters during accepted installer work, and distinguish actual drain
+task cancellation from waiter cancellation. Source and compilation unrun.
 
 ## Host startup preflight and cancellation
 
@@ -481,7 +487,8 @@ cleanup. Group members then share a separate one-second abort-join grace;
 single runtime/module workers use the same bounded grace. Installer job tasks
 retain their separately configured abort-join grace. A handle still unresponsive
 after its grace is released so the shutdown helper does not await it indefinitely.
-Cancellation of the drain still aborts its owned handles. The runtime-wide
+Cancellation of the owned drain task still aborts its owned handles; cancellation
+of a waiter does not cancel that task. The runtime-wide
 StopHandle uses the atomic shared singleton primitive, with no unregistered
 fallback handle. Producer/dispatcher/forwarder shutdown order is unchanged.
 Abort remains cooperative at Tokio cancellation points, so cleanup of a
