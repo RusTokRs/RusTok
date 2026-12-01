@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rustok_core::Result;
-use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventEnvelope};
+use rustok_events::{ContractEventPayload, EventEnvelope};
 use rustok_iggy_connector::{ConsumerCursor, SubscriberMessageMetadata};
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
@@ -249,47 +249,38 @@ impl PersistentConsumerGroup {
 
         let raw_payload = message.payload;
         let connector_metadata = message.metadata;
-        let decoded = self
-            .serializer
-            .deserialize_contract(&raw_payload)
-            .or_else(|_| {
-                let root = self.serializer.deserialize(&raw_payload)?;
-                ContractEventEnvelope::from_root_envelope(root)
-                    .map_err(|error| rustok_core::Error::Validation(error.to_string()))
-            });
-        let envelope = match decoded {
+        let envelope = match self.serializer.deserialize(&raw_payload) {
             Ok(envelope) => envelope,
-            Err(_) => {
+            Err(error) => {
+                // A root-only cursor must not classify a valid sealed family as
+                // poison. Detect that wire contract before returning a raw
+                // decode failure; its owner must use the contract cursor.
+                if let Ok(contract) = self.serializer.deserialize_contract(&raw_payload) {
+                    if contract.validate_registered_schema().is_ok()
+                        && !matches!(contract.payload(), Ok(ContractEventPayload::Root(_)))
+                    {
+                        return Err(rustok_core::Error::Validation(
+                            "sealed contract events require PersistentContractConsumerGroup"
+                                .to_string(),
+                        ));
+                    }
+                }
+                let kind = if matches!(error, rustok_core::Error::Validation(_)) {
+                    RootDecodeFailureKind::SchemaValidation
+                } else {
+                    RootDecodeFailureKind::Deserialize
+                };
                 return Ok(Some(PersistentEventDelivery::DecodeFailure(Box::new(
                     ConsumedEventDecodeFailure::new(
                         self.stream.clone(),
                         self.topic.clone(),
                         connector_metadata,
                         raw_payload,
-                        RootDecodeFailureKind::Deserialize,
+                        kind,
                     )?,
                 ))));
             }
         };
-        if envelope.validate_registered_schema().is_err() {
-            return Ok(Some(PersistentEventDelivery::DecodeFailure(Box::new(
-                ConsumedEventDecodeFailure::new(
-                    self.stream.clone(),
-                    self.topic.clone(),
-                    connector_metadata,
-                    raw_payload,
-                    RootDecodeFailureKind::SchemaValidation,
-                )?,
-            ))));
-        }
-        if !matches!(envelope.payload(), Ok(ContractEventPayload::Root(_))) {
-            return Err(rustok_core::Error::Validation(
-                "sealed contract events require PersistentContractConsumerGroup".to_string(),
-            ));
-        }
-        let envelope = envelope
-            .into_root_envelope()
-            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
         Ok(Some(PersistentEventDelivery::Event(Box::new(
             ConsumedEvent {
                 stream: self.stream.clone(),
@@ -547,6 +538,48 @@ mod tests {
             consumer.receive_delivery().await.unwrap().is_none(),
             "acknowledged poison delivery must release the cursor"
         );
+    }
+
+    #[tokio::test]
+    async fn persistent_root_consumer_classifies_registered_schema_failures_separately() {
+        let mut envelope = EventEnvelope::new(
+            Uuid::new_v4(),
+            None,
+            DomainEvent::NodeCreated {
+                node_id: Uuid::new_v4(),
+                kind: "post".to_string(),
+                author_id: None,
+            },
+        );
+        envelope.event_type = "unregistered.root.event".to_string();
+        let raw_payload = serde_json::to_vec(&envelope).expect("serialize invalid root envelope");
+        let cursor = FakeCursor {
+            messages: VecDeque::from([SubscriberMessage::new(
+                raw_payload.clone(),
+                SubscriberMessageMetadata::new("rustok", "domain", 2)
+                    .with_offset(44)
+                    .with_ack_token("ack-44"),
+            )]),
+            acknowledged: Arc::new(StdMutex::new(Vec::new())),
+            pending: None,
+        };
+        let consumer = PersistentConsumerGroup::new(
+            "rustok".to_string(),
+            "domain".to_string(),
+            Arc::new(JsonSerializer),
+            Box::new(cursor),
+        );
+
+        let Some(PersistentEventDelivery::DecodeFailure(failure)) = consumer
+            .receive_delivery()
+            .await
+            .expect("schema-invalid root delivery remains typed")
+        else {
+            panic!("invalid registered schema must be a decode failure");
+        };
+        assert_eq!(failure.kind(), RootDecodeFailureKind::SchemaValidation);
+        assert_eq!(failure.stable_error_code(), "iggy.root.schema_invalid");
+        assert_eq!(failure.raw_payload(), raw_payload);
     }
 
     #[tokio::test]
