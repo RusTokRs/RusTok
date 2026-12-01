@@ -367,3 +367,7 @@ This does not couple direct tenant_modules edits to the cursor or prove that
 a manually supplied successor digest describes the current policy; the
 existing content observation remains necessary. Privileged DDL, restores
 and pre-cutover lost history are not covered. Source regressions unrun.
+
+### Exact durable security epoch advancement
+
+Security epoch advancement now requires a transaction-capable connection: the owner reserves the exclusive singleton fence, observes the predecessor, and validates both UPDATE RETURNING and the persisted exact successor, reason and storage-normalized timestamp before committing its transaction/savepoint. A suppressed or rewritten effect rolls back the attempted advancement; enclosing quarantine/revocation transactions must still roll back on error. SQLite's shared and exclusive fence reserve the writer with a zero-row UPDATE, avoiding row-trigger effects during validation. PostgreSQL retains READ COMMITTED, complete visibility, NOWAIT relation admission and intentionally blocking canonical singleton row serialization. Source regressions cover SQLite and opt-in PostgreSQL; execution remains pending. This does not prove the registry/activation/RBAC/Outbox cross-owner lock hierarchy.

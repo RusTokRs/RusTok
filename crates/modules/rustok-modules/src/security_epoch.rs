@@ -149,6 +149,8 @@ pub enum SecurityEpochStoreError {
     MissingRow,
     #[error("security epoch advancement matched no valid, non-exhausted row")]
     AdvanceMatchedNoRow,
+    #[error("security epoch did not persist its exact successor and advancement metadata")]
+    AdvanceEffectMismatch,
 }
 
 impl From<sea_orm::DbErr> for SecurityEpochStoreError {
@@ -286,20 +288,15 @@ impl SeaOrmSecurityEpochStore {
             }
         }
         if backend == SupportedBackend::Sqlite {
-            let result = tx
-                .execute_raw(Statement::from_string(
-                    backend.db_backend(),
-                    "UPDATE module_security_epoch SET epoch = epoch WHERE singleton_id = 1 AND typeof(epoch) = 'integer' AND epoch >= 1",
-                ))
+            // Reserve the writer without firing singleton row triggers.
+            // A logical no-op UPDATE on the real row can still have effects.
+            tx.execute_unprepared("UPDATE module_security_epoch SET epoch = epoch WHERE 0")
                 .await?;
-            if result.rows_affected() != 1 {
-                return Err(SecurityEpochStoreError::MissingRow);
-            }
         }
         let lock = match (backend, exclusive) {
             (SupportedBackend::Postgres, true) => " FOR UPDATE",
             (SupportedBackend::Postgres, false) => " FOR SHARE",
-            (SupportedBackend::Sqlite, _) => "",
+            (SupportedBackend::Sqlite, _) => " AND typeof(epoch) = 'integer'",
         };
         let row = tx
             .query_one_raw(Statement::from_string(
@@ -331,28 +328,56 @@ impl SeaOrmSecurityEpochStore {
         Self::lock_on(tx, true).await
     }
 
-    /// Durably advances the epoch by one and records `reason`. Callers run
-    /// this in the same transaction as the quarantine/revocation write so
-    /// preemption is atomic with the security decision.
+    /// Durably advances the epoch by one and records `reason`. The update
+    /// and exact readback share a real transaction (a savepoint when called
+    /// on the quarantine/revocation owner transaction). The outer owner must
+    /// still roll back on every error and retain all earlier slug fences.
     pub async fn advance<C>(
         db: &C,
         reason: &str,
         now: DateTime<Utc>,
     ) -> Result<GlobalSecurityEpoch, SecurityEpochStoreError>
     where
-        C: sea_orm::ConnectionTrait,
+        C: sea_orm::ConnectionTrait + sea_orm::TransactionTrait,
     {
-        use sea_orm::Statement;
+        let tx = db.begin().await?;
+        match Self::advance_on(&tx, reason, now).await {
+            Ok(epoch) => {
+                tx.commit().await?;
+                Ok(epoch)
+            }
+            Err(error) => {
+                tx.rollback().await.map_err(|rollback_error| {
+                    SecurityEpochStoreError::Persistence(format!(
+                        "security epoch advancement failed: {error}; rollback failed: {rollback_error}"
+                    ))
+                })?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn advance_on(
+        db: &sea_orm::DatabaseTransaction,
+        reason: &str,
+        now: DateTime<Utc>,
+    ) -> Result<GlobalSecurityEpoch, SecurityEpochStoreError> {
+        use sea_orm::{ConnectionTrait, Statement};
 
         let backend = SupportedBackend::new(db.get_database_backend())
             .map_err(|e| SecurityEpochStoreError::Persistence(e.to_string()))?;
+        Self::lock_for_advance(db).await?;
+        let previous = Self::load_record(db).await?;
+        let expected = previous.epoch.0.checked_add(1)
+            .filter(|value| *value <= i64::MAX as u64)
+            .ok_or(SecurityEpochStoreError::AdvanceMatchedNoRow)?;
+        let now = crate::backend::align_to_storage_precision(now);
         let updated_at: sea_orm::Value = backend.datetime_value(now);
         let p1 = backend.placeholder(1);
         let p2 = backend.placeholder(2);
-        // Return the epoch assigned by this statement, not a later read.
-        // SQLite must not promote an exhausted INTEGER to REAL.
-        // The visibility predicate belongs to the UPDATE itself, including
-        // standalone callers that did not take the transaction fence.
+        // Compare both the statement result and the exact durable record
+        // while retaining the exclusive fence. Never accept a trigger's
+        // suppressed update or a rewritten successor/metadata.
         let storage_guard = match backend {
             SupportedBackend::Postgres => " AND NOT row_security_active('module_security_epoch'::regclass)",
             SupportedBackend::Sqlite => " AND typeof(epoch) = 'integer'",
@@ -371,11 +396,15 @@ impl SeaOrmSecurityEpochStore {
             .await?
             .ok_or(SecurityEpochStoreError::AdvanceMatchedNoRow)?;
         let epoch: i64 = row.try_get("", "epoch")?;
-        u64::try_from(epoch)
-            .ok()
-            .filter(|value| *value >= 1)
-            .map(GlobalSecurityEpoch)
-            .ok_or(SecurityEpochStoreError::InvalidStoredEpoch(epoch))
+        let persisted = Self::load_record(db).await?;
+        if u64::try_from(epoch).ok() != Some(expected)
+            || persisted.epoch != GlobalSecurityEpoch(expected)
+            || persisted.reason != reason
+            || persisted.advanced_at != now
+        {
+            return Err(SecurityEpochStoreError::AdvanceEffectMismatch);
+        }
+        Ok(persisted.epoch)
     }
 }
 
@@ -402,6 +431,61 @@ mod tests {
         let record = SeaOrmSecurityEpochStore::load_record(&db).await.unwrap();
         assert_eq!(record.epoch, GlobalSecurityEpoch(i64::MAX as u64));
         assert_eq!(record.reason, "last");
+    }
+
+    #[tokio::test]
+    async fn sqlite_epoch_fence_and_advance_verify_persisted_effect() {
+        use sea_orm::{ConnectionTrait, Database, TransactionTrait};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE module_security_epoch (singleton_id INTEGER PRIMARY KEY,
+                epoch INTEGER NOT NULL, last_reason TEXT NOT NULL, updated_at TEXT NOT NULL);
+             INSERT INTO module_security_epoch VALUES (1, 7, 'initial', '1970-01-01T00:00:00+00:00');
+             CREATE TRIGGER rewrite_epoch AFTER UPDATE ON module_security_epoch
+             WHEN NEW.epoch = OLD.epoch OR NEW.epoch = OLD.epoch + 1
+             BEGIN UPDATE module_security_epoch SET epoch = NEW.epoch + 2 WHERE singleton_id = 1; END;",
+        ).await.unwrap();
+        let initial = SeaOrmSecurityEpochStore::load_record(&db).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        let snapshot = SeaOrmSecurityEpochStore::load_registry_for_commit(&tx).await.unwrap();
+        assert_eq!(snapshot.current_epoch(), initial.epoch);
+        tx.commit().await.unwrap();
+        assert_eq!(SeaOrmSecurityEpochStore::load_record(&db).await.unwrap(), initial);
+        assert!(matches!(
+            SeaOrmSecurityEpochStore::advance(&db, "quarantine", Utc::now()).await,
+            Err(SecurityEpochStoreError::AdvanceEffectMismatch)
+        ));
+        assert_eq!(SeaOrmSecurityEpochStore::load_record(&db).await.unwrap(), initial);
+
+        // A nested failure must not leave the attempted successor in an
+        // enclosing transaction even if its owner inspects the error.
+        let tx = db.begin().await.unwrap();
+        assert!(matches!(
+            SeaOrmSecurityEpochStore::advance(&tx, "revoke", Utc::now()).await,
+            Err(SecurityEpochStoreError::AdvanceEffectMismatch)
+        ));
+        assert_eq!(SeaOrmSecurityEpochStore::load_record(&tx).await.unwrap(), initial);
+        tx.rollback().await.unwrap();
+        db.execute_unprepared(
+            "DROP TRIGGER rewrite_epoch;
+             CREATE TRIGGER rewrite_reason AFTER UPDATE ON module_security_epoch
+             WHEN NEW.last_reason = 'quarantine'
+             BEGIN UPDATE module_security_epoch SET last_reason = 'rewritten' WHERE singleton_id = 1; END;",
+        ).await.unwrap();
+        assert!(matches!(
+            SeaOrmSecurityEpochStore::advance(&db, "quarantine", Utc::now()).await,
+            Err(SecurityEpochStoreError::AdvanceEffectMismatch)
+        ));
+        assert_eq!(SeaOrmSecurityEpochStore::load_record(&db).await.unwrap(), initial);
+        db.execute_unprepared("DROP TRIGGER rewrite_reason").await.unwrap();
+        let now = Utc::now();
+        assert_eq!(
+            SeaOrmSecurityEpochStore::advance(&db, "quarantine", now).await.unwrap(),
+            GlobalSecurityEpoch(8)
+        );
+        let persisted = SeaOrmSecurityEpochStore::load_record(&db).await.unwrap();
+        assert_eq!(persisted.reason, "quarantine");
+        assert_eq!(persisted.advanced_at, crate::backend::align_to_storage_precision(now));
     }
 
     #[tokio::test]
@@ -465,7 +549,8 @@ mod tests {
         assert!(SeaOrmSecurityEpochStore::lock_for_advance(&tx).await.is_err());
         assert!(matches!(
             SeaOrmSecurityEpochStore::advance(&tx, "denied", Utc::now()).await,
-            Err(SecurityEpochStoreError::AdvanceMatchedNoRow)
+            Err(SecurityEpochStoreError::Persistence(message))
+                if message.contains("current and complete visibility")
         ));
         tx.execute_unprepared("RESET ROLE").await.unwrap();
         let record = SeaOrmSecurityEpochStore::load_record(&tx).await.unwrap();
@@ -578,6 +663,30 @@ mod tests {
             GlobalSecurityEpoch(2)
         );
         writer.rollback().await.unwrap();
+
+        // An AFTER trigger can change persisted state without changing the
+        // outer UPDATE RETURNING row. Reject the entire attempted successor.
+        let setup = transaction(&db, &schema).await;
+        setup.execute_unprepared(
+            "CREATE FUNCTION rewrite_epoch() RETURNS trigger LANGUAGE plpgsql AS $
+             BEGIN IF NEW.epoch = OLD.epoch + 1 THEN
+               UPDATE module_security_epoch SET epoch = NEW.epoch + 2 WHERE singleton_id = 1;
+             END IF; RETURN NULL; END $;
+             CREATE TRIGGER rewrite_epoch AFTER UPDATE ON module_security_epoch
+             FOR EACH ROW EXECUTE FUNCTION rewrite_epoch();",
+        ).await.unwrap();
+        setup.commit().await.unwrap();
+        let writer = transaction(&db, &schema).await;
+        assert!(matches!(
+            SeaOrmSecurityEpochStore::advance(&writer, "rewritten", Utc::now()).await,
+            Err(SecurityEpochStoreError::AdvanceEffectMismatch)
+        ));
+        assert_eq!(SeaOrmSecurityEpochStore::current(&writer).await.unwrap(), GlobalSecurityEpoch(1));
+        writer.rollback().await.unwrap();
+        let cleanup = transaction(&db, &schema).await;
+        cleanup.execute_unprepared("DROP TRIGGER rewrite_epoch ON module_security_epoch; DROP FUNCTION rewrite_epoch()")
+            .await.unwrap();
+        cleanup.commit().await.unwrap();
 
         // Even read admission must not wait on a conflicting DDL lock
         // while earlier slug and authority fences are held.
