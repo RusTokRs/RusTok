@@ -825,9 +825,11 @@ mod tests {
 
     #[tokio::test]
     async fn native_dispatch_requires_explicit_coherent_http_admission() {
+        use super::{RustokSettings, ServerAuthRuntime, ServerRuntimeContext};
         use crate::extractors::auth::HttpUserAdmission;
+        use axum::{middleware as axum_middleware, routing::post};
         use rustok_api::{AuthContext, AuthContextExtension};
-        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
         use uuid::Uuid;
 
         let runtime = ServerAuthRuntime::without_auth(ServerRuntimeContext::new(
