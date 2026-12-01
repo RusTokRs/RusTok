@@ -1272,3 +1272,16 @@ provenance. Downgrade drops that provenance; re-upgrade marks historical
 matches inferred. This is not proof of broker truth or a privilege boundary.
 Drain writers before upgrade. SQLite and PostgreSQL regression sources
 extended; compilation, migration execution and tests remain unrun.
+
+### Pre-transition intent readback (2026-12-01; source only)
+
+Capture the exact open intent or its absence under source ownership before
+any parent settlement mutation. Compare its full original projection again
+after the parent UPDATE, before closing it and checking the recorded
+outcome. Topology admission and primary confirmation independently preserve
+the live intent across checkpoint writes; intent admission also preserves
+existing primary attribution. Reject cross-trigger rewrites and roll back
+the entire transition; do not adopt a rewritten child as the expected state.
+No schema or wire change. SQLite fault-injection regression sources isolate
+runtime readback from structural guards across topology, confirmation,
+success, failure and unpublished release. Compilation and execution pending.
