@@ -348,6 +348,14 @@ is mutation authority.
   and evaluates current grants; it never restores a revoked grant row or role
   membership from an old receipt. Neither
   admission nor install assigns access implicitly.
+  The RBAC preview implementation verifies both exact key sets against
+  persisted definitions of one module and the epoch in one read snapshot.
+  Its version-2 receipt digest frames every identity field and diff bucket;
+  pre-v2 preview receipts must be regenerated before grant carry. The
+  definition-only schema cannot witness admission of a zero-key release:
+  automatic continuity approval for that case remains unavailable. Immutable
+  whole-release admission and the transition owner's commit-time conflict
+  fence remain separate implementation gates. Source regressions are unrun.
 - A first enable/add has an explicit absent/disabled serving baseline. Failure
   before activation leaves the installation disabled without a rollback
   attempt. An eligible regression after activation may contain it back to that

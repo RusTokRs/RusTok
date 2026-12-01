@@ -12,8 +12,8 @@ use rustok_api::{
     normalize_locale_tag,
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
-    TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, IsolationLevel,
+    Statement, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -244,21 +244,33 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
         &self,
         request: PermissionContinuityEvaluationRequest,
     ) -> Result<ArtifactPermissionContinuityReceipt, PortError> {
+        validate_continuity_identity(&request)?;
+        let pred_keys = continuity_keys(&request.predecessor_permissions)?;
+        let cand_keys = continuity_keys(&request.candidate_permissions)?;
+
+        // Observe vocabulary and watermark in one database snapshot. This is
+        // preview evidence, not the conflict fence required by grant carry.
+        let backend = self.db.get_database_backend();
+        let transaction = match backend {
+            DbBackend::Postgres => self.db
+                .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
+                .await,
+            DbBackend::Sqlite => self.db.begin().await,
+            _ => return Err(PortError::validation(
+                "rbac.artifact_permission_backend_unsupported",
+                format!("artifact permission catalog does not support {backend:?}"),
+            )),
+        }.map_err(storage_error)?;
+        let current_epoch = read_permission_invalidation_generation(&transaction)
+            .await
+            .map_err(storage_error)?;
+        verify_continuity_vocabulary(&transaction, &request, &pred_keys, &cand_keys).await?;
+        transaction.commit().await.map_err(storage_error)?;
+
         let candidate_fingerprint =
             compute_canonical_authorization_fingerprint(&request.candidate_permissions);
         let predecessor_fingerprint =
             compute_canonical_authorization_fingerprint(&request.predecessor_permissions);
-
-        let pred_keys: BTreeSet<String> = request
-            .predecessor_permissions
-            .iter()
-            .map(|p| p.key.clone())
-            .collect();
-        let cand_keys: BTreeSet<String> = request
-            .candidate_permissions
-            .iter()
-            .map(|p| p.key.clone())
-            .collect();
 
         let unchanged_keys: Vec<String> = pred_keys.intersection(&cand_keys).cloned().collect();
         let added_keys: Vec<String> = cand_keys.difference(&pred_keys).cloned().collect();
@@ -272,11 +284,11 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
             removed_dormant_keys: removed_dormant_keys.clone(),
         };
 
-        let current_epoch = read_permission_invalidation_generation(&self.db)
-            .await
-            .map_err(storage_error)?;
-
-        let approved = (candidate_fingerprint == predecessor_fingerprint)
+        // The current catalog stores definitions, not an admission witness
+        // for releases declaring zero keys. Absence alone cannot approve carry.
+        let approved = !pred_keys.is_empty()
+            && !cand_keys.is_empty()
+            && (candidate_fingerprint == predecessor_fingerprint)
             && added_keys.is_empty()
             && removed_dormant_keys.is_empty()
             && (current_epoch == request.expected_rbac_epoch);
@@ -304,6 +316,103 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
     }
 }
 
+fn validate_continuity_identity(
+    request: &PermissionContinuityEvaluationRequest,
+) -> Result<(), PortError> {
+    let invalid_digest = |digest: &str| {
+        digest.is_empty() || digest.trim() != digest || digest.chars().any(char::is_control)
+    };
+    if matches!(&request.scope, ArtifactPermissionScope::Tenant { tenant_id } if tenant_id.is_nil())
+        || invalid_digest(&request.predecessor_release_digest)
+        || invalid_digest(&request.candidate_release_digest)
+    {
+        return Err(PortError::validation(
+            "rbac.artifact_permission_continuity_invalid",
+            "continuity requires an explicit valid scope and release identities",
+        ));
+    }
+    Ok(())
+}
+
+fn continuity_keys(
+    permissions: &[ArtifactPermissionRegistration],
+) -> Result<BTreeSet<String>, PortError> {
+    let mut keys = BTreeSet::new();
+    for permission in permissions {
+        let key = &permission.key;
+        if key.is_empty()
+            || key.len() > MAX_PERMISSION_KEY_LENGTH
+            || key.trim() != key
+            || key.chars().any(char::is_control)
+            || !keys.insert(key.clone())
+        {
+            return Err(PortError::validation(
+                "rbac.artifact_permission_continuity_invalid",
+                "continuity permission keys must be nonempty, bounded and unique",
+            ));
+        }
+    }
+    Ok(keys)
+}
+
+async fn verify_continuity_vocabulary(
+    transaction: &DatabaseTransaction,
+    request: &PermissionContinuityEvaluationRequest,
+    predecessor: &BTreeSet<String>,
+    candidate: &BTreeSet<String>,
+) -> Result<(), PortError> {
+    let backend = transaction.get_database_backend();
+    let sql = match backend {
+        DbBackend::Postgres =>
+            "SELECT release_digest, module_slug, permission_key FROM rbac_artifact_release_permission_definitions WHERE release_digest IN ($1, $2)",
+        DbBackend::Sqlite =>
+            "SELECT release_digest, module_slug, permission_key FROM rbac_artifact_release_permission_definitions WHERE release_digest IN (?1, ?2)",
+        _ => return Err(PortError::validation(
+            "rbac.artifact_permission_backend_unsupported",
+            format!("artifact permission catalog does not support {backend:?}"),
+        )),
+    };
+    let rows = transaction.query_all_raw(Statement::from_sql_and_values(
+        backend,
+        sql,
+        vec![
+            request.predecessor_release_digest.clone().into(),
+            request.candidate_release_digest.clone().into(),
+        ],
+    )).await.map_err(storage_error)?;
+    let mut persisted_predecessor = BTreeSet::new();
+    let mut persisted_candidate = BTreeSet::new();
+    let mut owner: Option<String> = None;
+    for row in rows {
+        let release: String = row.try_get("", "release_digest").map_err(storage_error)?;
+        let module: String = row.try_get("", "module_slug").map_err(storage_error)?;
+        let key: String = row.try_get("", "permission_key").map_err(storage_error)?;
+        if module.trim().is_empty()
+            || !key.starts_with(&format!("{module}."))
+            || owner.as_ref().is_some_and(|existing| existing != &module)
+        {
+            return Err(PortError::conflict(
+                "rbac.artifact_permission_continuity_vocabulary_mismatch",
+                "continuity requires exact definitions of one admitted module",
+            ));
+        }
+        owner = Some(module);
+        if release == request.predecessor_release_digest {
+            persisted_predecessor.insert(key.clone());
+        }
+        if release == request.candidate_release_digest {
+            persisted_candidate.insert(key);
+        }
+    }
+    if &persisted_predecessor != predecessor || &persisted_candidate != candidate {
+        return Err(PortError::conflict(
+            "rbac.artifact_permission_continuity_vocabulary_mismatch",
+            "supplied permission keys do not match the admitted release definitions",
+        ));
+    }
+    Ok(())
+}
+
 fn compute_receipt_digest(
     scope: &ArtifactPermissionScope,
     predecessor_release_digest: &str,
@@ -313,26 +422,37 @@ fn compute_receipt_digest(
     approved: bool,
     diff: &ArtifactPermissionDiff,
 ) -> String {
-    let mut parts: Vec<&[u8]> = Vec::new();
+    fn append_field(encoded: &mut Vec<u8>, field: &[u8]) {
+        encoded.extend_from_slice(&(field.len() as u64).to_be_bytes());
+        encoded.extend_from_slice(field);
+    }
+
+    // Domain separation, field lengths and list counts prevent concatenation
+    // aliases across release identities, individual keys and diff buckets.
+    let mut encoded = b"rustok.artifact-permission-continuity.v2".to_vec();
     let scope_str = scope_key(scope);
-    parts.push(scope_str.as_bytes());
-    parts.push(predecessor_release_digest.as_bytes());
-    parts.push(candidate_release_digest.as_bytes());
-    parts.push(authorization_fingerprint.as_bytes());
-    let epoch_bytes = rbac_epoch.to_be_bytes();
-    parts.push(&epoch_bytes);
-    let approved_byte = if approved { &[1_u8] } else { &[0_u8] };
-    parts.push(approved_byte);
-    for key in &diff.unchanged_keys {
-        parts.push(key.as_bytes());
+    for field in [
+        scope_str.as_bytes(),
+        predecessor_release_digest.as_bytes(),
+        candidate_release_digest.as_bytes(),
+        authorization_fingerprint.as_bytes(),
+    ] {
+        append_field(&mut encoded, field);
     }
-    for key in &diff.added_keys {
-        parts.push(key.as_bytes());
+    encoded.extend_from_slice(&rbac_epoch.to_be_bytes());
+    encoded.push(u8::from(approved));
+    for keys in [
+        &diff.unchanged_keys,
+        &diff.modified_keys,
+        &diff.added_keys,
+        &diff.removed_dormant_keys,
+    ] {
+        encoded.extend_from_slice(&(keys.len() as u64).to_be_bytes());
+        for key in keys {
+            append_field(&mut encoded, key.as_bytes());
+        }
     }
-    for key in &diff.removed_dormant_keys {
-        parts.push(key.as_bytes());
-    }
-    let digest = rustok_api::digest::sha256_digest(&parts);
+    let digest = rustok_api::digest::sha256_digest(&[&encoded]);
     format!("sha256:{}", digest.encode_hex::<String>())
 }
 
@@ -855,6 +975,16 @@ mod tests {
         // Change ONLY display text/localizations in candidate
         cand_permissions[0].localizations[0].label = "Updated event label".to_string();
         cand_permissions[0].localizations[0].description = "New description".to_string();
+        for (digest, permissions) in [
+            ("1", &pred_permissions),
+            ("2", &cand_permissions),
+        ] {
+            catalog.admit_release_permissions(ReleasePermissionAdmissionRequest {
+                module_slug: "sample_module".into(),
+                release_digest: format!("sha256:{}", digest.repeat(64)),
+                permissions: permissions.clone(),
+            }).await.unwrap();
+        }
 
         let receipt = catalog
             .evaluate_permission_continuity(PermissionContinuityEvaluationRequest {
@@ -888,6 +1018,12 @@ mod tests {
             }],
         });
 
+        catalog.admit_release_permissions(ReleasePermissionAdmissionRequest {
+            module_slug: "sample_module".into(),
+            release_digest: format!("sha256:{}", "3".repeat(64)),
+            permissions: cand_permissions_modified.clone(),
+        }).await.unwrap();
+
         let receipt_modified = catalog
             .evaluate_permission_continuity(PermissionContinuityEvaluationRequest {
                 scope: ArtifactPermissionScope::Platform,
@@ -906,6 +1042,84 @@ mod tests {
             receipt_modified.diff.added_keys,
             vec!["sample_module.admin.delete"]
         );
+    }
+
+    #[test]
+    fn continuity_receipt_digest_frames_fields_and_all_diff_buckets() {
+        let digest = |pred: &str, cand: &str, diff: &ArtifactPermissionDiff| {
+            compute_receipt_digest(
+                &ArtifactPermissionScope::Platform, pred, cand, "fingerprint", 7, false, diff,
+            )
+        };
+        let empty = ArtifactPermissionDiff::default();
+        assert_ne!(digest("a", "bc", &empty), digest("ab", "c", &empty));
+        let split = ArtifactPermissionDiff {
+            unchanged_keys: vec!["mod.a".into(), "mod.b".into()],
+            ..Default::default()
+        };
+        let joined = ArtifactPermissionDiff {
+            unchanged_keys: vec!["mod.amod.b".into()],
+            ..Default::default()
+        };
+        assert_ne!(digest("a", "b", &split), digest("a", "b", &joined));
+        let added = ArtifactPermissionDiff {
+            added_keys: split.unchanged_keys.clone(),
+            ..Default::default()
+        };
+        let modified = ArtifactPermissionDiff {
+            modified_keys: split.unchanged_keys.clone(),
+            ..Default::default()
+        };
+        assert_ne!(digest("a", "b", &split), digest("a", "b", &added));
+        assert_ne!(digest("a", "b", &empty), digest("a", "b", &modified));
+    }
+
+    #[tokio::test]
+    async fn continuity_rejects_unadmitted_or_incomplete_vocabulary() {
+        let database = Database::connect("sqlite::memory:").await.unwrap();
+        migrate_catalog(&database).await;
+        let catalog = RbacArtifactPermissionCatalog::new(database);
+        let request = PermissionContinuityEvaluationRequest {
+            scope: ArtifactPermissionScope::Platform,
+            predecessor_release_digest: format!("sha256:{}", "1".repeat(64)),
+            candidate_release_digest: format!("sha256:{}", "2".repeat(64)),
+            predecessor_permissions: sample_permissions(),
+            candidate_permissions: sample_permissions(),
+            expected_rbac_epoch: 0,
+        };
+        let error = catalog.evaluate_permission_continuity(request.clone()).await.unwrap_err();
+        assert_eq!(error.code, "rbac.artifact_permission_continuity_vocabulary_mismatch");
+
+        let mut empty = request.clone();
+        empty.predecessor_permissions.clear();
+        empty.candidate_permissions.clear();
+        assert!(!catalog.evaluate_permission_continuity(empty.clone()).await.unwrap().approved);
+
+        for release_digest in [&request.predecessor_release_digest, &request.candidate_release_digest] {
+            catalog.admit_release_permissions(ReleasePermissionAdmissionRequest {
+                module_slug: "sample_module".into(),
+                release_digest: release_digest.clone(),
+                permissions: sample_permissions(),
+            }).await.unwrap();
+        }
+        assert!(catalog.evaluate_permission_continuity(request.clone()).await.unwrap().approved);
+        assert!(catalog.evaluate_permission_continuity(empty).await.is_err());
+
+        let mut duplicate = request.clone();
+        duplicate.candidate_permissions.extend(sample_permissions());
+        assert_eq!(
+            catalog.evaluate_permission_continuity(duplicate).await.unwrap_err().code,
+            "rbac.artifact_permission_continuity_invalid",
+        );
+        let mut nil_scope = request.clone();
+        nil_scope.scope = ArtifactPermissionScope::Tenant { tenant_id: Uuid::nil() };
+        assert_eq!(
+            catalog.evaluate_permission_continuity(nil_scope).await.unwrap_err().code,
+            "rbac.artifact_permission_continuity_invalid",
+        );
+        let mut stale = request;
+        stale.expected_rbac_epoch = 1;
+        assert!(!catalog.evaluate_permission_continuity(stale).await.unwrap().approved);
     }
 
     #[tokio::test]

@@ -91,7 +91,9 @@ pub struct PermissionContinuityEvaluationRequest {
     pub expected_rbac_epoch: u64,
 }
 
-/// Bound continuity receipt certifying authorization fingerprint and epoch compatibility.
+/// Bound continuity preview receipt for admitted vocabulary and epoch compatibility.
+/// Approval is an observation, not a grant or transaction-spanning revocation fence.
+/// The transition owner must revalidate under its conflict fence.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactPermissionContinuityReceipt {
     pub scope: ArtifactPermissionScope,
@@ -119,7 +121,9 @@ pub trait ArtifactPermissionRegistrationPort: Send + Sync {
         request: ScopedPermissionProjectionRequest,
     ) -> Result<(), PortError>;
 
-    /// Evaluates continuity across releases, computing permission diffs and authorization fingerprint.
+    /// Evaluates continuity against admitted release definitions and the durable RBAC epoch.
+    /// An absent zero-key admission witness cannot authorize automatic grant carry.
+    /// Receipt digests are versioned by domain; regenerate older previews before carry.
     async fn evaluate_permission_continuity(
         &self,
         request: PermissionContinuityEvaluationRequest,

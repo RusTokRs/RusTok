@@ -169,6 +169,21 @@ has not taken the higher UUID, in both former orders. Compilation is pending.
 - Uncertain-outcome recovery: Crash-safe idempotent projections; transaction rollback restores canonical schema.
 - Responsible module owner: Platform RBAC Owner
 
+## Artifact continuity preview (source verification pending)
+
+Artifact continuity preview checks both supplied key sets against the exact
+persisted release vocabulary of one module and observes the durable watermark
+in the same read snapshot (PostgreSQL repeatable read or SQLite transaction).
+Unknown or incomplete nonempty vocabulary, cross-module definitions and
+duplicate input keys fail closed. Empty definitions alone are not evidence of
+admission, so a zero-key release cannot automatically approve grant carry.
+The v2 receipt digest domain-separates and length-frames identity fields and
+all four diff buckets. Regenerate pre-v2 preview receipts before carry; no
+schema or wire-field change. This is not a commit-time fence, a proof of
+immutable whole-release admission, or a zero-key admission witness. The
+transition owner must still acquire the RBAC conflict fence and revalidate
+the epoch and exact vocabulary. Source regressions are unrun.
+
 ## Current role ownership verification
 
 Role-mutation facts and persisted continuity checks now belong to

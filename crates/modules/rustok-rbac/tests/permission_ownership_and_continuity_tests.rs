@@ -237,11 +237,24 @@ async fn test_permission_continuity_evaluates_approval_and_diff() {
         }],
     });
 
+    let predecessor_release_digest = format!("sha256:{}", "1".repeat(64));
+    let candidate_release_digest = format!("sha256:{}", "2".repeat(64));
+    for (release_digest, permissions) in [
+        (&predecessor_release_digest, &pred),
+        (&candidate_release_digest, &cand),
+    ] {
+        catalog.admit_release_permissions(ReleasePermissionAdmissionRequest {
+            module_slug: "mod".into(),
+            release_digest: release_digest.clone(),
+            permissions: permissions.clone(),
+        }).await.unwrap();
+    }
+
     let receipt = catalog
         .evaluate_permission_continuity(PermissionContinuityEvaluationRequest {
             scope: ArtifactPermissionScope::Platform,
-            predecessor_release_digest: "sha256:pred".to_string(),
-            candidate_release_digest: "sha256:cand".to_string(),
+            predecessor_release_digest,
+            candidate_release_digest,
             predecessor_permissions: pred,
             candidate_permissions: cand,
             expected_rbac_epoch: 0,
