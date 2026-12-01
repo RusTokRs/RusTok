@@ -839,6 +839,15 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   replacement preserving the proving session. Compilation/runtime unrun;
   mounted transport and PostgreSQL contention evidence remain pending.
 
+- Refresh history birth authority: `m20261201_000003_own_session_history_birth` moves
+  history insertion into the digest UPDATE effect on both databases. Reject
+  new session predecessor projections and standalone fabricated/duplicate
+  history, require complete legacy projection evidence at cutover, and
+  roll back the rotation if history creation fails. Stop older refresh
+  writers before migrating; source tests cover rollback, failed history
+  insert, duplicate and fabricated evidence. Runtime/upgrade verification
+  and audit of non-projected historical evidence remain pending.
+
 - Session rotation storage integrity: additive Auth migration
   `m20261201_000002_guard_session_rotation_effect` rejects digest changes
   without exact outgoing history, out-of-lifetime rotation timestamps,

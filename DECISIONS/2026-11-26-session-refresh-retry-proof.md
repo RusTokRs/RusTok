@@ -320,3 +320,24 @@ the admission authority. Existing rows are not rewritten or silently
 repaired. Legacy projection validation, restricting history births and
 retention verification remain separate work. Migration downgrade is refused;
 SQLite/PostgreSQL source regressions are unrun.
+
+## History birth authority (2026-12-01)
+
+Auth migration `m20261201_000003_own_session_history_birth` supersedes the
+application-insert portion of the preceding rotation contract. The exact
+session digest UPDATE is the sole ordinary source of new history; its
+AFTER UPDATE trigger emits the outgoing digest and the checked predecessor
+timestamp. History birth must match the installed projection, and a new
+session may not claim any predecessor. Cutover locks both tables, rejects
+overlap between current and retained history digests and missing/mismatched
+previous projections. Existing unprojected historical rows cannot be
+authenticated retroactively; no automatic deletion or repair is performed.
+
+History emission failure aborts the UPDATE and its digest witness; a
+rolled-back rotation consumes no new history. PostgreSQL uses NOWAIT
+relation/parent fences; SQLite asserts the emitted effect in the same
+statement, including under outer conflict policies. The prior expiry,
+terminal-state and projection guards remain. Stop older refresh writers
+before migrating and deploy the matching host before resuming traffic.
+Downgrade is refused. This is not a trusted wall-clock or SQL authorization
+boundary. Source regressions authored, unrun.

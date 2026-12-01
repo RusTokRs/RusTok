@@ -1375,6 +1375,22 @@ The checked application clock and authorized owner transaction remain
 mandatory. Migration preserves existing rows; SQLite and PostgreSQL source
 regressions are authored, unrun.
 
+Migration `m20261201_000003_own_session_history_birth` makes the outgoing history
+birth a mandatory effect of the exact digest UPDATE, rather than a separate
+application INSERT. Existing structural checks remain; new session births
+cannot carry a predecessor projection, and a history INSERT must match
+the newly installed predecessor and must not already exist. Cutover
+rejects current/history digest overlap or an unmatched retained predecessor
+projection, without silently creating evidence. The owner performs one
+session UPDATE; failure or rollback of history creation rolls back the
+rotation and its digest witness. PostgreSQL uses nonwaiting relation/parent
+checks; SQLite verifies the required effect even under outer conflict
+policies. Stop older refresh writers before applying this migration and
+deploy the matching application before resuming refresh. Historical
+non-projected evidence cannot be authenticated retroactively; structural
+checks do not prove wall-clock freshness or authorization. Source tests
+unrun.
+
 ## OAuth consent revocation retry admission
 
 The authenticated host revokes consent under its existing app/user/session

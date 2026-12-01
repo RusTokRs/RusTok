@@ -1363,14 +1363,8 @@ impl AuthLifecycleService {
             let expires_at =
                 Self::session_expiration(now, config.refresh_expiration)?.min(absolute_deadline);
             let replaced_token_hash = session.token_hash.clone();
-            session_refresh_history::ActiveModel {
-                token_hash: Set(replaced_token_hash.clone()),
-                session_id: Set(session_id),
-                rotated_at: Set(Some(now.into())),
-            }
-            .insert(&txn)
-            .await
-            .map_err(AuthLifecycleError::from)?;
+            // The session UPDATE owns outgoing history creation through
+            // the Auth migration's atomic rotation-effect trigger.
             let materialize_absolute_deadline = session.absolute_expires_at.is_none();
             let mut session_model: sessions::ActiveModel = session.into();
             session_model.token_hash = Set(new_token_hash);
@@ -2357,6 +2351,31 @@ mod tests {
         history.update(&tx).await.unwrap();
         tx.execute_unprepared(&trigger).await.unwrap();
         tx.commit().await.unwrap();
+    }
+
+    // Fixtures use the same storage rotation effect as production, even
+    // when deliberately constructing historical or future clock evidence.
+    async fn rotated_session_fixture(
+        db: &sea_orm::DatabaseConnection,
+        user: &users::Model,
+        previous_digest: String,
+        current_digest: String,
+        at: chrono::DateTime<Utc>,
+    ) -> sessions::Model {
+        let mut birth = sessions::ActiveModel::new(
+            user.tenant_id, user.id, previous_digest.clone(),
+            Utc::now() + Duration::hours(1), None, None,
+        );
+        birth.created_at = Set((at.min(Utc::now()) - Duration::minutes(1)).into());
+        birth.updated_at = birth.created_at.clone();
+        let original = birth.insert(db).await.expect("session birth");
+        let mut next: sessions::ActiveModel = original.into();
+        next.token_hash = Set(current_digest);
+        next.previous_token_hash = Set(Some(previous_digest));
+        next.previous_token_revoked_at = Set(Some(at.into()));
+        next.last_used_at = Set(Some(at.into()));
+        next.updated_at = Set(at.into());
+        next.update(db).await.expect("fixture rotation")
     }
 
     fn test_auth_config(
@@ -4017,17 +4036,9 @@ mod tests {
             .await
             .expect("user");
         let old_hash = hash_refresh_token("previous-logout-cookie");
-        let mut model = sessions::ActiveModel::new(
-            tenant.id,
-            user.id,
-            hash_refresh_token("new-active-cookie"),
-            Utc::now() + Duration::hours(1),
-            None,
-            None,
-        );
-        model.previous_token_hash = Set(Some(old_hash.clone()));
-        model.previous_token_revoked_at = Set(Some(Utc::now().into()));
-        let session = model.insert(&db).await.expect("session");
+        let session = rotated_session_fixture(
+            &db, &user, old_hash.clone(), hash_refresh_token("new-active-cookie"), Utc::now(),
+        ).await;
 
         let tx = db.begin().await.expect("transaction");
         assert!(
@@ -4215,25 +4226,10 @@ mod tests {
         .insert(&db)
         .await
         .unwrap();
-        let actual = sessions::ActiveModel::new(
-            tenant.id,
-            user.id,
-            hash_refresh_token(&current),
-            Utc::now() + Duration::hours(1),
-            None,
-            None,
-        )
-        .insert(&db)
-        .await
-        .unwrap();
-        session_refresh_history::ActiveModel {
-            token_hash: Set(hash_refresh_token(&previous)),
-            session_id: Set(actual.id),
-            rotated_at: Set(Some((Utc::now() - Duration::seconds(60)).into())),
-        }
-        .insert(&db)
-        .await
-        .unwrap();
+        let actual = rotated_session_fixture(
+            &db, &user, hash_refresh_token(&previous), hash_refresh_token(&current),
+            Utc::now() - Duration::seconds(60),
+        ).await;
         let config = test_auth_config("lineage-secret", 600, 3600);
         let runtime =
             ServerRuntimeContext::new(db.clone(), crate::common::RustokSettings::default());
@@ -4347,25 +4343,10 @@ mod tests {
             .expect("user");
         let previous_token = "refresh-token-inside-grace";
         let current_token = "current-refresh-token-inside-grace";
-        let mut session = sessions::ActiveModel::new(
-            tenant.id,
-            user.id,
-            hash_refresh_token(current_token),
-            Utc::now() + Duration::hours(1),
-            None,
-            None,
-        );
-        session.previous_token_hash = Set(Some(hash_refresh_token(previous_token)));
-        session.previous_token_revoked_at = Set(Some((Utc::now() - Duration::seconds(5)).into()));
-        let session = session.insert(&db).await.expect("session");
-        session_refresh_history::ActiveModel {
-            token_hash: Set(hash_refresh_token(previous_token)),
-            session_id: Set(session.id),
-            rotated_at: Set(Some((Utc::now() - Duration::seconds(5)).into())),
-        }
-        .insert(&db)
-        .await
-        .expect("historical rotation");
+        let session = rotated_session_fixture(
+            &db, &user, hash_refresh_token(previous_token), hash_refresh_token(current_token),
+            Utc::now() - Duration::seconds(5),
+        ).await;
         let config = test_auth_config("refresh-grace-secret", 600, 3600);
 
         let result = AuthLifecycleService::refresh_with_config_db(
@@ -4409,25 +4390,10 @@ mod tests {
             .expect("user");
         let previous_token = "refresh-token-after-grace";
         let current_token = "current-refresh-token-after-grace";
-        let mut session = sessions::ActiveModel::new(
-            tenant.id,
-            user.id,
-            hash_refresh_token(current_token),
-            Utc::now() + Duration::hours(1),
-            None,
-            None,
-        );
-        session.previous_token_hash = Set(Some(hash_refresh_token(previous_token)));
-        session.previous_token_revoked_at = Set(Some((Utc::now() - Duration::seconds(60)).into()));
-        let session = session.insert(&db).await.expect("session");
-        session_refresh_history::ActiveModel {
-            token_hash: Set(hash_refresh_token(previous_token)),
-            session_id: Set(session.id),
-            rotated_at: Set(Some((Utc::now() - Duration::seconds(60)).into())),
-        }
-        .insert(&db)
-        .await
-        .expect("historical rotation");
+        let session = rotated_session_fixture(
+            &db, &user, hash_refresh_token(previous_token), hash_refresh_token(current_token),
+            Utc::now() - Duration::seconds(60),
+        ).await;
         let config = test_auth_config("refresh-reuse-secret", 600, 3600);
 
         let result = AuthLifecycleService::refresh_with_config_db(
@@ -4472,25 +4438,10 @@ mod tests {
             .expect("user");
         let previous_token = "refresh-token-revocation-failure";
         let current_token = "current-refresh-token-revocation-failure";
-        let mut session = sessions::ActiveModel::new(
-            tenant.id,
-            user.id,
-            hash_refresh_token(current_token),
-            Utc::now() + Duration::hours(1),
-            None,
-            None,
-        );
-        session.previous_token_hash = Set(Some(hash_refresh_token(previous_token)));
-        session.previous_token_revoked_at = Set(Some((Utc::now() - Duration::seconds(60)).into()));
-        let session = session.insert(&db).await.expect("session");
-        session_refresh_history::ActiveModel {
-            token_hash: Set(hash_refresh_token(previous_token)),
-            session_id: Set(session.id),
-            rotated_at: Set(Some((Utc::now() - Duration::seconds(60)).into())),
-        }
-        .insert(&db)
-        .await
-        .expect("historical rotation");
+        let session = rotated_session_fixture(
+            &db, &user, hash_refresh_token(previous_token), hash_refresh_token(current_token),
+            Utc::now() - Duration::seconds(60),
+        ).await;
 
         db.execute_unprepared(
             "CREATE TRIGGER fail_refresh_reuse_revocation
@@ -4672,25 +4623,9 @@ mod tests {
         let current = "a1".repeat(32);
         let previous = "b2".repeat(32);
         let future = Utc::now() + Duration::minutes(1);
-        let mut model = sessions::ActiveModel::new(
-            tenant.id,
-            user.id,
-            hash_refresh_token(&current),
-            Utc::now() + Duration::hours(1),
-            None,
-            None,
-        );
-        model.previous_token_hash = Set(Some(hash_refresh_token(&previous)));
-        model.previous_token_revoked_at = Set(Some(future.into()));
-        let session = model.insert(&db).await.unwrap();
-        session_refresh_history::ActiveModel {
-            token_hash: Set(hash_refresh_token(&previous)),
-            session_id: Set(session.id),
-            rotated_at: Set(Some(future.into())),
-        }
-        .insert(&db)
-        .await
-        .unwrap();
+        let session = rotated_session_fixture(
+            &db, &user, hash_refresh_token(&previous), hash_refresh_token(&current), future,
+        ).await;
         let config = test_auth_config("future-rotation-secret", 600, 3600);
         let result = AuthLifecycleService::refresh_with_config_db(
             &db,
@@ -5770,17 +5705,10 @@ mod tests {
             .expect("user");
 
         let old_cookie = "cookie-before-rotation";
-        let mut active = sessions::ActiveModel::new(
-            tenant.id,
-            user.id,
-            hash_refresh_token("new-cookie-not-yet-received"),
-            Utc::now() + Duration::hours(1),
-            None,
-            None,
-        );
-        active.previous_token_hash = Set(Some(hash_refresh_token(old_cookie)));
-        active.previous_token_revoked_at = Set(Some(Utc::now().into()));
-        let session = active.insert(&db).await.expect("rotated session");
+        let session = rotated_session_fixture(
+            &db, &user, hash_refresh_token(old_cookie),
+            hash_refresh_token("new-cookie-not-yet-received"), Utc::now(),
+        ).await;
 
         let runtime =
             ServerRuntimeContext::new(db.clone(), crate::common::RustokSettings::default());
