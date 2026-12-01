@@ -458,10 +458,12 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         &self,
         context: &AuthLifecycleContext,
     ) -> Result<(), AuthLifecycleMutationError> {
+        let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::logout_runtime(
             &self.runtime_ctx,
             context.tenant_id,
-            Self::require_direct_session_id(context)?,
+            user_id,
+            authority,
         )
         .await
         .map_err(map_lifecycle_error)

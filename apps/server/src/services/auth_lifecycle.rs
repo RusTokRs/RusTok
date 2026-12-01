@@ -1827,81 +1827,85 @@ impl AuthLifecycleService {
             });
         }
 
-        let user_id = session.user_id;
-        let now = Utc::now();
-        let mut session_model: sessions::ActiveModel = session.into();
-        session_model.revoked_at = Set(Some(now.into()));
-        session_model
-            .update(&txn)
-            .await
-            .map_err(AuthLifecycleError::from)?;
-
-        Self::publish_user_event_in_tx(
-            ctx,
-            &txn,
-            tenant_id,
-            user_id,
-            DomainEvent::UserLoggedOut { user_id },
-        )
-        .await?;
+        Self::persist_logout_in_tx(ctx, &txn, session).await?;
         txn.commit().await.map_err(AuthLifecycleError::from)?;
         Ok(())
     }
 
-    /// Revoke the current session (logout).
+    /// Revoke the exact direct session admitted by the host. This protective
+    /// operation never discovers an actor from a caller-selected session ID.
     pub async fn logout_runtime(
         ctx: &ServerRuntimeContext,
         tenant_id: uuid::Uuid,
-        session_id: uuid::Uuid,
-    ) -> std::result::Result<(), AuthLifecycleError> {
-        Self::logout_db(ctx, tenant_id, session_id).await
+        user_id: uuid::Uuid,
+        authority: CredentialAuthority,
+    ) -> Result<(), AuthLifecycleError> {
+        let CredentialAuthority::DirectSession { session_id, .. } = authority else {
+            return Err(AuthLifecycleError::InvalidCredentials);
+        };
+        if session_id.is_nil() || user_id.is_nil() {
+            return Err(AuthLifecycleError::InvalidCredentials);
+        }
+        Self::logout_db(ctx, tenant_id, user_id, session_id).await
     }
 
     async fn logout_db(
         ctx: &ServerRuntimeContext,
         tenant_id: uuid::Uuid,
+        user_id: uuid::Uuid,
         session_id: uuid::Uuid,
-    ) -> std::result::Result<(), AuthLifecycleError> {
+    ) -> Result<(), AuthLifecycleError> {
         let db = ctx.db();
-        let Some(observed) = sessions::Entity::find_by_id(session_id)
+        // Preserve the unknown/revoked no-op without permitting a foreign
+        // session ID to choose which user's mutation lock we acquire.
+        let observed = sessions::Entity::find_by_id(session_id)
             .filter(sessions::Column::TenantId.eq(tenant_id))
-            .filter(sessions::Column::RevokedAt.is_null())
-            .one(db).await.map_err(AuthLifecycleError::from)?
-        else {
+            .one(db).await?;
+        let Some(observed) = observed else {
             return Ok(());
         };
+        if observed.user_id != user_id {
+            return Err(AuthLifecycleError::InvalidCredentials);
+        }
+        if observed.revoked_at.is_some() {
+            return Ok(());
+        }
+
         let tx = db.begin().await.map_err(AuthLifecycleError::from)?;
-        if Self::lock_user_for_mutation(&tx, tenant_id, observed.user_id)
-            .await.map_err(AuthLifecycleError::from)?.is_none() {
+        if Self::lock_user_for_mutation(&tx, tenant_id, user_id).await?.is_none() {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Ok(());
         }
         let session = Self::find_session_by_id_for_update_in_tx(&tx, tenant_id, session_id)
-            .await?.filter(|session| session.user_id == observed.user_id);
-
-        // Logout stays idempotent: an unknown or already-revoked
-        // session is a successful no-op and emits no event.
-        if let Some(session) = session {
-            let user_id = session.user_id;
-            let now = Utc::now();
-            let mut session_model: sessions::ActiveModel = session.into();
-            session_model.revoked_at = Set(Some(now.into()));
-            session_model
-                .update(&tx)
-                .await
-                .map_err(AuthLifecycleError::from)?;
-            Self::publish_user_event_in_tx(
-                ctx,
-                &tx,
-                tenant_id,
-                user_id,
-                DomainEvent::UserLoggedOut { user_id },
-            )
             .await?;
+        if let Some(session) = session {
+            if session.user_id != user_id {
+                return Err(AuthLifecycleError::InvalidCredentials);
+            }
+            // No active-tenant, account-revision or expiry gate here:
+            // once admitted, logout only reduces the exact session authority.
+            Self::persist_logout_in_tx(ctx, &tx, session).await?;
         }
 
         tx.commit().await.map_err(AuthLifecycleError::from)?;
         Ok(())
+    }
+
+    async fn persist_logout_in_tx(
+        ctx: &ServerRuntimeContext,
+        tx: &DatabaseTransaction,
+        session: sessions::Model,
+    ) -> Result<(), AuthLifecycleError> {
+        let tenant_id = session.tenant_id;
+        let user_id = session.user_id;
+        let now = Utc::now();
+        let mut active: sessions::ActiveModel = session.into();
+        active.revoked_at = Set(Some(now.into()));
+        active.updated_at = Set(now.into());
+        active.update(tx).await?;
+        Self::publish_user_event_in_tx(
+            ctx, tx, tenant_id, user_id, DomainEvent::UserLoggedOut { user_id },
+        ).await
     }
 
     /// List active sessions for a user, newest first (max `limit`).
@@ -5488,37 +5492,22 @@ mod tests {
         .await
         .expect("create session");
 
-        // Exercise the same revocation predicate as logout_db and verify idempotency.
-        let result = sessions::Entity::update_many()
-            .col_expr(
-                sessions::Column::RevokedAt,
-                sea_orm::sea_query::Expr::value(now),
-            )
-            .filter(sessions::Column::TenantId.eq(tenant.id))
-            .filter(sessions::Column::Id.eq(session.id))
-            .filter(sessions::Column::RevokedAt.is_null())
-            .exec(&db)
-            .await
-            .expect("update succeeded");
-
-        assert_eq!(result.rows_affected, 1, "session should be revoked");
-
-        // A second call on already-revoked session should affect 0 rows (idempotent)
-        let result2 = sessions::Entity::update_many()
-            .col_expr(
-                sessions::Column::RevokedAt,
-                sea_orm::sea_query::Expr::value(now),
-            )
-            .filter(sessions::Column::TenantId.eq(tenant.id))
-            .filter(sessions::Column::Id.eq(session.id))
-            .filter(sessions::Column::RevokedAt.is_null())
-            .exec(&db)
-            .await
-            .expect("second update succeeded");
-
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        let authority = revocation_authority(&user, session.id);
+        AuthLifecycleService::logout_runtime(
+            &ctx, tenant.id, user.id, authority.clone(),
+        ).await.expect("logout");
+        let revoked = sessions::Entity::find_by_id(session.id)
+            .one(&db).await.expect("read revoked").expect("session");
+        assert_eq!(revoked.revoked_at, Some(revoked.updated_at));
+        assert!(revoked.revoked_at.is_some());
+        AuthLifecycleService::logout_runtime(
+            &ctx, tenant.id, user.id, authority,
+        ).await.expect("repeated logout");
         assert_eq!(
-            result2.rows_affected, 0,
-            "already-revoked session is skipped"
+            sessions::Entity::find_by_id(session.id)
+                .one(&db).await.expect("read repeat").expect("session"),
+            revoked,
         );
     }
 
@@ -5549,6 +5538,7 @@ mod tests {
         AuthLifecycleService::logout_db(
             &ServerRuntimeContext::new(db.clone(), Default::default()),
             tenant.id,
+            user.id,
             session.id,
         )
         .await
@@ -5569,6 +5559,7 @@ mod tests {
         AuthLifecycleService::logout_db(
             &ServerRuntimeContext::new(db.clone(), Default::default()),
             tenant.id,
+            user.id,
             session.id,
         )
         .await
@@ -5579,6 +5570,62 @@ mod tests {
             .expect("read session after repeated logout")
             .expect("session remains present");
         assert_eq!(after_repeat.revoked_at, Some(revoked_at));
+    }
+
+    #[tokio::test]
+    async fn logout_binds_actor_and_remains_protective_after_admission() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Logout authority", "logout-authority")
+            .insert(&db).await.expect("tenant");
+        let owner = users::ActiveModel::new(tenant.id, "logout-owner@example.com", "hash")
+            .insert(&db).await.expect("owner");
+        let other = users::ActiveModel::new(tenant.id, "logout-other@example.com", "hash")
+            .insert(&db).await.expect("other user");
+        let session = sessions::ActiveModel::new(
+            tenant.id, owner.id, hash_refresh_token("logout-authority-token"),
+            Utc::now() - Duration::minutes(1), None, None,
+        ).insert(&db).await.expect("expired session");
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+
+        let wrong_actor = AuthLifecycleService::logout_runtime(
+            &ctx, tenant.id, other.id, revocation_authority(&other, session.id),
+        ).await;
+        assert!(matches!(wrong_actor, Err(AuthLifecycleError::InvalidCredentials)));
+        let internal = AuthLifecycleService::logout_runtime(
+            &ctx, tenant.id, owner.id, rustok_auth::CredentialAuthority::TrustedInternal,
+        ).await;
+        assert!(matches!(internal, Err(AuthLifecycleError::InvalidCredentials)));
+        let unchanged = sessions::Entity::find_by_id(session.id)
+            .one(&db).await.expect("read session").expect("session");
+        assert_eq!(unchanged, session);
+
+        let mut inactive: tenants::ActiveModel = tenant.clone().into();
+        inactive.is_active = Set(false);
+        inactive.update(&db).await.expect("disable tenant");
+        let mut inactive_owner: users::ActiveModel = owner.clone().into();
+        inactive_owner.status = Set(UserStatus::Inactive);
+        inactive_owner.update(&db).await.expect("disable owner");
+        // Simulate time passing and account state changing after admission.
+        let admitted = rustok_auth::CredentialAuthority::DirectSession {
+            session_id: session.id,
+            expires_at: Utc::now() - Duration::seconds(1),
+            recovery_revision: owner.recovery_revision,
+        };
+        AuthLifecycleService::logout_runtime(
+            &ctx, tenant.id, owner.id, admitted.clone(),
+        ).await.expect("protective logout");
+        let revoked = sessions::Entity::find_by_id(session.id)
+            .one(&db).await.expect("read revoked").expect("session");
+        assert!(revoked.revoked_at.is_some());
+        assert_eq!(revoked.revoked_at, Some(revoked.updated_at));
+        AuthLifecycleService::logout_runtime(
+            &ctx, tenant.id, owner.id, admitted,
+        ).await.expect("idempotent logout");
+        assert_eq!(
+            sessions::Entity::find_by_id(session.id)
+                .one(&db).await.expect("read repeat").expect("session"),
+            revoked,
+        );
     }
 
     #[tokio::test]

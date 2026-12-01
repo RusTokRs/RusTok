@@ -829,6 +829,16 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   replacement preserving the proving session. Compilation/runtime unrun;
   mounted transport and PostgreSQL contention evidence remain pending.
 
+- GraphQL logout authority: bind exact admitted direct-session evidence at
+  the lifecycle provider, carry the actor to ID logout, and reject foreign
+  ownership before and after the user fence. Protective logout remains
+  independent of final issuance/admission gates; expiry, account mutation
+  and tenant deactivation after admission do not prevent revocation.
+  Both logout paths share the transactional timestamp/event transition.
+  Regressions exercise the owner rather than duplicated SQL and cover
+  ownership, expired/disabled state and repeat logout. Runtime and mounted
+  transport evidence remain pending.
+
 - Self-service session revocation authority: single and all-other-session
   revocation share the direct-session transport binding, user fence,
   original recovery revision and access ceiling through the final commit

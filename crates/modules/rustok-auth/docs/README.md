@@ -766,6 +766,15 @@ after admission. This applies to bearer-authorized commands, not logout,
 refresh replay cleanup or OAuth RFC 7009 revocation, which retain independent
 protective semantics. Source regressions authored, unrun.
 
+GraphQL logout now binds the direct session to the exact admitted host
+scope and passes the admitted actor to the lifecycle owner. ID logout never
+selects a different user from the supplied session ID; a foreign owner is
+rejected before mutation. After admission the exact session may be revoked
+despite expiry, account revision changes or inactive tenant/user. Both ID and
+refresh-token logout share the same transactional event and revocation
+timestamp write. Unknown/revoked no-op and expected-ID digest/history
+contracts are unchanged. Source regressions authored, unrun.
+
 Direct registration, login and refresh preserve final tenant-admission denial
 across transports: REST returns not found; the lifecycle port returns
 `TenantUnavailable`, which GraphQL maps to a generic `NOT_FOUND` without
