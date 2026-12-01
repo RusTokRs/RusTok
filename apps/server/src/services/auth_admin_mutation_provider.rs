@@ -610,14 +610,14 @@ impl ServerAuthAdminMutationProvider {
         tenant_id: Uuid,
         actor_id: Uuid,
         installation: &rustok_modules::InstalledModuleArtifact,
-    ) -> Result<Vec<String>, AuthAdminMutationError> {
+    ) -> Result<(Vec<String>, u64), AuthAdminMutationError> {
         self.prepare_artifact_effect_authority().await?;
         let tx = self.db.begin().await.map_err(internal_admin_error)?;
-        let (keys, _) = self
+        let (keys, generation, _) = self
             .lock_artifact_runtime_permission_keys_on(&tx, tenant_id, actor_id, installation, None)
             .await?;
         tx.commit().await.map_err(internal_admin_error)?;
-        Ok(keys)
+        Ok((keys, generation))
     }
 
     pub(crate) async fn prepare_artifact_effect_authority(
@@ -635,7 +635,7 @@ impl ServerAuthAdminMutationProvider {
         actor_id: Uuid,
         installation: &rustok_modules::InstalledModuleArtifact,
         composition: Option<&rustok_modules::ModuleCompositionIdentity>,
-    ) -> Result<(Vec<String>, chrono::DateTime<chrono::Utc>), AuthAdminMutationError> {
+    ) -> Result<(Vec<String>, u64, chrono::DateTime<chrono::Utc>), AuthAdminMutationError> {
         let context = bind_admin_context(tenant_id, actor_id, AuthPrincipalKind::DirectUser, None)?;
         let scope = match &installation.scope {
             rustok_modules::ModuleInstallationScope::Platform => {
@@ -670,7 +670,7 @@ impl ServerAuthAdminMutationProvider {
         rustok_rbac::lock_actor_role_grants_on(tx, tenant_id, actor_id)
             .await
             .map_err(internal_admin_error)?;
-        let keys = rustok_rbac::SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
+        let (keys, generation) = rustok_rbac::SeaOrmArtifactPermissionAuthorizer::authorized_keys_with_generation_on(
             tx,
             tenant_id,
             actor_id,
@@ -683,7 +683,7 @@ impl ServerAuthAdminMutationProvider {
         .map_err(internal_admin_error)?;
         self.ensure_user_admin_credential_deadline(tx, Some(deadline))
             .await?;
-        Ok((keys, deadline))
+        Ok((keys, generation, deadline))
     }
 
     pub(crate) async fn check_artifact_effect_deadline_on(

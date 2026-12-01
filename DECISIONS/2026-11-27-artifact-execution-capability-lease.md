@@ -348,3 +348,21 @@ only late relation/tuple contention fails immediately. Roll back the complete
 transaction before retrying. No generation reset or SQLite behavior change.
 Drain old writers before migration. This does not certify global deadlock
 freedom or protect privileged DDL. PostgreSQL source regression unrun.
+
+## Direct artifact grant continuity (2026-12-01)
+
+A live direct-session execution lease now retains the RBAC durable permission
+generation observed with its exact installation/scope/release binding key
+under the existing credential, user and role fences. Every subsequent direct
+preflight and postflight requires both the original key and the same generation.
+SQL effect admission compares the same witness on the effect transaction before
+slug/domain locks; existing role and credential locks retain relevant grant
+and membership authority until settlement. The generation observation reserves
+only ACCESS SHARE NOWAIT and rejects active PostgreSQL RLS; it does not lock
+the global row, advance the watermark or wait under the role fences. A revoke
+and regrant cannot renew an existing lease even if the same key returns.
+Unrelated tenant/static RBAC changes conservatively invalidate direct leases;
+no automatic replay or renewal. Background and lifecycle owner admission is
+unchanged. This is not a database-incarnation witness, does not retroactively
+undo external effects, and relies on the existing ordinary-DML generation
+coupling. SQLite regression source authored, unrun.

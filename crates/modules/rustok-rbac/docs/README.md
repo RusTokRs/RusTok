@@ -216,6 +216,12 @@ regression evidence is authored but unrun.
   joined relations, reserving their ACCESS SHARE modes with NOWAIT. Static
   role revisions do not witness artifact grant changes; a stale snapshot
   cannot authorize an effect. SQLite retains its existing writer fence.
+  The direct artifact execution lease uses
+  `authorized_keys_with_generation_on` to capture the same locked grant view
+  plus the durable global generation. Later capability admission and
+  postflight compare that generation even when the binding key is unchanged.
+  Unrelated RBAC mutations conservatively invalidate direct leases; no global
+  generation row lock is taken. Background/lifecycle authority is unchanged.
   This is not a substitute for the installation, policy or lease checks.
 - `lock_invite_role_grant_binding_on` locks all issuer membership roles and
   the requested role in stable identity order and returns their canonical

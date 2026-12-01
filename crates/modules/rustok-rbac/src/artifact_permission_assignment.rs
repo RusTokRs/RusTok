@@ -298,6 +298,46 @@ impl SeaOrmArtifactPermissionAuthorizer {
         .collect()
     }
 
+    /// Capture the global durable grant-continuity witness together with the
+    /// exact current keys. The caller retains the user and role fences, so
+    /// relevant grant DML cannot interleave between these two reads.
+    /// No singleton row lock: unrelated RBAC writers may advance the
+    /// watermark, conservatively invalidating an existing lease.
+    pub async fn authorized_keys_with_generation_on(
+        tx: &DatabaseTransaction,
+        tenant_id: Uuid,
+        user_id: Uuid,
+        installation_id: Uuid,
+        scope: ArtifactPermissionAssignmentScope,
+        module_slug: &str,
+        release_digest: &str,
+    ) -> Result<(Vec<String>, u64), ArtifactPermissionAssignmentError> {
+        let keys = Self::authorized_keys_on(
+            tx, tenant_id, user_id, installation_id, scope, module_slug, release_digest,
+        )
+        .await?;
+        if tx.get_database_backend() == DbBackend::Postgres {
+            tx.execute_unprepared("LOCK TABLE rbac_invalidation_state IN ACCESS SHARE MODE NOWAIT")
+                .await
+                .map_err(database_error)?;
+            let visible = tx
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT NOT row_security_active('rbac_invalidation_state'::regclass) AS complete",
+                ))
+                .await
+                .map_err(database_error)?
+                .ok_or_else(|| database_error("artifact lease generation visibility unavailable"))?;
+            if !visible.try_get::<bool>("", "complete").map_err(database_error)? {
+                return Err(database_error("artifact lease requires complete generation visibility"));
+            }
+        }
+        let generation = crate::read_permission_invalidation_generation(tx)
+            .await
+            .map_err(database_error)?;
+        Ok((keys, generation))
+    }
+
     pub async fn is_authorized(
         &self,
         tenant_id: Uuid,

@@ -608,6 +608,29 @@ async fn fenced_artifact_keys_require_exact_scope_release_and_membership() {
         .await
         .unwrap();
     let tx = db.begin().await.unwrap();
+    // Capture a real trigger-backed witness, not a synthetic revision.
+    let (keys, admitted_generation) = SeaOrmArtifactPermissionAuthorizer::authorized_keys_with_generation_on(
+        &tx, tenant, actor, installation, ArtifactPermissionAssignmentScope::Tenant,
+        "sample", digest,
+    ).await.unwrap();
+    assert_eq!(keys, vec![permission.to_owned()]);
+    tx.rollback().await.unwrap();
+
+    // A revoke followed by a re-grant leaves the exact same key visible,
+    // but must not restore the old lease's generation.
+    for (granted, idempotency_key) in [(false, "runtime-revoke"), (true, "runtime-regrant")] {
+        service.assign(command(
+            tenant, role, ArtifactPermissionAssignmentScope::Tenant, installation,
+            permission, actor, granted, idempotency_key,
+        )).await.unwrap();
+    }
+    let tx = db.begin().await.unwrap();
+    let (keys, current_generation) = SeaOrmArtifactPermissionAuthorizer::authorized_keys_with_generation_on(
+        &tx, tenant, actor, installation, ArtifactPermissionAssignmentScope::Tenant,
+        "sample", digest,
+    ).await.unwrap();
+    assert_eq!(keys, vec![permission.to_owned()]);
+    assert_eq!(current_generation, admitted_generation + 2);
     for (scope, slug, release, allowed) in [
         (
             ArtifactPermissionAssignmentScope::Tenant,
