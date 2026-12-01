@@ -44,7 +44,7 @@ pub(super) fn render(
                 ""
             })
             .replace("        // __GRAPHQL_POSTGRES_CASE__", if options.admin_resource.is_some() {
-                "        #[cfg(feature = \"graphql\")]\n        {\n            let (tenant, foreign) = seed_tenants(&db).await;\n            graphql::assert_graphql_contract(db.clone(), tenant, foreign).await;\n        }"
+                "        #[cfg(feature = \"graphql\")]\n        {\n            let (tenant, foreign) = seed_tenants(&db).await;\n            super::graphql::assert_graphql_contract(db.clone(), tenant, foreign).await;\n        }"
             } else {
                 ""
             })
@@ -81,11 +81,14 @@ pub(super) fn render(
         ("src/services/record/settings.rs", include_str!("persistence/settings.rs.in")),
         ("src/services/record/repository/mod.rs", include_str!("persistence/repository.rs.in")),
         ("src/services/record/repository/list.rs", include_str!("persistence/list_repository.rs.in")),
-        ("tests/record/main.rs", include_str!("persistence/contract.rs.in")),
-        ("tests/record/list.rs", include_str!("persistence/list_contract.rs.in")),
-        ("tests/record/discovery.rs", include_str!("persistence/discovery_contract.rs.in")),
-        ("tests/record/settings.rs", include_str!("persistence/settings_contract.rs.in")),
-        ("tests/record/search.rs", include_str!("persistence/search_fixture.rs.in")),
+        ("tests/record/main.rs", include_str!("persistence/tests/main.rs.in")),
+        ("tests/record/discovery.rs", include_str!("persistence/tests/discovery.rs.in")),
+        ("tests/record/fixtures.rs", include_str!("persistence/tests/fixtures.rs.in")),
+        ("tests/record/lifecycle.rs", include_str!("persistence/tests/lifecycle.rs.in")),
+        ("tests/record/list.rs", include_str!("persistence/tests/list.rs.in")),
+        ("tests/record/rollback.rs", include_str!("persistence/tests/rollback.rs.in")),
+        ("tests/record/search.rs", include_str!("persistence/tests/search.rs.in")),
+        ("tests/record/settings.rs", include_str!("persistence/tests/settings.rs.in")),
     ]
     .into_iter()
     .chain(options.admin_resource.as_ref().into_iter().flat_map(|_| [
@@ -104,7 +107,7 @@ pub(super) fn render(
         ("contracts/graphql/create_admin_record.graphql", include_str!("persistence/graphql/create_admin_record.graphql.in")),
         ("contracts/graphql/save_admin_record_title.graphql", include_str!("persistence/graphql/save_admin_record_title.graphql.in")),
         ("contracts/graphql/set_admin_record_publication.graphql", include_str!("persistence/graphql/set_admin_record_publication.graphql.in")),
-        ("tests/record/graphql.rs", include_str!("persistence/graphql/contract.rs.in")),
+        ("tests/record/graphql.rs", include_str!("persistence/tests/graphql.rs.in")),
     ]))
     .map(|(path, source)| {
         let source = render(source);

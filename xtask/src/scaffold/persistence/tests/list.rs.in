@@ -14,7 +14,7 @@ use rustok_core::{SecurityContext, UserRole};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use super::{seed, title};
+use super::fixtures::{seed, title};
 
 struct TenantSettings {
     tenant: Uuid,

@@ -582,7 +582,27 @@ mod tests {
             file("src/migrations/m20261126_000001_create_example_records.rs")
                 .contains("example_record_translations")
         );
-        assert!(file("tests/record/main.rs").contains("rustok_example"));
+        let suite = syn::parse_file(file("tests/record/main.rs")).unwrap();
+        let declared: std::collections::BTreeSet<_> = suite
+            .items
+            .into_iter()
+            .map(|item| match item {
+                syn::Item::Mod(module) if module.content.is_none() => {
+                    format!("{}.rs", module.ident)
+                }
+                _ => panic!("integration entrypoint must only declare modules"),
+            })
+            .collect();
+        let emitted: std::collections::BTreeSet<_> = files
+            .iter()
+            .filter_map(|(path, _)| path.strip_prefix("tests/record").ok())
+            .filter(|path| *path != std::path::Path::new("main.rs"))
+            .map(|path| path.to_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(declared, emitted);
+        assert!(file("tests/record/fixtures.rs").contains("use rustok_example"));
+        assert!(file("tests/record/lifecycle.rs").contains("assert_owner_contract"));
+        assert!(file("tests/record/rollback.rs").contains("translation_failure_rolls_back"));
         assert!(file("tests/record/list.rs").contains("assert_list_contract"));
         assert!(file("tests/record/search.rs").contains("execute_audience_eligible_search"));
         let manifest: toml::Table = toml::from_str(file("rustok-module.toml")).unwrap();

@@ -1,0 +1,10 @@
+//! Public record integration tests, grouped by the owner behavior under test.
+
+mod discovery;
+mod fixtures;
+// __GRAPHQL_TEST_MODULE__
+mod lifecycle;
+mod list;
+mod rollback;
+mod search;
+mod settings;

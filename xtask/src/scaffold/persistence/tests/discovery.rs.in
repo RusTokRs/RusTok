@@ -12,7 +12,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use super::{search::SearchFixture, title};
+use super::{fixtures::title, search::SearchFixture};
 
 const SLUG: &str = "__SLUG__";
 

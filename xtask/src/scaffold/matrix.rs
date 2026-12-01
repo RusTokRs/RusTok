@@ -164,7 +164,7 @@ impl Matrix {
                 "--locked",
                 "--test",
                 "record",
-                "postgres_localized_publication_reaches_search",
+                "lifecycle::postgres_localized_publication_reaches_search",
                 "--",
                 "--ignored",
                 "--exact",

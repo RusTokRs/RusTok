@@ -1819,6 +1819,25 @@ let category = self.taxonomy()?
   Exercise preview and apply with an occupied root containing an unrelated file
   and verify that both preserve it.
 
+### P-SOURCE-EDIT-ANCHOR — derive insertion offsets from parsed source
+
+* **Category:** Source generation. **Dimensions:** Identity and side effects.
+* **Problem:** A textual `"paths": {` search could select a field outside
+  `compilerOptions` or miss valid formatting. Adding a fixed trailing comma
+  also made a previously empty object invalid.
+* **Pattern solution:** Resolve the target by its syntactic path and derive the
+  insertion offset from that node's source bytes. Add separators according to
+  the parsed entries. Apply the same approach as scaffold TOML registration,
+  which inserts using parser spans.
+  ```rust
+  let paths = options.paths.get();
+  let existing: HashMap<String, Vec<String>> = serde_json::from_str(paths)?;
+  let separator = if existing.is_empty() { "" } else { "," };
+  ```
+* **Detection:** Run `rg -n 'split_once.*anchor|find.*anchor|RawValue' xtask/src/scaffold`.
+  Test repeated field names at different nesting levels, empty containers and
+  byte preservation outside the insertion.
+
 ### Pattern 27: Strongly-Typed Domain & Library Errors (`P-TYPED-DOMAIN-ERROR`)
 
 * **Category:** API design & error handling. **Dimension:** Branch completeness & anti-swallowing.

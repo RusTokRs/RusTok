@@ -1,0 +1,48 @@
+use __OWNER__::{__MODULE__, Save__ENTITY__Title};
+use rustok_core::MigrationSource;
+use rustok_outbox_storage::SysEventsMigration;
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection,
+    sea_query::{Alias, Expr, Query},
+};
+use sea_orm_migration::{MigrationTrait, SchemaManager};
+use uuid::Uuid;
+
+pub(super) async fn seed(db: &DatabaseConnection) -> (Uuid, Uuid) {
+    let manager = SchemaManager::new(db);
+    SysEventsMigration.up(&manager).await.unwrap();
+    for migration in rustok_migrations::identity::migrations()
+        .into_iter()
+        .chain(__MODULE__.migrations())
+    {
+        migration.up(&manager).await.unwrap();
+    }
+    seed_tenants(db).await
+}
+
+pub(super) async fn seed_tenants(db: &DatabaseConnection) -> (Uuid, Uuid) {
+    let tenant = Uuid::new_v4();
+    let foreign_tenant = Uuid::new_v4();
+    for id in [tenant, foreign_tenant] {
+        let statement = Query::insert()
+            .into_table(Alias::new("tenants"))
+            .columns([Alias::new("id"), Alias::new("name"), Alias::new("slug")])
+            .values_panic([
+                Expr::value(id),
+                Expr::value("Fixture"),
+                Expr::value(id.to_string()),
+            ])
+            .to_owned();
+        db.execute_raw(db.get_database_backend().build(&statement))
+            .await
+            .unwrap();
+    }
+    (tenant, foreign_tenant)
+}
+
+pub(super) fn title(locale: &str, title: &str) -> Save__ENTITY__Title {
+    Save__ENTITY__Title {
+        locale: locale.to_owned(),
+        title: title.to_owned(),
+    }
+}

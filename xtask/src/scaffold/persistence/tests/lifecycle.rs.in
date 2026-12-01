@@ -1,37 +1,32 @@
-use __OWNER__::{__ENTITY__Service, __MODULE__, RecordError, Save__ENTITY__Title};
+use __OWNER__::{__ENTITY__Service, __MODULE__, RecordError};
 use rustok_api::{Action, Permission, PortError, Resource, SharedStaticModuleSettingsReader, StaticModuleSettingsReader, StaticModuleSettingsSnapshot, TenantLocale};
 use rustok_cache::CacheService;
 use rustok_core::search_projection::{
     SOURCE_REINDEX_TARGET_PREFIX, search_projection_source_registry_from_extensions,
 };
 use rustok_core::{
-    MigrationSource, ModuleRuntimeExtensions, RusToKModule, SecurityContext, UserRole,
+    ModuleRuntimeExtensions, RusToKModule, SecurityContext, UserRole,
 };
 use rustok_events::{
     ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope,
     LOCALIZED_INDEX_REFRESH_EVENT_TYPE,
 };
-use rustok_outbox_storage::{SysEvents, SysEventsMigration};
+use rustok_outbox_storage::SysEvents;
 use rustok_search::SearchAudienceRegistry;
 use rustok_test_utils::db::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, setup_test_db,
     unique_postgres_database_name,
 };
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait,
-    sea_query::{Alias, Expr, Query},
-};
-use sea_orm_migration::{MigrationTrait, SchemaManager};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait};
 use uuid::Uuid;
 
-// __GRAPHQL_TEST_MODULE__
-mod discovery;
-mod list;
-mod search;
-mod settings;
-
-use search::SearchFixture;
+use super::{
+    fixtures::{seed, seed_tenants, title},
+    list,
+    search::SearchFixture,
+    settings,
+};
 
 struct OpenRecordSettings(Uuid);
 
@@ -43,45 +38,6 @@ impl StaticModuleSettingsReader for OpenRecordSettings {
             enabled: Some(true),
             settings: serde_json::json!({ "__PUBLIC_DISCOVERY_KEY__": true }),
         }))
-    }
-}
-
-async fn seed(db: &DatabaseConnection) -> (Uuid, Uuid) {
-    let manager = SchemaManager::new(db);
-    SysEventsMigration.up(&manager).await.unwrap();
-    for migration in rustok_migrations::identity::migrations()
-        .into_iter()
-        .chain(__MODULE__.migrations())
-    {
-        migration.up(&manager).await.unwrap();
-    }
-    seed_tenants(db).await
-}
-
-async fn seed_tenants(db: &DatabaseConnection) -> (Uuid, Uuid) {
-    let tenant = Uuid::new_v4();
-    let foreign_tenant = Uuid::new_v4();
-    for id in [tenant, foreign_tenant] {
-        let statement = Query::insert()
-            .into_table(Alias::new("tenants"))
-            .columns([Alias::new("id"), Alias::new("name"), Alias::new("slug")])
-            .values_panic([
-                Expr::value(id),
-                Expr::value("Fixture"),
-                Expr::value(id.to_string()),
-            ])
-            .to_owned();
-        db.execute_raw(db.get_database_backend().build(&statement))
-            .await
-            .unwrap();
-    }
-    (tenant, foreign_tenant)
-}
-
-fn title(locale: &str, title: &str) -> Save__ENTITY__Title {
-    Save__ENTITY__Title {
-        locale: locale.to_owned(),
-        title: title.to_owned(),
     }
 }
 
@@ -416,61 +372,4 @@ async fn assert_owner_contract(db: DatabaseConnection) {
                 .is_empty()
         );
     }
-}
-
-#[tokio::test]
-async fn translation_failure_rolls_back_the_base_revision() {
-    let db = setup_test_db().await;
-    let (tenant, _) = seed(&db).await;
-    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts);
-    let security = SecurityContext::system();
-    let created = owner
-        .create(tenant, &security, title("en", "Original"))
-        .await
-        .unwrap();
-    db.execute_unprepared(
-        "CREATE TRIGGER reject_copy BEFORE INSERT ON __TRANSLATIONS__ BEGIN SELECT RAISE(ABORT, 'test copy failure'); END",
-    ).await.unwrap();
-    assert!(matches!(
-        owner
-            .save_title(tenant, &security, created.id, 1, title("fr", "Rejected"))
-            .await,
-        Err(RecordError::Database(_))
-    ));
-    assert_eq!(
-        owner
-            .get(tenant, &security, created.id, "en", None)
-            .await
-            .unwrap(),
-        created
-    );
-}
-
-#[tokio::test]
-async fn search_outbox_failure_rolls_back_publication_and_index_fact() {
-    let db = setup_test_db().await;
-    let (tenant, _) = seed(&db).await;
-    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts);
-    let security = SecurityContext::system();
-    let created = owner
-        .create(tenant, &security, title("en", "Draft"))
-        .await
-        .unwrap();
-    db.execute_unprepared(
-        "CREATE TRIGGER reject_outbox BEFORE INSERT ON sys_events WHEN NEW.event_type = 'index.reindex_requested' BEGIN SELECT RAISE(ABORT, 'test outbox failure'); END",
-    ).await.unwrap();
-    assert!(matches!(
-        owner
-            .set_publication(tenant, &security, created.id, 1, true, "en")
-            .await,
-        Err(RecordError::Outbox(_))
-    ));
-    assert_eq!(
-        owner
-            .get(tenant, &security, created.id, "en", None)
-            .await
-            .unwrap(),
-        created
-    );
-    assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
 }

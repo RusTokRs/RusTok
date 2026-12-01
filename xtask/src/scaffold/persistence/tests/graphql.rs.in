@@ -16,7 +16,7 @@ use sea_orm_migration::SchemaManager;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::seed;
+use super::fixtures::seed;
 
 const RESOURCE: Resource = Resource::__RESOURCE__;
 macro_rules! document {

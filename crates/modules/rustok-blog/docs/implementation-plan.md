@@ -333,6 +333,36 @@ including validation of the headless, admin, storefront, and dual file trees
 and module-local CLI planning. The subprocess harness case was ignored by the
 top-level Rust runner.
 
+#### File-by-file structure review (2026-12-01)
+
+The review at `315dac0baa23a34f36a47e46e93fe5df861a397e` covered the structure
+and ownership of all 363 tracked Blog owner files and 67 Next.js Blog package
+and route files. It checked the role, wiring and applicable file limits for
+each source file. Behavior was checked at selected owner and transport boundaries.
+
+- GraphQL type mappings keep their private tests under
+  `src/graphql/types/tests.rs`. This restores the 32 KiB source limit and
+  preserves GraphQL names and Rust module paths. The richtext guard and its
+  evidence point to the split test file.
+- The shared source verifier excludes Next.js package-local installed
+  dependencies. Owner sources still reject symlinks, and the declared package
+  entry may not resolve into installed dependencies.
+- Reuse the thin integration entrypoint and shared migration-backed fixtures
+  in the persisted scaffold. The generated owner lifecycle and rollback scenarios
+  have separate files. The PostgreSQL cases still require explicit opt-in.
+- Reference behavior still needs work in distinct owner boundaries. The default
+  Taxonomy provider can bypass the Taxonomy owner and suppress failed reads.
+  Comment asset embedding can serve build placeholders, and Blog migrations lack
+  explicit safety metadata. Next and Leptos also differ at storefront pagination
+  bounds and Next host routes retain hardcoded locale branches. These cases are
+  open before transferring the related behavior to the generator.
+
+Linux checks passed for the shared layout (69 fixtures), the Blog reference
+contract (27 fixtures), the Blog FBA source checks and the Blog library
+(`cargo check -p rustok-blog --locked --offline --lib`). The Blog library test
+build failed in `rustok-modules/src/security_epoch.rs` on the existing SeaORM
+transaction type and trait errors. The test binary could not run.
+
 ### Verification record
 
 The scoped review obtained the following local results on 2026-11-05. Concurrent

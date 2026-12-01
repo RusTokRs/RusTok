@@ -1,6 +1,8 @@
-use std::{fs, path::Path};
+use std::{collections::HashMap, fs, path::Path};
 
 use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::value::RawValue;
 
 use super::{options::ScaffoldOptions, transaction::require_vacant_directory, PlannedFile};
 
@@ -291,17 +293,64 @@ fn render_mount(
         ))
     })?);
     files.push(edit_host_file(root, HOST_CONFIG, |original| {
-        let config: serde_json::Value = serde_json::from_str(original)?;
-        let paths = config.pointer("/compilerOptions/paths").and_then(serde_json::Value::as_object)
-            .context("Next Admin TypeScript configuration must define compilerOptions.paths")?;
-        ensure!(!paths.contains_key(&package) && !paths.contains_key(&package_register), "Next Admin TypeScript aliases already exist: {package}");
-        let anchor = "\"paths\": {";
-        let (before, after) = original.split_once(anchor).context("Next Admin TypeScript aliases anchor is missing")?;
-        let aliases = format!("\n      \"{package}\": [\"./packages/{route}/src/index.ts\"],\n      \"{package_register}\": [\"./packages/{route}/src/register.ts\"],");
-        let content = format!("{before}{anchor}{}{after}", match_line_endings(original, &aliases));
-        let updated: serde_json::Value = serde_json::from_str(&content)?;
-        ensure!(updated["compilerOptions"]["paths"][&package_register][0] == format!("./packages/{route}/src/register.ts"), "Next Admin aliases must be inside compilerOptions.paths");
-        Ok(content)
+        register_aliases(original, route, &package, &package_register)
     })?);
     Ok(files)
+}
+
+fn register_aliases(source: &str, route: &str, package: &str, register: &str) -> Result<String> {
+    #[derive(Deserialize)]
+    struct Config<'a> {
+        #[serde(rename = "compilerOptions", borrow)]
+        compiler_options: &'a RawValue,
+    }
+
+    #[derive(Deserialize)]
+    struct CompilerOptions<'a> {
+        #[serde(borrow)]
+        paths: &'a RawValue,
+    }
+
+    ensure!(
+        source.trim_start().starts_with('{'),
+        "Next Admin TypeScript configuration must be a JSON object"
+    );
+    let config: Config<'_> =
+        serde_json::from_str(source).context("Invalid Next Admin TypeScript configuration")?;
+    let options = config.compiler_options.get();
+    ensure!(
+        options.starts_with('{'),
+        "Next Admin compilerOptions must be a JSON object"
+    );
+    let options: CompilerOptions<'_> =
+        serde_json::from_str(options).context("Invalid Next Admin compilerOptions.paths")?;
+    let paths = options.paths.get();
+    let existing: HashMap<String, Vec<String>> =
+        serde_json::from_str(paths).context("Invalid Next Admin compilerOptions.paths")?;
+    ensure!(
+        !existing.contains_key(package) && !existing.contains_key(register),
+        "Next Admin TypeScript aliases already exist: {package}"
+    );
+
+    // RawValue borrows the exact JSON value from the input, including its layout.
+    let offset = paths
+        .as_ptr()
+        .addr()
+        .checked_sub(source.as_ptr().addr())
+        .context("Next Admin compilerOptions.paths has no source offset")?;
+    let (before, after) = source
+        .split_at_checked(offset + 1)
+        .context("Invalid Next Admin compilerOptions.paths source span")?;
+    let [index, registration] = [(package, "index.ts"), (register, "register.ts")]
+        .map(|(alias, file)| format!("\"{alias}\": [\"./packages/{route}/src/{file}\"]"));
+    let separator = if existing.is_empty() { "" } else { "," };
+    let aliases = if paths.contains('\n') {
+        format!("\n      {index},\n      {registration}{separator}")
+    } else {
+        format!("{index}, {registration}{separator}")
+    };
+    Ok(format!(
+        "{before}{}{after}",
+        match_line_endings(paths, &aliases)
+    ))
 }

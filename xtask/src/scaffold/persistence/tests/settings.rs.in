@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{seed, title};
+use super::fixtures::{seed, title};
 
 const SLUG: &str = "__SLUG__";
 

@@ -166,6 +166,26 @@ The obsolete host-UI mount helpers and their three helper-only tests were remove
 they had no runtime caller and contradicted the accepted unmounted-draft contract.
 Current tests exercise the actual planner, registration and rollback boundaries.
 
+### Blog structure extraction
+
+The persisted record integration suite now follows the reference suite's thin
+entrypoint. `tests/record/main.rs` declares lifecycle, rollback, migration fixtures
+and capability scenarios. Each case still executes through the same `record`
+Cargo target. The optional PostgreSQL case is selected as
+`lifecycle::postgres_localized_publication_reaches_search`.
+
+The [Blog file review](../../crates/modules/rustok-blog/docs/implementation-plan.md#file-by-file-structure-review-2026-12-01)
+records the reference findings and remaining behavior gates. The scaffold source
+inventory checked all 113 current generator files, including all 86 templates.
+Each template has a renderer reference. The headless profile retains its minimal
+runtime and adds files when an actual responsibility requires them.
+
+`cargo test -p xtask --locked --offline` passed 259 tests with four ignored.
+The persisted admin scaffold applied in an isolated source copy and passed the
+shared architecture lint and publish metadata checks. The generated `record`
+test build reached the same existing SeaORM errors in
+`rustok-modules/src/security_epoch.rs` as the Blog library test build.
+
 ## Ordered work and acceptance gates
 
 Complete each gate with retained commands/results before promoting its status.
@@ -249,6 +269,12 @@ Owner: platform tooling with server/distribution composition owners.
   byte-identical and passed `git apply --check` for all four UI selections and
   the mounted record admin profile. `xtask validate-manifest` passed for all 65
   module manifests.
+- Next Admin TypeScript registration now inserts both aliases into the parsed
+  `compilerOptions.paths` object and preserves the surrounding source bytes.
+  Linux regression tests cover an unrelated `paths` object, empty and compact
+  objects, CRLF, both alias collisions, duplicate fields and invalid mappings.
+  `cargo test -p xtask --locked --offline` passed 259 tests with four ignored.
+  The mounted Next Admin CLI preview was repeatable and passed `git apply --check`.
 - [ ] Finish negative coverage for conflicting identities and malformed content
   across the registration files.
 

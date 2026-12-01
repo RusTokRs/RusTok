@@ -1,0 +1,65 @@
+use __OWNER__::{__ENTITY__Service, RecordError};
+use rustok_api::Resource;
+use rustok_core::SecurityContext;
+use rustok_outbox_storage::SysEvents;
+use rustok_test_utils::db::setup_test_db;
+use sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait};
+
+use super::fixtures::{seed, title};
+
+#[tokio::test]
+async fn translation_failure_rolls_back_the_base_revision() {
+    let db = setup_test_db().await;
+    let (tenant, _) = seed(&db).await;
+    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts);
+    let security = SecurityContext::system();
+    let created = owner
+        .create(tenant, &security, title("en", "Original"))
+        .await
+        .unwrap();
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_copy BEFORE INSERT ON __TRANSLATIONS__ BEGIN SELECT RAISE(ABORT, 'test copy failure'); END",
+    ).await.unwrap();
+    assert!(matches!(
+        owner
+            .save_title(tenant, &security, created.id, 1, title("fr", "Rejected"))
+            .await,
+        Err(RecordError::Database(_))
+    ));
+    assert_eq!(
+        owner
+            .get(tenant, &security, created.id, "en", None)
+            .await
+            .unwrap(),
+        created
+    );
+}
+
+#[tokio::test]
+async fn search_outbox_failure_rolls_back_publication_and_index_fact() {
+    let db = setup_test_db().await;
+    let (tenant, _) = seed(&db).await;
+    let owner = __ENTITY__Service::new(db.clone(), Resource::Posts);
+    let security = SecurityContext::system();
+    let created = owner
+        .create(tenant, &security, title("en", "Draft"))
+        .await
+        .unwrap();
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_outbox BEFORE INSERT ON sys_events WHEN NEW.event_type = 'index.reindex_requested' BEGIN SELECT RAISE(ABORT, 'test outbox failure'); END",
+    ).await.unwrap();
+    assert!(matches!(
+        owner
+            .set_publication(tenant, &security, created.id, 1, true, "en")
+            .await,
+        Err(RecordError::Outbox(_))
+    ));
+    assert_eq!(
+        owner
+            .get(tenant, &security, created.id, "en", None)
+            .await
+            .unwrap(),
+        created
+    );
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
+}

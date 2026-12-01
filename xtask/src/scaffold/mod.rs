@@ -743,6 +743,87 @@ mod tests {
     }
 
     #[test]
+    fn mounted_admin_plan_edits_only_the_compiler_paths_object() {
+        let root = temp_root();
+        copy_record_admin_inputs(&root);
+        let config = root.join(super::next_admin::HOST_CONFIG);
+        let module = root.join("crates/modules/rustok-example");
+        let request = record_admin_options(ScaffoldUi::Admin);
+        for (original, expected) in [
+            (
+                r#"{"paths": {"other": ["./other.ts"]}, "compilerOptions": {"paths" : {}}}"#,
+                r#"{"paths": {"other": ["./other.ts"]}, "compilerOptions": {"paths" : {"@rustok/example-admin": ["./packages/example/src/index.ts"], "@rustok/example-admin/register": ["./packages/example/src/register.ts"]}}}"#.to_owned(),
+            ),
+            (
+                "{\r\n  \"compilerOptions\": {\r\n    \"paths\": {\r\n      \"@/*\": [\"./src/*\"]\r\n    }\r\n  }\r\n}\r\n",
+                concat!(
+                    "{\r\n  \"compilerOptions\": {\r\n    \"paths\": {\r\n",
+                    "      \"@rustok/example-admin\": [\"./packages/example/src/index.ts\"],\r\n",
+                    "      \"@rustok/example-admin/register\": [\"./packages/example/src/register.ts\"],\r\n",
+                    "      \"@/*\": [\"./src/*\"]\r\n    }\r\n  }\r\n}\r\n",
+                ).to_owned(),
+            ),
+        ] {
+            fs::write(&config, original).unwrap();
+            let plan = build_scaffold_plan(&root, &module, &request, "Example").unwrap();
+            let edit = plan.iter().find(|file| file.path == config).unwrap();
+            assert_eq!(edit.content, expected);
+            assert_eq!(fs::read_to_string(&config).unwrap(), original);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mounted_admin_plan_rejects_conflicting_or_malformed_compiler_paths() {
+        let root = temp_root();
+        copy_record_admin_inputs(&root);
+        let config = root.join(super::next_admin::HOST_CONFIG);
+        let module = root.join("crates/modules/rustok-example");
+        let request = record_admin_options(ScaffoldUi::Admin);
+        for (original, reason) in [
+            (
+                r#"{"compilerOptions":{"paths": {"@rustok/example-admin":["./existing.ts"]}}}"#,
+                "aliases already exist",
+            ),
+            (
+                r#"{"compilerOptions":{"paths": {"@rustok/example-admin/register":["./existing.ts"]}}}"#,
+                "aliases already exist",
+            ),
+            (
+                r#"{"compilerOptions":{"paths": {"\u0040rustok/example-admin":["./existing.ts"]}}}"#,
+                "aliases already exist",
+            ),
+            (
+                r#"{"compilerOptions":{"paths": {}}, "compilerOptions":{"paths": {}}}"#,
+                "duplicate field",
+            ),
+            (
+                r#"{"compilerOptions":{"paths": {}, "paths": {}}}"#,
+                "duplicate field",
+            ),
+            (
+                r#"{"compilerOptions":[{}]}"#,
+                "compilerOptions must be a JSON object",
+            ),
+            (
+                r#"{"compilerOptions":{"paths": false}}"#,
+                "compilerOptions.paths",
+            ),
+            (
+                r#"{"compilerOptions":{"paths": {"@/*":"./src/*"}}}"#,
+                "compilerOptions.paths",
+            ),
+        ] {
+            fs::write(&config, original).unwrap();
+            let error = build_scaffold_plan(&root, &module, &request, "Example").unwrap_err();
+            assert!(format!("{error:#}").contains(reason), "{error:#}");
+            assert_eq!(fs::read_to_string(&config).unwrap(), original);
+            assert!(!module.exists());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn scaffold_transaction_recovers_module_packages_route_and_host_registrations() {
         let root = temp_root();
         copy_record_admin_inputs(&root);

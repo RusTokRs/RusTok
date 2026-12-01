@@ -97,6 +97,9 @@ directory requires an existing parent directory.
 TOML edits resolve exact keys and preserve existing comments, order, whitespace
 and line endings. Planning rejects occupied dependency and feature keys,
 conflicting module identities and excluded workspace paths.
+Next Admin alias edits resolve the parsed `compilerOptions.paths` object in
+`tsconfig.json`, preserve the surrounding bytes, and reject existing aliases or
+malformed path mappings.
 Markdown entries go into the parsed tables and lists for their owning sections.
 The distribution entry is placed before the parsed promotion call in
 `build_registry`. Planning checks occupied identities and verifies each entry
@@ -145,13 +148,15 @@ The admin list combines literal search across translations, publication filters
 and stable sorting before paging. An embedding host can attach the platform
 settings reader to apply the tenant's `admin_page_size`.
 
-The generated test applies the platform and owner migrations, checks permissions
-and transaction rollback, and on PostgreSQL replays the persisted events through
+The generated `tests/record/main.rs` suite declares separate fixtures, lifecycle,
+rollback, list, Search and settings modules. Its tests apply the platform and
+owner migrations, check permissions and transaction rollback, and on PostgreSQL
+replay persisted events through
 the Search listener and queries the resulting index through explicit storefront
 audience admission.
 Set `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a dedicated PostgreSQL test instance
 and run `cargo test -p rustok-knowledge-base --test record
-postgres_localized_publication_reaches_search -- --ignored --exact`. The test
+lifecycle::postgres_localized_publication_reaches_search -- --ignored --exact`. The test
 creates and drops its private database.
 
 `cargo xtask module verify-scaffold --offline` builds from a disposable copy of
