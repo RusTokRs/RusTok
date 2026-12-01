@@ -715,3 +715,23 @@ a successful atomic requeue/audit/receipt commit. Existing terminal refusals
 are not rewritten; no schema or public API change. SQLite receipt-path and
 PostgreSQL helper regression sources cover suppressed writes and true refusal;
 compilation and runtime verification remain pending.
+
+### Exact replay audit request authority (source only)
+
+HTTP admission and the audit owner share the original replay request
+projection (event, actor, optional client and consumed generation); its
+canonical receipt hash and caller-key framing are unchanged. Audit append
+requires the actual processing lease and checks operation UUID, live lease
+token, tenant/scope, owner, operation and the canonical request hash before
+and after INSERT using the existing receipt lock protocol. A mismatched or
+expired receipt cannot authorize a new audit row through this owner API.
+The caller must lock the receipt before the source and roll back the entire
+owner transaction on error. Exact audit readback, source readback and receipt
+completion remain in the same commit boundary. This does not authenticate
+privileged direct SQL, retrofit historical audit records or change retained
+receipt replay semantics; SQL guards still enforce structural witnesses,
+not the authenticated actor's request hash. No migration or HTTP wire change.
+The storage append API now takes the lease explicitly. SQLite regression
+source covers mismatched actor, client, event, generation, tenant, operation
+and lease token, followed by a successful exact append and settlement.
+Compilation and runtime verification remain pending.

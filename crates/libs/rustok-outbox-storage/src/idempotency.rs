@@ -341,6 +341,34 @@ pub async fn lock_current(
     Ok(())
 }
 
+/// Revalidate the exact admitted request under its live receipt lock.
+/// The audit owner uses this before and after the audit INSERT, so the
+/// request identity cannot be inferred merely from a processing status.
+pub(crate) async fn verify_processing_request<T: Serialize>(
+    txn: &DatabaseTransaction,
+    lease: Lease,
+    scope: OwnerOperationScope,
+    owner_slug: &str,
+    operation: &str,
+    request: &T,
+) -> Result<(), PortError> {
+    let scope_key = scope.scope_key();
+    let expected_hash = request_hash(owner_slug, operation, &scope_key, request)?;
+    let Some((row, now)) = lock_processing(txn, lease).await? else {
+        return Err(lease_lost());
+    };
+    if !lease_is_live(row.updated_at, now)
+        || row.tenant_id != scope.tenant_id()
+        || row.scope_key != scope_key
+        || row.owner_slug != owner_slug
+        || row.operation != operation
+        || row.request_hash != expected_hash
+    {
+        return Err(lease_lost());
+    }
+    Ok(())
+}
+
 /// Renews a processing lease, postponing reclamation by another admission.
 ///
 /// An operation that may run longer than the processing lease (see

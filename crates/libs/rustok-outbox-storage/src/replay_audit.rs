@@ -2,6 +2,8 @@
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
 use uuid::Uuid;
 
+use crate::idempotency::{self, Lease, OwnerOperationScope};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReplayAuditIdentity {
     pub operation_id: Uuid,
@@ -23,10 +25,31 @@ fn invalid() -> DbErr {
     DbErr::Custom("outbox DLQ replay audit write or readback mismatch".into())
 }
 
-/// Caller holds the exact processing receipt and source row, and has
+/// The deployed request fingerprint is shared by HTTP admission and audit
+/// verification. Keep its fields, value types and serialization stable.
+pub fn request(event_id: Uuid, actor_id: Uuid, client_id: Option<Uuid>, generation: i64) -> serde_json::Value {
+    serde_json::json!({"event_id": event_id, "actor_id": actor_id, "client_id": client_id, "replay_generation": generation})
+}
+
+async fn verify_authority(
+    txn: &DatabaseTransaction,
+    lease: Lease,
+    identity: ReplayAuditIdentity,
+) -> Result<(), DbErr> {
+    if lease.operation_id != identity.operation_id {
+        return Err(invalid());
+    }
+    idempotency::verify_processing_request(
+        txn, lease, OwnerOperationScope::Tenant(identity.tenant_id), "outbox", "dlq-replay",
+        &request(identity.event_id, identity.actor_id, identity.client_id, identity.generation),
+    ).await.map_err(|_| invalid())
+}
+
+/// Caller holds the exact processing receipt before the source row, and has
 /// requeued the source in this transaction. Never call after commit.
 pub async fn append(
     txn: &DatabaseTransaction,
+    lease: Lease,
     identity: ReplayAuditIdentity,
 ) -> Result<ReplayAuditRecord, DbErr> {
     if identity.operation_id.is_nil() || identity.event_id.is_nil()
@@ -36,6 +59,7 @@ pub async fn append(
     {
         return Err(invalid());
     }
+    verify_authority(txn, lease, identity).await?;
     let backend = txn.get_database_backend();
     let sql = match backend {
         DbBackend::Postgres => {
@@ -58,6 +82,7 @@ pub async fn append(
     }
     let record = ReplayAuditRecord { identity, recorded_at_ms };
     verify(txn, &record).await?;
+    verify_authority(txn, lease, identity).await?;
     Ok(record)
 }
 

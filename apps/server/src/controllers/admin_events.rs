@@ -230,7 +230,7 @@ async fn replay_with_receipt(
     );
     // Bind the key to the event and OAuth client; a changed subject is a
     // conflict, not a second command under the same actor's key.
-    let request = serde_json::json!({"event_id": id, "actor_id": actor_id, "client_id": client_id, "replay_generation": generation});
+    let request = replay_audit::request(id, actor_id, client_id, generation);
     let response = serde_json::json!({"id": id, "status": "requeued"});
     let lease = match idempotency::admit(
         db, OwnerOperationScope::Tenant(tenant_id), "outbox", &receipt_key, "dlq-replay", &request,
@@ -249,7 +249,7 @@ async fn replay_with_receipt(
         Ok(expected) => {
             // Audit, source transition and receipt settle in one outer transaction.
             let settlement: std::result::Result<(), PortError> = async {
-                let audit = replay_audit::append(&txn, replay_audit::ReplayAuditIdentity {
+                let audit = replay_audit::append(&txn, lease, replay_audit::ReplayAuditIdentity {
                     operation_id: lease.operation_id, tenant_id, actor_id, client_id,
                     event_id: id, generation,
                 }).await.map_err(|_| unavailable())?;
@@ -866,6 +866,59 @@ mod tests {
         )).await.unwrap();
         assert_eq!(audit.len(), 1);
         assert_eq!(audit[0].try_get::<i64>("", "replay_generation").unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn replay_audit_requires_the_exact_live_receipt_request() {
+        use rustok_outbox::{idempotency::{self, Admission, Lease, OwnerOperationScope}, replay_audit};
+        use sea_orm::{ConnectionTrait, Statement, TransactionTrait};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let client = Uuid::new_v4();
+        let id = seed_failed_event(
+            &db, Some(tenant), "sample.failed", serde_json::json!({"tenant_id": tenant}),
+        ).await;
+        let request = replay_audit::request(id, actor, Some(client), 0);
+        // Preserve the deployed request identity and serialization.
+        assert_eq!(request, serde_json::json!({"event_id": id, "actor_id": actor, "client_id": client, "replay_generation": 0}));
+        let Admission::Run(lease) = idempotency::admit(
+            &db, OwnerOperationScope::Tenant(tenant), "outbox", "audit-binding-test", "dlq-replay", &request,
+        ).await.unwrap() else { panic!("fresh receipt") };
+        let txn = db.begin().await.unwrap();
+        idempotency::lock_current(&txn, lease).await.unwrap();
+        requeue_failed_event(&txn, tenant, id, 0).await.unwrap();
+        let exact = replay_audit::ReplayAuditIdentity {
+            operation_id: lease.operation_id, tenant_id: tenant, actor_id: actor,
+            client_id: Some(client), event_id: id, generation: 0,
+        };
+        for wrong in [
+            replay_audit::ReplayAuditIdentity { actor_id: Uuid::new_v4(), ..exact },
+            replay_audit::ReplayAuditIdentity { client_id: None, ..exact },
+            replay_audit::ReplayAuditIdentity { client_id: Some(Uuid::new_v4()), ..exact },
+            replay_audit::ReplayAuditIdentity { event_id: Uuid::new_v4(), ..exact },
+            replay_audit::ReplayAuditIdentity { generation: 1, ..exact },
+            replay_audit::ReplayAuditIdentity { tenant_id: Uuid::new_v4(), ..exact },
+            replay_audit::ReplayAuditIdentity { operation_id: Uuid::new_v4(), ..exact },
+        ] {
+            assert!(replay_audit::append(&txn, lease, wrong).await.is_err(), "{wrong:?}");
+        }
+        let stale = Lease { operation_id: lease.operation_id, token: Uuid::new_v4() };
+        assert!(replay_audit::append(&txn, stale, exact).await.is_err());
+        let rows = txn.query_all_raw(Statement::from_string(
+            DbBackend::Sqlite, "SELECT * FROM outbox_dlq_replay_audit",
+        )).await.unwrap();
+        assert!(rows.is_empty());
+        let record = replay_audit::append(&txn, lease, exact).await.unwrap();
+        idempotency::complete(&txn, lease, &serde_json::json!({"id": id, "status": "requeued"})).await.unwrap();
+        replay_audit::verify(&txn, &record).await.unwrap();
+        txn.commit().await.unwrap();
+        let rows = db.query_all_raw(Statement::from_string(
+            DbBackend::Sqlite, "SELECT * FROM outbox_dlq_replay_audit",
+        )).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].try_get::<String>("", "actor_id").unwrap(), actor.to_string());
     }
 
     #[tokio::test]
