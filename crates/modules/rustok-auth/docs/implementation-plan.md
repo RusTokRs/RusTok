@@ -829,6 +829,14 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   replacement preserving the proving session. Compilation/runtime unrun;
   mounted transport and PostgreSQL contention evidence remain pending.
 
+- Direct refresh/logout relation admission: reserve PostgreSQL sessions
+  ROW EXCLUSIVE NOWAIT before exact session row locking, and history ACCESS
+  SHARE NOWAIT before locked history reads. Only fresh rotation reserves
+  history ROW EXCLUSIVE NOWAIT before insertion and resamples transition
+  time after admission. Rotation/replay update session metadata consistently;
+  recovery remains a no-op on session state. PostgreSQL contention fixture
+  and SQLite metadata regressions authored, unrun.
+
 - GraphQL logout authority: bind exact admitted direct-session evidence at
   the lifecycle provider, carry the actor to ID logout, and reject foreign
   ownership before and after the user fence. Protective logout remains

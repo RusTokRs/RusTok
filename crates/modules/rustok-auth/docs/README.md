@@ -766,6 +766,16 @@ after admission. This applies to bearer-authorized commands, not logout,
 refresh replay cleanup or OAuth RFC 7009 revocation, which retain independent
 protective semantics. Source regressions authored, unrun.
 
+Direct refresh and both logout paths reserve PostgreSQL session UPDATE
+relation mode with NOWAIT before acquiring the exact session row. History
+reads under that row lock use ACCESS SHARE NOWAIT; only an actual rotation
+requires ROW EXCLUSIVE NOWAIT for history insertion, before a fresh checked
+transition timestamp. Contention aborts the transaction; recovery and replay
+cleanup are not required to acquire history write mode. Rotation and replay
+revocation explicitly record the checked timestamp in updated_at. Recovery
+leaves the persisted session unchanged. PostgreSQL contention and SQLite
+source regressions are authored, unrun.
+
 GraphQL logout now binds the direct session to the exact admitted host
 scope and passes the admitted actor to the lifecycle owner. ID logout never
 selects a different user from the supplied session ID; a foreign owner is

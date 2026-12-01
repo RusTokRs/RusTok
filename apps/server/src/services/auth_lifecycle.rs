@@ -1043,7 +1043,15 @@ impl AuthLifecycleService {
             }
         };
         match txn.get_database_backend() {
-            DatabaseBackend::Postgres | DatabaseBackend::MySql => query()
+            DatabaseBackend::Postgres => {
+                // Reserve the relation mode needed by UPDATE before locking
+                // the row. A late upgrade must not wait behind maintenance
+                // while holding the user/session mutation fences.
+                txn.execute_unprepared("LOCK TABLE sessions IN ROW EXCLUSIVE MODE NOWAIT")
+                    .await?;
+                query().lock_exclusive().one(txn).await.map_err(AuthLifecycleError::from)
+            }
+            DatabaseBackend::MySql => query()
                 .lock_exclusive()
                 .one(txn)
                 .await
@@ -1073,6 +1081,24 @@ impl AuthLifecycleService {
             }
             _ => Err(AuthLifecycleError::Internal(Error::InternalServerError)),
         }
+    }
+
+    /// History is read under the exact session fence. Reserve only the mode
+    /// actually needed: recovery and replay cleanup never insert history.
+    /// The PostgreSQL FK parent guard is nonwaiting in the reverse direction.
+    async fn reserve_refresh_history_relation(
+        txn: &DatabaseTransaction,
+        write: bool,
+    ) -> Result<(), AuthLifecycleError> {
+        if txn.get_database_backend() == DatabaseBackend::Postgres {
+            let sql = if write {
+                "LOCK TABLE session_refresh_history IN ROW EXCLUSIVE MODE NOWAIT"
+            } else {
+                "LOCK TABLE session_refresh_history IN ACCESS SHARE MODE NOWAIT"
+            };
+            txn.execute_unprepared(sql).await?;
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -1225,6 +1251,7 @@ impl AuthLifecycleService {
         .await?
         .filter(|session| session.user_id == user.id)
         .ok_or(AuthLifecycleError::InvalidRefreshToken)?;
+        Self::reserve_refresh_history_relation(&txn, false).await?;
         let (session, historical_rotation) = if session.token_hash == token_hash {
             (session, None)
         } else {
@@ -1327,6 +1354,12 @@ impl AuthLifecycleService {
         let expires_at = if recovery_rotation.is_some() {
             session.effective_expires_at()
         } else {
+            Self::reserve_refresh_history_relation(&txn, true).await?;
+            // Relation admission must precede the fresh mutation timestamp.
+            let now = Self::credential_now(&txn, config).await?;
+            if !session.is_active_at(now) {
+                return Err(AuthLifecycleError::SessionExpired);
+            }
             let expires_at =
                 Self::session_expiration(now, config.refresh_expiration)?.min(absolute_deadline);
             let replaced_token_hash = session.token_hash.clone();
@@ -1351,6 +1384,7 @@ impl AuthLifecycleService {
             }
             session_model.expires_at = Set(expires_at.into());
             session_model.last_used_at = Set(Some(now.into()));
+            session_model.updated_at = Set(now.into());
             let persisted = session_model
                 .update(&txn)
                 .await
@@ -1459,6 +1493,7 @@ impl AuthLifecycleService {
         // A result inside the retry grace window is intentionally not
         // revoked. The tenant is inactive, so no recovery token is published;
         // the caller still receives TenantInactive below.
+        Self::reserve_refresh_history_relation(&txn, false).await?;
         let _ = Self::detect_refresh_reuse_in_tx(&txn, config, session, token_hash).await?;
         txn.commit().await.map_err(AuthLifecycleError::from)?;
         Ok(())
@@ -1510,6 +1545,7 @@ impl AuthLifecycleService {
         );
         let mut active: sessions::ActiveModel = session.into();
         active.revoked_at = Set(Some(now.into()));
+        active.updated_at = Set(now.into());
         active.previous_token_hash = Set(None);
         active.update(txn).await.map_err(AuthLifecycleError::from)?;
         Ok(None)
@@ -1808,12 +1844,18 @@ impl AuthLifecycleService {
         ).await?
             .filter(|session| session.user_id == observed.user_id)
             .ok_or_else(invalid)?;
-        let known = session.token_hash == token_hash
+        let known = if session.token_hash == token_hash
             || session.previous_token_hash.as_deref() == Some(token_hash.as_str())
-            || (expected_session_id.is_some()
-                && session_refresh_history::Entity::find_by_id(token_hash.clone())
-                    .filter(session_refresh_history::Column::SessionId.eq(session.id))
-                    .one(&txn).await.map_err(AuthLifecycleError::from)?.is_some());
+        {
+            true
+        } else if expected_session_id.is_some() {
+            Self::reserve_refresh_history_relation(&txn, false).await?;
+            session_refresh_history::Entity::find_by_id(token_hash.clone())
+                .filter(session_refresh_history::Column::SessionId.eq(session.id))
+                .one(&txn).await.map_err(AuthLifecycleError::from)?.is_some()
+        } else {
+            false
+        };
         if !known {
             return Err(invalid());
         }
@@ -4412,6 +4454,8 @@ mod tests {
         assert!(stored.revoked_at.is_some());
         assert!(stored.previous_token_hash.is_none());
         assert_eq!(stored.token_hash, hash_refresh_token(current_token));
+        assert_eq!(stored.revoked_at, Some(stored.updated_at));
+        assert_eq!(stored.last_used_at, session.last_used_at);
     }
 
     #[tokio::test]
@@ -4795,6 +4839,9 @@ mod tests {
             .unwrap();
         assert_eq!(before.token_hash, after.token_hash);
         assert_eq!(before.expires_at, after.expires_at);
+        assert_eq!(before.last_used_at, history.rotated_at);
+        assert_eq!(Some(before.updated_at), history.rotated_at);
+        assert_eq!(before, after, "recovery must not mutate persisted session metadata");
         assert_eq!(
             before.previous_token_revoked_at,
             after.previous_token_revoked_at
@@ -5024,6 +5071,60 @@ mod tests {
             .expect_err("invalid token payload must be rejected");
 
         assert!(matches!(err, crate::error::Error::Unauthorized(_)));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_session_and_history_relation_admission_does_not_wait() {
+        let db = sea_orm::Database::connect(
+            std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").expect("PostgreSQL test URL"),
+        ).await.expect("connect");
+        assert_eq!(db.get_database_backend(), sea_orm::DatabaseBackend::Postgres);
+        let schema = format!("auth_refresh_relation_{}", Uuid::new_v4().simple());
+        db.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; CREATE TABLE {schema}.sessions (id UUID PRIMARY KEY); \
+             CREATE TABLE {schema}.session_refresh_history (token_hash TEXT PRIMARY KEY)"
+        )).await.expect("fixture schema");
+
+        let blocker = db.begin().await.expect("blocker");
+        blocker.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; LOCK TABLE sessions IN SHARE MODE; \
+             LOCK TABLE session_refresh_history IN SHARE MODE"
+        )).await.expect("maintenance relation locks");
+
+        let session_tx = db.begin().await.expect("session transaction");
+        session_tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await.expect("search path");
+        let denied = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            AuthLifecycleService::find_session_record_for_update_in_tx(
+                &session_tx, Uuid::new_v4(), Uuid::new_v4(), true,
+            ),
+        ).await.expect("session admission must not wait");
+        assert!(denied.is_err());
+        session_tx.rollback().await.expect("rollback denied session");
+
+        let history_tx = db.begin().await.expect("history transaction");
+        history_tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await.expect("search path");
+        AuthLifecycleService::reserve_refresh_history_relation(&history_tx, false)
+            .await.expect("history read is compatible with SHARE");
+        let denied = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            AuthLifecycleService::reserve_refresh_history_relation(&history_tx, true),
+        ).await.expect("history write admission must not wait");
+        assert!(denied.is_err());
+        history_tx.rollback().await.expect("rollback denied history");
+        blocker.rollback().await.expect("release maintenance locks");
+
+        let available = db.begin().await.expect("fresh transaction");
+        available.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await.expect("search path");
+        AuthLifecycleService::reserve_refresh_history_relation(&available, true)
+            .await.expect("fresh transaction can reserve history write");
+        available.rollback().await.expect("release");
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await.expect("cleanup");
     }
 
     #[tokio::test]

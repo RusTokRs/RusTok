@@ -44,7 +44,9 @@ digest in one transaction. Never reissue a candidate digest already present
 in history.
 
 A replay of a historical digest outside its exclusive 30-second grace
-(including missing or future timestamps) revokes the live lineage durably.
+(including missing timestamps) revokes the live lineage durably when the
+checked clock supports that decision. Future rotation evidence is
+inconclusive and fails without revocation, per the clock extension below.
 Within grace, recovery is allowed only when the presented digest is the
 immediately preceding one and the derived successor digest equals the
 currently persisted digest. All other historical requests conflict without
@@ -253,6 +255,16 @@ select a different user. Both paths use the same transactional revocation
 timestamp and logout event. No broader lookup is permitted after the user
 lock. After admission, ID logout does not reapply expiry, recovery revision
 or tenant/user active gates to this security-reducing transition.
+PostgreSQL exact session row acquisition first reserves the UPDATE relation
+mode with NOWAIT. History reads under the session fence reserve ACCESS
+SHARE NOWAIT, and only fresh rotation reserves ROW EXCLUSIVE NOWAIT before
+inserting history and resampling the transition timestamp. A conflicting
+maintenance relation lock aborts rather than waiting with domain locks.
+Recovery and replay cleanup do not need history write mode. Rotation
+updates last_used_at and updated_at to the checked history timestamp;
+replay revocation updates revoked_at and updated_at together. Source
+contention and metadata regressions are unrun.
+
 Known expired credentials still revoke; revoked/unknown behavior and the
 expected-ID history retry contract remain unchanged. SQLite lock-order probe
 source extended; runtime and PostgreSQL contention remain unverified.
