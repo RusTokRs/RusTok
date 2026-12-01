@@ -112,10 +112,13 @@ those event producers.
   Retirement preserves terminal receipts for the same consumer identity.
 - ACK takes the registry SHARE lock with NOWAIT and locks the source and
   subscription rows through the owner transaction on PostgreSQL. SQLite
-  reserves its writer. Contention requires owner rollback and retry. Live ACK
-  requires an existing source event; decoded contract ACK additionally verifies
-  tenant, event type, and canonical payload. Only trusted startup backfill of
-  already-durable terminal receipts may accept an absent event.
+  reserves its writer. Contention requires owner rollback and retry. Live
+  new-effect ACK requires an existing source event; decoded contract ACK
+  additionally verifies tenant, event type, and canonical payload. A separate
+  terminal-receipt backfill may accept an absent event only after the caller
+  proves a durable terminal owner/poison receipt. This covers startup sweeps
+  before retention and post-commit cursor retries; absence alone never authorizes
+  a new effect or broker cursor commit.
 - Receipt and acknowledgement are committed in one owner transaction.
 - Duplicate workers may race to acknowledge the same event; the unique key
   makes the operation idempotent.
@@ -192,10 +195,11 @@ PostgreSQL consumer ACK reserves the source event row exclusively with NOWAIT
 and reads its subscription with NOWAIT under the registry SHARE fence. This
 serializes canonical ACK writers for one event without waiting while holding
 owner locks. Contention requires rollback and retry of the owner transaction.
-Trusted backfill may skip a missing event only for a currently registered
-consumer with an already-durable terminal owner receipt. Live ACK still
-requires an existing event and exact event type; decoded contract ACK also
-verifies the source tenant and complete canonical payload.
+Trusted terminal-receipt backfill may skip a missing event only for a currently
+registered exact consumer/event-type subscription and an already-durable terminal
+owner/poison receipt. Live new-effect ACK still requires an existing event and
+exact event type; decoded contract ACK also verifies the source tenant and complete
+canonical payload.
 Source regressions are unrun; PostgreSQL multi-connection contention,
 compilation and runtime verification remain open.
 
