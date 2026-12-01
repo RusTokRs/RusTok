@@ -385,15 +385,7 @@ async fn initialize_module_work_runtime(
         return Ok(());
     }
 
-    let host = ctx
-        .shared_get::<crate::services::host_runtime::SharedHostRuntimeContext>()
-        .ok_or_else(|| {
-            Error::Message(
-                "host runtime capability snapshot is unavailable before module work registration"
-                    .to_string(),
-            )
-        })?
-        .0;
+    let host = crate::services::host_runtime::host_runtime_context_from_context(ctx)?;
     let artifact_delivery_tenants: rustok_modules::SharedArtifactDeliveryTenantSource = Arc::new(
         crate::services::artifact_delivery_tenants::ServerArtifactDeliveryTenantSource::new(
             ctx.db_clone(),

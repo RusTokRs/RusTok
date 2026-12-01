@@ -11,7 +11,7 @@ use crate::services::app_lifecycle::StopHandle;
 use crate::services::build_event_hub::build_event_hub_from_context;
 use crate::services::event_bus::{event_bus_from_context, transactional_event_bus_from_context};
 use crate::services::field_definition_cache::SharedFieldDefinitionCache;
-use crate::services::host_runtime::SharedHostRuntimeContext;
+use crate::services::host_runtime::host_runtime_context_from_context;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::static_module_registry::static_module_registry_reader_from_context;
 use rustok_core::ModuleRuntimeExtensions;
@@ -43,14 +43,7 @@ pub fn init_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>>
             "ModuleRuntimeExtensions is unavailable; GraphQL schema composition requires boot-owned extensions".to_string(),
         )
     })?;
-    let host_runtime = ctx
-        .shared_get::<SharedHostRuntimeContext>()
-        .ok_or_else(|| {
-            Error::Message(
-                "SharedHostRuntimeContext is unavailable; host capability composition must complete before GraphQL schema construction"
-                    .to_string(),
-            )
-        })?;
+    let host_runtime = host_runtime_context_from_context(ctx)?;
     let field_definition_cache = ctx
         .shared_get::<SharedFieldDefinitionCache>()
         .map(|shared| (*shared.0).clone())
@@ -75,7 +68,7 @@ pub fn init_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>>
         static_module_registry_reader_from_context(ctx, registry);
 
     let graphql_runtime_inputs =
-        rustok_api::graphql::GraphqlRuntimeInputs::new(host_runtime.0);
+        rustok_api::graphql::GraphqlRuntimeInputs::new(host_runtime);
     let schema = Arc::new(build_schema(GraphqlSchemaDependencies {
         db: ctx.db_clone(),
         event_bus: event_bus.clone(),

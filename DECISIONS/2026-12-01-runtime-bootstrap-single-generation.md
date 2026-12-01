@@ -39,6 +39,13 @@ compose GraphQL or GraphQL-owned cache workers. Serving routers require the
 composed schema. The shared worker inventory marks Flex cache reconciliation
 required only for HTTP-serving modes.
 
+After provider selection and extension finalization, the host composes one
+`SharedHostRuntimeContext` containing Commerce, Media, Storage, Alloy,
+Profiles, marketplace and the module extension values. Module-work
+registration, GraphQL and native server functions consume clones of this
+snapshot. Native server-function routing adds only transport-specific
+adapters to a clone; it does not rebuild or replace provider registries.
+
 ## Sources of truth and ownership
 
 The host context owns its process-local bootstrap progress and shared
@@ -109,7 +116,8 @@ and cannot undo existing durable initialization effects.
 Focused regressions for phase replay, cancellation, independent contexts,
 and real registry-only repeated bootstrap preserving extension identity
 and proving schema/capability/cache-worker absence, plus worker-host provider
-snapshot publication without GraphQL or serving-only cache workers, common deployment selection ordering and Profiles provider
+snapshot publication without GraphQL or serving-only cache workers, shared
+provider identity across GraphQL/native server functions/module work, common deployment selection ordering and Profiles provider
 registration before host snapshots, mismatched effective settings rejection,
 and stable raw snapshot/typed settings identity across clones. Scoped build, tests and ADR
 verification remain pending.

@@ -5,8 +5,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use leptos::prelude::provide_context;
 use leptos_axum::handle_server_fns_with_context;
-use rustok_api::{HostRuntimeContext, HostSettingsSnapshot};
-use rustok_core::ModuleRuntimeExtensions;
+use rustok_api::HostSettingsSnapshot;
 use rustok_index_admin::transport::IndexAdminReplayStop;
 use std::sync::Arc;
 
@@ -22,13 +21,12 @@ use crate::error::{Error, Result};
 use crate::middleware;
 use crate::middleware::rate_limit::rate_limit_for_paths;
 use crate::services::app_runtime::AppRuntimeBootstrap;
-use crate::services::commerce_provider_runtime::attach_commerce_provider_registries;
 use crate::services::effective_module_policy::{
     ServerEffectiveModulePolicyReader, ServerStaticModuleLifecycleReader,
 };
-use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::platform_composition::ServerStaticInstalledModuleReader;
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
+use crate::services::host_runtime::host_runtime_context_from_context;
 use crate::services::static_module_registry::static_module_registry_reader_from_context;
 
 pub(crate) mod routes_codegen {
@@ -571,109 +569,54 @@ pub fn compose_application_router(
         &middleware_runtime_ctx,
         runtime.registry.clone(),
     );
-    let server_fn_runtime_ctx = {
-        // Native replay must observe the same safe-point stop signal as GraphQL replay.
-        let stop = crate::services::stop_handle::StopHandle::ensure(&middleware_runtime_ctx);
-        let runtime_ctx = HostRuntimeContext::new(middleware_runtime_ctx.db_clone())
-            .with_shared_value(IndexAdminReplayStop::new(move || stop.is_stopping()))
-            .with_shared_value(transactional_event_bus_from_context(
-                &middleware_runtime_ctx,
-            ))
-            .with_shared_value(rustok_api::SharedEventDeliveryControl(Arc::new(
-                crate::services::event_delivery_control_adapter::ServerEventDeliveryControl::new(
-                    middleware_runtime_ctx.clone(),
-                ),
-            )))
-            .with_shared_value(rustok_iggy_connector::SharedIggyConnectorControl(Arc::new(
-                crate::services::iggy_connector_control_adapter::ServerIggyConnectorControl::new(
-                    middleware_runtime_ctx.clone(),
-                ),
-            )))
-            .with_shared_value(effective_policy_reader)
-            .with_shared_value(static_module_lifecycle_reader)
-            .with_shared_value(
-                crate::services::static_module_settings_admin::ServerStaticModuleSettingsAdminReader::shared(
-                    middleware_runtime_ctx.db_clone(),
-                    runtime.registry.clone(),
-                ),
-            )
-            .with_shared_value(static_installed_module_reader)
-            .with_shared_value(static_module_registry_reader)
-            .with_shared_value(HostSettingsSnapshot::new(settings_snapshot.as_ref().clone()))
-            // The cache admin server functions report real runtime health and persist the
-            // `cache` settings category; without these handles they would have to fake both.
-            .with_shared_value(crate::services::cache_runtime::ensure_cache_service(
-                &middleware_runtime_ctx,
-            ))
-            .with_shared_value(
-                crate::services::cache_settings_admin::ServerCacheSettingsAdmin::shared(
-                    &middleware_runtime_ctx,
-                ),
-            );
-        let runtime_ctx = if let Some(registry) =
-            middleware_runtime_ctx.shared_get::<rustok_core::ModuleRegistry>()
-        {
-            runtime_ctx.with_shared_value(registry)
-        } else {
-            runtime_ctx
-        };
-        let runtime_ctx = if let Some(storage) =
-            middleware_runtime_ctx.shared_get::<rustok_storage::StorageRuntime>()
-        {
-            runtime_ctx.with_shared_value(storage)
-        } else {
-            runtime_ctx
-        };
-        let runtime_ctx = if let Some(catalog) =
-            middleware_runtime_ctx.shared_get::<rustok_modules::SharedModuleMarketplaceCatalog>()
-        {
-            runtime_ctx.with_shared_value(catalog)
-        } else {
-            runtime_ctx
-        };
-        let runtime_ctx = if let Some(build_control) =
-            middleware_runtime_ctx.shared_get::<rustok_build::SharedBuildControl>()
-        {
-            runtime_ctx.with_shared_value(build_control)
-        } else {
-            runtime_ctx
-        };
-        if let Some(extensions) =
-            middleware_runtime_ctx.shared_get::<Arc<ModuleRuntimeExtensions>>()
-        {
-            extensions
-                .apply_to_host_runtime(runtime_ctx)
-                .with_shared_value(extensions)
-        } else {
-            runtime_ctx
-        }
-    };
-    let server_fn_runtime_ctx =
-        attach_commerce_provider_registries(server_fn_runtime_ctx, &middleware_runtime_ctx)?;
     #[cfg(feature = "mod-alloy")]
-    let server_fn_runtime_ctx = if let Some(alloy_runtime) =
-        middleware_runtime_ctx.shared_get::<alloy::SharedAlloyRuntime>()
-    {
-        let storage = middleware_runtime_ctx
+    if middleware_runtime_ctx.shared_get::<alloy::SharedAlloyRuntime>().is_some()
+        && middleware_runtime_ctx
             .shared_get::<rustok_storage::StorageRuntime>()
-            .ok_or_else(|| {
-                Error::Message(
-                    "Alloy published-release import requires initialized durable storage"
-                        .to_string(),
-                )
-            })?;
-        let server_fn_runtime_ctx = server_fn_runtime_ctx.with_shared_value(alloy_runtime);
-        let server_fn_runtime_ctx = server_fn_runtime_ctx.with_shared_value(
-            crate::services::registry_governance::alloy_release_governance_handle(
-                middleware_runtime_ctx.db_clone(),
+            .is_none()
+    {
+        return Err(Error::Message(
+            "Alloy published-release import requires initialized durable storage".to_string(),
+        ));
+    }
+    let stop = crate::services::stop_handle::StopHandle::ensure(&middleware_runtime_ctx);
+    let server_fn_runtime_ctx = host_runtime_context_from_context(&middleware_runtime_ctx)?
+        .with_shared_value(IndexAdminReplayStop::new(move || stop.is_stopping()))
+        .with_shared_value(rustok_api::SharedEventDeliveryControl(Arc::new(
+            crate::services::event_delivery_control_adapter::ServerEventDeliveryControl::new(
+                middleware_runtime_ctx.clone(),
             ),
-        );
-        server_fn_runtime_ctx.with_shared_value(
-            crate::services::registry_governance::alloy_published_rhai_source_provider_handle(
+        )))
+        .with_shared_value(rustok_iggy_connector::SharedIggyConnectorControl(Arc::new(
+            crate::services::iggy_connector_control_adapter::ServerIggyConnectorControl::new(
+                middleware_runtime_ctx.clone(),
+            ),
+        )))
+        .with_shared_value(effective_policy_reader)
+        .with_shared_value(static_module_lifecycle_reader)
+        .with_shared_value(
+            crate::services::static_module_settings_admin::ServerStaticModuleSettingsAdminReader::shared(
                 middleware_runtime_ctx.db_clone(),
-                storage,
+                runtime.registry.clone(),
             ),
         )
+        .with_shared_value(static_installed_module_reader)
+        .with_shared_value(static_module_registry_reader)
+        .with_shared_value(HostSettingsSnapshot::new(settings_snapshot.as_ref().clone()))
+        // The cache admin server functions report real runtime health and persist the
+        // cache settings category; without these handles they would have to fake both.
+        .with_shared_value(crate::services::cache_runtime::ensure_cache_service(
+            &middleware_runtime_ctx,
+        ))
+        .with_shared_value(
+            crate::services::cache_settings_admin::ServerCacheSettingsAdmin::shared(
+                &middleware_runtime_ctx,
+            ),
+        );
+    let server_fn_runtime_ctx = if let Some(build_control) =
+        middleware_runtime_ctx.shared_get::<rustok_build::SharedBuildControl>()
+    {
+        server_fn_runtime_ctx.with_shared_value(build_control)
     } else {
         server_fn_runtime_ctx
     };
@@ -1960,13 +1903,37 @@ mod tests {
                 auth_config.clone(),
             )
             .expect("build shared runtime extensions");
-            runtime_context.shared_insert(runtime_extensions);
+            runtime_context.shared_insert(runtime_extensions.clone());
             // Deliberately unlike production, the registry is not inserted
             // into the server runtime context: that activates dormant-grant
             // filtering in the auth extractor, which resolves the tenant's
             // effective module policy from platform-composition tables this
-            // minimal fixture does not migrate. Route composition uses the
-            // bootstrap registry below directly.
+            // minimal fixture does not migrate. The native server-function
+            // context still receives a minimal immutable host snapshot.
+            let host = runtime_extensions.apply_to_host_runtime(
+                rustok_api::HostRuntimeContext::new(runtime_context.db_clone())
+                    .with_shared_value(
+                        crate::services::event_bus::transactional_event_bus_from_context(
+                            &runtime_context,
+                        ),
+                    )
+                    .with_shared_value(registry.clone())
+                    .with_shared_value(
+                        runtime_context
+                            .shared_get::<rustok_storage::StorageRuntime>()
+                            .expect("test storage runtime"),
+                    ),
+            );
+            let host = crate::services::commerce_provider_runtime::attach_commerce_provider_registries(
+                host,
+                &runtime_context,
+            )
+            .expect("compose test commerce providers");
+            runtime_context.shared_insert(
+                crate::services::host_runtime::SharedHostRuntimeContext(
+                    host.with_shared_value(runtime_extensions),
+                ),
+            );
             let access_token = encode_access_token(
                 &auth_config,
                 user.id,

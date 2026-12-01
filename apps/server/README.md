@@ -66,9 +66,9 @@ admission and absence watermarks still require the shared database profile.
 
 The finalized extension registry and deployment-selected providers are
 published in one host-owned `SharedHostRuntimeContext` before module-work
-registration or GraphQL schema composition. Both consumers use the same
-provider snapshot; GraphQL does not construct providers or start cache
-reconciliation workers. Worker hosts retain the shared capability context
+registration, GraphQL schema composition or native server-function routing.
+All three consumers use the same provider snapshot; GraphQL does not construct
+providers or start cache reconciliation workers. Worker hosts retain the shared capability context
 without composing an unserved GraphQL schema. Serving-only cache services
 are started explicitly by host bootstrap.
 

@@ -78,7 +78,7 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     let host = HostRuntimeContext::new(ctx.db_clone())
         .with_shared_value(transactional_event_bus_from_context(ctx))
         .with_shared_value(registry);
-    let host = extensions.apply_to_host_runtime(host);
+    let host = extensions.apply_to_host_runtime(host).with_shared_value(extensions.clone());
     let host = attach_commerce_provider_registries(host, ctx)?;
     let host = host.with_shared_value(marketplace_catalog);
     let host = attach_storage_runtime(host, ctx);
@@ -123,6 +123,18 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
 
     ctx.shared_insert(SharedHostRuntimeContext(host));
     Ok(())
+}
+
+/// Return the immutable host capability snapshot to GraphQL, native server functions and workers.
+pub fn host_runtime_context_from_context(ctx: &ServerRuntimeContext) -> Result<HostRuntimeContext> {
+    ctx.shared_get::<SharedHostRuntimeContext>()
+        .map(|shared| shared.0)
+        .ok_or_else(|| {
+            Error::Message(
+                "SharedHostRuntimeContext is unavailable; host capability composition must complete before runtime consumers start"
+                    .to_string(),
+            )
+        })
 }
 
 /// Initialize serving-profile cache services before GraphQL schema publication.

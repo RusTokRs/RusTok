@@ -1405,6 +1405,10 @@ fn graphql_schema_consumes_boot_published_host_runtime() {
     assert!(host.contains("attach_commerce_provider_registries"));
     assert!(host.contains("SharedHostRuntimeContext"));
     assert!(host.contains("initialize_serving_runtime_services"));
-    assert!(module_work.contains("SharedHostRuntimeContext"));
+    assert!(module_work.contains("host_runtime_context_from_context"));
     assert!(!module_work.contains("attach_commerce_provider_registries"));
+    let router = source("apps/server/src/services/app_router.rs");
+    assert!(router.contains("host_runtime_context_from_context(&middleware_runtime_ctx)"));
+    assert!(!router.contains("attach_commerce_provider_registries"));
+    assert!(!router.contains("ModuleRuntimeExtensions>>()"));
 }

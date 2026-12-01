@@ -283,8 +283,9 @@ The host finalizes deployment-selected providers and the module extension
 registry before publishing one `SharedHostRuntimeContext` for the runtime
 generation. Commerce, Media, Storage, Alloy, Profiles and marketplace
 capabilities are composed into that immutable snapshot once. Module-work
-registration and GraphQL consume clones of the same snapshot; neither
-consumer rebuilds provider registries or replaces extension identities.
+registration, GraphQL and native server functions consume clones of the same
+snapshot; neither consumer rebuilds provider registries or replaces extension
+identities.
 
 GraphQL schema composition is now a consumer only. It requires the
 boot-published host context, `SharedFieldDefinitionCache` and `StopHandle`,
