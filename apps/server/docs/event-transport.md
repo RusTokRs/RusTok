@@ -149,6 +149,16 @@ Tokio's broadcast ring to overwrite an event that the publisher was told it
 accepted. When enabled, the configured queue depth is capped at the ring
 capacity. Permits are released after persistence, for explicitly reported
 lagged messages, and when queued messages are discarded during task teardown.
+A defensive lag observation records monotonic runtime shutdown failure evidence
+before releasing permits. Successfully persisting the remaining tail does not
+erase the lost prefix. Unexpected supervisor unwinds outside the per-envelope
+transport retry boundary likewise record possible loss, as does replacing a
+terminated forwarder. The same receiver is retained through restart and a final
+drain is attempted; a second unwind during that drain reaches the host joiner.
+Transport errors and panics inside the per-envelope retry boundary continue
+retrying the original identity and do not by themselves mark a loss.
+Repeated runtime drains preserve the recorded failure even after the queue
+is empty. Source regressions cover live and shutdown lag paths; unrun.
 
 The receiver is subscribed before `event_bus_from_context` returns the bus to
 publishers, avoiding a first-publish startup race. Graceful shutdown is

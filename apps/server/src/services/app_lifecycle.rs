@@ -336,14 +336,14 @@ struct RuntimeShutdownDrain(
 /// Monotonic process-local evidence: a subsequent drain cannot prove that
 /// work discarded by an earlier timeout or cancellation completed normally.
 #[derive(Clone, Default)]
-struct RuntimeShutdownFailures(std::sync::Arc<Mutex<std::collections::BTreeSet<&'static str>>>);
+pub(crate) struct RuntimeShutdownFailures(std::sync::Arc<Mutex<std::collections::BTreeSet<&'static str>>>);
 
 impl RuntimeShutdownFailures {
-    fn ensure(ctx: &ServerRuntimeContext) -> Self {
+    pub(crate) fn ensure(ctx: &ServerRuntimeContext) -> Self {
         ctx.shared_get_or_insert_with(Self::default)
     }
 
-    fn record(&self, stage: &'static str) {
+    pub(crate) fn record(&self, stage: &'static str) {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
