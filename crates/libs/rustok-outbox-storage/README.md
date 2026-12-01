@@ -733,3 +733,17 @@ Both deletion paths compare the complete configured policy again before commit,
 so a same-transaction trigger rewrite rolls back the deletion and its cascades.
 SQLite fault-injection regression sources cover synthetic updates and policy
 rewrites during deletion; compilation and runtime/contention checks are unrun.
+
+## Claim and policy relation preflight (2026-12-01; source only)
+
+The relay reserves sys_events ROW EXCLUSIVE (claim/refresh) or ACCESS SHARE
+(startup) and temporal-clock ACCESS SHARE with NOWAIT under execution-policy
+admission, before counting or locking event rows. The new additive migration
+`m20261201_000220_fence_outbox_policy_relation_locks` and standalone schema
+also preflight the event relation on changed execution/retry policy and the
+clock relation on direct owner-receipt DELETE. Unchanged execution-policy
+writes in the raw claim guard retain their MVCC serialization purpose. The
+PostgreSQL retry policy function uses a matched dollar-quoted body; the server
+migrator registers each Outbox migration as an individual boxed entry. Drain
+writers before applying the migration. Contention regressions are authored;
+compilation, PostgreSQL migration and integration tests remain unrun.

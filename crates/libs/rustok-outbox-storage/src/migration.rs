@@ -40,10 +40,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_dlq_replay_audit(manager).await?;
         create_outbox_delete_lock_fence(manager).await?;
         create_outbox_relation_lock_fences(manager).await?;
+        create_outbox_policy_relation_lock_fences(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_policy_relation_lock_fences(manager).await?;
         drop_outbox_relation_lock_fences(manager).await?;
         drop_outbox_delete_lock_fence(manager).await?;
         drop_outbox_dlq_replay_audit(manager).await?;
@@ -219,6 +221,72 @@ pub async fn create_outbox_relation_lock_fences(manager: &SchemaManager<'_>) -> 
 pub async fn drop_outbox_relation_lock_fences(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     set_outbox_relation_lock_fences(manager, false).await
 }
+
+const POSTGRES_POLICY_RELATION_LOCK_FENCES: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_policy_relation_locks() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+BEGIN
+    IF TG_TABLE_NAME = 'outbox_execution_policy' AND TG_OP = 'UPDATE' THEN
+        -- Only reconfiguration needs the event drain query. The claim
+        -- guard's unchanged singleton write must retain its MVCC fence.
+        IF ROW(NEW.max_in_flight, NEW.claim_ttl_ms, NEW.retry_max_attempts,
+               NEW.retry_backoff_base_ms, NEW.retry_backoff_max_ms)
+           IS DISTINCT FROM
+           ROW(OLD.max_in_flight, OLD.claim_ttl_ms, OLD.retry_max_attempts,
+               OLD.retry_backoff_base_ms, OLD.retry_backoff_max_ms) THEN
+            EXECUTE format('LOCK TABLE %I.sys_events IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+        END IF;
+        RETURN NEW;
+    ELSIF TG_TABLE_NAME = 'owner_operation_receipts' AND TG_OP = 'DELETE' THEN
+        -- The existing retention guard reads the clock after locking the
+        -- receipt and policy. A late read must never wait behind DDL.
+        EXECUTE format('LOCK TABLE %I.outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'unsupported outbox policy relation lock fence' USING ERRCODE = '23514';
+END $body$;
+"#;
+
+async fn set_outbox_policy_relation_lock_fences(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+    let db = manager.get_connection();
+    match db.get_database_backend() {
+        DbBackend::Postgres => {
+            let txn = db.begin().await?;
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_execution_policy, owner_operation_receipts IN ACCESS EXCLUSIVE MODE NOWAIT",
+            ).await?;
+            if install {
+                txn.execute_unprepared(POSTGRES_POLICY_RELATION_LOCK_FENCES).await?;
+            }
+            for (table, timing) in [
+                ("outbox_execution_policy", "BEFORE UPDATE"),
+                ("owner_operation_receipts", "BEFORE DELETE"),
+            ] {
+                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS outbox_00_policy_relation_lock_fence ON {table}")).await?;
+                if install {
+                    txn.execute_unprepared(&format!(
+                        "CREATE TRIGGER outbox_00_policy_relation_lock_fence {timing} ON {table} FOR EACH ROW EXECUTE FUNCTION outbox_guard_policy_relation_locks()"
+                    )).await?;
+                }
+            }
+            if !install {
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_policy_relation_locks()").await?;
+            }
+            txn.commit().await
+        }
+        DbBackend::Sqlite => Ok(()),
+        _ => Err(DbErr::Migration("unsupported outbox policy relation lock backend".into())),
+    }
+}
+
+/// Extend relation preflight to policy changes and direct receipt deletion.
+pub async fn create_outbox_policy_relation_lock_fences(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_policy_relation_lock_fences(manager, true).await
+}
+
+pub async fn drop_outbox_policy_relation_lock_fences(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_policy_relation_lock_fences(manager, false).await
+}
+
 
 #[derive(DeriveMigrationName)]
 pub struct OutboxRelationLockFencesMigration;
@@ -1204,7 +1272,7 @@ impl MigrationTrait for OutboxExecutionPolicyIntegrityMigration {
 
 
 const POSTGRES_RETRY_POLICY_GUARD: &str = r#"
-CREATE OR REPLACE FUNCTION outbox_guard_retry_policy() RETURNS TRIGGER LANGUAGE plpgsql AS $
+CREATE OR REPLACE FUNCTION outbox_guard_retry_policy() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
 DECLARE has_claims boolean;
 BEGIN
     IF NEW.retry_max_attempts IS NOT DISTINCT FROM OLD.retry_max_attempts
@@ -1226,7 +1294,7 @@ BEGIN
         RAISE EXCEPTION 'outbox retry policy change requires drained claims' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
-END $;
+END $body$;
 "#;
 
 const SQLITE_RETRY_POLICY_GUARD: &str = r#"

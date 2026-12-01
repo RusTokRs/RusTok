@@ -132,7 +132,7 @@ impl RelayConfig {
     pub async fn verify_execution_admission(&self, db: &DatabaseConnection) -> Result<()> {
         self.validate()?;
         let txn = db.begin().await?;
-        self.lock_execution_policy(&txn).await?;
+        self.lock_execution_policy(&txn, false).await?;
         rustok_outbox_storage::database_now(&txn).await?;
         txn.commit().await?;
         Ok(())
@@ -140,7 +140,7 @@ impl RelayConfig {
 
     // Lock order: execution policy -> sys_events. No broker I/O under
     // this lock. READ COMMITTED sees all preceding committed admissions.
-    async fn lock_execution_policy(&self, txn: &DatabaseTransaction) -> Result<u64> {
+    async fn lock_execution_policy(&self, txn: &DatabaseTransaction, claiming: bool) -> Result<u64> {
         let backend = txn.get_database_backend();
         match backend {
             DatabaseBackend::Postgres => {
@@ -154,6 +154,16 @@ impl RelayConfig {
                 if locked.is_none() {
                     return Err(Error::External("outbox execution policy is missing".into()));
                 }
+                // A policy binding trigger reads sys_events. Claims also
+                // need its write mode: acquire it before counting/locking
+                // candidates, without waiting behind a relation fence.
+                let event_lock = if claiming {
+                    "LOCK TABLE sys_events IN ROW EXCLUSIVE MODE NOWAIT"
+                } else {
+                    "LOCK TABLE sys_events IN ACCESS SHARE MODE NOWAIT"
+                };
+                txn.execute_unprepared(event_lock).await?;
+                txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT").await?;
             }
             DatabaseBackend::Sqlite => {
                 txn.execute_unprepared(
@@ -551,7 +561,7 @@ impl OutboxRelay {
     ) -> Result<Vec<entity::Model>> {
         let txn = self.db.begin().await?;
         let backend = txn.get_database_backend();
-        let cap = self.config.lock_execution_policy(&txn).await?;
+        let cap = self.config.lock_execution_policy(&txn, true).await?;
         let claim_ttl = chrono::Duration::from_std(self.config.claim_ttl)
             .map_err(|_| Error::Validation("outbox relay claim_ttl is out of range".to_string()))?;
         let stale_before = eligible_at.checked_sub_signed(claim_ttl)
@@ -681,7 +691,7 @@ impl OutboxRelay {
             )));
         }
         let txn = self.db.begin().await?;
-        let cap = self.config.lock_execution_policy(&txn).await?;
+        let cap = self.config.lock_execution_policy(&txn, true).await?;
         // PostgreSQL takes the source row NOWAIT; SQLite already owns the
         // database writer through execution-policy admission. Neither needs
         // a synthetic event UPDATE before sampling the lease.

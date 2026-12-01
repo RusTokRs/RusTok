@@ -546,6 +546,13 @@ async fn postgres_owner_receipt_integrity_and_retention_lock_order() -> TestResu
     ).await.expect("reverse-order direct DELETE must not wait");
     assert!(denied.is_err());
     writer.commit().await?;
+    let clock_blocker = db.begin().await?;
+    clock_blocker.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS EXCLUSIVE MODE").await?;
+    let denied = tokio::time::timeout(std::time::Duration::from_secs(2),
+        second.execute_unprepared("DELETE FROM owner_operation_receipts WHERE status = 'completed'")
+    ).await;
+    clock_blocker.rollback().await?;
+    assert!(denied.expect("direct receipt DELETE must not wait on temporal relation").is_err());
     assert!(second.execute_unprepared("DELETE FROM owner_operation_receipts WHERE status = 'completed'").await.is_err());
     assert!(idempotency::verify_receipt_retention_policy(&second, None).await.is_err());
     assert_eq!(idempotency::prune_terminal_receipts(&second, chrono::Duration::days(1), 10).await.unwrap(), 0);
@@ -874,6 +881,59 @@ async fn postgres_late_owner_and_consumer_admission_reject_table_contention() ->
     let duplicate = second.begin().await?;
     assert!(!OutboxConsumer::reserve_effect_in_transaction(&duplicate, key, event.id, &event.event_type).await?);
     duplicate.rollback().await?;
+    Ok(())
+}
+
+
+#[tokio::test]
+async fn postgres_claim_and_policy_reconfiguration_refuse_relation_contention() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else { return Ok(()) };
+    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+
+    let schema = db.query_one_raw(Statement::from_string(
+        DatabaseBackend::Postgres, "SELECT current_schema() AS schema_name",
+    )).await?.expect("schema").try_get::<String>("", "schema_name")?;
+    assert!(schema.starts_with("rustok_outbox_test_"));
+    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))?;
+    let mut options = ConnectOptions::new(database_url);
+    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    let second = Database::connect(options).await?;
+    second.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#)).await?;
+
+    let config = RelayConfig::default();
+    config.verify_execution_admission(&db).await?;
+    let event = seed_event(&db).await?;
+    let before = entity::Entity::find_by_id(event.id).one(&db).await?.expect("event");
+    let target = Arc::new(MockTransport::default());
+    let relay = OutboxRelay::new(second.clone(), target.clone()).with_config(config);
+    // SHARE permits row-locking SELECT but forbids the later UPDATE.
+    for sql in [
+        "LOCK TABLE sys_events IN SHARE MODE",
+        "LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE",
+    ] {
+        let blocker = db.begin().await?;
+        blocker.execute_unprepared(sql).await?;
+        let denied = tokio::time::timeout(std::time::Duration::from_secs(2),
+            relay.process_pending_once(Some(1)),
+        ).await;
+        blocker.rollback().await?;
+        assert!(denied.expect("claim admission must not wait on relation contention").is_err(), "{sql}");
+        assert_eq!(entity::Entity::find_by_id(event.id).one(&db).await?.as_ref(), Some(&before));
+    }
+    let blocker = db.begin().await?;
+    blocker.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE").await?;
+    let denied = tokio::time::timeout(std::time::Duration::from_secs(2),
+        second.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = max_in_flight + 1 WHERE id = 1"),
+    ).await;
+    blocker.rollback().await?;
+    assert!(denied.expect("raw policy update must not wait on event relation").is_err());
+    assert!(target.delivered().await.is_empty());
+
+    assert_eq!(relay.process_pending_once(Some(1)).await?, 1);
+    assert_eq!(target.delivered().await, vec![event.id]);
     Ok(())
 }
 
