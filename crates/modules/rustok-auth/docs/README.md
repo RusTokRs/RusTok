@@ -989,6 +989,17 @@ rechecks that persisted head after registering the access token and before
 commit, rolling back if the refresh head changed. These checks are admission
 and transaction-settlement fences, not atomic revocation of a delivered bearer.
 Expired-fork and recovery-write fault regression sources are unrun.
+OAuth issuance reads back the complete prepared access and refresh rows
+after both inserts and before the final clock check and commit. Code exchange
+also verifies the exact consumed code; rotation verifies the predecessor's
+consumption and revocation markers, and recovery verifies its unchanged
+predecessor and newly registered access row. Expected newly written times
+are compared at PostgreSQL microsecond precision or exact SQLite precision;
+existing persisted facts are compared exactly. Missing or changed rows abort
+the transaction, including successful statements with inconsistent effects.
+This is transaction-local evidence, not protection against later revocation
+or privileged changes after commit. Settlement fault and precision regression
+sources are unrun.
 Proof-bound OAuth refresh recovery is source-wired at the token endpoint.
 Clients may retain the original refresh bearer and an independently generated
 secret singleton `x-rustok-refresh-retry-key` (64 lowercase nonzero hex).

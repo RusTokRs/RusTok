@@ -4,7 +4,7 @@ use rustok_api::context::scope_matches;
 use rustok_auth::{AuthRefreshRetryKey, OauthAccessTokenInput, TokenRequest, TokenResponse};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait, TryIntoModel,
     sea_query::{Expr, LockBehavior, LockType},
 };
 use sha2::{Digest, Sha256};
@@ -1848,6 +1848,7 @@ async fn commit_authorization_code_exchange(
         ));
     }
     persist_prepared_tokens(&tx, prepared).await?;
+    verify_consumed_authorization_code(&tx, code, now).await?;
     let now = verify_application_clock(&tx, clock).await?;
     validate_prepared_deadlines(prepared, now, None)?;
 
@@ -1953,6 +1954,8 @@ async fn recover_refresh_in_tx<C: ConnectionTrait>(
     // The access insert must not change or remove the proven refresh head.
     // Re-read the exact persisted successor before settling recovery.
     ensure_single_unrevoked_refresh(db, &successor, family).await?;
+    verify_prepared_token_row(db, &prepared.access_model).await?;
+    verify_oauth_token_row(db, stale).await?;
     let now = verify_application_clock(db, clock).await?;
     window.ensure_live(now)?;
     validate_prepared_deadlines(prepared, now, Some(absolute_deadline))?;
@@ -2127,6 +2130,14 @@ async fn commit_refresh_rotation(
     }
 
     persist_prepared_tokens(&tx, prepared).await?;
+    // A successful CAS is not evidence that the final predecessor row
+    // retained the rotation markers after both replacement inserts.
+    let consumed_at = oauth_persisted_timestamp(tx.get_database_backend(), now.into())?;
+    let mut consumed = stored;
+    consumed.revoked_at = Some(consumed_at);
+    consumed.last_used_at = Some(consumed_at);
+    consumed.updated_at = consumed_at;
+    verify_oauth_token_row(&tx, &consumed).await?;
     let now = verify_application_clock(&tx, clock).await?;
     validate_prepared_deadlines(
         prepared,
@@ -2162,13 +2173,83 @@ where
     Ok(consumed.rows_affected == 1)
 }
 
-async fn persist_prepared_tokens<C>(
-    db: &C,
+// PostgreSQL stores timestamp-with-time-zone values at microsecond precision.
+// Normalize only newly supplied timestamps, never relax the equality check
+// for a row read from the database. SQLite preserves the supplied precision.
+fn oauth_persisted_timestamp(
+    backend: DbBackend,
+    value: chrono::DateTime<chrono::FixedOffset>,
+) -> Result<chrono::DateTime<chrono::FixedOffset>, OAuthTokenProtocolError> {
+    match backend {
+        DbBackend::Postgres => chrono::DateTime::<Utc>::from_timestamp_micros(
+            value.timestamp_micros(),
+        )
+        .map(|at| at.fixed_offset())
+        .ok_or_else(|| OAuthTokenProtocolError::server_error("Invalid OAuth settlement timestamp")),
+        DbBackend::Sqlite => Ok(value),
+        _ => Err(OAuthTokenProtocolError::server_error(
+            "Unsupported OAuth settlement database",
+        )),
+    }
+}
+
+async fn verify_oauth_token_row(
+    db: &impl ConnectionTrait,
+    expected: &oauth_tokens::Model,
+) -> Result<(), OAuthTokenProtocolError> {
+    let stored = OAuthTokens::find_by_id(expected.id)
+        .filter(oauth_tokens::Column::AppId.eq(expected.app_id))
+        .filter(oauth_tokens::Column::TenantId.eq(expected.tenant_id))
+        .one(db)
+        .await
+        .map_err(|_| OAuthTokenProtocolError::server_error("Failed to verify OAuth token settlement"))?;
+    if stored.as_ref() != Some(expected) {
+        return Err(OAuthTokenProtocolError::server_error(
+            "Persisted OAuth token differs from expected settlement",
+        ));
+    }
+    Ok(())
+}
+
+async fn verify_prepared_token_row(
+    db: &impl ConnectionTrait,
+    prepared: &oauth_tokens::ActiveModel,
+) -> Result<(), OAuthTokenProtocolError> {
+    let mut expected: oauth_tokens::Model = prepared.clone().try_into_model().map_err(|_| {
+        OAuthTokenProtocolError::server_error("Incomplete prepared OAuth token settlement")
+    })?;
+    let backend = db.get_database_backend();
+    expected.created_at = oauth_persisted_timestamp(backend, expected.created_at)?;
+    expected.updated_at = oauth_persisted_timestamp(backend, expected.updated_at)?;
+    expected.expires_at = oauth_persisted_timestamp(backend, expected.expires_at)?;
+    verify_oauth_token_row(db, &expected).await
+}
+
+async fn verify_consumed_authorization_code(
+    db: &impl ConnectionTrait,
+    code: &oauth_codes::Model,
+    used_at: chrono::DateTime<Utc>,
+) -> Result<(), OAuthTokenProtocolError> {
+    let mut expected = code.clone();
+    expected.used_at = Some(oauth_persisted_timestamp(db.get_database_backend(), used_at.into())?);
+    let stored = oauth_codes::Entity::find_by_id(code.id)
+        .filter(oauth_codes::Column::AppId.eq(code.app_id))
+        .filter(oauth_codes::Column::TenantId.eq(code.tenant_id))
+        .one(db)
+        .await
+        .map_err(|_| OAuthTokenProtocolError::server_error("Failed to verify authorization code settlement"))?;
+    if stored.as_ref() != Some(&expected) {
+        return Err(OAuthTokenProtocolError::server_error(
+            "Persisted authorization code differs from expected settlement",
+        ));
+    }
+    Ok(())
+}
+
+async fn persist_prepared_tokens(
+    db: &sea_orm::DatabaseTransaction,
     prepared: &PreparedOAuthTokens,
-) -> Result<(), OAuthTokenProtocolError>
-where
-    C: ConnectionTrait,
-{
+) -> Result<(), OAuthTokenProtocolError> {
     // A fresh family must insert its refresh root before its access row.
     // Both writes remain inside the caller's one-shot transaction.
     if let Some(model) = prepared.refresh_model.clone() {
@@ -2182,6 +2263,12 @@ where
         .insert(db)
         .await
         .map_err(|_| OAuthTokenProtocolError::server_error("Failed to persist access token"))?;
+    // Read after both inserts, not from INSERT RETURNING: a later write or
+    // an AFTER trigger may have modified or deleted the earlier row.
+    verify_prepared_token_row(db, &prepared.access_model).await?;
+    if let Some(model) = &prepared.refresh_model {
+        verify_prepared_token_row(db, model).await?;
+    }
     Ok(())
 }
 
@@ -2573,7 +2660,34 @@ mod tests {
                     .await
                     .unwrap()
             );
+            if admissible {
+                super::verify_consumed_authorization_code(&db, &code, now)
+                    .await
+                    .expect("exact code settlement");
+                let mut changed: oauth_codes::ActiveModel = stored.into();
+                changed.used_at = Set(None);
+                changed.update(&db).await.expect("inject lost consumption");
+                let error = super::verify_consumed_authorization_code(&db, &code, now)
+                    .await
+                    .expect_err("missing consumption marker must not settle");
+                assert_eq!(error.error, "server_error");
+            }
         }
+    }
+
+    #[test]
+    fn oauth_settlement_timestamp_matches_database_precision() {
+        let instant = chrono::DateTime::<Utc>::from_timestamp(1_800_000_000, 123_456_789)
+            .unwrap()
+            .fixed_offset();
+        let postgres = super::oauth_persisted_timestamp(sea_orm::DbBackend::Postgres, instant)
+            .expect("PostgreSQL precision");
+        assert_eq!(postgres.timestamp_subsec_nanos(), 123_456_000);
+        assert_eq!(
+            super::oauth_persisted_timestamp(sea_orm::DbBackend::Sqlite, instant)
+                .expect("SQLite precision"),
+            instant
+        );
     }
 
     #[test]
@@ -4480,6 +4594,46 @@ mod tests {
                 .revoked_at
                 .is_none()
         );
+
+        // All statements can succeed while a later write silently changes
+        // a credential. Fault injection must roll back the entire rotation.
+        for mutation in [
+            "UPDATE oauth_tokens SET revoked_at = NEW.created_at WHERE id = NEW.id",
+            "UPDATE oauth_tokens SET scopes = '[\"other\"]' WHERE token_hash = 'settlement-fault'",
+            "UPDATE oauth_tokens SET last_used_at = NULL WHERE token_hash = 'current-hash'",
+        ] {
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER alter_rotation_settlement AFTER INSERT ON oauth_tokens
+                 WHEN NEW.token_kind = 'access' BEGIN {mutation}; END;"
+            ))
+            .await
+            .expect("inject settlement mutation");
+            let error = commit_refresh_rotation(
+                &db,
+                &client,
+                &current,
+                &replacement("settlement-fault"),
+                false,
+                true,
+                &test_clock,
+            )
+            .await
+            .expect_err("changed durable settlement must abort rotation");
+            assert_eq!(error.error, "server_error");
+            assert!(error.description.contains("expected settlement"));
+            assert_eq!(oauth_tokens::Entity::find().count(&db).await.unwrap(), 1);
+            assert_eq!(
+                oauth_tokens::Entity::find_by_id(current.id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                current
+            );
+            db.execute_unprepared("DROP TRIGGER alter_rotation_settlement")
+                .await
+                .expect("remove settlement mutation");
+        }
 
         commit_refresh_rotation(
             &db,
