@@ -45,11 +45,21 @@ host, while `apps/server` is limited to adapter/wiring responsibilities.
      `manager`, `customer`) as persisted records, seeded from bootstrap
      defaults; after seeding, persisted grants are the truth and may diverge
      from the defaults.
-   - Only the super administrator role can never be deleted, and its grant
-     set is immutable through the GraphQL control plane (break-glass
-     protection). Every other role — defaults and custom roles alike — can
-     be edited within the actor's authority ceiling and deleted while
-     unassigned.
+   - The super administrator role can never be deleted, and its grant set is
+     immutable through the GraphQL control plane (break-glass protection).
+     Ordinary database DML enforces the corresponding role lifecycle boundary:
+     the canonical `super_admin` row cannot be deleted or re-keyed, system-role
+     tenant/slug identity and the `is_system` flag are immutable, and no role
+     can be deleted while it has a user membership. Every other role — defaults
+     and custom roles alike — can be edited within the actor's authority
+     ceiling and deleted while unassigned.
+   - Role and permission natural-key inserts cannot silently replace an
+     existing parent with a different UUID. SQLite aborts the entire
+     conflicting statement before REPLACE can delete the parent; PostgreSQL's
+     BEFORE INSERT guard returns no row. Exact same-ID reuse remains rejected
+     by the permanent identity witnesses. An explicit delete and later insert
+     is a separate operation governed by the role deletion and grant-revision
+     contracts.
 
 4. **Module-first boundary is mandatory.**
    - `rustok-rbac` owns evaluator/runtime semantics.

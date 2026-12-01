@@ -16,8 +16,8 @@
 - `IggyTransport`
 - `IggyConfig`
 - `TopologyManager`
-- `ConsumedEvent`, `PersistentConsumerGroup`, and
-  `IggyTransport::open_persistent_consumer_group`
+- `ConsumedEvent`, `ConsumedEventDecodeFailure`, `PersistentEventDelivery`,
+  `PersistentConsumerGroup`, and `IggyTransport::open_persistent_consumer_group`
 - `DlqManager`
 
 ## Interactions
@@ -135,3 +135,19 @@ numeric UUID modulo mapping (one-based connector number), with explicit
 zero-count rejection and fixed vectors. It is not changed to tenant routing.
 Source tests added; compilation, live Iggy tests and old/new deployment
 equivalence verification remain pending.
+
+## Root consumer typed poison delivery
+
+`PersistentConsumerGroup::receive_delivery` validates source stream/topic
+metadata before decoding and returns either a validated root event or an
+exact-byte `ConsumedEventDecodeFailure`. The failure retains partition,
+offset, opaque acknowledgement token and raw payload, and derives a stable
+connector delivery UUIDv8 without inventing a domain event or tenant ID.
+Owner code may build a lossless DLQ entry and call
+`acknowledge_decode_failure` only after its terminal durable result exists.
+A valid sealed contract is refused by the root-only cursor and must be read
+through `PersistentContractConsumerGroup`. The compatibility `receive`
+method returns a bounded validation error for poison input; use
+`receive_delivery` from the first read when poison handling is required.
+Source regression covers exact bytes, stable identity, explicit ACK and
+sealed-family refusal. Compilation and execution pending.

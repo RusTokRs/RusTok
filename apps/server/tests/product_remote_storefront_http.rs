@@ -22,6 +22,7 @@ use rustok_server::{
         cache_runtime::ensure_cache_service,
         event_bus::transactional_event_bus_from_context,
         graphql_schema::init_graphql_schema,
+        host_runtime::{initialize_host_runtime_context, initialize_serving_runtime_services},
         marketplace_catalog_adapter::ServerMarketplaceCatalog,
         module_event_dispatcher::build_shared_runtime_extensions_with_host_providers,
         product_catalog_deployment::configure_product_catalog_deployment,
@@ -191,6 +192,8 @@ async fn compose_storefront(tenant_id: Uuid) -> TestResult<Router> {
     ctx.shared_insert(rustok_modules::SharedModuleMarketplaceCatalog(Arc::new(
         ServerMarketplaceCatalog::new(ctx.clone(), registry.clone()),
     )));
+    initialize_host_runtime_context(&ctx)?;
+    initialize_serving_runtime_services(&ctx)?;
     let graphql_schema = init_graphql_schema(&ctx)?;
     eprintln!("Commerce GraphQL schema composed");
     let auth = ServerAuthRuntime::new(ctx.clone(), auth);

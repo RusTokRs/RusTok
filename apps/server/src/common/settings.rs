@@ -1209,6 +1209,20 @@ impl RuntimeSettings {
         self.host_mode == RuntimeHostMode::StorefrontSsr
     }
 
+    /// Whether this host publishes the request-serving application surfaces.
+    ///
+    /// Worker and registry-only processes intentionally do not compose HTTP
+    /// application routes or GraphQL-owned cache services.
+    pub fn serves_http(&self) -> bool {
+        matches!(
+            self.host_mode,
+            RuntimeHostMode::Full
+                | RuntimeHostMode::Api
+                | RuntimeHostMode::AdminSsr
+                | RuntimeHostMode::StorefrontSsr
+        )
+    }
+
     pub fn runs_background_workers(&self) -> bool {
         matches!(
             self.host_mode,
@@ -2777,6 +2791,24 @@ mod tests {
             .expect("runtime host mode env override parse");
 
         assert!(settings.runtime.is_registry_only());
+    }
+
+    #[test]
+    fn http_serving_predicate_excludes_non_serving_host_modes() {
+        for (host_mode, expected) in [
+            (RuntimeHostMode::Full, true),
+            (RuntimeHostMode::Api, true),
+            (RuntimeHostMode::AdminSsr, true),
+            (RuntimeHostMode::StorefrontSsr, true),
+            (RuntimeHostMode::Worker, false),
+            (RuntimeHostMode::RegistryOnly, false),
+        ] {
+            let settings = RuntimeSettings {
+                host_mode,
+                ..RuntimeSettings::default()
+            };
+            assert_eq!(settings.serves_http(), expected, "{host_mode:?}");
+        }
     }
 
     #[test]

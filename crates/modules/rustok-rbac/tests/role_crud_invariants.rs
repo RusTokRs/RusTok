@@ -18,7 +18,7 @@ impl RbacMutationAuthority for TestMutationAuthority {
     async fn prepare(&self) -> Result<(), RbacGraphqlRoleWriteError> {
         if let Some(db) = &self.rename_before_lock {
             db.execute_unprepared(
-                "UPDATE roles SET slug = 'super_admin', is_system = TRUE WHERE slug = 'editor'",
+                "UPDATE roles SET slug = 'renamed_editor' WHERE slug = 'editor'",
             )
             .await
             .map_err(|error| RbacGraphqlRoleWriteError::Internal(error.to_string()))?;
@@ -178,7 +178,23 @@ async fn setup_test_db() -> DatabaseConnection {
     .expect("create test tables");
 
     install_static_generation(&db).await;
+    install_role_lifecycle_guards(&db).await;
     db
+}
+
+async fn install_role_lifecycle_guards(db: &DatabaseConnection) {
+    use rustok_core::MigrationSource;
+    use sea_orm::TransactionTrait;
+    use sea_orm_migration::SchemaManager;
+
+    let migration = rustok_rbac::RbacModule
+        .migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261201_000243_guard_static_parent_identity")
+        .expect("static parent identity migration");
+    let tx = db.begin().await.unwrap();
+    migration.up(&SchemaManager::new(&tx)).await.unwrap();
+    tx.commit().await.unwrap();
 }
 
 fn test_schema(
@@ -1870,7 +1886,7 @@ async fn role_mutations_deny_disjoint_admitted_and_live_management_grants() {
 }
 
 #[tokio::test]
-async fn stale_role_slug_cannot_mutate_or_delete_renamed_break_glass_role() {
+async fn stale_role_slug_cannot_mutate_or_delete_renamed_role() {
     for mutation in [
         r#"mutation { updateRole(input: {slug: "editor", name: "Changed", permissions: []}) { success } }"#,
         r#"mutation { deleteRole(slug: "editor") { success } }"#,
@@ -1902,13 +1918,13 @@ async fn stale_role_slug_cannot_mutate_or_delete_renamed_break_glass_role() {
         let row = db
             .query_one_raw(sea_orm::Statement::from_string(
                 sea_orm::DbBackend::Sqlite,
-                "SELECT is_system FROM roles WHERE slug = 'super_admin'".to_string(),
+                "SELECT is_system FROM roles WHERE slug = 'renamed_editor'".to_string(),
             ))
             .await
             .unwrap()
             .expect("renamed role must survive");
-        assert!(row.try_get::<bool>("", "is_system").unwrap());
-        db.execute_unprepared("UPDATE roles SET slug = 'editor' WHERE slug = 'super_admin'")
+        assert!(!row.try_get::<bool>("", "is_system").unwrap());
+        db.execute_unprepared("UPDATE roles SET slug = 'editor' WHERE slug = 'renamed_editor'")
             .await
             .unwrap();
         assert_eq!(editor_state(&db).await, before);

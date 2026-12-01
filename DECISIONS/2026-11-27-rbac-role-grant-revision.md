@@ -23,8 +23,19 @@ user, role and permission UUID non-reuse in ordinary DML, including same-ID
 SQLite replacement. Existing owner writers retain explicit insert-do-nothing
 and delete/update. The append-only witness records only kind and UUID,
 not live authority or a global generation, and cannot reconstruct identities
-deleted before cutover. Natural-key replacement with a different UUID remains
-outside this specific identity guarantee.
+deleted before cutover. Migration `m20261201_000243_guard_static_parent_identity` closes the
+natural-key replacement gap for both roles and permissions: an INSERT that
+would replace an existing (tenant, slug) or (tenant, resource, action) row
+with a different UUID aborts the entire SQLite statement before REPLACE can
+delete the existing parent; PostgreSQL's BEFORE INSERT guard returns no row
+for the same case. Exact same-ID replacement remains rejected by the permanent UUID
+witness. Role UPDATE OR REPLACE collisions are rejected. Direct role deletion
+is rejected while any user membership exists, and the canonical
+`super_admin` role is never deletable or re-keyable by ordinary DML.
+System-role tenant/slug and the `is_system` flag are immutable; unassigned
+non-break-glass roles remain deletable. Quiesce role/permission writers for
+migration cutover; PostgreSQL trigger ordering deliberately places the role
+lifecycle check after the existing static parent-cascade fence.
 
 Auth locks the issuer user first, then all issuer membership role rows
 and the exact destination role ordered by ID, before reading grants.
@@ -229,3 +240,27 @@ Migration `m20261201_000241_verify_static_relation_revision_successors` replaces
 ### Exact role identity revision successor
 
 Migration `m20261201_000242_verify_role_identity_revision_successor` binds each actual change of role tenant, slug or system flag to exactly OLD.grant_revision + 1. Identity mutation must not supply a separate revision change; presentation updates and exact identity replays do not advance it. PostgreSQL retains the same-row BEFORE guard, validates the final row and revision in an AFTER trigger, and rejects incomplete RLS visibility. SQLite reuses the 000241 revision-step command view for the checked nested write. Overflow, suppression of the nested update, or detected rewritten revision rolls back the identity change and associated generation effect. Direct monotonic revision-only maintenance remains separate. No extra durable counter, no new lock rank; quiesce role writers at cutover. This is not a DDL/restore boundary or proof of arbitrary custom-trigger ordering. SQLite and opt-in PostgreSQL regression sources are unrun.
+
+
+## Direct SQL parent identity and role lifecycle (2026-12-01)
+
+Ordinary DML must preserve the same role lifecycle invariants as the RBAC
+control plane. The database now rejects deletion of any role with a surviving
+user membership and permanently protects the canonical `super_admin` row.
+System-role tenant/slug identity and every role's `is_system` flag are
+immutable after creation; the canonical break-glass slug cannot be assigned
+to a different role through UPDATE. Unassigned non-break-glass roles remain
+deletable, including the seeded defaults.
+
+Natural-key replacement of roles or permissions with a different UUID is
+not an identity-preserving upsert. SQLite's REPLACE path is stopped before
+it can delete the existing parent (even with recursive triggers disabled),
+and PostgreSQL's BEFORE INSERT guard declines the replacement. Exact same-ID
+replacement remains rejected by the permanent UUID witness. Role
+UPDATE OR REPLACE collisions abort. Explicit deletion followed by a separate
+insert is still possible where the role deletion contract permits it;
+permission deletion continues to revoke linked grants through the existing
+revision and generation triggers. The PostgreSQL role-delete guard runs after
+the static parent-cascade fence so it observes the locked membership set.
+SQLite and opt-in PostgreSQL regression sources are authored; execution is
+pending.

@@ -420,7 +420,7 @@ where
             self.fence_tenant_parent(tenant_id).await?;
         }
         let proposed_id = rustok_core::generate_id();
-        self.execute(
+        let insert = self.execute(
             "INSERT INTO roles (id, tenant_id, name, slug, description, is_system) VALUES ({id}, {tenant}, {name}, {slug}, NULL, TRUE) ON CONFLICT (tenant_id, slug) DO NOTHING",
             vec![
                 proposed_id.into(),
@@ -428,8 +428,19 @@ where
                 slug.clone().into(),
                 slug.clone().into(),
             ],
-        )
-        .await?;
+        ).await;
+        if let Err(error) = insert {
+            // SQLite aborts a conflicting natural-key statement before
+            // REPLACE can delete the current role. Re-read the winner in the
+            // still-usable transaction; unrelated failures remain failures.
+            if let Some((id, is_system)) = self.find_role(tenant_id, &slug).await? {
+                return Ok(EnsuredRole {
+                    id: validate_builtin_role(tenant_id, &slug, id, is_system)?,
+                    created: false,
+                });
+            }
+            return Err(error);
+        }
 
         let (id, is_system) = self
             .find_role(tenant_id, &slug)
@@ -518,7 +529,7 @@ where
         if backend == DbBackend::Postgres {
             self.fence_tenant_parent(tenant_id).await?;
         }
-        self.execute(
+        let insert = self.execute(
             "INSERT INTO permissions (id, tenant_id, resource, action, description) VALUES ({id}, {tenant}, {resource}, {action}, NULL) ON CONFLICT (tenant_id, resource, action) DO NOTHING",
             vec![
                 rustok_core::generate_id().into(),
@@ -526,8 +537,18 @@ where
                 resource.clone().into(),
                 action.clone().into(),
             ],
-        )
-        .await?;
+        ).await;
+        if let Err(error) = insert {
+            // SQLite's ABORT guard prevents hidden parent replacement. A
+            // canonical concurrent winner is still reusable after readback.
+            if let Some(id) = self.query_id(
+                select,
+                vec![tenant_id.into(), resource.clone().into(), action.clone().into()],
+            ).await? {
+                return Ok(id);
+            }
+            return Err(error);
+        }
 
         self.query_id(
             select,
@@ -971,6 +992,87 @@ mod tests {
             ))
         ));
         tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bootstrap_reuses_role_and_permission_winners_after_sqlite_parent_conflict() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let role_winner = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA recursive_triggers = OFF;
+             CREATE TABLE users (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL);
+             CREATE TABLE roles (
+                 id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, name TEXT,
+                 slug TEXT, description TEXT, is_system BOOLEAN,
+                 UNIQUE (tenant_id, slug)
+             );
+             CREATE TABLE permissions (
+                 id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, resource TEXT,
+                 action TEXT, description TEXT,
+                 UNIQUE (tenant_id, resource, action)
+             );
+             CREATE TABLE user_roles (
+                 id BLOB PRIMARY KEY, user_id BLOB NOT NULL, role_id BLOB NOT NULL,
+                 UNIQUE (user_id, role_id)
+             );
+             CREATE TABLE role_permissions (
+                 id BLOB PRIMARY KEY, role_id BLOB NOT NULL, permission_id BLOB NOT NULL,
+                 UNIQUE (role_id, permission_id)
+             );
+             INSERT INTO users VALUES (X'{user}', X'{tenant}');",
+            user = user.simple(), tenant = tenant.simple(),
+        )).await.unwrap();
+
+        // Simulate a competing writer winning the natural key between the
+        // owner's initial lookup and INSERT. FAIL preserves the winner row
+        // while aborting the losing statement; the owner must read it back.
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER simulate_role_winner
+             BEFORE INSERT ON roles WHEN NEW.slug = 'manager'
+             BEGIN
+                 INSERT INTO roles (id, tenant_id, name, slug, description, is_system)
+                 VALUES (X'{role_winner}', NEW.tenant_id, NEW.name, NEW.slug,
+                         NEW.description, NEW.is_system);
+                 SELECT RAISE(FAIL, 'simulated concurrent role winner');
+             END;
+             CREATE TRIGGER simulate_permission_winner
+             BEFORE INSERT ON permissions
+             BEGIN
+                 INSERT INTO permissions (id, tenant_id, resource, action, description)
+                 VALUES (randomblob(16), NEW.tenant_id, NEW.resource, NEW.action, NEW.description);
+                 SELECT RAISE(FAIL, 'simulated concurrent permission winner');
+             END;"
+        )).await.unwrap();
+
+        RbacRoleAssignmentDbWriter::assign_role_permissions(
+            &db, tenant, user, UserRole::Manager,
+        ).await.unwrap();
+
+        let (persisted_role, is_system) = ConnectionRoleAssignmentWriter { db: &db }
+            .find_role(tenant, "manager").await.unwrap().unwrap();
+        assert_eq!(persisted_role, role_winner);
+        assert!(is_system);
+
+        let memberships: i64 = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM user_roles WHERE user_id = ?1",
+            vec![user.into()],
+        )).await.unwrap().unwrap().try_get("", "count").unwrap();
+        let permissions: i64 = db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM permissions".to_string(),
+        )).await.unwrap().unwrap().try_get("", "count").unwrap();
+        let grants: i64 = db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM role_permissions".to_string(),
+        )).await.unwrap().unwrap().try_get("", "count").unwrap();
+
+        assert_eq!(memberships, 1);
+        assert!(permissions > 0);
+        assert_eq!(grants, permissions);
     }
 
     #[tokio::test]

@@ -5,7 +5,10 @@ use uuid::Uuid;
 
 use crate::dlq::DlqEntry;
 
-const CONTRACT_DECODE_FAILURE_ID_DOMAIN: &[u8] =
+// Keep this legacy namespace stable and shared by root and contract readers:
+// one physical broker delivery must have one connector identity regardless
+// of which compatible consumer API classifies its bytes.
+pub(crate) const CONTRACT_DECODE_FAILURE_ID_DOMAIN: &[u8] =
     b"rustok.iggy.contract.decode_failure.delivery_id.v1";
 
 /// Stable connector-owned failure classification for raw contract deliveries that

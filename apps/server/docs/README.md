@@ -277,18 +277,29 @@ tasks. A regression terminates a required worker during dependency I/O and
 asserts critical failure in the resulting readiness response. Source test
 authored, not run. See [health.md](./health.md#runtime-worker-checks).
 
-## Registry-only GraphQL composition isolation
+## Host capability composition and transport isolation
 
-The catalog-only application bootstrap does not construct or publish a
-GraphQL schema. The explicit schema initializer rejects registry-only
-contexts before any schema-side service startup. The bootstrap result
-models schema absence explicitly, and serving-router composition requires a
-schema rather than mounting a dummy one. The Flex field-definition
-reconciliation worker is not required in the registry-only inventory,
-matching HTTP readiness and Prometheus. Worker-only composition is retained
-because schema setup currently also attaches provider runtimes used by
-non-HTTP consumers; separating those providers from transport initialization
-requires a separate boundary review. Source regressions authored, not run.
+The host finalizes deployment-selected providers and the module extension
+registry before publishing one `SharedHostRuntimeContext` for the runtime
+generation. Commerce, Media, Storage, Alloy, Profiles and marketplace
+capabilities are composed into that immutable snapshot once. Module-work
+registration, GraphQL and native server functions consume clones of the same
+snapshot; no consumer rebuilds provider registries or replaces extension
+identities.
+
+GraphQL schema composition is now a consumer only. It requires the
+boot-published host context, `SharedFieldDefinitionCache` and `StopHandle`,
+and does not construct Commerce/Media providers or start reconciliation
+workers. Serving-only runtime services (Flex invalidation/generation and
+SEO redirect reconciliation) are initialized explicitly by host bootstrap
+before the schema is published.
+
+`worker` hosts still receive the common capability snapshot for background
+module work, but do not compose an unserved GraphQL schema or start
+GraphQL-owned cache workers. `registry_only` hosts do not compose the
+capability snapshot or GraphQL runtime. The shared worker inventory,
+readiness and runtime guardrails classify Flex/SEO cache tasks as required
+only for HTTP-serving profiles. Source regressions authored, not run.
 
 ## Single-generation runtime bootstrap
 
@@ -312,8 +323,9 @@ deployment selection; an invalid remote configuration cannot silently fall
 back to embedded execution through the standalone entrypoint. The Profiles
 public-image port is selected while building the single extension registry,
 before capability factories, event listeners, module work and GraphQL or
-native API consumers capture it. GraphQL consumes the published registry
-without replacing it. The context owns the effective settings Arc; the
+native API consumers capture it. Host bootstrap then publishes one
+`SharedHostRuntimeContext`; module work, GraphQL and native server functions
+consume the same provider snapshot without rebuilding or replacing it. The context owns the effective settings Arc; the
 legacy explicit router settings argument is only a consistency assertion
 and conflicting input is rejected before top-level bootstrap claims a phase.
 Router composition rejects authentication context and rate-limit trust
@@ -1469,6 +1481,14 @@ consent and no pending old credentials. Browser approval repeats the receipt
 check after code insertion, allowing only the separately verified new code.
 Standalone grants recheck the locked app and user. SQLite source regressions
 are unrun.
+OAuth application policy and lifecycle changes retire every outstanding
+access/refresh registration, pending authorization code and active consent
+under the app mutation fence. The revocation writer snapshots the exact
+tenant/app target rows, checks all affected counts and re-reads complete
+terminal rows in bounded batches; any suppressed, rewritten or deleted row
+aborts the enclosing policy/deactivation transaction. It also verifies that
+no live token, unused code or active consent remains. SQLite trigger regressions
+cover all three credential tables; authored, unrun.
 Stored authorization-code and consent scopes are decoded as complete JSON string
 arrays. A malformed element rejects the entire grant, including during locked
 token issuance and access-token consent admission. Consent lookups report an
@@ -1878,8 +1898,11 @@ before the event forwarder. The Outbox relay supervisor directly owns and gracef
 - Production release admission, rollout, activation, recovery, and related
   events are owned by `rustok-modules`; build events contain build facts only.
 - All of `apps/server/src/graphql/**`, including `RootMutation`, RBAC writer, and search rate limiter,
-  accepts explicit runtime dependencies. `services/graphql_schema.rs` also accepts only
-  `ServerRuntimeContext`.
+  accepts explicit runtime dependencies. `services/graphql_schema.rs` consumes only the
+  boot-published `SharedHostRuntimeContext`, `SharedFieldDefinitionCache`, and lifecycle handles;
+  it does not compose host providers or start cache workers.
+- `services/host_runtime.rs` owns the single provider snapshot and explicit serving-only cache
+  service initialization used by GraphQL and background module work.
 - Server event runtime builds the regular and transactional event bus from `ServerRuntimeContext`; `rustok-outbox`
   exposes no framework-specific composition adapter.
 - GraphQL HTTP and WebSocket handlers extract `ServerRuntimeContext`/`ServerAuthRuntime` as Axum

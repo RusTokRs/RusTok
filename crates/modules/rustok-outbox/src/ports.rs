@@ -77,8 +77,15 @@ impl OutboxRelayPort for crate::OutboxRelay {
         let run = self.process_pending_once_report(request.max_batch_hint);
         match context.deadline_ms {
             Some(deadline_ms) if deadline_ms > 0 => {
-                match tokio::time::timeout(std::time::Duration::from_millis(deadline_ms), run).await
-                {
+                let deadline = tokio::time::Instant::now()
+                    .checked_add(std::time::Duration::from_millis(deadline_ms))
+                    .ok_or_else(|| {
+                        PortError::validation(
+                            "outbox.deadline_out_of_range",
+                            "outbox relay deadline is outside the supported clock range",
+                        )
+                    })?;
+                match tokio::time::timeout_at(deadline, run).await {
                     Ok(result) => result.map_err(map_outbox_error),
                     Err(_elapsed) => {
                         return Err(PortError::timeout(
@@ -97,6 +104,12 @@ fn map_outbox_error(error: rustok_core::Error) -> PortError {
     match error {
         rustok_core::Error::Validation(message) => {
             PortError::validation("outbox.relay_validation_failed", message)
+        }
+        rustok_core::Error::NotFound(message) => {
+            PortError::not_found("outbox.relay_resource_not_found", message)
+        }
+        rustok_core::Error::Forbidden(message) => {
+            PortError::forbidden("outbox.relay_forbidden", message)
         }
         other => PortError::unavailable("outbox.relay_failed", other.to_string()),
     }
@@ -151,6 +164,28 @@ mod tests {
         let mapped_internal = map_outbox_error(err_internal);
         assert_eq!(mapped_internal.kind, PortErrorKind::Unavailable);
         assert_eq!(mapped_internal.code, "outbox.relay_failed");
+    }
+
+    #[test]
+    fn relay_deadline_rejects_unrepresentable_clock_range() {
+        assert!(
+            tokio::time::Instant::now()
+                .checked_add(Duration::from_millis(u64::MAX))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn map_outbox_error_preserves_not_found_and_forbidden_semantics() {
+        let not_found = map_outbox_error(rustok_core::Error::NotFound("event missing".into()));
+        assert_eq!(not_found.kind, PortErrorKind::NotFound);
+        assert_eq!(not_found.code, "outbox.relay_resource_not_found");
+        assert!(!not_found.retryable);
+
+        let forbidden = map_outbox_error(rustok_core::Error::Forbidden("access denied".into()));
+        assert_eq!(forbidden.kind, PortErrorKind::Forbidden);
+        assert_eq!(forbidden.code, "outbox.relay_forbidden");
+        assert!(!forbidden.retryable);
     }
 
     #[test]

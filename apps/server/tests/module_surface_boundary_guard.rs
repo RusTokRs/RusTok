@@ -1385,3 +1385,33 @@ fn product_translation_search_helper_is_not_server_owned() {
         "product translation title search condition must remain owner/foundation-owned"
     );
 }
+
+
+#[test]
+fn graphql_schema_consumes_boot_published_host_runtime() {
+    let graphql = source("apps/server/src/services/graphql_schema.rs");
+    let host = source("apps/server/src/services/host_runtime.rs");
+    let runtime = source("apps/server/src/services/app_runtime.rs");
+    let module_work = runtime
+        .split("async fn initialize_module_work_runtime")
+        .nth(1)
+        .expect("module work initializer must exist");
+
+    assert!(graphql.contains("host_runtime_context_from_context"));
+    assert!(graphql.contains("SharedFieldDefinitionCache"));
+    assert!(!graphql.contains("attach_commerce_provider_registries"));
+    assert!(!graphql.contains("field_definition_cache_from_context"));
+    assert!(!graphql.contains("start_seo_redirect_cache_reconciliation"));
+    assert!(!graphql.contains("alloy_release_governance_handle"));
+    assert!(!graphql.contains("alloy_published_rhai_source_provider_handle"));
+    assert!(host.contains("attach_commerce_provider_registries"));
+    assert!(host.contains("SharedHostRuntimeContext"));
+    assert!(host.contains("initialize_serving_runtime_services"));
+    assert!(module_work.contains("host_runtime_context_from_context"));
+    assert!(!module_work.contains("attach_commerce_provider_registries"));
+    let router = source("apps/server/src/services/app_router.rs");
+    let router_runtime = router.split("#[cfg(test)]").next().expect("router runtime source");
+    assert!(router_runtime.contains("host_runtime_context_from_context(&middleware_runtime_ctx)"));
+    assert!(!router_runtime.contains("attach_commerce_provider_registries"));
+    assert!(!router_runtime.contains("ModuleRuntimeExtensions>>()"));
+}

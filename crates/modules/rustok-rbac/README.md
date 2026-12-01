@@ -117,7 +117,10 @@ watermark, not a complete raw-DML change feed.
   grants edited within the actor's authority ceiling, and be deleted while
   it is not assigned to any user. Role mutations validate every grant
   against the canonical permission vocabulary and the actor's own
-  effective authority ceiling.
+  effective authority ceiling. Database guards additionally prevent deletion
+  of assigned roles, deletion or re-keying of the break-glass role, system-role
+  identity mutation, and natural-key replacement of role/permission parents
+  through SQLite REPLACE or PostgreSQL conflict-upsert paths.
 
 ## GraphQL role-grant invalidation
 

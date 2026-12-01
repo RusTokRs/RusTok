@@ -83,6 +83,7 @@ pub mod forum_search_inbox_worker;
 #[cfg(all(feature = "mod-forum", feature = "mod-taxonomy"))]
 mod forum_taxonomy;
 pub mod graphql_schema;
+pub mod host_runtime;
 pub mod iggy_connector_control_adapter;
 pub mod iggy_connector_settings_service;
 pub mod index_replay_runtime_composition;

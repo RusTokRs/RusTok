@@ -136,21 +136,22 @@ tests are authored, not run.
 
 ### Runtime worker checks
 
-Every non-registry runtime host also verifies the cache-reconciliation supervisors
-that protect its local schema and routing caches. These checks run in `api`,
-`admin_ssr`, and `storefront_ssr` modes even though those hosts do not run the
-general background-worker set:
+Every HTTP-serving runtime host verifies the cache-reconciliation
+supervisors that protect its local schema and routing caches. These checks run
+in `full`, `api`, `admin_ssr`, and `storefront_ssr` modes even though the
+API/SSR hosts do not run the general background-worker set:
 
-- `worker:field_definition_cache_generation` — critical in non-registry runtime
-  modes; the GraphQL field-definition cache must reconcile the durable generation
-  and invalidate stale schemas after missed events or database recovery;
+- `worker:field_definition_cache_generation` — critical only in HTTP-serving
+  modes; the GraphQL field-definition cache must reconcile the durable
+  generation and invalidate stale schemas after missed events or database recovery;
 - `worker:seo_redirect_cache_reconciliation` — critical when `mod-seo` is
-  compiled and the host serves requests (`full`, `api`, `admin_ssr`,
-  `storefront_ssr`); it is not required in worker-only or registry-only mode.
+  compiled and the host serves requests; it is not required in worker-only or
+  registry-only mode.
 
-In `full` and `worker` host modes `/health/ready` additionally verifies the
-mandatory general background workers with actual handles in the server runtime
-shared store.
+Worker and registry-only hosts do not compose GraphQL and do not start these
+GraphQL-owned cache services. In `full` and `worker` host modes
+`/health/ready` additionally verifies the mandatory general background
+workers with actual handles in the server runtime shared store.
 
 Checks are published in `checks` with `kind = "worker"`:
 
@@ -241,7 +242,7 @@ Therefore, context-bound modules like `rustok-email`, `rustok-outbox` and `rusto
 
 - `status` and `observed_status` for effective/raw severity;
 - `rollout` (`observe|enforce`);
-- `host_mode` (`full|registry_only`);
+- `host_mode` (`full|registry_only|api|admin_ssr|storefront_ssr|worker`);
 - `runtime_dependencies_enabled` — whether full runtime dependency layer is up;
 - `reasons` with human-readable degradation causes;
 - `rate_limits`, `event_bus`, `event_transport`, `remote_executor`.
@@ -249,7 +250,7 @@ Therefore, context-bound modules like `rustok-email`, `rustok-outbox` and `rusto
 Prometheus surface now also publishes:
 
 - `rustok_runtime_guardrail_runtime_dependencies_enabled`
-- `rustok_runtime_guardrail_host_mode{mode="full|registry_only"}`
+- `rustok_runtime_guardrail_host_mode{mode="full|registry_only|api|admin_ssr|storefront_ssr|worker"}`
 - `rustok_runtime_guardrail_remote_executor_enabled`
 - `rustok_runtime_guardrail_remote_executor_state`
 - `rustok_runtime_guardrail_remote_executor_active_claims`

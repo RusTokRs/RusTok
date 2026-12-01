@@ -55,6 +55,7 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
 - `apps/server` enforces those permissions through `RbacService`; `rustok-auth` itself does not depend on `rustok-rbac`.
 - Human-readable RBAC ownership for the auth module is `users:*`.
 - `apps/server` has registry and GraphQL security contract tests that compare host wiring against `AUTH_USER_PERMISSIONS`.
+- The typed lifecycle port preserves credential rejection categories across transports: invalid/expired verification and invitation tokens remain authentication failures, while duplicate email and policy validation remain client-input failures.
 
 ## OAuth application Translation boundary
 
