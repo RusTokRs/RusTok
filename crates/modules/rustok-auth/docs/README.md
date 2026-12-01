@@ -985,6 +985,10 @@ Direct registration/login/session creation and refresh/recovery now use the
 same application DB observer and live credential clock at the mutation and
 pre-commit boundaries. Login lockout admission uses checked time; failed
 attempt bookkeeping corroborates DB time without requiring a signing lease.
+Every failed-attempt transition reads back the exact account recovery state
+before commit, including the failure count and lockout deadline; expired
+lockout markers are cleared. A trigger-suppressed or rewritten update aborts
+rather than silently weakening lockout.
 Future session creation or rotation evidence cannot authorize refresh or
 trigger a time-based replay revoke. New session timestamps share the checked
 host timeline. Direct access signing returns its exact NumericDate deadline,

@@ -1280,18 +1280,33 @@ impl AuthLifecycleService {
             u.password_hash == observed_user.password_hash && !Self::is_login_locked_at(u, now)
         }) {
             let attempts = user.failed_login_count.saturating_add(1);
-            let mut active: users::ActiveModel = user.into();
+            let mut expected = user.clone();
             if attempts >= MAX_FAILED_LOGIN_ATTEMPTS {
-                active.failed_login_count = Set(0);
-                active.locked_until = Set(Some(
+                expected.failed_login_count = 0;
+                expected.locked_until = Some(
                     now.checked_add_signed(Duration::minutes(LOGIN_LOCKOUT_MINUTES))
                         .ok_or(AuthLifecycleError::Internal(Error::InternalServerError))?
                         .into(),
-                ));
+                );
             } else {
-                active.failed_login_count = Set(attempts);
+                expected.failed_login_count = attempts;
+                if expected.locked_until.as_ref().is_some_and(|deadline| {
+                    deadline.with_timezone(&Utc) <= now
+                }) {
+                    expected.locked_until = None;
+                }
             }
+
+            let mut active: users::ActiveModel = user.into();
+            active.failed_login_count = Set(expected.failed_login_count);
+            active.locked_until = Set(expected.locked_until.clone());
             active.update(&tx).await.map_err(AuthLifecycleError::from)?;
+
+            // SQLite AFTER triggers and database-side guards may rewrite an
+            // UPDATE after its RETURNING image was produced. A failed login
+            // must not be reported as recorded unless the exact lockout state
+            // survived in this transaction.
+            verify_recovery_user_settlement(&tx, &expected).await?;
         }
         rustok_auth::application_clock::verified_now(&tx).await?;
         crate::services::auth_lifecycle::commit_auth_transaction(
@@ -3757,6 +3772,75 @@ mod tests {
             .expect("user");
         assert_eq!(changed.failed_login_count, 0);
         assert!(changed.locked_until.is_none());
+    }
+
+    #[tokio::test]
+    async fn failed_login_attempt_rejects_rewritten_counter() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Tenant", "failed-login-rewritten-counter")
+            .insert(&db)
+            .await
+            .expect("tenant");
+        let user = users::ActiveModel::new(tenant.id, "rewritten-count@example.com", "stored-hash")
+            .insert(&db)
+            .await
+            .expect("user");
+
+        db.execute_unprepared(
+            "CREATE TRIGGER rewrite_failed_login_count
+             AFTER UPDATE OF failed_login_count ON users
+             WHEN NEW.failed_login_count <> OLD.failed_login_count
+             BEGIN
+                 UPDATE users
+                 SET failed_login_count = OLD.failed_login_count
+                 WHERE id = NEW.id;
+             END;",
+        )
+        .await
+        .expect("install counter rewrite trigger");
+
+        let result =
+            AuthLifecycleService::register_failed_login_attempt(&db, tenant.id, &user).await;
+        assert!(
+            matches!(result, Err(AuthLifecycleError::Internal(_))),
+            "a rewritten failure counter must not be reported as a recorded attempt"
+        );
+
+        let stored = users::Entity::find_by_id(user.id)
+            .one(&db)
+            .await
+            .expect("reload user")
+            .expect("user");
+        assert_eq!(stored.failed_login_count, 0);
+        assert!(stored.locked_until.is_none());
+    }
+
+    #[tokio::test]
+    async fn failed_login_clears_expired_lockout_marker() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Tenant", "failed-login-expired-lock")
+            .insert(&db)
+            .await
+            .expect("tenant");
+        let user = users::ActiveModel::new(tenant.id, "expired-lock@example.com", "stored-hash")
+            .insert(&db)
+            .await
+            .expect("user");
+        let mut expired: users::ActiveModel = user.into();
+        expired.locked_until = Set(Some((Utc::now() - Duration::minutes(1)).into()));
+        let observed = expired.update(&db).await.expect("expire lockout");
+
+        AuthLifecycleService::register_failed_login_attempt(&db, tenant.id, &observed)
+            .await
+            .expect("record failure after expired lockout");
+
+        let stored = users::Entity::find_by_id(observed.id)
+            .one(&db)
+            .await
+            .expect("reload user")
+            .expect("user");
+        assert_eq!(stored.failed_login_count, 1);
+        assert!(stored.locked_until.is_none());
     }
 
     #[test]

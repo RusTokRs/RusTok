@@ -21,6 +21,7 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
   behavior are unchanged. Over-budget stored credentials require reset or
   secret rotation; do not lower their PHC parameters in storage. Source
   regressions authored, unrun.
+- Serialize failed-login bookkeeping under the tenant/user fences and verify the exact persisted failure count and lockout deadline before commit. Suppressed or rewritten database updates abort rather than silently weakening lockout; expired lockout markers are cleared on the next failed attempt.
 - Share one process-wide Argon2 work budget across hashing and verification
   (including dummy verification, OAuth and bootstrap). Four admitted jobs,
   32 asynchronous waiters and a two-second admission deadline bound the
