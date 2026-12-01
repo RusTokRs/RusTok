@@ -692,12 +692,23 @@ pub(crate) async fn delete_user_email_change_requests_in_tx(
         ))
         .await?;
     }
-    Ok(AuthEmailChangeRequests::delete_many()
+    let removed = AuthEmailChangeRequests::delete_many()
         .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
         .filter(auth_email_change_requests::Column::UserId.eq(user_id))
         .exec(tx)
         .await?
-        .rows_affected)
+        .rows_affected;
+    if AuthEmailChangeRequests::find()
+        .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
+        .filter(auth_email_change_requests::Column::UserId.eq(user_id))
+        .select_only().column(auth_email_change_requests::Column::Id)
+        .into_tuple::<Uuid>().one(tx).await?.is_some()
+    {
+        return Err(sea_orm::DbErr::Custom(
+            "email change cleanup left an outstanding request".into(),
+        ));
+    }
+    Ok(removed)
 }
 
 async fn lock_email_change_request(

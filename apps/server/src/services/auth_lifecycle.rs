@@ -636,9 +636,26 @@ impl AuthLifecycleService {
             .map_err(AuthLifecycleError::from)?
             .ok_or(AuthLifecycleError::UserNotFound)?;
 
-        let mut active: users::ActiveModel = user.into();
-        active.status = Set(rustok_core::UserStatus::Inactive);
-        active.update(db).await.map_err(AuthLifecycleError::from)?;
+        if user.status != rustok_core::UserStatus::Inactive {
+            let previous_revision = user.recovery_revision;
+            let mut active: users::ActiveModel = user.into();
+            active.status = Set(rustok_core::UserStatus::Inactive);
+            active.update(db).await.map_err(AuthLifecycleError::from)?;
+            // Read after the statement, including SQLite AFTER triggers.
+            let persisted = users::Entity::find_by_id(user_id)
+                .filter(users::Column::TenantId.eq(tenant_id))
+                .one(db)
+                .await?
+                .ok_or(AuthLifecycleError::UserNotFound)?;
+            if persisted.status != rustok_core::UserStatus::Inactive
+                || persisted.recovery_revision <= previous_revision
+            {
+                return Err(AuthLifecycleError::Internal(Error::Message(
+                    "account deactivation did not persist its authority transition".into(),
+                )));
+            }
+        }
+        // Inactive is not a receipt for profile, credential or Outbox cleanup.
         Ok(())
     }
 
@@ -2500,6 +2517,20 @@ impl AuthLifecycleService {
             query = query.filter(sessions::Column::Id.ne(session_id));
         }
         let result = query.exec(db).await.map_err(AuthLifecycleError::from)?;
+        let mut remaining = sessions::Entity::find()
+            .filter(sessions::Column::TenantId.eq(tenant_id))
+            .filter(sessions::Column::UserId.eq(user_id))
+            .filter(sessions::Column::RevokedAt.is_null());
+        if let Some(session_id) = except_session_id {
+            remaining = remaining.filter(sessions::Column::Id.ne(session_id));
+        }
+        if remaining.select_only().column(sessions::Column::Id)
+            .into_tuple::<uuid::Uuid>().one(db).await?.is_some()
+        {
+            return Err(AuthLifecycleError::Internal(Error::Message(
+                "bulk session revocation left an unrevoked session".into(),
+            )));
+        }
         Ok(result.rows_affected)
     }
 
@@ -3500,6 +3531,16 @@ mod tests {
         .await
         .expect("failed to create user");
 
+        db.execute_unprepared(
+            "CREATE TRIGGER suppress_deactivation BEFORE UPDATE OF status ON users
+             BEGIN SELECT RAISE(IGNORE); END",
+        ).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        assert!(AuthLifecycleService::deactivate_user_in_tx(&tx, tenant.id, user.id)
+            .await.is_err());
+        tx.rollback().await.unwrap();
+        assert_eq!(users::Entity::find_by_id(user.id).one(&db).await.unwrap().unwrap().status, user.status);
+        db.execute_unprepared("DROP TRIGGER suppress_deactivation").await.unwrap();
         let tx = db.begin().await.expect("failed to begin transaction");
         AuthLifecycleService::deactivate_user_in_tx(&tx, tenant.id, user.id)
             .await
@@ -5917,6 +5958,16 @@ mod tests {
         .await
         .expect("failed to create second session");
 
+        db.execute_unprepared(
+            "CREATE TRIGGER suppress_bulk_revocation BEFORE UPDATE OF revoked_at ON sessions
+             BEGIN SELECT RAISE(IGNORE); END",
+        ).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        assert!(AuthLifecycleService::revoke_user_sessions_db_with_connection(
+            &tx, tenant.id, user.id, None, now,
+        ).await.is_err());
+        tx.rollback().await.unwrap();
+        db.execute_unprepared("DROP TRIGGER suppress_bulk_revocation").await.unwrap();
         let first = AuthLifecycleService::revoke_user_sessions_db(&db, tenant.id, user.id)
             .await
             .expect("first revoke should succeed");

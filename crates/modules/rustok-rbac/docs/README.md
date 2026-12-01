@@ -154,6 +154,24 @@ credential cleanup, profile redaction and downstream deletion invalidation
 may still be required. Durable deactivation receipts remain separate work.
 Source regression with an event-transport spy is authored, unrun.
 
+### Account deactivation effect validation
+
+Before recording a successful account-deletion event, the existing owner
+transaction must complete the status/recovery-revision transition, profile
+redaction and credential cleanup. The lifecycle status writer rereads the
+persisted successor; bulk session revocation (respecting the exact exception),
+delegated OAuth token/code revocation and email-change cleanup reject any
+remaining matching credential. Profile redaction verifies the persisted
+hidden state, preserving its write fence. These checks run before the existing
+generation/Outbox tail; they introduce no new lock namespace or generation
+writes. The caller-owned transaction must roll back on a failed postcondition.
+Inactive/hidden state alone does not prove downstream invalidation was recorded;
+this is not a durable operation receipt, and delete_user still publishes the
+deletion event on replay. Suppressed-write regression sources for status,
+session, OAuth and profile effects are authored, unrun. Cross-owner profile
+concurrency, email cleanup fault-injection and durable receipt semantics require
+separate evidence.
+
 ## Standalone role lock ordering
 
 PostgreSQL standalone replacement takes the target user fence, then the

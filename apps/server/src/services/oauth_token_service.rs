@@ -1327,6 +1327,25 @@ pub(crate) async fn revoke_user_delegated_tokens_in_tx(
         .filter(oauth_codes::Column::UsedAt.is_null())
         .exec(db)
         .await?;
+    // Keep the existing user and credential fences through the postcondition.
+    let live_token = oauth_tokens::Entity::find()
+        .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
+        .filter(oauth_tokens::Column::UserId.eq(user_id))
+        .filter(oauth_tokens::Column::GrantType.eq(AUTHORIZATION_CODE_GRANT))
+        .filter(oauth_tokens::Column::RevokedAt.is_null())
+        .select_only().column(oauth_tokens::Column::Id)
+        .into_tuple::<Uuid>().one(db).await?.is_some();
+    let unused_code = oauth_codes::Entity::find()
+        .filter(oauth_codes::Column::TenantId.eq(tenant_id))
+        .filter(oauth_codes::Column::UserId.eq(user_id))
+        .filter(oauth_codes::Column::UsedAt.is_null())
+        .select_only().column(oauth_codes::Column::Id)
+        .into_tuple::<Uuid>().one(db).await?.is_some();
+    if live_token || unused_code {
+        return Err(sea_orm::DbErr::Custom(
+            "delegated credential revocation left an outstanding credential".into(),
+        ));
+    }
     Ok(revoked.rows_affected)
 }
 
@@ -3973,6 +3992,19 @@ mod tests {
             .await
             .expect("remove failure trigger");
 
+        for (table, column) in [("oauth_tokens", "revoked_at"), ("oauth_authorization_codes", "used_at")] {
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER suppress_credential_update BEFORE UPDATE OF {column} ON {table}
+                 BEGIN SELECT RAISE(IGNORE); END"
+            )).await.unwrap();
+            let tx = db.begin().await.unwrap();
+            assert!(super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
+                .await.is_err(), "{table}");
+            tx.rollback().await.unwrap();
+            assert!(oauth_tokens::Entity::find_by_id(token_id).one(&db).await.unwrap().unwrap().revoked_at.is_none());
+            assert!(oauth_codes::Entity::find_by_id(code_id).one(&db).await.unwrap().unwrap().used_at.is_none());
+            db.execute_unprepared("DROP TRIGGER suppress_credential_update").await.unwrap();
+        }
         let tx = db.begin().await.expect("begin revocation");
         let revoked = super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
             .await
