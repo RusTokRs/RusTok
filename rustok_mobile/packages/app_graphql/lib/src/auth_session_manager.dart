@@ -11,7 +11,15 @@ class AuthSessionManager {
   final AuthSessionStore _store;
   final RefreshTokenService _refreshTokenService;
 
-  Future<AuthSession?> readValidSession() async {
+  Future<AuthSession?>? _inFlight;
+
+  Future<AuthSession?> readValidSession() {
+    return _inFlight ??= _readValidSession().whenComplete(() {
+      _inFlight = null;
+    });
+  }
+
+  Future<AuthSession?> _readValidSession() async {
     final current = await _store.read();
     if (current == null) {
       return null;

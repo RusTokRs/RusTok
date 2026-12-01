@@ -8,10 +8,10 @@ void main() {
       expect(session.isExpiredAt(DateTime.utc(2026, 1, 1)), isFalse);
     });
 
-    test('isExpiredAt returns false when now equals expiresAt', () {
+    test('isExpiredAt returns true when now equals expiresAt', () {
       final expiresAt = DateTime.utc(2026, 1, 1, 0, 0, 0);
       final session = AuthSession(accessToken: 'token', expiresAt: expiresAt);
-      expect(session.isExpiredAt(expiresAt), isFalse);
+      expect(session.isExpiredAt(expiresAt), isTrue);
     });
 
     test('isExpiredAt returns true when now is after expiresAt', () {

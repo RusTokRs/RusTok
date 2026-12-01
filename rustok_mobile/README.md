@@ -34,6 +34,18 @@ Per ADR `2026-11-12-mobile-admin-business-operator-boundary.md`, `rustok_admin_m
 - Shared route contracts with snake_case query key constraints.
 - Shared GraphQL transport context/header builders (tenant/locale non-blank validation in request context).
 - GraphQL client factory with HTTP/WebSocket split transport and subscription support.
+- Shared mobile refresh sends a fresh OS-random 256-bit retry key in the
+  canonical HTTP header, uses no GraphQL cache, and retries an ambiguous
+  response at most once with the same bearer and proof (10-second request
+  budget). Explicit conflicts are not retried. Missing/malformed credentials
+  never fall back to the spent token. Only a confirmed unauthenticated result
+  or missing refresh credential clears the session; unconfirmed results
+  propagate a redacted error. One manager coalesces overlapping reads; the
+  service refuses a second operation on its last submitted token. Access
+  expiry is exclusive and uses a conservative request-start deadline.
+  This is in-process protection, not durable recovery across app restarts
+  or coordination between independently constructed managers/stores.
+  Regression sources authored, not executed.
 - Storefront catalog/cart GraphQL verifier ties Flutter operation documents to existing server storefront/search APIs and the commerce runtime parity test flow.
 
 ## Regenerate mobile manifests

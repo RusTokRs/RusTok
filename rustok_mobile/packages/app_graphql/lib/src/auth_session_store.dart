@@ -12,7 +12,7 @@ class AuthSession {
   bool get isExpired => isExpiredAt(DateTime.now());
 
   bool isExpiredAt(DateTime now) {
-    return expiresAt != null && now.isAfter(expiresAt!);
+    return expiresAt != null && !now.isBefore(expiresAt!);
   }
 }
 
