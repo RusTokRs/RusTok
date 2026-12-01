@@ -283,6 +283,12 @@ trace and idempotency identity remain bound. Non-HTTP channel policy inputs and 
 participate. The lease is not an event or durable record; existing audit and
 idempotency/reconciliation semantics remain unchanged. Migration 000095 adds
 a nonnegative selection generation to the permanent activation lock row.
+Migration 000107 preserves that row and its identity against ordinary SQL
+removal and reset, permits only unchanged or exact successor generations,
+and makes PostgreSQL platform fence DML share the nonwaiting advisory gate.
+SQLite fence reservation and registry triggers insert only absent rows;
+old writers must be drained before cutover. Direct exact advances may
+invalidate evidence but cannot restore a prior generation. Source tests unrun.
 Existing rows and absent rows start at zero; this is a cutover baseline, not
 historical continuity evidence. Drain old leases, stop old lifecycle writers,
 apply the migration and deploy writers/consumers together; old writers do

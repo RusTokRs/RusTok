@@ -1182,6 +1182,17 @@ UPDATE. Direct monotonic witness advancement can only invalidate
 old evidence; it is not a supported release writer. PostgreSQL raw witness
 writes share the nonblocking slug advisory gate. The release guards also
 acquire their required table locks and existing witness row without waiting.
+Migration 000107 closes a remaining bypass at the activation fence itself:
+platform row birth and updates also try the same PostgreSQL advisory gate,
+including direct SQL, before a conflicting unique-key insert can wait.
+Both backends preserve fence identities and allow only generation zero at
+birth, unchanged generation or an exact successor thereafter; deletion,
+truncation (PostgreSQL), reset and SQLite replacement are denied. SQLite
+lock reservation and registry witness triggers insert only absent fence rows.
+Existing generations are retained, not reset or backfilled. A direct exact
+successor can still conservatively invalidate evidence; it is not supported
+as a serving-state writer. Stop old SQLite writers before migration because
+their conflicting UPSERT is rejected. Regression sources are unrun.
 Privileged DDL, disabled triggers and restoration are outside this DML guard.
 Multi-slug SQL
 maintenance must pre-acquire gates and rows in sorted slug order, and TRUNCATE
@@ -1677,7 +1688,9 @@ Capture exact selections and generations in one read snapshot; SQL effects
 compare generations after all closure locks. Lifecycle captures its root
 generation separately. This deliberately invalidates leases conservatively
 on scope mutations even when the effective winner does not change.
-Migration 000095 adds the generation column with baseline zero. Drain old
+Migration 000095 adds the generation column with baseline zero; migration
+000107 protects the permanent fence and its generation against ordinary
+SQL deletion, regression, identity rebinding and SQLite replacement. Drain old
 executions, stop old selection/security writers, migrate and deploy all
 writers and effect consumers together; mixed-version writers can bypass the
 fence. No transport change is required. Cross-owner lock-order verification

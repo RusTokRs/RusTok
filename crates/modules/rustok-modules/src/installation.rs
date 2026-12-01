@@ -7354,19 +7354,22 @@ pub(crate) async fn acquire_artifact_activation_lock<C: ConnectionTrait>(
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
     }
-    let values = match backend {
-        SupportedBackend::Postgres => "$1,$2,$3",
-        SupportedBackend::Sqlite => "?1,?2,?3",
+    let sql = match backend {
+        SupportedBackend::Postgres => "INSERT INTO module_artifact_activation_locks \
+            (scope_kind, scope_tenant_key, slug) VALUES ($1,$2,$3) \
+            ON CONFLICT (scope_kind, scope_tenant_key, slug) DO UPDATE SET slug = EXCLUDED.slug",
+        // The INSERT statement reserves the SQLite writer even when the
+        // permanent row already exists. Avoid a conflicting INSERT so the
+        // database can distinguish new identity from REPLACE/reset attempts.
+        SupportedBackend::Sqlite => "INSERT INTO module_artifact_activation_locks \
+            (scope_kind, scope_tenant_key, slug) SELECT ?1,?2,?3 WHERE NOT EXISTS \
+            (SELECT 1 FROM module_artifact_activation_locks \
+             WHERE scope_kind = ?1 AND scope_tenant_key = ?2 AND slug = ?3)",
     };
     connection
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
-            format!(
-                "INSERT INTO module_artifact_activation_locks \
-                 (scope_kind, scope_tenant_key, slug) VALUES ({values}) \
-                 ON CONFLICT (scope_kind, scope_tenant_key, slug) \
-                 DO UPDATE SET slug = EXCLUDED.slug"
-            ),
+            sql,
             vec![scope_kind.into(), scope_tenant_key.into(), slug.into()],
         ))
         .await
