@@ -494,15 +494,27 @@ impl AuthLifecycleService {
             // Reserve the digest first. The unique token_hash constraint is the
             // serialization point, so every concurrent replay is rejected before
             // user creation regardless of email uniqueness or transaction timing.
+            let mut expected_receipt = auth_invite_consumptions::Model {
+                id: consumption_id,
+                tenant_id,
+                token_hash: token_hash.clone(),
+                email: email.clone(),
+                role: ledger_role.clone(),
+                user_id: None,
+                expires_at: crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, expires_at)
+                    .map_err(map_lifecycle_error)?,
+                consumed_at: crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, consumed_at)
+                    .map_err(map_lifecycle_error)?,
+            };
             let reservation = auth_invite_consumptions::ActiveModel {
-                id: Set(consumption_id),
-                tenant_id: Set(tenant_id),
-                token_hash: Set(token_hash.clone()),
-                email: Set(email.clone()),
-                role: Set(ledger_role.clone()),
+                id: Set(expected_receipt.id),
+                tenant_id: Set(expected_receipt.tenant_id),
+                token_hash: Set(expected_receipt.token_hash.clone()),
+                email: Set(expected_receipt.email.clone()),
+                role: Set(expected_receipt.role.clone()),
                 user_id: Set(None),
-                expires_at: Set(expires_at.into()),
-                consumed_at: Set(consumed_at.into()),
+                expires_at: Set(expected_receipt.expires_at),
+                consumed_at: Set(expected_receipt.consumed_at),
             };
             let reservation_result = match fence_invite_receipt(&tx, &token_hash).await {
                 Ok(()) => reservation.insert(&tx).await.map(|_| ()),
@@ -586,16 +598,8 @@ impl AuthLifecycleService {
                 role.clone()
             };
 
-            let reservation = auth_invite_consumptions::Entity::find_by_id(consumption_id)
-                .filter(auth_invite_consumptions::Column::TenantId.eq(tenant_id))
-                .one(&tx)
-                .await
-                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
-                .ok_or_else(|| {
-                    InviteAcceptanceError::Internal(Error::Message(
-                        "invite consumption reservation disappeared".to_string(),
-                    ))
-                })?;
+            let reservation = verify_invite_receipt(&tx, &expected_receipt).await?;
+            expected_receipt.user_id = Some(user.id);
             let mut active: auth_invite_consumptions::ActiveModel = reservation.into();
             active.user_id = Set(Some(user.id));
             active
@@ -627,6 +631,23 @@ impl AuthLifecycleService {
                 .await
                 .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
 
+            // Verify after both outbox writes, not from INSERT/UPDATE
+            // RETURNING. A lost receipt would reopen one-shot acceptance.
+            verify_invite_receipt(&tx, &expected_receipt).await?;
+            let current_ledger = auth_invites::Entity::find_by_id(invite_id)
+                .filter(auth_invites::Column::TenantId.eq(tenant_id))
+                .one(&tx)
+                .await
+                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+            if current_ledger.as_ref() != Some(&issued) {
+                return Err(InviteAcceptanceError::Internal(Error::Message(
+                    "Invite issuance ledger changed during acceptance".into(),
+                )));
+            }
+            let user = prepared.verify_creation_settlement(
+                &tx, tenant_id, user.id, &rustok_core::UserStatus::Active, &ledger_role,
+            ).await.map_err(map_lifecycle_error)?;
+
             // User creation, role assignment and outbox inserts can wait on
             // other transactions. A late invite must not leave a user or receipt.
             let final_now = rustok_auth::application_clock::verified_now(&tx)
@@ -648,6 +669,24 @@ impl AuthLifecycleService {
             return Ok(AcceptedInvite { user, email, role });
         }
     }
+}
+
+/// Re-observe the exact receipt; a successful statement count is not
+/// sufficient evidence of a retained single-use reservation.
+async fn verify_invite_receipt(
+    tx: &sea_orm::DatabaseTransaction,
+    expected: &auth_invite_consumptions::Model,
+) -> Result<auth_invite_consumptions::Model, InviteAcceptanceError> {
+    let stored = auth_invite_consumptions::Entity::find_by_id(expected.id)
+        .filter(auth_invite_consumptions::Column::TenantId.eq(expected.tenant_id))
+        .one(tx)
+        .await
+        .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+    stored.filter(|receipt| receipt == expected).ok_or_else(|| {
+        InviteAcceptanceError::Internal(Error::Message(
+            "Invite consumption receipt did not retain expected settlement".into(),
+        ))
+    })
 }
 
 /// Issuance binds the durable account epoch, not merely the current active

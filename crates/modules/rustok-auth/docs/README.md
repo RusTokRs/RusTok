@@ -1123,8 +1123,12 @@ the digest is absent, including after successful confirmation's outbox write.
 A settlement mismatch is a terminal internal failure of the transaction,
 not a new grant or a confirmed commit; no automatic replay is introduced.
 SQLite AFTER-trigger rollback regressions for reset, verification and
-email-change challenge reinsertion are authored, unrun. Invite settlement and administrative replacement are
-separate paths.
+email-change challenge reinsertion are authored, unrun. Invite acceptance verifies the exact consumption receipt
+before linking and after outbox writes, retains the original issuance
+ledger, and checks the new account against validated input and exactly one
+tenant-scoped target role. Administrative account creation shares the
+account/role settlement check. A lost-membership rollback regression is
+authored, unrun. Administrative replacement remains a separate path.
 
 
 Before dispatching a recovery email, the tracked host task independently

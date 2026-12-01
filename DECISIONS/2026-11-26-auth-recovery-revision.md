@@ -79,6 +79,15 @@ path does not require a bearer credential. Invite acceptance checks both signed 
 ledger expiry. This is an application observation, not a database commit-time
 deadline guarantee or protection against wall-clock rollback.
 
+Invite acceptance also verifies the exact reserved receipt before linking
+the user and after both outbox writes. It re-reads the unchanged issuance
+ledger and checks the new account against validated input and exactly one
+tenant-scoped target role membership, without acquiring new row fences.
+Administrative account creation uses the same final account/role check.
+A missing or rewritten receipt or membership aborts the owner transaction.
+Source fault-injection regression for lost administrative membership is
+authored, unrun.
+
 Invitation issuance also stores the locked issuer's account recovery revision
 in its issuance ledger. Acceptance requires the same active tenant/user and
 revision under the issuer mutation fence. Deactivation/reactivation, mailbox

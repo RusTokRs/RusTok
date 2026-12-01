@@ -1066,6 +1066,10 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 DomainEvent::UserAccountRegistered { user_id: user.id },
             )
             .await?;
+            let user = prepared_user.verify_creation_settlement(
+                &tx, context.tenant_id, user.id,
+                &status.clone().unwrap_or(UserStatus::Active), &target_slug,
+            ).await.map_err(map_lifecycle_error)?;
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user")
@@ -2136,7 +2140,8 @@ mod tests {
         use rustok_outbox::entity as sys_events;
         use rustok_test_utils::db::setup_test_db_with_migrations;
         use sea_orm::{
-            ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait,
+            ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
+            QueryFilter, Set, TransactionTrait,
         };
         use uuid::Uuid;
 
@@ -2214,6 +2219,23 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+        // A successful role INSERT that loses its membership must not
+        // commit a roleless account or its registration event.
+        db.execute_unprepared(
+            "CREATE TRIGGER creation_membership_fault AFTER INSERT ON user_roles
+             BEGIN DELETE FROM user_roles WHERE id = NEW.id; END"
+        ).await.unwrap();
+        let failed = with_rbac_request_scope(Some(scope()), async {
+            provider.create_user(&context, command()).await
+        }).await;
+        assert!(failed.is_err());
+        assert!(users::Entity::find_by_email(&db, tenant.id, "editor@example.test")
+            .await.unwrap().is_none());
+        assert_eq!(sys_events::Entity::find()
+            .filter(sys_events::Column::TenantId.eq(tenant.id))
+            .filter(sys_events::Column::EventType.eq("user.account_registered"))
+            .count(&db).await.unwrap(), 0);
+        db.execute_unprepared("DROP TRIGGER creation_membership_fault").await.unwrap();
         let created = with_rbac_request_scope(Some(scope()), async {
             provider.create_user(&context, command()).await
         })

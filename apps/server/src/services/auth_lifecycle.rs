@@ -385,6 +385,59 @@ pub(crate) struct PreparedNewUser {
     password_hash: String,
 }
 
+impl PreparedNewUser {
+    /// Verify the actual committed candidate against validated input, not
+    /// INSERT/UPDATE RETURNING. Never infer a missing membership as Customer.
+    /// The caller still owns the transaction and its existing identity locks.
+    pub(super) async fn verify_creation_settlement(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        status: &rustok_core::UserStatus,
+        role_slug: &str,
+    ) -> Result<users::Model, AuthLifecycleError> {
+        use crate::models::_entities::{roles, user_roles};
+
+        let mismatch = || AuthLifecycleError::Internal(Error::Message(
+            "New account settlement did not retain the expected identity and role".into(),
+        ));
+        let user = users::Entity::find_by_id(user_id)
+            .filter(users::Column::TenantId.eq(tenant_id))
+            .one(tx)
+            .await?
+            .ok_or_else(mismatch)?;
+        if user.email != self.email
+            || user.name != self.name
+            || user.password_hash != self.password_hash
+            || &user.status != status
+            || user.recovery_revision != 0
+            || user.email_verified_at.is_some()
+            || user.password_changed_at.is_some()
+            || user.failed_login_count != 0
+            || user.locked_until.is_some()
+        {
+            return Err(mismatch());
+        }
+        let memberships = user_roles::Entity::find()
+            .filter(user_roles::Column::UserId.eq(user_id))
+            .limit(2)
+            .all(tx)
+            .await?;
+        if memberships.len() != 1
+            || roles::Entity::find_by_id(memberships[0].role_id)
+                .filter(roles::Column::TenantId.eq(tenant_id))
+                .filter(roles::Column::Slug.eq(role_slug))
+                .one(tx)
+                .await?
+                .is_none()
+        {
+            return Err(mismatch());
+        }
+        Ok(user)
+    }
+}
+
 impl std::fmt::Debug for PreparedNewUser {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
