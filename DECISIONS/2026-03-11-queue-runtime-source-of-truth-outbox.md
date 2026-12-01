@@ -39,7 +39,10 @@ For these requirements, the codebase already has a specialized layer `rustok-out
 ## Relay execution boundary
 
 Relay passes reserve at most max_concurrency rows across their sliding window and
-advance a stable (created_at, id) cursor within the invocation. Due/reclaim
+advance a stable (created_at, id) cursor within the invocation. SQLite uses
+parsed SQL instants for candidate ordering, cursor comparisons and claim
+readback, with the event ID as the tie-breaker; PostgreSQL uses native
+timestamps. Due/reclaim
 eligibility uses one initial SQL-clock horizon. A shared pass guard serializes
 clones of a relay instance, including aborted tasks until they actually exit.
 Independent updated relay instances/processes share a durable schema-local

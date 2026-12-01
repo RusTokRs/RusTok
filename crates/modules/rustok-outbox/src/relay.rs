@@ -744,6 +744,21 @@ impl OutboxRelay {
         }
     }
 
+    // SQLite accepts offset-bearing timestamps and normalizes them when
+    // SeaORM decodes the model. Use the same parsed ordering for selection,
+    // the continuation predicate and exact batch readback.
+    fn order_claims(
+        query: sea_orm::Select<entity::Entity>,
+        backend: DatabaseBackend,
+    ) -> sea_orm::Select<entity::Entity> {
+        let query = if backend == DatabaseBackend::Sqlite {
+            query.order_by_asc(sea_orm::sea_query::Expr::cust("julianday(created_at)"))
+        } else {
+            query.order_by_asc(entity::Column::CreatedAt)
+        };
+        query.order_by_asc(entity::Column::Id)
+    }
+
     async fn claim_batch(
         &self,
         batch_size: u64,
@@ -783,25 +798,41 @@ impl OutboxRelay {
         // completion updates match on this exact value.
         let worker_id = format!("{}:{}", self.config.worker_id, Uuid::new_v4());
 
-        let mut candidates_query = entity::Entity::find()
-            .filter(entity::Column::Status.eq(SysEventStatus::Pending))
-            .filter(Self::retry_due_at(backend, eligible_at))
-            .filter(Self::claim_reclaimable_at(backend, stale_before))
-            .order_by_asc(entity::Column::CreatedAt)
-            .order_by_asc(entity::Column::Id)
-            // Even when full, probe one eligible row before registering a
-            // waiter. A worker with no work must not hold up the queue.
-            .limit(capacity.max(1));
+        let mut candidates_query = Self::order_claims(
+            entity::Entity::find()
+                .filter(entity::Column::Status.eq(SysEventStatus::Pending))
+                .filter(Self::retry_due_at(backend, eligible_at))
+                .filter(Self::claim_reclaimable_at(backend, stale_before)),
+            backend,
+        )
+        // Even when full, probe one eligible row before registering a
+        // waiter. A worker with no work must not hold up the queue.
+        .limit(capacity.max(1));
         if let Some((created_at, id)) = cursor {
-            candidates_query = candidates_query.filter(
+            let after_cursor = if backend == DatabaseBackend::Sqlite {
+                Condition::any()
+                    .add(sea_orm::sea_query::Expr::cust_with_values(
+                        "julianday(created_at) > julianday(?)",
+                        [sea_orm::Value::from(created_at)],
+                    ))
+                    .add(
+                        Condition::all()
+                            .add(sea_orm::sea_query::Expr::cust_with_values(
+                                "julianday(created_at) = julianday(?)",
+                                [sea_orm::Value::from(created_at)],
+                            ))
+                            .add(entity::Column::Id.gt(id)),
+                    )
+            } else {
                 Condition::any()
                     .add(entity::Column::CreatedAt.gt(created_at))
                     .add(
                         Condition::all()
                             .add(entity::Column::CreatedAt.eq(created_at))
                             .add(entity::Column::Id.gt(id)),
-                    ),
-            );
+                    )
+            };
+            candidates_query = candidates_query.filter(after_cursor);
         }
         let mut candidates = if backend == DatabaseBackend::Postgres {
             candidates_query
@@ -859,15 +890,16 @@ impl OutboxRelay {
             ));
         }
 
-        let claimed = entity::Entity::find()
-            .filter(entity::Column::Id.is_in(candidate_ids))
-            .filter(entity::Column::Status.eq(SysEventStatus::Pending))
-            .filter(entity::Column::ClaimedBy.eq(worker_id.clone()))
-            .filter(entity::Column::ClaimedAt.eq(now))
-            .order_by_asc(entity::Column::CreatedAt)
-            .order_by_asc(entity::Column::Id)
-            .all(&txn)
-            .await?;
+        let claimed = Self::order_claims(
+            entity::Entity::find()
+                .filter(entity::Column::Id.is_in(candidate_ids))
+                .filter(entity::Column::Status.eq(SysEventStatus::Pending))
+                .filter(entity::Column::ClaimedBy.eq(worker_id.clone()))
+                .filter(entity::Column::ClaimedAt.eq(now)),
+            backend,
+        )
+        .all(&txn)
+        .await?;
 
         if claimed.len() as u64 != claimed_count {
             return Err(Error::External(
@@ -2808,6 +2840,58 @@ mod tests {
         assert_eq!(count().await, 0);
         db.execute_unprepared(&bulk(1024)).await.unwrap();
         assert_eq!(count().await, 1024);
+    }
+
+    #[tokio::test]
+    async fn sqlite_claim_cursor_orders_parsed_instants_and_uuid_ties() {
+        let db = database().await;
+        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish));
+        let first = Uuid::from_u128(1);
+        let second = Uuid::from_u128(2);
+        let third = Uuid::from_u128(3);
+        // The first two timestamps represent the same instant, but their
+        // lexical order is reversed. The third is later despite sorting
+        // before the first as text. Only claim selection is under test.
+        for (id, created_at) in [
+            (first, "2020-01-01T10:00:00+00:00"),
+            (second, "2020-01-01T00:00:00-10:00"),
+            (third, "2020-01-01T01:00:00-10:00"),
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                "INSERT INTO sys_events (id, event_type, schema_version, payload, status, retry_count, created_at) VALUES (?, 'invalid.event', 1, '{}', 'pending', 0, ?)",
+                [id.into(), created_at.to_owned().into()],
+            ))
+            .await
+            .unwrap();
+        }
+        let horizon = rustok_outbox_storage::observe_database_clock(&db)
+            .await
+            .unwrap();
+        let initial = relay.claim_batch(2, horizon, None).await.unwrap();
+        assert_eq!(
+            initial.iter().map(|row| row.id).collect::<Vec<_>>(),
+            vec![first, second]
+        );
+        let cursor = Some((initial[0].created_at, initial[0].id));
+        for row in &initial {
+            relay.release_unpublished_claim(row, None).await.unwrap();
+        }
+        // A released row on the cursor must not be revisited; the other
+        // representation of the same instant must remain eligible.
+        let next = relay.claim_batch(1, horizon, cursor).await.unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].id, second);
+        let cursor = Some((next[0].created_at, next[0].id));
+        relay.release_unpublished_claim(&next[0], None).await.unwrap();
+        let last = relay.claim_batch(1, horizon, cursor).await.unwrap();
+        assert_eq!(last.len(), 1);
+        assert_eq!(last[0].id, third);
+        let cursor = Some((last[0].created_at, last[0].id));
+        relay.release_unpublished_claim(&last[0], None).await.unwrap();
+        assert!(
+            relay.claim_batch(1, horizon, cursor).await.unwrap().is_empty()
+        );
     }
 
     #[tokio::test]
