@@ -1388,8 +1388,14 @@ checks; SQLite verifies the required effect even under outer conflict
 policies. Stop older refresh writers before applying this migration and
 deploy the matching application before resuming refresh. Historical
 non-projected evidence cannot be authenticated retroactively; structural
-checks do not prove wall-clock freshness or authorization. Source tests
-unrun.
+checks do not prove wall-clock freshness or authorization. Migration
+`m20261201_000004_validate_session_history_witnesses` additionally rejects retained history
+without a session parent or a permanent session-digest witness, and
+current digests without a witness. The new rotation guard and existing
+permanent witness mechanism then preserve that structural invariant.
+Neither migration manufactures missing witnesses or establishes historical
+ownership of a digest from its unscoped witness. Finish both migrations
+before restarting refresh traffic. Source tests unrun.
 
 ## OAuth consent revocation retry admission
 

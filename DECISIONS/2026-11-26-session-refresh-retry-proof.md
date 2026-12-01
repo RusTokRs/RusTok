@@ -339,5 +339,11 @@ relation/parent fences; SQLite asserts the emitted effect in the same
 statement, including under outer conflict policies. The prior expiry,
 terminal-state and projection guards remain. Stop older refresh writers
 before migrating and deploy the matching host before resuming traffic.
-Downgrade is refused. This is not a trusted wall-clock or SQL authorization
-boundary. Source regressions authored, unrun.
+Follow-up migration `m20261201_000004_validate_session_history_witnesses` checks
+that each retained historical digest has its session parent and permanent
+session-digest witness, and that each current digest is witnessed. Missing
+evidence stops cutover; it is not backfilled from untrusted history. The
+existing witness is unscoped and does not attest historical ownership.
+Finish both migrations before reopening refresh traffic. Downgrade is
+refused. This is not a trusted wall-clock or SQL authorization boundary.
+Source regressions authored, unrun.

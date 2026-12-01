@@ -845,7 +845,11 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   history, require complete legacy projection evidence at cutover, and
   roll back the rotation if history creation fails. Stop older refresh
   writers before migrating; source tests cover rollback, failed history
-  insert, duplicate and fabricated evidence. Runtime/upgrade verification
+  insert, duplicate and fabricated evidence. Follow-up migration
+  `m20261201_000004_validate_session_history_witnesses` refuses retained history without its
+  parent/digest witness and current digests without a witness. It does not
+  enroll missing witnesses or prove historical ownership. Both migrations
+  must complete before restarting traffic. Runtime/upgrade verification
   and audit of non-projected historical evidence remain pending.
 
 - Session rotation storage integrity: additive Auth migration
