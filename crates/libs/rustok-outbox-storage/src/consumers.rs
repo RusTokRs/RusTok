@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sea_orm::{
     ActiveValue::Set,
@@ -95,10 +95,9 @@ impl OutboxConsumer {
         }
 
         let txn = self.begin_registry_write().await?;
+        let mut expected = Self::registry_snapshot(&txn, consumer_key).await?;
         for event_type in normalized {
-            let lookup =
-                || subscription::Entity::find_by_id((event_type.clone(), consumer_key.to_string()));
-            if lookup().one(&txn).await?.is_some() {
+            if expected.contains_key(&event_type) {
                 continue;
             }
             let created_at = crate::database_now(&txn).await?;
@@ -117,15 +116,35 @@ impl OutboxConsumer {
             )
             .exec_without_returning(&txn)
             .await?;
-            let saved = lookup().one(&txn).await?;
-            if affected != 1 || !saved.is_some_and(|row| row.created_at == created_at) {
+            if affected != 1 {
                 return Err(Error::Validation(
                     "outbox consumer registration admission mismatch".into(),
                 ));
             }
+            expected.insert(event_type, created_at);
+        }
+        if Self::registry_snapshot(&txn, consumer_key).await? != expected {
+            return Err(Error::Validation(
+                "outbox consumer registration readback mismatch".into(),
+            ));
         }
         txn.commit().await?;
         Ok(())
+    }
+
+    // Compare the entire consumer-local subscription set, including prior
+    // registrations, so a later insert cannot silently rewrite an earlier one.
+    async fn registry_snapshot(
+        txn: &DatabaseTransaction,
+        consumer_key: &str,
+    ) -> Result<BTreeMap<String, chrono::DateTime<chrono::Utc>>> {
+        Ok(subscription::Entity::find()
+            .filter(subscription::Column::ConsumerKey.eq(consumer_key))
+            .all(txn)
+            .await?
+            .into_iter()
+            .map(|row| (row.event_type, row.created_at))
+            .collect())
     }
 
     // Serialize registry mutations, including inserts of absent keys.
@@ -224,6 +243,11 @@ impl OutboxConsumer {
         if removed.rows_affected != expected {
             return Err(Error::Validation(
                 "outbox consumer retirement affected unexpected rows".into(),
+            ));
+        }
+        if !Self::registry_snapshot(&txn, consumer_key).await?.is_empty() {
+            return Err(Error::Validation(
+                "outbox consumer retirement readback mismatch".into(),
             ));
         }
         txn.commit().await?;
@@ -874,6 +898,39 @@ mod tests {
             after, before,
             "SQLite REPLACE cannot rewrite registration history"
         );
+    }
+
+    #[tokio::test]
+    async fn registry_mutations_reject_cross_row_trigger_rewrites() {
+        let db = test_db().await;
+        let consumer = OutboxConsumer::new(db.clone());
+        let key = "consumer.registry-witness";
+        let types = ["tenant.created".to_string(), "tenant.updated".to_string()];
+        db.execute_unprepared(
+            "CREATE TRIGGER remove_earlier_subscription AFTER INSERT ON sys_event_consumers
+             WHEN NEW.event_type = 'tenant.updated'
+             BEGIN DELETE FROM sys_event_consumers
+             WHERE consumer_key = NEW.consumer_key AND event_type = 'tenant.created'; END",
+        ).await.unwrap();
+        assert!(consumer.register_required_event_types(key, &types).await.is_err());
+        let txn = db.begin().await.unwrap();
+        assert!(OutboxConsumer::registry_snapshot(&txn, key).await.unwrap().is_empty());
+        txn.rollback().await.unwrap();
+        db.execute_unprepared("DROP TRIGGER remove_earlier_subscription").await.unwrap();
+        consumer.register_required_event_types(key, &types).await.unwrap();
+
+        db.execute_unprepared(
+            "CREATE TRIGGER restore_subscription AFTER DELETE ON sys_event_consumers
+             WHEN OLD.event_type = 'tenant.updated'
+             BEGIN INSERT INTO sys_event_consumers (event_type, consumer_key, created_at)
+             VALUES (OLD.event_type, OLD.consumer_key, OLD.created_at); END",
+        ).await.unwrap();
+        assert!(consumer.retire_if_drained(key).await.is_err());
+        let txn = db.begin().await.unwrap();
+        assert_eq!(OutboxConsumer::registry_snapshot(&txn, key).await.unwrap().len(), 2);
+        txn.rollback().await.unwrap();
+        db.execute_unprepared("DROP TRIGGER restore_subscription").await.unwrap();
+        consumer.retire_if_drained(key).await.unwrap();
     }
 
     #[tokio::test]
