@@ -5233,17 +5233,29 @@ mod tests {
 
         // Once B rotates to C, the proof for A cannot recover B or C.
         let next_hash = "next-generation-refresh";
+        let next_prepared = replacement(next_hash);
         commit_refresh_rotation(
             &db,
             &client,
             &successor,
-            &replacement(next_hash),
+            &next_prepared,
             false,
             false,
             &test_clock,
         )
         .await
         .expect("rotate successor");
+        let publication_error = super::revalidate_oauth_publication(
+            &db, &client, &recovery, Some(&window), false, &test_clock,
+        )
+        .await
+        .expect_err("superseded recovery must not publish the revoked bearer");
+        assert_eq!(publication_error.error, "invalid_grant");
+        super::revalidate_oauth_publication(
+            &db, &client, &next_prepared, None, false, &test_clock,
+        )
+        .await
+        .expect("publication rejection must not revoke the newer head");
         let used_app = oauth_apps::Entity::find_by_id(app_id)
             .one(&db)
             .await
@@ -5334,6 +5346,15 @@ mod tests {
             .update(&db)
             .await
             .expect("record password change");
+        assert_eq!(
+            super::revalidate_oauth_publication(
+                &db, &client, &next_prepared, None, false, &test_clock,
+            )
+            .await
+            .expect_err("publication must observe the changed password epoch")
+            .error,
+            "invalid_grant",
+        );
 
         let pre_change_id = Uuid::new_v4();
         let pre_change = oauth_tokens::ActiveModel {
