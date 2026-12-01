@@ -669,13 +669,19 @@ The Outbox relay supervisor previously aborted its inner `JoinSet` on every
 graceful stop. A pass can have dispatched an event to an external transport
 and still be awaiting its durable status acknowledgement, so aborting the
 future at that point manufactures an ambiguous result and unnecessary replay.
-The inner poller now watches shutdown before each pass and while sleeping,
-then finishes any admitted `OutboxRelayPort::process_pending_once` pass before
-returning. The supervisor joins the inner poller on stop rather than aborting
-it immediately; unexpected child exits still use the existing bounded restart
-supervision. A regression constructs a real SQLite Outbox row and a blocking
+The supervisor now owns each pass directly, checking the shared terminal
+watch helper before admission and during the retry wait. Explicit stop and
+sender closure both fence the next pass. It finishes an admitted
+`OutboxRelayPort::process_pending_once` pass without racing it against stop.
+Unexpected pass panics restart after the existing five-second backoff while
+admission remains open. If stop prevents restart, the original unwind reaches
+the host's JoinHandle instead of being logged and converted to clean shutdown.
+Forced abort drops the pass with its owner, without a second spawned poller.
+A regression constructs a real SQLite Outbox row and a blocking
 transport, requests stop during publication, and verifies that the row is
-acknowledged `dispatched` after the transport completes.
+acknowledged `dispatched` after the transport completes. Additional source
+regressions reject a closed watch before the first poll and require a panic
+during an admitted pass to be visible to the joiner.
 
 This is graceful process-local shutdown, not exactly-once external delivery:
 the host's five-second forced-abort deadline, broker ambiguity, crash/restart,
@@ -1749,7 +1755,7 @@ tests for long chains and context-sensitive cycles are present but unrun.
   latency can still make a link stale; confirmation remains authoritative.
   Source regressions unrun.
 - `host::run` owns YAML configuration loading, database connection and bounded worker shutdown for the pure Axum executable, including ordinary startup and bind failures; `services::server_bootstrap` owns startup validation, default-superadmin initialization, runtime/worker setup and router composition. If the host lifecycle future is cancelled or unwinds, its drop guard schedules worker shutdown on the active Tokio runtime; normal completion awaits the bounded drain. The optional Comments TCP listener and schedule-audit handoff worker use cancellation-safe startup reservations, reject a concurrent in-flight start rather than reporting false success, recheck shutdown before task admission, and do not treat an already-exited task as live. Rate-limit cleanup tasks, the optional Comments TCP listener and schedule-audit handoff worker, DLQ duplicate-alert tasks, Product channel/index workers, Social Graph Index worker/observers, Tenant cache/locale-generation listeners, Cache Redis and field-definition cache tasks, SEO redirect reconciliation, Channel/RBAC invalidation listeners, the RBAC generation watchdog, the Event forwarder, and both Forum Search workers are owned and joined/aborted by that drain. HTTP installer jobs are also held in a runtime-owned `JoinSet` and drained
-before the event forwarder. The Outbox relay supervisor owns and gracefully drains its inner processing task before the host's bounded forced-abort fallback. This cannot guarantee cleanup after process abort/runtime destruction, and lower-level bootstrap callers still own their shutdown lifecycle.
+before the event forwarder. The Outbox relay supervisor directly owns and gracefully drains its admitted pass before the host's bounded forced-abort fallback. This cannot guarantee cleanup after process abort/runtime destruction, and lower-level bootstrap callers still own their shutdown lifecycle.
 - Payment provider-event recovery checks host shutdown before each individual event claim, including after listing a tenant's retryable rows. The current admitted recovery finishes its journal transition; unadmitted rows are left for a subsequent sweep. The Event forwarder treats a closed or already-observed drain signal as terminal without restarting, while still draining its accepted queue. Source regressions authored, unrun.
 - Database selection is explicit: `DATABASE_URL` overrides `database.uri`; otherwise the configured URI is used as-is. The host never switches a PostgreSQL URI to SQLite based on its hostname. Configure `sqlite://...` directly when SQLite is intended.
 - Default SuperAdmin provisioning runs only in `Full`, `Api`, and `AdminSsr` host modes that own administrative authentication surfaces. `StorefrontSsr`, `Worker`, and `RegistryOnly` replicas do not perform this privileged auth-state mutation.
@@ -2481,9 +2487,9 @@ This section describes only the affected host boundaries, not an exhaustive
 whole-crate or workspace audit. Changes require scoped Rust checks and tests
 plus any applicable CI gates before integration.
 
-- The outbox relay supervisor handles both a panicked child task and an
-  unexpected normal task exit before applying its bounded restart delay;
-  it no longer assumes the join result must be an error.
+- The Outbox relay supervisor owns passes directly; it restarts panicked
+  passes only while admission remains open, and propagates an unrecovered
+  panic at shutdown through its own JoinHandle.
 
 ## Acknowledged sealed delivery (2026-11-01; source only)
 
