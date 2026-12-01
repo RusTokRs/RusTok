@@ -25,6 +25,8 @@
 - `OutboxConsumer::acknowledge_contract_envelope_in_transaction(...)` and
   `acknowledge_payload_in_transaction(...)` verify source UUID, tenant, event type,
   and the complete canonical payload inside the owner's transaction
+- Live consumer ACK requires an existing canonical source row; only trusted startup
+  backfill of an already-durable terminal receipt may accept an absent event
 - `pub trait TransactionalEventWriter`
 - `pub struct SysEventsMigration`
 - `pub struct OutboxRetention`, `pub struct OutboxRetentionConfig`, `pub struct OutboxPruneReport`
