@@ -47,6 +47,7 @@ impl EventHandler for SeoCanonicalUrlRedirectHandler {
         self.service
             .auto_redirect_on_canonical_url_changed(
                 envelope.tenant_id,
+                envelope.id,
                 new_canonical_url.as_str(),
                 old_urls.as_slice(),
             )
