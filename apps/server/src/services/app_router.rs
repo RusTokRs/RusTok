@@ -517,7 +517,7 @@ pub fn compose_application_router(
 
     // Keep CSP reporting unauthenticated and tenant-independent, but behind the public API
     // rate limiter. The report gate therefore sits outside auth/tenant and inside rate limiting.
-    if settings.runtime.is_registry_only() || settings.runtime.is_worker_only() {
+    if !settings.runtime.serves_http() {
         let router = router
             .layer(Extension(runtime.registry))
             .layer(axum_middleware::from_fn_with_state(

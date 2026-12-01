@@ -20,6 +20,9 @@ use crate::services::cache_runtime::ensure_cache_service;
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::event_transport_factory::build_event_runtime;
 use crate::services::graphql_schema::init_graphql_schema;
+use crate::services::host_runtime::{
+    initialize_host_runtime_context, initialize_serving_runtime_services,
+};
 use crate::services::marketplace_catalog::{
     LocalManifestMarketplaceProvider, MarketplaceCatalogProvider, MarketplaceCatalogService,
     SharedMarketplaceCatalogService,
@@ -39,7 +42,7 @@ use rustok_core::ModuleRuntimeExtensions;
 pub struct AppRuntimeBootstrap {
     pub deployment_surfaces: DeploymentSurfaceContract,
     pub registry: ModuleRegistry,
-    // Catalog-only hosts do not compose a GraphQL runtime.
+    // Non-serving hosts do not compose a GraphQL runtime.
     pub graphql_schema: Option<Arc<AppSchema>>,
     pub rate_limit_state: PathRateLimitMiddlewareState,
 }
@@ -289,6 +292,10 @@ pub(super) async fn bootstrap_app_runtime_inner(
         // canonical outbox transport as normal bootstrap and early publishers.
         let event_bus = transactional_event_bus_from_context(&runtime_ctx);
         runtime_ctx.shared_get_or_insert(event_bus);
+    } else {
+        // Publish the finalized host capability snapshot before either
+        // module-work registration or GraphQL can capture its providers.
+        initialize_host_runtime_context(&runtime_ctx)?;
     }
 
     initialize_module_work_runtime(&runtime_ctx, &registry, runtime_extensions.as_ref()).await?;
@@ -298,10 +305,11 @@ pub(super) async fn bootstrap_app_runtime_inner(
     // configured limiter instead of permanently composing a fail-open None handle.
     let rate_limits =
         init_rate_limit_layers(&runtime_ctx, &settings, &cache_service, Some(auth_config))?;
-    let graphql_schema = if settings.runtime.is_registry_only() {
-        None
-    } else {
+    let graphql_schema = if settings.runtime.serves_http() {
+        initialize_serving_runtime_services(&runtime_ctx)?;
         Some(init_graphql_schema(&runtime_ctx)?)
+    } else {
+        None
     };
     if crate::services::app_lifecycle::StopHandle::ensure(&runtime_ctx).is_stopping() {
         return Err(Error::Message(
@@ -319,7 +327,7 @@ pub(super) async fn bootstrap_app_runtime_inner(
 
 async fn initialize_module_work_runtime(
     ctx: &ServerRuntimeContext,
-    registry: &ModuleRegistry,
+    _registry: &ModuleRegistry,
     extensions: &ModuleRuntimeExtensions,
 ) -> Result<()> {
     use crate::services::app_lifecycle::{
@@ -377,16 +385,15 @@ async fn initialize_module_work_runtime(
         return Ok(());
     }
 
-    let host = extensions.apply_to_host_runtime(
-        rustok_api::HostRuntimeContext::new(ctx.db_clone())
-            .with_shared_value(transactional_event_bus_from_context(ctx))
-            .with_shared_value(registry.clone()),
-    );
-    let host = if let Some(storage) = ctx.shared_get::<rustok_storage::StorageRuntime>() {
-        host.with_shared_value(storage)
-    } else {
-        host
-    };
+    let host = ctx
+        .shared_get::<crate::services::host_runtime::SharedHostRuntimeContext>()
+        .ok_or_else(|| {
+            Error::Message(
+                "host runtime capability snapshot is unavailable before module work registration"
+                    .to_string(),
+            )
+        })?
+        .0;
     let artifact_delivery_tenants: rustok_modules::SharedArtifactDeliveryTenantSource = Arc::new(
         crate::services::artifact_delivery_tenants::ServerArtifactDeliveryTenantSource::new(
             ctx.db_clone(),
@@ -412,14 +419,6 @@ async fn initialize_module_work_runtime(
         };
         ctx.shared_insert(executor.clone());
         host.with_shared_value(executor)
-    } else {
-        host
-    };
-    let host =
-        crate::services::commerce_provider_runtime::attach_commerce_provider_registries(host, ctx)?;
-    #[cfg(feature = "mod-alloy")]
-    let host = if let Some(alloy_runtime) = ctx.shared_get::<alloy::SharedAlloyRuntime>() {
-        host.with_shared_value(alloy_runtime)
     } else {
         host
     };
@@ -828,6 +827,19 @@ mod tests {
     use rustok_build::DeploymentProfile;
     use rustok_test_utils::db::setup_test_db_with_migrations;
 
+    fn publish_test_host_runtime_context(
+        ctx: &crate::services::server_runtime_context::ServerRuntimeContext,
+        registry: &rustok_core::ModuleRegistry,
+        extensions: &rustok_core::ModuleRuntimeExtensions,
+    ) {
+        let host = extensions.apply_to_host_runtime(
+            rustok_api::HostRuntimeContext::new(ctx.db_clone())
+                .with_shared_value(crate::services::event_bus::transactional_event_bus_from_context(ctx))
+                .with_shared_value(registry.clone()),
+        );
+        ctx.shared_insert(crate::services::host_runtime::SharedHostRuntimeContext(host));
+    }
+
     struct TestModuleWorkRegistration {
         fail: bool,
     }
@@ -895,6 +907,9 @@ mod tests {
             settings.runtime.host_mode = mode;
             let local = settings.runtime.runs_background_workers();
             let ctx = ServerRuntimeContext::new(db.clone(), settings);
+            if local {
+                publish_test_host_runtime_context(&ctx, &registry, &extensions);
+            }
             super::initialize_module_work_runtime(&ctx, &registry, &extensions)
                 .await
                 .unwrap();
@@ -923,7 +938,8 @@ mod tests {
         let mut failing = ModuleWorkRegistrations::default();
         failing.register(Arc::new(TestModuleWorkRegistration { fail: true }));
         extensions.insert(failing);
-        let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
+        let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        publish_test_host_runtime_context(&ctx, &registry, &extensions);
         assert!(
             super::initialize_module_work_runtime(&ctx, &registry, &extensions)
                 .await
@@ -1051,17 +1067,14 @@ mod tests {
             db,
             RustokSettings::default(),
         );
+        let registry = rustok_core::ModuleRegistry::new();
         let registration = std::sync::Arc::new(BlockingWorkRegistration::new());
         let mut registrations = rustok_runtime::ModuleWorkRegistrations::default();
         registrations.register(registration.clone());
         let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
         extensions.insert(registrations);
-        (
-            ctx,
-            rustok_core::ModuleRegistry::new(),
-            extensions,
-            registration,
-        )
+        publish_test_host_runtime_context(&ctx, &registry, &extensions);
+        (ctx, registry, extensions, registration)
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -10,7 +10,6 @@ use sea_orm::DatabaseConnection;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::common::settings::RuntimeHostMode;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 const SEO_REDIRECT_CACHE_RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
@@ -138,10 +137,7 @@ impl SeoRedirectCacheReconciliationHandle {
 struct SeoRedirectCacheReconciliationStartLock(Arc<Mutex<()>>);
 
 pub fn seo_redirect_cache_reconciliation_required(ctx: &ServerRuntimeContext) -> bool {
-    !matches!(
-        ctx.settings().runtime.host_mode,
-        RuntimeHostMode::RegistryOnly | RuntimeHostMode::Worker
-    )
+    ctx.settings().runtime.serves_http()
 }
 
 /// Ensure every serving runtime reconciles its process-local redirect cache from the
