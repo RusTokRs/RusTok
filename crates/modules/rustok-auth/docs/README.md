@@ -957,14 +957,17 @@ See [the ADR](../../../../DECISIONS/2026-11-26-session-refresh-retry-proof.md).
 
 ## Credential diagnostic confidentiality
 
-Secret-bearing GraphQL credential inputs and bootstrap identity requests use
-explicit redacted `Debug` implementations, including identity fields on those
-inputs. OAuth browser authorization and consent request diagnostics omit raw
-redirect URIs, state, PKCE challenges and the CSRF confirmation proof. This
-applies to both normal and pretty Debug formatting; wire fields and credential
-validation are unchanged. Source regressions cover each affected DTO and remain
-unrun pending maintainer verification. This does not certify unrelated raw
-request-body logging or downstream transport diagnostics.
+GraphQL credential inputs (including password-reset requests) and bootstrap
+identity requests use explicit redacted `Debug` implementations, including
+identity fields on those inputs. OAuth browser authorization, consent and
+token-exchange request diagnostics omit raw redirect URIs, state, PKCE
+evidence and the CSRF confirmation proof where applicable. This applies to
+both normal and pretty Debug formatting; wire fields and credential validation
+are unchanged. Auth GraphQL rate-limit rejection and backend-failure diagnostics
+record only whether a client-selected operation name is present, not its text.
+Source DTO regressions remain unrun pending maintainer verification. This does
+not certify unrelated raw request-body logging or downstream transport
+diagnostics.
 
 ## GraphQL credential throttling
 

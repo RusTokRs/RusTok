@@ -251,7 +251,7 @@ impl Extension for AuthGraphqlRateLimitPolicyExtension {
                     metrics::record_rate_limit_exceeded(limiter.0.namespace());
                     metrics::record_module_error("auth", "rate_limit_exceeded", "warning");
                     tracing::warn!(
-                        operation_name = ?operation_name,
+                        operation_name_present = operation_name.is_some(),
                         surface = surface.name(),
                         tenant_id = %tenant.id,
                         retry_after = exceeded.retry_after,
@@ -275,7 +275,7 @@ impl Extension for AuthGraphqlRateLimitPolicyExtension {
                     metrics::record_rate_limit_backend_unavailable(limiter.0.namespace());
                     metrics::record_module_error("auth", "rate_limit_backend_unavailable", "error");
                     tracing::error!(
-                        operation_name = ?operation_name,
+                        operation_name_present = operation_name.is_some(),
                         surface = surface.name(),
                         tenant_id = %tenant.id,
                         %reason,

@@ -231,7 +231,10 @@ impl std::fmt::Debug for TokenRequest {
             )
             .field("scope", &self.scope)
             .field("code", &self.code.as_ref().map(|_| "<redacted>"))
-            .field("redirect_uri", &self.redirect_uri)
+            .field(
+                "redirect_uri",
+                &self.redirect_uri.as_ref().map(|_| "<redacted>"),
+            )
             .field(
                 "code_verifier",
                 &self.code_verifier.as_ref().map(|_| "<redacted>"),
@@ -509,17 +512,23 @@ mod tests {
             client_secret: Some("confidential_client_secret".to_string()),
             scope: Some("openid".to_string()),
             code: Some("one_time_authorization_code".to_string()),
-            redirect_uri: Some("https://app.example.com/callback".to_string()),
+            redirect_uri: Some("https://app.example.com/callback?private=redirect-sentinel".to_string()),
             code_verifier: Some("pkce_verifier_secret".to_string()),
             refresh_token: Some("confidential_refresh_token".to_string()),
         };
-        let req_dbg = format!("{req:?}");
-        assert!(!req_dbg.contains("confidential_client_secret"));
-        assert!(!req_dbg.contains("one_time_authorization_code"));
-        assert!(!req_dbg.contains("pkce_verifier_secret"));
-        assert!(!req_dbg.contains("confidential_refresh_token"));
-        assert!(req_dbg.contains("app_client_id"));
-        assert!(req_dbg.contains("<redacted>"));
+        for formatted in [format!("{req:?}"), format!("{req:#?}")] {
+            assert!(formatted.contains("app_client_id"));
+            assert!(formatted.contains("<redacted>"));
+            for secret in [
+                "confidential_client_secret",
+                "one_time_authorization_code",
+                "pkce_verifier_secret",
+                "confidential_refresh_token",
+                "redirect-sentinel",
+            ] {
+                assert!(!formatted.contains(secret), "OAuth evidence exposed in Debug");
+            }
+        }
     }
 
     #[test]

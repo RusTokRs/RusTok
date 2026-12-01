@@ -51,9 +51,18 @@ impl std::fmt::Debug for RefreshTokenInput {
     }
 }
 
-#[derive(Debug, Clone, InputObject)]
+#[derive(Clone, InputObject)]
 pub struct ForgotPasswordInput {
     pub email: String,
+}
+
+impl std::fmt::Debug for ForgotPasswordInput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ForgotPasswordInput")
+            .field("email", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(Clone, InputObject)]
@@ -323,6 +332,12 @@ mod tests {
             &[
                 "RefreshTokenInput-refresh_token-sentinel",
             ],
+        );
+        assert_redacted(
+            &ForgotPasswordInput {
+                email: "ForgotPasswordInput-email-sentinel".to_string(),
+            },
+            &["ForgotPasswordInput-email-sentinel"],
         );
         assert_redacted(
             &ResetPasswordInput {
