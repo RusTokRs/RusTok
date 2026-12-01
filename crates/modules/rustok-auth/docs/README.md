@@ -1118,7 +1118,16 @@ The host and session cleanup CLI configure a dedicated clock writer pool on
 the same PostgreSQL primary; late verified observations commit separately
 from domain transactions. PostgreSQL pins the startup routing identity and
 checks the source floor before sampling; routing mismatch or observed DB
-rollback fences locally. SQLite optionally uses an offline-bound distinct
+rollback fences locally. Migration `m20261201_000001_preserve_auth_application_clock` preserves
+the application singleton and both independent millisecond floors across
+ordinary DML: no deletion, reinsertion, PostgreSQL TRUNCATE, SQLite REPLACE,
+or decrease of either value. Equal values remain valid for writer reservation
+and millisecond-resolution samples. Migration validates existing state without
+resetting it. Forward-only manual changes can still deny availability; they
+are not supported time observations. The separately provisioned SQLite
+sidecar is not migrated by this application migration. Privileged DDL and
+backup rollback remain outside the guarantee; source regressions unrun.
+SQLite optionally uses an offline-bound distinct
 persistent file, never another writer to the application file. The actual
 sidecar transaction requires FULL/EXTRA sync and persistent journal or WAL;
 MEMORY/OFF journaling is refused. Unbound

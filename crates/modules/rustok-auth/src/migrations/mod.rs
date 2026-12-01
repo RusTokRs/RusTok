@@ -33,6 +33,7 @@ mod m20261127_000018_bind_oauth_code_consent_generation;
 mod m20261128_000001_fence_invite_consumption_keys;
 mod m20261128_000002_preserve_invite_terminal_authority;
 mod m20261128_000003_fence_auth_parent_cascades;
+mod m20261201_000001_preserve_auth_application_clock;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -92,6 +93,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     migrations.push(Box::new(m20261128_000001_fence_invite_consumption_keys::Migration));
     migrations.push(Box::new(m20261128_000002_preserve_invite_terminal_authority::Migration));
     migrations.push(Box::new(m20261128_000003_fence_auth_parent_cascades::Migration));
+    migrations.push(Box::new(m20261201_000001_preserve_auth_application_clock::Migration));
     migrations
 }
 
@@ -106,6 +108,10 @@ pub(crate) fn jwt_fence_migrations() -> Vec<Box<dyn MigrationTrait>> {
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261201_000001_preserve_auth_application_clock",
+            vec!["m20261126_000062_create_auth_application_clock"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261128_000003_fence_auth_parent_cascades",
             vec!["m20261128_000002_preserve_invite_terminal_authority", "m20261127_000010_fence_session_history_parents"],

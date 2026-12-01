@@ -124,6 +124,18 @@ without permanently latching a merely slower replica. Strict ordering
 may reduce availability with skewed replicas; never lower either floor
 to recover availability.
 
+Migration `m20261201_000001_preserve_auth_application_clock` enforces the application
+singleton and nondecreasing host/database floors at the SQL boundary.
+The upgrade retains valid existing values, refuses invalid or missing state
+and does not seed a new row. Ordinary DELETE, INSERT, PostgreSQL TRUNCATE,
+SQLite REPLACE and any decrease (including a decrease of only one floor)
+are rejected. An unchanged update is allowed for SQLite writer reservation
+and same-millisecond samples. Direct forward-only changes are not a supported
+clock writer and can deny availability. This migration protects the
+application database only; the manually provisioned SQLite sidecar requires
+separate operator protection. It does not detect privileged DDL or a restored
+backup. Source regressions authored, unrun.
+
 In-domain checks read the floor before corroboration without taking the
 global writer lock. They must not open a nested pooled transaction or
 hold the clock writer lock while acquiring business locks. Access
@@ -148,7 +160,8 @@ independent JWT authority schema), confirm synchronized host and primary
 time, then deploy current readers/writers. Never reset or restore the
 floor for incident recovery. Correct clocks and wait until both floors
 are reached; restart a locally latched process only after remediation.
-Schema down is only for disposable verification. Source tests for
+The original schema down is only for disposable verification; the later
+floor-integrity migration refuses downgrade. Source tests for
 persisted samples, business rollback, guard recreation, and missing
 state are authored, not executed.
 
