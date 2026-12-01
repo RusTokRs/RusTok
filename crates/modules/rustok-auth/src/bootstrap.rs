@@ -2,7 +2,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use uuid::Uuid;
 
 use crate::{
-    AuthError, AuthLifecycleMutationError, DEFAULT_MIN_PASSWORD_LENGTH_CHARS, hash_password,
+    AuthError, AuthLifecycleMutationError, DEFAULT_MIN_PASSWORD_LENGTH_CHARS, hash_password_async,
     normalize_display_name, normalize_email, validate_password_policy,
 };
 
@@ -115,7 +115,9 @@ impl AuthUserBootstrapDbWriter {
             return Ok(existing);
         }
 
-        let password_hash = hash_password(&request.password).map_err(internal_bootstrap_error)?;
+        let password_hash = hash_password_async(request.password.clone())
+            .await
+            .map_err(internal_bootstrap_error)?;
         let user_id = rustok_core::generate_id();
         let sql = match backend {
             DbBackend::Sqlite => {

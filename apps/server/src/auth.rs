@@ -301,9 +301,7 @@ pub fn hash_password(password: &str) -> Result<String> {
 }
 
 pub async fn hash_password_async(password: String) -> Result<String> {
-    tokio::task::spawn_blocking(move || hash_password(&password))
-        .await
-        .map_err(|err| Error::Message(format!("hash_password_async spawn_blocking: {err}")))?
+    rustok_auth::hash_password_async(password).await.map_err(auth_err)
 }
 
 pub fn verify_password(password: &str, password_hash: &str) -> Result<bool> {
@@ -311,9 +309,7 @@ pub fn verify_password(password: &str, password_hash: &str) -> Result<bool> {
 }
 
 pub async fn verify_password_async(password: String, password_hash: String) -> Result<bool> {
-    tokio::task::spawn_blocking(move || verify_password(&password, &password_hash))
-        .await
-        .map_err(|err| Error::Message(format!("verify_password_async spawn_blocking: {err}")))?
+    rustok_auth::verify_password_async(password, password_hash).await.map_err(auth_err)
 }
 
 pub fn generate_refresh_token() -> Result<String> {
@@ -333,23 +329,24 @@ static DUMMY_PASSWORD_HASH: once_cell::sync::OnceCell<String> = once_cell::sync:
 /// verifying against a real stored hash, which keeps unknown-email logins
 /// indistinguishable by latency from wrong-password logins.
 pub fn dummy_password_hash() -> Result<String> {
-    DUMMY_PASSWORD_HASH
-        .get_or_try_init(|| rustok_auth::hash_password(DUMMY_PASSWORD_VALUE).map_err(auth_err))
-        .cloned()
+    if let Some(hash) = DUMMY_PASSWORD_HASH.get() {
+        return Ok(hash.clone());
+    }
+    let generated = hash_password(DUMMY_PASSWORD_VALUE)?;
+    Ok(DUMMY_PASSWORD_HASH.get_or_init(|| generated).clone())
 }
 
-/// Async callers must not perform the one-time Argon2 hash generation on a
-/// Tokio worker. The blocking pool also serializes initialization through the
-/// shared OnceCell when several first-time requests arrive concurrently.
+/// Async initialization uses the same bounded credential admission as every
+/// other hash. The OnceCell only publishes a finished hash, never holds a
+/// blocking initialization lock during Argon2 work. Concurrent cold callers
+/// may generate redundant candidates, but only one value is published and
+/// every candidate is bounded. The host prewarms before serving requests.
 pub async fn dummy_password_hash_async() -> Result<String> {
     if let Some(hash) = DUMMY_PASSWORD_HASH.get() {
         return Ok(hash.clone());
     }
-    tokio::task::spawn_blocking(dummy_password_hash)
-        .await
-        .map_err(|error| {
-            Error::Message(format!("dummy_password_hash_async spawn_blocking: {error}"))
-        })?
+    let generated = hash_password_async(DUMMY_PASSWORD_VALUE.to_string()).await?;
+    Ok(DUMMY_PASSWORD_HASH.get_or_init(|| generated).clone())
 }
 
 /// Perform a fixed-cost password verification on public account-lookup
@@ -363,6 +360,14 @@ pub async fn mask_auth_lookup_timing() -> Result<()> {
 
 // ─── Error conversion ────────────────────────────────────────────────
 
+const CREDENTIAL_WORK_UNAVAILABLE_CODE: &str = "auth_credential_work_unavailable";
+
+pub(crate) fn is_credential_work_unavailable(error: &Error) -> bool {
+    matches!(error, Error::Http(error)
+        if error.status == axum::http::StatusCode::SERVICE_UNAVAILABLE
+            && error.code == CREDENTIAL_WORK_UNAVAILABLE_CODE)
+}
+
 /// Convert `AuthError` to the server error bridge.
 pub fn auth_err(err: AuthError) -> Error {
     match err {
@@ -373,6 +378,10 @@ pub fn auth_err(err: AuthError) -> Error {
         | AuthError::InvalidVerificationToken
         | AuthError::InvalidInviteToken => Error::Unauthorized(err.to_string()),
         AuthError::Validation(message) => Error::Validation(message),
+        AuthError::CredentialWorkUnavailable => rustok_web::HttpError::service_unavailable(
+            CREDENTIAL_WORK_UNAVAILABLE_CODE,
+            "Credential processing is temporarily unavailable",
+        ).with_retry_after(1).into(),
         AuthError::TokenEncodingFailed
         | AuthError::PasswordHashFailed
         | AuthError::RefreshTokenGenerationFailed => Error::Message(format!("auth error: {err}")),
@@ -391,6 +400,13 @@ struct AppSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credential_overload_is_not_an_authentication_failure() {
+        let error = auth_err(AuthError::CredentialWorkUnavailable);
+        assert!(is_credential_work_unavailable(&error));
+        assert!(!is_credential_work_unavailable(&auth_err(AuthError::InvalidCredentials)));
+    }
 
     fn mac_root() -> String {
         "test-secret-key-for-unit-tests-only-32bytes!".to_string()

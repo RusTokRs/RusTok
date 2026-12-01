@@ -436,7 +436,17 @@ async fn authenticate_client(
     let valid =
         OAuthAppService::verify_client_secret_async(secret.to_string(), secret_hash.to_string())
             .await
-            .map_err(|_| OAuthTokenProtocolError::invalid_client("Invalid client credentials"))?;
+            .map_err(|error| {
+                if auth::is_credential_work_unavailable(&error) {
+                    OAuthTokenProtocolError::new(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "temporarily_unavailable",
+                        "Credential processing is temporarily unavailable",
+                    )
+                } else {
+                    OAuthTokenProtocolError::server_error("Client credential verification failed")
+                }
+            })?;
 
     if valid {
         Ok(())

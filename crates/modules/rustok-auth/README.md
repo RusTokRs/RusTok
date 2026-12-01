@@ -21,6 +21,15 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
   behavior are unchanged. Over-budget stored credentials require reset or
   secret rotation; do not lower their PHC parameters in storage. Source
   regressions authored, unrun.
+- Share one process-wide Argon2 work budget across hashing and verification
+  (including dummy verification, OAuth and bootstrap). Four admitted jobs,
+  32 asynchronous waiters and a two-second admission deadline bound the
+  queue before spawn_blocking; synchronous callers fail fast on saturation.
+  The blocking worker owns its permit until exit, including request
+  cancellation. Overload is a typed owner failure, not a bad password.
+  Direct REST lifecycle maps it to 503 and OAuth to temporarily_unavailable;
+  GraphQL/admin adapters retain their existing internal-failure envelope.
+  Source regressions authored, unrun.
 - Publish the typed `users:*` RBAC surface through `AUTH_USER_PERMISSIONS` and `RusToKModule::permissions()`.
 - Own typed `AuthLifecyclePort`, `UserAdminMutationPort`, and `OAuthAdminPort` boundaries used by GraphQL and native adapters.
 - Own the auth lifecycle and OAuth GraphQL query, mutation, input, and output surfaces behind the

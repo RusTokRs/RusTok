@@ -80,6 +80,12 @@
   fixed 512-byte, 64 MiB, six-iteration, four-lane and 256 MiB-pass ceilings
   described in [Auth documentation](docs/README.md#argon2-verification-resource-admission).
   Over-budget hashes fail closed; reset or rotate the affected credential.
+- `hash_password_async` and `verify_password_async` use the same process-wide
+  four-slot credential budget as the synchronous helpers. Async admission
+  allows 32 waiters for at most two seconds; synchronous admission is
+  nonwaiting. Saturation returns `AuthError::CredentialWorkUnavailable`.
+  Use async helpers on runtime threads; cancellation does not release a
+  running blocking job's permit.
 - Multi-tenant tenant boundary checks are mandatory on all user lookups and mutations.
 - Refresh tokens must be hashed before persistence. `AuthRefreshRetryKey` and `REFRESH_RETRY_KEY_HEADER` define optional proof-bound direct-session recovery: the same current successor may be returned again during grace only after the host revalidates the exact operation, tenant, subject, session and history. Never log the key or credential.
 - Expired or revoked tokens must fail verification closed.

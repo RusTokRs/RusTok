@@ -43,10 +43,40 @@ This does not make all accepted legacy costs constant-time.
 Both account passwords and stored OAuth client-secret hashes use this
 boundary. Imported or manually provisioned hashes outside the budget must
 be replaced through the password-reset or client-secret rotation flow, not
-edited in place; no database or wire-format migration is needed. This bounds
-one verification, not aggregate concurrent Argon2 jobs. Source regressions
-cover individual/combined limits, malformed/incomplete hashes, legacy
-verification and host timing-mask classification; unrun.
+edited in place; no database or wire-format migration is needed. Source
+regressions cover individual/combined limits, malformed/incomplete hashes,
+legacy verification and host timing-mask classification; unrun.
+
+### Process-wide credential work admission
+
+The Auth owner shares one four-slot budget across sync and async password
+hashing, verification, login rehash, dummy work, OAuth secrets and bootstrap.
+At the per-job memory ceiling this admits up to 256 MiB of Argon2 working
+memory, excluding runtime/allocator overhead. Synchronous helpers fail fast;
+async helpers admit at most 32 additional waiters for up to two seconds,
+then submit work to the blocking pool only after acquiring a running slot.
+The waiting permit is dropped on timeout or cancellation. The running
+permit is moved into the blocking closure and survives cancellation of
+the awaiting request until the closure exits, including unwind. Admission
+timeout does not impose a deadline on an already admitted computation or
+the runtime blocking pool's scheduling. Malformed verifier inputs are
+rejected before acquiring a slot.
+
+Saturation is `AuthError::CredentialWorkUnavailable`, not a password
+mismatch or failed-login counter increment. The direct REST lifecycle
+maps it to HTTP 503 with Retry-After; OAuth client authentication returns
+503 temporarily_unavailable rather than invalid_client. Other execution
+failures remain server failures; GraphQL/admin adapters retain their
+existing internal-error envelopes. Cold dummy initialization publishes a
+completed hash only, avoiding blocking on Argon2 under the OnceCell
+initialization lock; the host prewarms it at startup. Bootstrap also
+uses the async owner path rather than blocking its runtime thread.
+
+This is a fixed per-process cap, not a per-tenant or cluster scheduler,
+and it does not certify constant-time behavior, wall-clock CPU time or
+aggregate deployment memory. Synchronous callers must handle overload
+(including highly parallel test fixtures). Source regressions cover
+queue saturation, timeout, cancellation and worker failure; unrun.
 
 ## Purpose
 

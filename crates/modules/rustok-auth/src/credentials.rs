@@ -4,6 +4,9 @@ use argon2::{
 };
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::error::{AuthError, Result};
 
@@ -33,6 +36,70 @@ const _: () = assert!(argon2_verification_cost_allowed(
     Params::DEFAULT_T_COST,
     Params::DEFAULT_P_COST,
 ));
+
+// Worst-case Argon2 memory is 4 × 64 MiB per process, excluding allocator
+// and runtime overhead. The wait queue is separate from the blocking pool.
+const MAX_RUNNING_CREDENTIAL_JOBS: usize = 4;
+const MAX_WAITING_CREDENTIAL_JOBS: usize = 32;
+const CREDENTIAL_ADMISSION_TIMEOUT: Duration = Duration::from_secs(2);
+
+struct CredentialWorkBudget {
+    running: Arc<Semaphore>,
+    waiting: Semaphore,
+    wait_timeout: Duration,
+}
+
+impl CredentialWorkBudget {
+    fn new(running: usize, waiting: usize, wait_timeout: Duration) -> Self {
+        Self {
+            running: Arc::new(Semaphore::new(running)),
+            waiting: Semaphore::new(waiting),
+            wait_timeout,
+        }
+    }
+
+    fn try_reserve(&self) -> Result<OwnedSemaphorePermit> {
+        Arc::clone(&self.running)
+            .try_acquire_owned()
+            .map_err(|_| AuthError::CredentialWorkUnavailable)
+    }
+
+    async fn reserve(&self) -> Result<OwnedSemaphorePermit> {
+        if let Ok(permit) = self.try_reserve() {
+            return Ok(permit);
+        }
+        let _waiting = self.waiting.try_acquire()
+            .map_err(|_| AuthError::CredentialWorkUnavailable)?;
+        tokio::time::timeout(self.wait_timeout, Arc::clone(&self.running).acquire_owned())
+            .await
+            .map_err(|_| AuthError::CredentialWorkUnavailable)?
+            .map_err(|_| AuthError::CredentialWorkUnavailable)
+    }
+
+    async fn run<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T> + Send + 'static,
+    {
+        let permit = self.reserve().await?;
+        // The blocking closure owns admission, not its awaiting request.
+        // Dropping or aborting the request cannot free a running job's slot.
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            work()
+        })
+        .await
+        .map_err(|_| AuthError::Internal("Credential work did not complete".into()))?
+    }
+}
+
+static CREDENTIAL_WORK: LazyLock<CredentialWorkBudget> = LazyLock::new(|| {
+    CredentialWorkBudget::new(
+        MAX_RUNNING_CREDENTIAL_JOBS,
+        MAX_WAITING_CREDENTIAL_JOBS,
+        CREDENTIAL_ADMISSION_TIMEOUT,
+    )
+});
 
 /// Absolute floor for the configurable minimum password length. Operators may
 /// raise the minimum through `AuthConfig`, but it can never be configured
@@ -75,11 +142,25 @@ pub fn validate_password_policy(password: &str, min_length_chars: usize) -> Resu
     Ok(())
 }
 
-/// Hash a password with Argon2id and a random salt.
+/// Hash a password with Argon2id and a random salt. Synchronous callers
+/// share the process budget but never wait for admission on their thread.
 pub fn hash_password(password: &str) -> Result<String> {
     if password.is_empty() || password.len() > MAX_PASSWORD_LENGTH_BYTES {
         return Err(AuthError::PasswordHashFailed);
     }
+    let _permit = CREDENTIAL_WORK.try_reserve()?;
+    hash_password_admitted(password)
+}
+
+/// Hash on the blocking pool after bounded asynchronous admission.
+pub async fn hash_password_async(password: String) -> Result<String> {
+    if password.is_empty() || password.len() > MAX_PASSWORD_LENGTH_BYTES {
+        return Err(AuthError::PasswordHashFailed);
+    }
+    CREDENTIAL_WORK.run(move || hash_password_admitted(&password)).await
+}
+
+fn hash_password_admitted(password: &str) -> Result<String> {
     Argon2::default()
         .hash_password(password.as_bytes())
         .map(|hash| hash.to_string())
@@ -117,9 +198,33 @@ pub fn verify_password(password: &str, password_hash: &str) -> Result<bool> {
     let Some((parsed, _)) = parse_bounded_password_hash(password_hash) else {
         return Ok(false);
     };
-    Ok(Argon2::default()
-        .verify_password(password.as_bytes(), &parsed)
-        .is_ok())
+    let _permit = CREDENTIAL_WORK.try_reserve()?;
+    Ok(verify_password_admitted(password, &parsed))
+}
+
+/// Verify on the blocking pool after bounded asynchronous admission. Reject
+/// incomplete or excessive inputs before allocating a queue or worker slot.
+pub async fn verify_password_async(password: String, password_hash: String) -> Result<bool> {
+    if password.is_empty()
+        || password.len() > MAX_PASSWORD_LENGTH_BYTES
+        || parse_bounded_password_hash(&password_hash).is_none()
+    {
+        return Ok(false);
+    }
+    CREDENTIAL_WORK.run(move || {
+        // The owned PHC is unchanged since admission; reparse inside the
+        // closure rather than carrying a borrowed representation across it.
+        let Some((parsed, _)) = parse_bounded_password_hash(&password_hash) else {
+            return Ok(false);
+        };
+        Ok(verify_password_admitted(&password, &parsed))
+    }).await
+}
+
+fn verify_password_admitted(password: &str, parsed: &PasswordHash) -> bool {
+    Argon2::default()
+        .verify_password(password.as_bytes(), parsed)
+        .is_ok()
 }
 
 /// Whether a stored password hash predates the current Argon2id parameters
@@ -168,6 +273,61 @@ pub fn hash_refresh_token(token: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn credential_admission_bounds_waiters_and_releases_cancelled_or_expired_waits() {
+        let budget = CredentialWorkBudget::new(1, 1, Duration::from_secs(2));
+        let running = budget.try_reserve().unwrap();
+        assert!(matches!(budget.try_reserve(), Err(AuthError::CredentialWorkUnavailable)));
+
+        let mut queued = Box::pin(budget.reserve());
+        tokio::select! {
+            biased;
+            _ = &mut queued => panic!("a saturated budget must wait"),
+            _ = tokio::task::yield_now() => {}
+        }
+        assert_eq!(budget.waiting.available_permits(), 0);
+        assert!(matches!(budget.reserve().await, Err(AuthError::CredentialWorkUnavailable)));
+        drop(queued);
+        assert_eq!(budget.waiting.available_permits(), 1);
+
+        assert!(matches!(budget.reserve().await, Err(AuthError::CredentialWorkUnavailable)));
+        assert_eq!(budget.waiting.available_permits(), 1);
+        drop(running);
+        assert!(budget.reserve().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn cancelled_request_keeps_running_credential_slot_until_worker_exits() {
+        let budget = Arc::new(CredentialWorkBudget::new(1, 1, Duration::from_secs(2)));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let worker_budget = Arc::clone(&budget);
+        let request = tokio::spawn(async move {
+            worker_budget.run(move || {
+                started_tx.send(()).expect("request must observe worker start");
+                release_rx.recv().expect("release blocking worker");
+                Ok(())
+            }).await
+        });
+        started_rx.await.expect("blocking worker started");
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(matches!(budget.try_reserve(), Err(AuthError::CredentialWorkUnavailable)));
+        release_tx.send(()).unwrap();
+        let released = budget.reserve().await.expect("worker released its slot");
+        assert_eq!(budget.running.available_permits(), 0);
+        drop(released);
+        assert_eq!(budget.running.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn credential_worker_failure_releases_admission() {
+        let budget = CredentialWorkBudget::new(1, 1, Duration::from_secs(2));
+        let failure = budget.run(|| -> Result<()> { panic!("fixture worker panic") }).await;
+        assert!(matches!(failure, Err(AuthError::Internal(_))));
+        assert!(budget.try_reserve().is_ok());
+    }
 
     #[test]
     fn refresh_token_256_bit_entropy() {
