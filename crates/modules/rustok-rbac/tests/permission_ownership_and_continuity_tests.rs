@@ -21,10 +21,10 @@ async fn setup_database() -> DatabaseConnection {
 
     for stmt in [
         "CREATE TABLE users (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);",
-        "CREATE TABLE roles (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);",
-        "CREATE TABLE permissions (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);",
-        "CREATE TABLE user_roles (user_id TEXT NOT NULL, role_id TEXT NOT NULL);",
-        "CREATE TABLE role_permissions (role_id TEXT NOT NULL, permission_id TEXT NOT NULL);",
+        "CREATE TABLE roles (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, slug TEXT NOT NULL, is_system BOOLEAN NOT NULL, name TEXT);",
+        "CREATE TABLE permissions (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, resource TEXT NOT NULL, action TEXT NOT NULL);",
+        "CREATE TABLE user_roles (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, role_id TEXT NOT NULL, UNIQUE(user_id, role_id));",
+        "CREATE TABLE role_permissions (id TEXT PRIMARY KEY, role_id TEXT NOT NULL, permission_id TEXT NOT NULL, UNIQUE(role_id, permission_id));",
     ] {
         db.execute_unprepared(stmt)
             .await
@@ -223,6 +223,8 @@ async fn test_authorization_fingerprint_invariance_under_display_text_edits() {
 #[tokio::test]
 async fn test_permission_continuity_evaluates_approval_and_diff() {
     let db = setup_database().await;
+    let expected_rbac_epoch = rustok_rbac::read_permission_invalidation_generation(&db)
+        .await.unwrap();
     let catalog = RbacArtifactPermissionCatalog::new(db);
 
     let pred = sample_permissions("mod");
@@ -257,7 +259,7 @@ async fn test_permission_continuity_evaluates_approval_and_diff() {
             candidate_release_digest,
             predecessor_permissions: pred,
             candidate_permissions: cand,
-            expected_rbac_epoch: 0,
+            expected_rbac_epoch,
         })
         .await
         .expect("evaluate continuity");

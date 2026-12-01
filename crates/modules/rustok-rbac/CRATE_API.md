@@ -46,7 +46,7 @@
 
 ## Domain Collaborations
 - **Core Platform Contract**: Reuses canonical `Permission` vocabulary from `rustok-api` and `rustok-core`.
-- **Database Migrations**: Applies migration history for RBAC relation tenant integrity, invalidation state, artifact permission catalogs, and localized presentations.
+- **Database Migrations**: Applies migration history for RBAC relation tenant integrity, invalidation state, artifact permission catalogs, permanent complete release admission seals, and localized presentations.
 - **Transactional Outbox**: Cooperates with `rustok-outbox` for role mutation events and invalidation broadcasts.
 
 ## Primary Public Types and Signatures

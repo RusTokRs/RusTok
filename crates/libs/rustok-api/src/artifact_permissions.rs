@@ -53,8 +53,9 @@ pub fn compute_canonical_authorization_fingerprint(
 
 /// Request to admit immutable, inert release permission definitions.
 ///
-/// Admission persists definitions keyed strictly by `(release_digest, module_slug, permission_key)`
-/// without requiring an installation ID or scope binding.
+/// Admission seals one immutable module and complete permission key set per release digest,
+/// including an explicit empty set, without requiring an installation ID or scope binding.
+/// Re-admission must match exactly; localized copy remains independently updateable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleasePermissionAdmissionRequest {
     pub module_slug: String,
@@ -122,7 +123,7 @@ pub trait ArtifactPermissionRegistrationPort: Send + Sync {
     ) -> Result<(), PortError>;
 
     /// Evaluates continuity against admitted release definitions and the durable RBAC epoch.
-    /// An absent zero-key admission witness cannot authorize automatic grant carry.
+    /// Both releases require a complete admission witness, including zero-key releases.
     /// Receipt digests are versioned by domain; regenerate older previews before carry.
     async fn evaluate_permission_continuity(
         &self,
