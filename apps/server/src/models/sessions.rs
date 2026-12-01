@@ -5,9 +5,7 @@ use rustok_core::generate_id;
 
 pub use super::_entities::sessions::{ActiveModel, Column, Entity, Model};
 
-/// Hard cap on a refresh lineage: no amount of sliding rotation extends
-/// a session beyond this many days from the original login.
-pub const SESSION_ABSOLUTE_LIFETIME_DAYS: i64 = 90;
+pub use rustok_auth::SESSION_ABSOLUTE_LIFETIME_DAYS;
 
 impl Model {
     /// Absolute expiry is a second authority fence, not just a refresh-rotation

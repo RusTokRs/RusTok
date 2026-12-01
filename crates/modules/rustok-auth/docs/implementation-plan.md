@@ -935,6 +935,15 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   SQLite writer serialization is unchanged. Cascade and direct SQL deletion
   authority remain open; compilation and runtime verification unrun.
 
+- Effective session retention: use the Auth-owned absolute cap and the
+  earlier recorded authority deadline, retain recent revocation/predecessor
+  or history timestamps, and normalize SQLite dates rather than comparing
+  offset text. PostgreSQL rechecks the fixed predicate after exact parent
+  and child locks and refuses incomplete RLS visibility. Witnesses and
+  parent cascade semantics are unchanged. SQLite/PostgreSQL source tests
+  cover boundary, offsets, malformed SQLite evidence and replay retention;
+  execution, direct DELETE admission and batch sizing remain pending.
+
 - Session retention FK cascade continuation: pin exact expired session IDs in
   UUID order with FOR UPDATE NOWAIT, re-observe their history in a fresh READ
   COMMITTED statement and fence exact children before parent DELETE. Reserve

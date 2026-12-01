@@ -41,6 +41,9 @@ pub mod worker_context;
 #[cfg(test)]
 mod contract_tests;
 
+/// Maximum direct-session lineage lifetime, measured from its original birth.
+pub const SESSION_ABSOLUTE_LIFETIME_DAYS: i64 = 90;
+
 // Re-exports for convenience
 pub use module::AuthModule;
 

@@ -138,6 +138,40 @@ async fn delete_expired_invite_receipts(
     )).await?.rows_affected())
 }
 
+// A session's authority ends at the earliest of its sliding deadline,
+// explicit absolute deadline and original birth cap. Retention also
+// preserves any more recent terminal or rotation evidence.
+fn postgres_session_retention_predicate(cutoff: &str, birth_cutoff: &str) -> String {
+    format!(
+        "(s.expires_at < {cutoff} OR s.absolute_expires_at < {cutoff}
+          OR s.created_at < {birth_cutoff})
+         AND isfinite(s.created_at) AND isfinite(s.expires_at)
+         AND (s.absolute_expires_at IS NULL OR isfinite(s.absolute_expires_at))
+         AND (s.revoked_at IS NULL OR s.revoked_at < {cutoff})
+         AND (s.previous_token_revoked_at IS NULL OR s.previous_token_revoked_at < {cutoff})
+         AND NOT EXISTS (
+             SELECT 1 FROM session_refresh_history h WHERE h.session_id = s.id
+               AND h.rotated_at IS NOT NULL AND
+                   (NOT isfinite(h.rotated_at) OR h.rotated_at >= {cutoff})
+         )"
+    )
+}
+
+const SQLITE_SESSION_RETENTION_PREDICATE: &str =
+    "(julianday(s.expires_at) < julianday(?1)
+      OR julianday(s.absolute_expires_at) < julianday(?1)
+      OR julianday(s.created_at) < julianday(?2))
+     AND julianday(s.created_at) IS NOT NULL
+     AND julianday(s.expires_at) IS NOT NULL
+     AND (s.absolute_expires_at IS NULL OR julianday(s.absolute_expires_at) IS NOT NULL)
+     AND (s.revoked_at IS NULL OR julianday(s.revoked_at) < julianday(?1))
+     AND (s.previous_token_revoked_at IS NULL OR julianday(s.previous_token_revoked_at) < julianday(?1))
+     AND NOT EXISTS (
+         SELECT 1 FROM session_refresh_history h WHERE h.session_id = s.id
+           AND h.rotated_at IS NOT NULL AND
+               (julianday(h.rotated_at) IS NULL OR julianday(h.rotated_at) >= julianday(?1))
+     )";
+
 /// The session DELETE cascades to history. Pin exact parent IDs first,
 /// then use a fresh READ COMMITTED statement to fence their history: a
 /// child committed before the parent lock may not be visible to the first
@@ -146,15 +180,39 @@ async fn delete_expired_sessions(
     tx: &DatabaseTransaction,
     cutoff: DateTime<Utc>,
 ) -> Result<u64, DbErr> {
-    if tx.get_database_backend() != DbBackend::Postgres {
-        return delete_before(tx, "sessions", cutoff, false).await;
+    let birth_cutoff = cutoff.checked_sub_signed(
+        Duration::days(crate::SESSION_ABSOLUTE_LIFETIME_DAYS),
+    ).ok_or_else(clock_unavailable)?;
+    match tx.get_database_backend() {
+        DbBackend::Sqlite => {
+            // SQLite stores offset timestamps as text. Compare normalized
+            // instants and retain ambiguous/invalid dates rather than deleting.
+            return Ok(tx.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                format!("DELETE FROM sessions AS s WHERE {SQLITE_SESSION_RETENTION_PREDICATE}"),
+                [cutoff.into(), birth_cutoff.into()],
+            )).await?.rows_affected());
+        }
+        DbBackend::Postgres => {}
+        _ => return Err(DbErr::Custom("Unsupported auth retention database".into())),
     }
     tx.execute_unprepared("LOCK TABLE sessions IN ROW EXCLUSIVE MODE NOWAIT").await?;
     tx.execute_unprepared("LOCK TABLE session_refresh_history IN ROW EXCLUSIVE MODE NOWAIT").await?;
+    tx.execute_unprepared(
+        "DO $ BEGIN
+            IF row_security_active('sessions'::regclass)
+               OR row_security_active('session_refresh_history'::regclass) THEN
+                RAISE EXCEPTION 'Session retention requires complete evidence visibility'
+                    USING ERRCODE = '42501';
+            END IF;
+        END $;"
+    ).await?;
+    let predicate = postgres_session_retention_predicate("$1", "$2");
     let rows = tx.query_all_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "SELECT id FROM sessions WHERE expires_at < $1 ORDER BY id FOR UPDATE NOWAIT",
-        [cutoff.into()],
+        format!("SELECT s.id FROM sessions s WHERE {predicate}
+                 ORDER BY s.id FOR UPDATE OF s NOWAIT"),
+        [cutoff.into(), birth_cutoff.into()],
     )).await?;
     let ids = rows.into_iter().map(|row| row.try_get::<Uuid>("", "id"))
         .collect::<Result<Vec<_>, DbErr>>()?;
@@ -172,12 +230,16 @@ async fn delete_expired_sessions(
          ORDER BY h.session_id, h.token_hash FOR UPDATE OF h NOWAIT",
         [keys.clone().into()],
     )).await?;
+    // A rotation may have committed between candidate observation and row
+    // locking. Re-evaluate the exact same fixed cutoff against fresh history
+    // after locking both parent and child rows; never delete from a stale hint.
+    let predicate = postgres_session_retention_predicate("$2", "$3");
     let result = tx.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "DELETE FROM sessions target
+        format!("DELETE FROM sessions s
          USING jsonb_array_elements_text(CAST(CAST($1 AS text) AS jsonb)) AS candidate(id)
-         WHERE target.id = candidate.id::uuid",
-        [keys.into()],
+         WHERE s.id = candidate.id::uuid AND {predicate}"),
+        [keys.into(), cutoff.into(), birth_cutoff.into()],
     )).await?;
     Ok(result.rows_affected())
 }
@@ -394,7 +456,13 @@ mod tests {
     async fn session_cleanup_preserves_recent_expiry_and_rolls_back_fault() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
-            "CREATE TABLE sessions (id INTEGER PRIMARY KEY, expires_at TEXT NOT NULL)",
+            "CREATE TABLE sessions (id INTEGER PRIMARY KEY, expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT '2020-01-01',
+                absolute_expires_at TEXT, revoked_at TEXT, previous_token_revoked_at TEXT);
+             CREATE TABLE session_refresh_history (
+                token_hash TEXT PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                rotated_at TEXT
+             )",
         )
         .await
         .unwrap();
@@ -413,8 +481,8 @@ mod tests {
         ] {
             db.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Sqlite,
-                "INSERT INTO sessions (id, expires_at) VALUES (?, ?)",
-                [id.into(), expiry.into()],
+                "INSERT INTO sessions (id, expires_at, created_at) VALUES (?, ?, ?)",
+                [id.into(), expiry.into(), (now - Duration::days(1)).into()],
             ))
             .await
             .unwrap();
@@ -444,6 +512,99 @@ mod tests {
         assert_eq!(purge_expired_sessions(&db).await.unwrap(), 1);
         assert_eq!(count().await, 2);
         assert_eq!(purge_expired_sessions(&db).await.unwrap(), 0);
+    }
+
+    async fn session_retention_evidence_fixture(tx: &DatabaseTransaction) {
+        let backend = tx.get_database_backend();
+        let id_type = if backend == DbBackend::Postgres { "UUID" } else { "TEXT" };
+        let time_type = if backend == DbBackend::Postgres { "TIMESTAMPTZ" } else { "TEXT" };
+        tx.execute_unprepared(&format!(
+            "CREATE TABLE sessions (id {id_type} PRIMARY KEY, created_at {time_type} NOT NULL,
+                expires_at {time_type} NOT NULL, absolute_expires_at {time_type},
+                revoked_at {time_type}, previous_token_revoked_at {time_type});
+             CREATE TABLE session_refresh_history (token_hash TEXT PRIMARY KEY,
+                session_id {id_type} NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                rotated_at {time_type});
+             CREATE TABLE auth_credential_witnesses (kind TEXT, identity_key TEXT);
+             INSERT INTO auth_credential_witnesses VALUES ('session_digest', 'old-history')"
+        )).await.unwrap();
+        // Fixed cutoff 2026-06-01T00:00Z. Rows 1-3 are eligible; rows
+        // 4-8 retain recent evidence, a live deadline or the exact boundary.
+        for (i, created, sliding, absolute, revoked, previous) in [
+            (1, "2026-05-01", "2026-05-02", None, None, None),
+            (2, "2026-01-01", "2027-01-01", None, None, None),
+            (3, "2026-05-01", "2027-01-01", Some("2026-05-20"), None, None),
+            (4, "2026-01-01", "2026-05-01", None, Some("2026-06-01"), None),
+            (5, "2026-01-01", "2026-05-01", None, None, Some("2026-06-02")),
+            (6, "2026-01-01", "2026-05-01", None, None, None),
+            (7, "2026-05-15", "2026-06-02", None, None, None),
+            (8, "2026-05-15", "2026-05-31 23:30:00-01:00", None, None, None),
+            (9, "2026-05-15", "2026-06-01 01:00:00+01:00", None, None, None),
+            (10, "2026-05-15", "2026-06-01 01:00:00+02:00", None, None, None),
+        ] {
+            let quote = |v: Option<&str>| v.map(|v| format!("'{v}'")).unwrap_or_else(|| "NULL".into());
+            tx.execute_unprepared(&format!(
+                "INSERT INTO sessions VALUES ('10000000-0000-0000-0000-{i:012}',
+                  '{created}', '{sliding}', {}, {}, {})",
+                quote(absolute), quote(revoked), quote(previous)
+            )).await.unwrap();
+        }
+        tx.execute_unprepared(
+            "INSERT INTO session_refresh_history VALUES
+                ('old-history', '10000000-0000-0000-0000-000000000001', '2026-05-01'),
+                ('recent-history', '10000000-0000-0000-0000-000000000006', '2026-06-01')"
+        ).await.unwrap();
+        if backend == DbBackend::Sqlite {
+            tx.execute_unprepared(
+                "INSERT INTO sessions VALUES
+                    ('10000000-0000-0000-0000-000000000011', '2026-01-01', 'invalid', NULL, NULL, NULL),
+                    ('10000000-0000-0000-0000-000000000012', '2026-01-01', '2026-05-01', NULL, NULL, NULL);
+                 INSERT INTO session_refresh_history VALUES
+                    ('invalid-time', '10000000-0000-0000-0000-000000000012', 'invalid')"
+            ).await.unwrap();
+        }
+    }
+
+    async fn assert_retention_evidence(tx: &DatabaseTransaction) {
+        let cutoff = DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z").unwrap().with_timezone(&Utc);
+        assert_eq!(delete_expired_sessions(tx, cutoff).await.unwrap(), 4);
+        let row = tx.query_one_raw(Statement::from_string(
+            tx.get_database_backend(),
+            "SELECT (SELECT COUNT(*) FROM sessions) AS sessions,
+                    (SELECT COUNT(*) FROM session_refresh_history) AS history,
+                    (SELECT COUNT(*) FROM auth_credential_witnesses) AS witnesses",
+        )).await.unwrap().unwrap();
+        let sqlite = tx.get_database_backend() == DbBackend::Sqlite;
+        assert_eq!(row.try_get::<i64>("", "sessions").unwrap(), if sqlite { 8 } else { 6 });
+        assert_eq!(row.try_get::<i64>("", "history").unwrap(), if sqlite { 2 } else { 1 });
+        assert_eq!(row.try_get::<i64>("", "witnesses").unwrap(), 1);
+        assert_eq!(delete_expired_sessions(tx, cutoff).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn sqlite_session_retention_uses_effective_deadlines_and_retains_recent_evidence() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared("PRAGMA foreign_keys = ON").await.unwrap();
+        let tx = db.begin().await.unwrap();
+        session_retention_evidence_fixture(&tx).await;
+        assert_retention_evidence(&tx).await;
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_session_retention_uses_effective_deadlines_and_retains_recent_evidence() {
+        let db = sea_orm::Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+        let schema = format!("auth_session_retention_evidence_{}", Uuid::new_v4().simple());
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        let tx = postgres_tx(&db, &schema).await;
+        // Date-only fixture values are deliberately interpreted as UTC.
+        tx.execute_unprepared("SET LOCAL TIME ZONE 'UTC'").await.unwrap();
+        session_retention_evidence_fixture(&tx).await;
+        assert_retention_evidence(&tx).await;
+        tx.commit().await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
     }
 
     #[tokio::test]
@@ -483,23 +644,28 @@ mod tests {
         for table in ["sessions", "auth_invite_consumptions", "auth_invites", "auth_email_change_requests"] {
             let digest = if matches!(table, "auth_invites" | "auth_invite_consumptions") {
                 ", token_hash TEXT NOT NULL UNIQUE"
+            } else if table == "sessions" {
+                ", created_at TIMESTAMPTZ NOT NULL DEFAULT '2027-01-01 UTC',
+                   absolute_expires_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ,
+                   previous_token_revoked_at TIMESTAMPTZ"
             } else { "" };
             setup.execute_unprepared(&format!("CREATE TABLE {table} (id UUID PRIMARY KEY, expires_at TIMESTAMPTZ NOT NULL{digest})")).await.unwrap();
         }
         setup.execute_unprepared(
             "CREATE TABLE session_refresh_history (
-                 token_hash TEXT PRIMARY KEY, session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE);
+                 token_hash TEXT PRIMARY KEY, session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                 rotated_at TIMESTAMPTZ);
              CREATE TABLE oauth_apps (id UUID PRIMARY KEY);
              CREATE TABLE oauth_authorization_codes (id UUID PRIMARY KEY, app_id UUID NOT NULL REFERENCES oauth_apps(id), expires_at TIMESTAMPTZ NOT NULL);
              CREATE TABLE oauth_tokens (id UUID PRIMARY KEY, app_id UUID NOT NULL REFERENCES oauth_apps(id),
                  family_id UUID NOT NULL REFERENCES oauth_tokens(id) DEFERRABLE INITIALLY DEFERRED,
                  authorization_code_id UUID, expires_at TIMESTAMPTZ NOT NULL);
-             INSERT INTO sessions VALUES
-                ('10000000-0000-0000-0000-000000000001', '2000-01-01 UTC'),
-                ('10000000-0000-0000-0000-000000000002', '2099-01-01 UTC');
+             INSERT INTO sessions (id, expires_at, created_at) VALUES
+                ('10000000-0000-0000-0000-000000000001', '2000-01-01 UTC', '1999-12-01 UTC'),
+                ('10000000-0000-0000-0000-000000000002', '2099-01-01 UTC', '2027-01-01 UTC');
              INSERT INTO session_refresh_history VALUES
-                ('expired-session-history', '10000000-0000-0000-0000-000000000001'),
-                ('live-session-history', '10000000-0000-0000-0000-000000000002');
+                ('expired-session-history', '10000000-0000-0000-0000-000000000001', '1999-12-02 UTC'),
+                ('live-session-history', '10000000-0000-0000-0000-000000000002', '2027-01-02 UTC');
              INSERT INTO oauth_apps VALUES ('20000000-0000-0000-0000-000000000001');
              INSERT INTO oauth_authorization_codes VALUES
                 ('30000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '2000-01-01 UTC'),

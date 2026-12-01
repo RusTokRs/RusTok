@@ -1431,6 +1431,17 @@ preserves codes while their families remain. Source regressions unrun.
 
 PostgreSQL migration `m20261128_000001_fence_invite_consumption_keys` fences invitation receipt digest and UUID unique keys using nonwaiting advisory locks. Acceptance and administrative revocation reserve the global digest after role authority; ordinary receipt DML uses the same gate. Receipt ID, tenant and digest are immutable on PostgreSQL. User FK SET NULL and retention DELETE remain supported. SQLite retains writer serialization. Retention reserves explicit relation modes with NOWAIT. This slice does not certify implicit cascade locks or direct SQL deletion authority; runtime verification is pending.
 
+Session retention now uses the earliest of sliding expiry, explicit absolute
+expiry and the original creation-time cap, with the same conservative
+30-day cutoff. Recent revocation, predecessor timestamps or retained
+rotation evidence postpone deletion even for an expired lineage. SQLite
+compares normalized instants and retains malformed evidence; PostgreSQL
+requires complete history visibility and rechecks the same cutoff after
+locking the exact parent/history rows. Permanent digest witnesses remain
+untouched. This deliberately changes cleanup eligibility for legacy
+long-sliding sessions and recently revoked expired sessions, not credential
+admission or authorized tenant/user cascades. Source regressions unrun.
+
 PostgreSQL session retention now reserves the history table's write mode and
 locks the exact history of pinned expired session IDs in a fresh READ COMMITTED
 statement before parent deletion. This prevents the FK cascade from waiting

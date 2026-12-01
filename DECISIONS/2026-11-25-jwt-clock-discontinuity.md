@@ -104,7 +104,14 @@ earlier of the first host/DB observations minus two seconds. A later observation
 cannot move the cutoff forward; a detected rollback or inconclusive sample
 aborts the transaction. The CLI retains the same 30-day session history as the
 worker; the OAuth family and code windows remain unchanged. This needs no JWT
-signing material. A process restart with coherently incorrect host and DB time
+signing material. Session cleanup eligibility uses the earlier sliding, explicit
+absolute and original birth-cap deadline, but recent revocation or rotation
+evidence postpones removal until it is strictly older than the same fixed
+cutoff. SQLite normalizes date offsets and retains invalid evidence.
+PostgreSQL requires complete parent/history visibility and re-evaluates
+eligibility after exact row fences. This does not authorize direct SQL
+deletes or restrict explicit parent cascades.
+A process restart with coherently incorrect host and DB time
 remains outside the guarantee; do not run manual cleanup during a clock incident.
 
 ## Durable application admission extension (2026-11-26)
