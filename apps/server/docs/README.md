@@ -1,5 +1,23 @@
 # Documentation: `apps/server`
 
+## Non-evicting memory rate-limit authority
+
+The process-local memory limiter retains active fixed-window counters in a
+bounded map with an ordered expiry queue, not an eviction cache. One short
+async-mutex critical section reclaims expired windows and charges/adopts a
+fixed-size SHA-256 identity key. At the existing 100,000-key per-namespace
+limit, unseen identities receive backend-unavailable (HTTP 503, WebSocket
+1011); tracked identities retain their exact quotas until the original
+window expires. Expiration runs on admission and maintenance, and stats
+exclude expired windows. Clones share the same state. This deliberately
+trades admission of new identities under saturation for preservation of
+existing limits. Memory state is not distributed or restart-durable.
+Redis retains its atomic counter script; distributed deployments must
+prevent early key eviction (prefer a dedicated Redis with noeviction and
+adequate memory). PING alone cannot attest retention or failover durability.
+See [ADR](../../../DECISIONS/2026-12-01-rate-limit-counter-retention.md).
+Focused regression sources are unrun.
+
 ## GraphQL WebSocket operation rate limiting
 
 The upgrade retains its existing shared Auth IP-only quota. Before a

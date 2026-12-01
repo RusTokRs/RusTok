@@ -100,7 +100,7 @@ fn cleanup_task_has_external_owners(limiter: &Arc<RateLimiter>) -> bool {
     Arc::strong_count(limiter) > 1
 }
 
-/// Run periodic Moka maintenance while the rate limiter is owned by the runtime.
+/// Reclaim expired fixed-window counters while the limiter is owned by the runtime.
 ///
 /// The spawned maintenance task holds one `Arc` itself. Once every context,
 /// middleware state and request clone has been dropped, that task-owned reference

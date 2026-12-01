@@ -110,25 +110,77 @@ async fn test_cleanup_expired() {
     limiter.check_rate_limit("client-2").await.ok();
     limiter.check_rate_limit("client-3").await.ok();
 
-    {
-        let RateLimiterBackend::Memory { requests } = &limiter.backend else {
-            panic!("expected in-memory limiter");
-        };
-        requests.run_pending_tasks().await;
-        assert_eq!(requests.entry_count(), 3);
-    }
+    assert_eq!(limiter.get_stats().await.active_clients, 3);
 
     tokio::time::sleep(Duration::from_secs(2)).await;
 
     limiter.cleanup_expired().await;
 
-    {
-        let RateLimiterBackend::Memory { requests } = &limiter.backend else {
-            panic!("expected in-memory limiter");
-        };
-        requests.run_pending_tasks().await;
-        assert_eq!(requests.entry_count(), 0);
+    assert_eq!(limiter.get_stats().await.active_clients, 0);
+}
+
+#[test]
+fn memory_capacity_never_evicts_live_counters_and_reclaims_at_fixed_deadline() {
+    let mut state = MemoryRateLimitState::new(2);
+    let start = Instant::now();
+    let window = Duration::from_secs(60);
+    let a = [1; 32];
+    let b = [2; 32];
+    let c = [3; 32];
+    assert_eq!(state.charge(a, start, window).unwrap().count, 1);
+    assert_eq!(state.charge(b, start + Duration::from_secs(1), window).unwrap().count, 1);
+    let before_deadline = start + window - Duration::from_nanos(1);
+    assert!(matches!(state.charge(c, before_deadline, window),
+        Err(RateLimitCheckError::BackendUnavailable(_))));
+    assert_eq!(state.charge(a, before_deadline, window).unwrap().count, 2);
+    assert_eq!(state.requests.len(), 2);
+    assert_eq!(state.deadlines.len(), 2);
+    // The later access did not extend the fixed window.
+    assert_eq!(state.charge(c, start + window, window).unwrap().count, 1);
+    assert!(!state.requests.contains_key(&a));
+    assert_eq!(state.charge(b, start + window, window).unwrap().count, 2);
+    assert!(matches!(state.charge(a, start + window, window),
+        Err(RateLimitCheckError::BackendUnavailable(_))));
+    assert_eq!(state.charge(a, start + window + Duration::from_secs(1), window).unwrap().count, 1);
+    assert_eq!(state.deadlines.len(), 2);
+}
+
+#[tokio::test]
+async fn memory_saturation_denies_new_identity_without_resetting_existing_quota() {
+    let limiter = RateLimiter {
+        backend: RateLimiterBackend::Memory {
+            requests: Arc::new(Mutex::new(MemoryRateLimitState::new(1))),
+        },
+        config: RateLimitConfig::new(1, 60),
+        namespace: "test".into(),
+    };
+    assert!(limiter.check_rate_limit("existing").await.is_ok());
+    for i in 0..32 {
+        assert!(matches!(limiter.check_rate_limit(&format!("new-{i}")).await,
+            Err(RateLimitCheckError::BackendUnavailable(_))));
     }
+    assert!(matches!(limiter.clone().check_rate_limit("existing").await,
+        Err(RateLimitCheckError::Exceeded(_))));
+    assert_eq!(limiter.get_stats().await.active_clients, 1);
+}
+
+#[tokio::test]
+async fn concurrent_same_identity_admits_exactly_the_configured_quota() {
+    let limiter = Arc::new(RateLimiter::new(RateLimitConfig::new(7, 60)));
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..64 {
+        let limiter = limiter.clone();
+        tasks.spawn(async move { limiter.check_rate_limit("same").await });
+    }
+    let mut admitted = 0;
+    while let Some(result) = tasks.join_next().await {
+        match result.unwrap() {
+            Ok(_) => admitted += 1,
+            Err(RateLimitCheckError::Exceeded(_)) => {}
+            Err(other) => panic!("unexpected admission error: {other:?}"),
+        }
+    }
+    assert_eq!(admitted, 7);
 }
 
 #[tokio::test]

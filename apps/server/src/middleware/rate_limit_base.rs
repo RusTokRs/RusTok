@@ -9,7 +9,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use moka::future::Cache;
+use std::collections::{HashMap, VecDeque};
 use once_cell::sync::Lazy;
 use redis::Script;
 use rustok_telemetry::metrics::{
@@ -21,7 +21,7 @@ use std::net::IpAddr;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::OnceCell;
+use tokio::sync::{Mutex, OnceCell};
 use tracing::{debug, warn};
 
 use rustok_cache::CacheService;
@@ -139,7 +139,7 @@ struct RequestCounter {
     window_start: Instant,
 }
 
-/// Advance the fixed window using the time at which the serialized cache
+/// Advance the fixed window using the time at which the serialized counter
 /// mutation executes, not the time at which a request began waiting for it.
 fn advance_request_counter(
     previous: Option<RequestCounter>,
@@ -159,12 +159,64 @@ fn advance_request_counter(
     counter
 }
 
-const MEMORY_BACKEND_MAX_ENTRIES: u64 = 100_000;
+const MEMORY_BACKEND_MAX_ENTRIES: usize = 100_000;
+
+type MemoryRateLimitKey = [u8; 32];
+
+/// Counters are admission authority, not a best-effort cache. Keep one
+/// deadline per live key and never evict a counter before its fixed window
+/// expires. Deadlines are ordered because every window has the same length
+/// and insertion time is sampled under the same lock.
+struct MemoryRateLimitState {
+    requests: HashMap<MemoryRateLimitKey, RequestCounter>,
+    deadlines: VecDeque<(Instant, MemoryRateLimitKey)>,
+    max_entries: usize,
+}
+
+impl MemoryRateLimitState {
+    fn new(max_entries: usize) -> Self {
+        Self {
+            requests: HashMap::new(),
+            deadlines: VecDeque::new(),
+            max_entries,
+        }
+    }
+
+    fn expire(&mut self, now: Instant) {
+        while self.deadlines.front().is_some_and(|(deadline, _)| *deadline <= now) {
+            if let Some((_, key)) = self.deadlines.pop_front() {
+                self.requests.remove(&key);
+            }
+        }
+    }
+
+    fn charge(
+        &mut self,
+        key: MemoryRateLimitKey,
+        now: Instant,
+        window: Duration,
+    ) -> Result<RequestCounter, RateLimitCheckError> {
+        self.expire(now);
+        if let Some(counter) = self.requests.get_mut(&key) {
+            *counter = advance_request_counter(Some(counter.clone()), now, window);
+            return Ok(counter.clone());
+        }
+        if self.requests.len() >= self.max_entries {
+            return Err(RateLimitCheckError::BackendUnavailable(
+                "memory rate-limit counter capacity exhausted".to_string(),
+            ));
+        }
+        let counter = advance_request_counter(None, now, window);
+        self.requests.insert(key, counter.clone());
+        self.deadlines.push_back((now + window, key));
+        Ok(counter)
+    }
+}
 
 #[derive(Clone)]
 enum RateLimiterBackend {
     Memory {
-        requests: Cache<String, RequestCounter>,
+        requests: Arc<Mutex<MemoryRateLimitState>>,
     },
     Redis {
         client: redis::Client,
@@ -191,10 +243,9 @@ impl RateLimiter {
 
     pub fn new_with_namespace(config: RateLimitConfig, namespace: impl Into<String>) -> Self {
         let config = normalize_rate_limit_config(config);
-        let requests = Cache::builder()
-            .max_capacity(MEMORY_BACKEND_MAX_ENTRIES)
-            .time_to_idle(config.window)
-            .build();
+        let requests = Arc::new(Mutex::new(MemoryRateLimitState::new(
+            MEMORY_BACKEND_MAX_ENTRIES,
+        )));
         Self {
             backend: RateLimiterBackend::Memory { requests },
             config,
@@ -294,26 +345,21 @@ impl RateLimiter {
 
     async fn check_rate_limit_memory(
         &self,
-        requests: &Cache<String, RequestCounter>,
+        requests: &Mutex<MemoryRateLimitState>,
         key: &str,
     ) -> Result<RateLimitInfo, RateLimitCheckError> {
         let max_requests = self.config.max_requests;
         let window = self.config.window;
 
-        // Moka serializes updates per key. Sampling time inside the update
-        // ensures a delayed request cannot use an older window deadline.
-        let counter = requests
-            .entry(key.to_string())
-            .and_upsert_with(|maybe| async move {
-                advance_request_counter(
-                    maybe.map(|entry| entry.into_value()),
-                    Instant::now(),
-                    window,
-                )
-            })
-            .await
-            .into_value();
-        let now = Instant::now();
+        // A fixed-size digest bounds retained identity memory and uses the
+        // same identity bytes as Redis. No async work or logging occurs
+        // while holding the state lock.
+        let digest: MemoryRateLimitKey = Sha256::digest(key.as_bytes()).into();
+        let (counter, now) = {
+            let mut state = requests.lock().await;
+            let now = Instant::now();
+            (state.charge(digest, now, window)?, now)
+        };
 
         if counter.count > max_requests {
             let retry_after = rate_limit_retry_after(
@@ -399,11 +445,12 @@ impl RateLimiter {
         let RateLimiterBackend::Memory { requests } = &self.backend else {
             return;
         };
-        requests.run_pending_tasks().await;
-        debug!(
-            retained = requests.entry_count(),
-            "Cleaned up expired rate limit entries"
-        );
+        let retained = {
+            let mut state = requests.lock().await;
+            state.expire(Instant::now());
+            state.requests.len()
+        };
+        debug!(retained, "Cleaned up expired rate limit entries");
     }
 
     pub async fn check_backend_health(&self) -> Result<(), String> {
@@ -433,7 +480,9 @@ impl RateLimiter {
     pub async fn get_stats(&self) -> RateLimitStats {
         match &self.backend {
             RateLimiterBackend::Memory { requests } => {
-                let count = requests.entry_count() as usize;
+                let mut state = requests.lock().await;
+                state.expire(Instant::now());
+                let count = state.requests.len();
                 RateLimitStats {
                     active_clients: count,
                     total_entries: count,
