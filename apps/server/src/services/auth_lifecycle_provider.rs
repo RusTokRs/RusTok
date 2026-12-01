@@ -114,9 +114,11 @@ impl ServerAuthLifecycleProvider {
         // lifecycle service resolves it on the same transaction that
         // created the session, so a resolution failure aborts the
         // authentication before anything is persisted and no
-        // post-issuance compensation is needed here.
+        // post-issuance compensation is needed here. Observe the current
+        // committed session before disclosing the prepared credentials.
         tokens
-            .revalidate_for_publication(&self.auth_config)
+            .revalidate_persisted_for_publication(self.runtime_ctx.db(), &self.auth_config, &user)
+            .await
             .map_err(map_lifecycle_error)?;
         Ok(AuthTokenRecord {
             access_token: tokens.access_token,

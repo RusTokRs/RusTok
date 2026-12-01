@@ -14,7 +14,7 @@ use crate::auth::{
     hash_refresh_token, normalize_display_name, normalize_email, password_hash_needs_rehash,
     validate_password_policy, verify_password_async,
 };
-use crate::models::{_entities::session_refresh_history, sessions, users};
+use crate::models::{_entities::session_refresh_history, sessions, tenants, users};
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -50,6 +50,64 @@ pub struct AuthTokens {
 }
 
 impl AuthTokens {
+    /// Observe the committed direct-session authority immediately before a
+    /// host publishes credentials. One joined statement gives a coherent
+    /// tenant/user/session snapshot, without holding locks across response IO.
+    /// This is not a new admission or a retry of the committed mutation.
+    pub(crate) async fn revalidate_persisted_for_publication(
+        &mut self,
+        db: &DatabaseConnection,
+        config: &AuthConfig,
+        user: &users::Model,
+    ) -> Result<(), AuthLifecycleError> {
+        self.revalidate_for_publication(config)?;
+        let claims = crate::auth::decode_access_token(config, &self.access_token)
+            .map_err(|_| AuthLifecycleError::Internal(Error::InternalServerError))?;
+        if claims.sub != user.id
+            || claims.tenant_id != user.tenant_id
+            || claims.session_id.is_nil()
+            || claims.client_id.is_some()
+        {
+            return Err(AuthLifecycleError::InvalidCredentials);
+        }
+
+        let mut query = sessions::Entity::find_by_id(claims.session_id)
+            .inner_join(users::Entity)
+            .inner_join(tenants::Entity)
+            .filter(sessions::Column::TenantId.eq(user.tenant_id))
+            .filter(sessions::Column::UserId.eq(user.id))
+            .filter(users::Column::TenantId.eq(user.tenant_id))
+            .filter(users::Column::Status.eq(rustok_core::UserStatus::Active))
+            .filter(users::Column::RecoveryRevision.eq(user.recovery_revision))
+            .filter(tenants::Column::IsActive.eq(true));
+        // Registration may intentionally issue an unverified session.
+        // Do not turn that into a global email-verification requirement,
+        // but never publish using verification that has since been lost.
+        if user.is_email_verified() {
+            query = query.filter(users::Column::EmailVerifiedAt.is_not_null());
+        }
+        let session = query
+            .one(db)
+            .await
+            .map_err(AuthLifecycleError::from)?
+            .ok_or(AuthLifecycleError::InvalidRefreshToken)?;
+
+        // Recheck local time and the exact JWT after the asynchronous read.
+        // Neither the DB observation nor a subsequent rotation can extend
+        // the previously computed signed or persisted credential deadlines.
+        self.revalidate_for_publication(config)?;
+        let now = AuthLifecycleService::response_now(config)?;
+        if !session.is_active_at(now) || session.effective_expires_at() < self.refresh_deadline {
+            return Err(AuthLifecycleError::SessionExpired);
+        }
+        if session.token_hash != hash_refresh_token(&self.refresh_token) {
+            // A newer refresh response owns this lineage. Do not disclose
+            // the obsolete bearer or trigger historical-replay revocation.
+            return Err(AuthLifecycleError::RefreshAlreadyRotated);
+        }
+        Ok(())
+    }
+
     /// Recheck the exact access JWT and original deadlines at publication.
     pub(crate) fn revalidate_for_publication(
         &mut self,
@@ -2982,6 +3040,80 @@ mod tests {
             .expect("session");
         assert!(revoked.revoked_at.is_some());
         assert!(revoked.previous_token_hash.is_none());
+    }
+
+    #[tokio::test]
+    async fn publication_refuses_rotated_and_revoked_session_credentials() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Publication tenant", "publication-fence")
+            .insert(&db)
+            .await
+            .expect("tenant");
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        let config = test_auth_config("publication-fence", 600, 3600);
+        let (user, mut original) = AuthLifecycleService::register_runtime(
+            &ctx, &config, tenant.id, "publish@example.com", "Password123!", None,
+        )
+        .await
+        .expect("register");
+        // Registration does not require the address to be verified.
+        original.revalidate_persisted_for_publication(&db, &config, &user)
+            .await
+            .expect("current credential");
+
+        let (user, mut rotated) = AuthLifecycleService::refresh_with_config_db(
+            &db, &config, tenant.id, &original.refresh_token, false, None, None,
+        )
+        .await
+        .expect("rotate");
+        assert!(matches!(
+            original.revalidate_persisted_for_publication(&db, &config, &user).await,
+            Err(AuthLifecycleError::RefreshAlreadyRotated)
+        ));
+        rotated.revalidate_persisted_for_publication(&db, &config, &user)
+            .await
+            .expect("successor remains live");
+
+        AuthLifecycleService::logout_by_refresh_token_runtime(
+            &ctx, tenant.id, &rotated.refresh_token, None,
+        )
+        .await
+        .expect("logout");
+        assert!(matches!(
+            rotated.revalidate_persisted_for_publication(&db, &config, &user).await,
+            Err(AuthLifecycleError::SessionExpired)
+        ));
+    }
+
+    #[tokio::test]
+    async fn publication_refuses_inactive_tenant_or_user() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Publication tenant", "publication-inactive")
+            .insert(&db)
+            .await
+            .expect("tenant");
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        let config = test_auth_config("publication-inactive", 600, 3600);
+        let (user, mut tokens) = AuthLifecycleService::register_runtime(
+            &ctx, &config, tenant.id, "publish-inactive@example.com", "Password123!", None,
+        )
+        .await
+        .expect("register");
+        let mut inactive: users::ActiveModel = user.clone().into();
+        inactive.status = Set(UserStatus::Banned);
+        inactive.update(&db).await.expect("deactivate user");
+        assert!(tokens.revalidate_persisted_for_publication(&db, &config, &user).await.is_err());
+
+        // Use another still-active user to isolate the tenant predicate.
+        let (other, mut other_tokens) = AuthLifecycleService::register_runtime(
+            &ctx, &config, tenant.id, "publish-other@example.com", "Password123!", None,
+        )
+        .await
+        .expect("register other");
+        let mut inactive: tenants::ActiveModel = tenant.into();
+        inactive.is_active = Set(false);
+        inactive.update(&db).await.expect("deactivate tenant");
+        assert!(other_tokens.revalidate_persisted_for_publication(&db, &config, &other).await.is_err());
     }
 
     #[tokio::test]
