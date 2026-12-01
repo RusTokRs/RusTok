@@ -295,7 +295,10 @@ async fn verify_inserted_event(txn: &impl ConnectionTrait, expected: &entity::Mo
 }
 
 fn same_root_publication(stored: &EventEnvelope, expected: &EventEnvelope) -> bool {
-    stored.id == expected.id
+    // Generated metadata need not match, but the persisted envelope must
+    // still satisfy the registered schema before acknowledging a replay.
+    stored.validate_registered_schema().is_ok()
+        && stored.id == expected.id
         && stored.correlation_id == expected.correlation_id
         && stored.causation_id == expected.causation_id
         && stored.tenant_id == expected.tenant_id
@@ -606,6 +609,18 @@ mod tests {
             user_id: Uuid::new_v4(),
         };
         assert!(!same_root_publication(&first, &different_facts));
+    }
+
+    #[test]
+    fn root_replay_comparison_rejects_invalid_persisted_trace_metadata() {
+        let expected = envelope();
+        let mut stored = expected.clone();
+        stored.trace_id = Some("x".repeat(513));
+        assert!(stored.validate_registered_schema().is_err());
+        assert!(!same_root_publication(&stored, &expected));
+
+        stored.trace_id = Some("valid-trace".to_string());
+        assert!(same_root_publication(&stored, &expected));
     }
 
     #[test]
