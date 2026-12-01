@@ -19,6 +19,10 @@ Configure Outbox to deliver committed events from that database. See the
 
 Replay verifies the stored row ID and any populated tenant projection against
 the decoded envelope. Historical null projections remain permitted.
+New root/contract writes and exact replays also verify the permanent UUID
+reservation in `outbox_event_identities` before reporting success. A missing
+reservation fails closed; owner-transaction callers must roll back on error.
+This does not automatically repair damaged historical identity data.
 
 Consumer registration and retirement serialize registry mutations before drain
 reads. PostgreSQL retirement takes a non-blocking event-table writer fence;
