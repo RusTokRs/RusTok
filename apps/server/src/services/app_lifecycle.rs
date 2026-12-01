@@ -758,16 +758,6 @@ pub async fn connect_runtime_workers_with_runtime(runtime_ctx: ServerRuntimeCont
         return Ok(());
     }
 
-    // Validate every feature-specific worker dependency before publishing any
-    // worker handles. A missing module registry must fail startup here rather
-    // than panic asynchronously after the other workers have started.
-    #[cfg(feature = "mod-seo")]
-    let seo_runtime_extensions = if seo_worker_enabled {
-        Some(seo_worker_runtime_extensions(&runtime_ctx)?)
-    } else {
-        None
-    };
-
     // Register the graceful-shutdown handle atomically so concurrent bootstrap calls cannot
     // create divergent stop channels.
     let stop_handle = StopHandle::ensure(&runtime_ctx);
@@ -775,8 +765,9 @@ pub async fn connect_runtime_workers_with_runtime(runtime_ctx: ServerRuntimeCont
         tracing::warn!("Shutdown already requested; skipping background worker startup");
         return Ok(());
     }
-    // Serialize the maintenance handle's take/join/reinsert lifecycle with both
-    // concurrent startup calls and the shutdown drain.
+    // Serialize the entire host worker registration sequence with concurrent
+    // startup and shutdown. Observe live handles in place; only shutdown
+    // takes ownership of terminal durable workers for join accounting.
     let artifact_initialization = ModuleArtifactMaintenanceInitializationLock::ensure(&runtime_ctx);
     let Some(_artifact_initialization_guard) =
         await_worker_startup_or_stop(&stop_handle, artifact_initialization.0.lock()).await
@@ -784,21 +775,16 @@ pub async fn connect_runtime_workers_with_runtime(runtime_ctx: ServerRuntimeCont
         tracing::warn!("Shutdown requested while waiting for artifact maintenance initialization");
         return Ok(());
     };
-    let artifact_maintenance_running = match runtime_ctx
-        .shared_take::<crate::services::module_artifact_maintenance::ModuleArtifactMaintenanceHandle>()
-    {
-        Some(worker) if worker.is_finished() => {
-            if let Err(error) = worker.join().await {
-                tracing::warn!(?error, "Previous module artifact maintenance worker exited");
-            }
-            false
-        }
-        Some(worker) => {
-            runtime_ctx.shared_insert(worker);
-            true
-        }
-        None => false,
-    };
+    if stop_handle.is_stopping() {
+        return Ok(());
+    }
+    let artifact_maintenance_running = published_worker_running::<
+        crate::services::module_artifact_maintenance::ModuleArtifactMaintenanceHandle,
+    >(
+        &runtime_ctx,
+        "Module artifact maintenance",
+        crate::services::module_artifact_maintenance::ModuleArtifactMaintenanceHandle::is_finished,
+    )?;
     let durable_storage_available = runtime_ctx.shared_contains::<rustok_storage::StorageRuntime>();
     if !artifact_maintenance_running && !durable_storage_available {
         return Err(Error::Message(
@@ -806,6 +792,23 @@ pub async fn connect_runtime_workers_with_runtime(runtime_ctx: ServerRuntimeCont
                 .to_string(),
         ));
     }
+    // Validate the actual owner service, not just the presence of the
+    // extension Arc. A configured SEO worker must not exit asynchronously
+    // because its target registry was missing at bootstrap.
+    #[cfg(feature = "mod-seo")]
+    let seo_prepared = if seo_worker_enabled {
+        let authorization = SeoWorkerAuthorization::from_runtime_config(
+            settings.runtime.runs_background_workers(),
+            seo_worker_enabled,
+        )
+        .map_err(|_| Error::Message(
+            "SEO worker execution is not authorized by runtime background-worker settings".into(),
+        ))?;
+        Some((prepare_seo_worker_service(&runtime_ctx)?, authorization))
+    } else {
+        None
+    };
+
     let stop_rx = stop_handle.subscribe();
 
     if !published_worker_running::<OutboxRelayWorkerHandle>(
@@ -873,22 +876,11 @@ pub async fn connect_runtime_workers_with_runtime(runtime_ctx: ServerRuntimeCont
             SeoBulkWorkerHandle::is_finished,
         )?
     {
-        let authorization = SeoWorkerAuthorization::from_runtime_config(
-            settings.runtime.runs_background_workers(),
-            seo_worker_enabled,
-        )
-        .map_err(|_| {
-            Error::Message(
-                "SEO worker execution is not authorized by runtime background-worker settings"
-                    .to_string(),
-            )
-        })?;
-        let runtime_extensions = seo_runtime_extensions.clone().ok_or_else(|| {
-            Error::Message("SEO worker module runtime extensions were not prepared".to_string())
+        let (service, authorization) = seo_prepared.ok_or_else(|| {
+            Error::Message("SEO worker service was not prepared".into())
         })?;
         runtime_ctx.shared_insert(spawn_seo_bulk_worker_handle(
-            runtime_ctx.clone(),
-            runtime_extensions,
+            service,
             stop_rx.clone(),
             authorization,
             seo_bulk_worker_enabled,
@@ -915,9 +907,7 @@ pub async fn connect_runtime_workers_with_runtime(runtime_ctx: ServerRuntimeCont
         );
     }
 
-    if settings.runtime.runs_background_workers()
-        && !runtime_ctx.shared_contains::<crate::services::module_artifact_maintenance::ModuleArtifactMaintenanceHandle>()
-    {
+    if !artifact_maintenance_running {
         match runtime_ctx.shared_get::<rustok_storage::StorageRuntime>() {
             Some(storage) => {
                 let worker = crate::services::module_artifact_maintenance::spawn_module_artifact_maintenance_handle(
@@ -2219,8 +2209,7 @@ fn spawn_remote_executor_reaper_handle(
 
 #[cfg(feature = "mod-seo")]
 fn spawn_seo_bulk_worker_handle(
-    runtime_ctx: ServerRuntimeContext,
-    runtime_extensions: std::sync::Arc<ModuleRuntimeExtensions>,
+    service: SeoApplicationServices,
     stop_rx: tokio::sync::watch::Receiver<bool>,
     authorization: SeoWorkerAuthorization,
     bulk_enabled: bool,
@@ -2239,8 +2228,7 @@ fn spawn_seo_bulk_worker_handle(
     SeoBulkWorkerHandle {
         instance_id,
         _handle: tokio::spawn(seo_worker_loop(
-            runtime_ctx,
-            runtime_extensions,
+            service,
             stop_rx,
             authorization,
             bulk_enabled,
@@ -2334,30 +2322,25 @@ fn seo_worker_runtime_extensions(
 }
 
 #[cfg(feature = "mod-seo")]
+fn prepare_seo_worker_service(ctx: &ServerRuntimeContext) -> Result<SeoApplicationServices> {
+    let extensions = seo_worker_runtime_extensions(ctx)?;
+    SeoApplicationServices::from_runtime_extensions(
+        ctx.db_clone(),
+        transactional_event_bus_from_context(ctx),
+        extensions.as_ref(),
+    )
+    .map_err(|_| Error::Message("SEO worker target registry initialization failed".into()))
+}
+
+#[cfg(feature = "mod-seo")]
 async fn seo_worker_loop(
-    runtime_ctx: ServerRuntimeContext,
-    runtime_extensions: std::sync::Arc<ModuleRuntimeExtensions>,
+    service: SeoApplicationServices,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
     authorization: SeoWorkerAuthorization,
     bulk_enabled: bool,
     sitemap_enabled: bool,
     index_repair_enabled: bool,
 ) {
-    let event_bus = transactional_event_bus_from_context(&runtime_ctx);
-    let service = match SeoApplicationServices::from_runtime_extensions(
-        runtime_ctx.db_clone(),
-        event_bus,
-        &runtime_extensions,
-    ) {
-        Ok(service) => service,
-        Err(_error) => {
-            tracing::error!(
-                error_code = "seo_worker_registry_initialization_failed",
-                "Failed to initialize SEO bulk worker registry"
-            );
-            return;
-        }
-    };
     let poll_interval = Duration::from_millis(SEO_BULK_WORKER_POLL_INTERVAL_MS);
 
     loop {
@@ -2702,6 +2685,41 @@ mod tests {
             !ctx.shared_contains::<super::AuthRetentionWorkerHandle>(),
             "late-registered handle must be removed and joined by the drain"
         );
+    }
+
+    #[tokio::test]
+    async fn terminated_artifact_worker_is_retained_and_rejects_reconnect() {
+        use crate::services::module_artifact_maintenance::ModuleArtifactMaintenanceHandle;
+
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = crate::common::settings::RuntimeHostMode::Worker;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let task = tokio::spawn(async { panic!("test artifact worker failure"); });
+        let abort = task.abort_handle();
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !abort.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("test worker terminates");
+        ctx.shared_insert(ModuleArtifactMaintenanceHandle {
+            instance_id: 17,
+            join_handle: task,
+        });
+        let error = connect_runtime_workers_with_runtime(ctx.clone()).await
+            .expect_err("terminal durable worker requires runtime restart");
+        assert!(error.to_string().contains("Module artifact maintenance has terminated"));
+        assert_eq!(
+            ctx.shared_map::<ModuleArtifactMaintenanceHandle, _>(ModuleArtifactMaintenanceHandle::instance_id),
+            Some(17),
+        );
+        let snapshot = super::runtime_worker_snapshots(&ctx).into_iter()
+            .find(|worker| worker.name == "module_artifact_maintenance")
+            .expect("required worker remains observable");
+        assert!(snapshot.required);
+        assert_eq!(snapshot.finished, Some(true));
+        let error = super::shutdown_runtime_workers(&ctx).await
+            .expect_err("original panic remains available for shutdown accounting");
+        assert!(error.to_string().contains("Module artifact maintenance"));
     }
 
     #[tokio::test]
@@ -3085,7 +3103,11 @@ mod tests {
             channel_capacity: 128,
             relay_fallback_active: false,
         });
-        let runtime_ctx = ServerRuntimeContext::new(db, RustokSettings::default());
+        let mut settings = RustokSettings::default();
+        settings.runtime.background_workers.seo_bulk_enabled = false;
+        settings.runtime.background_workers.seo_sitemap_enabled = false;
+        settings.runtime.background_workers.seo_index_repair_enabled = false;
+        let runtime_ctx = ServerRuntimeContext::new(db, settings);
         runtime_ctx.shared_insert(runtime);
         runtime_ctx.shared_insert(rustok_storage::StorageRuntime::in_memory());
 
@@ -3762,6 +3784,24 @@ mod seo_worker_runtime_extension_tests {
         let runtime = ServerRuntimeContext::new(DatabaseConnection::default(), Default::default());
 
         assert!(seo_worker_runtime_extensions(&runtime).is_err());
+    }
+
+    #[tokio::test]
+    async fn seo_worker_missing_target_registry_fails_before_any_worker_spawn() {
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.runtime.host_mode = crate::common::settings::RuntimeHostMode::Worker;
+        settings.runtime.background_workers.seo_bulk_enabled = true;
+        let ctx = ServerRuntimeContext::new(DatabaseConnection::default(), settings);
+        ctx.shared_insert(Arc::new(ModuleRuntimeExtensions::default()));
+        ctx.shared_insert(rustok_storage::StorageRuntime::in_memory());
+
+        let error = super::connect_runtime_workers_with_runtime(ctx.clone())
+            .await.expect_err("an empty extension registry is not valid SEO composition");
+        assert!(error.to_string().contains("SEO worker target registry initialization failed"));
+        assert!(!ctx.shared_contains::<super::SeoBulkWorkerHandle>());
+        assert!(!ctx.shared_contains::<super::AuthRetentionWorkerHandle>());
+        assert!(!ctx.shared_contains::<super::OutboxRelayWorkerHandle>());
+        assert!(!ctx.shared_contains::<crate::services::module_artifact_maintenance::ModuleArtifactMaintenanceHandle>());
     }
 
     #[test]

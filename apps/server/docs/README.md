@@ -915,11 +915,16 @@ A registered runtime handle is not evidence that its task is running. The
 notification outbox intake, notification candidate/fanout, Forum Search inbox
 and contract consumer, Product Index refresh, and Social Graph Index consumer,
 plus the host's Outbox relay/retention, Auth retention, remote executor reaper,
-SEO bulk worker and module transition watchdog start paths reject a retained
-handle whose Tokio task has terminated. The seven individually claimed consumers
+SEO bulk worker, module transition watchdog and module artifact maintenance
+start paths reject a retained handle whose Tokio task has terminated. The seven individually claimed consumers
 apply this distinction in their initial, contested-reservation, and post-claim
-checks. The other six host workers check liveness under the serialized runtime
-initializer. A live handle permits idempotent
+checks. The other host workers check liveness under the serialized runtime
+initializer. Artifact maintenance observes its registered handle in place;
+a terminated handle remains visible for readiness and shutdown join accounting
+rather than being taken and replaced. SEO constructs its actual owner service
+(including the target registry) before spawning any host worker, not inside
+the spawned task. Disabled SEO legs require no SEO composition.
+A live handle permits idempotent
 startup; a missing handle can be claimed once; a finished handle is an explicit
 startup error rather than a successful no-op. The retained handle remains
 available for shutdown joining and failure accounting.
