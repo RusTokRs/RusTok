@@ -369,7 +369,7 @@ impl OutboxConsumer {
     /// The caller must first prove a durable terminal owner receipt. If the
     /// source row still exists, tenant and event type are checked before the
     /// Outbox receipt is inserted. An absent row is accepted only through this
-    /// startup-backfill API and only for the exact registered event type.
+    /// terminal-receipt backfill API (startup sweep or post-commit cursor retry) and only for the exact registered event type.
     pub async fn backfill_contract_acknowledgement(
         &self,
         consumer_key: &str,
@@ -510,8 +510,8 @@ impl OutboxConsumer {
         Self::acknowledge_on(txn, consumer_key, outbox_event_id, Some(event_type), None, None, false).await
     }
 
-    // Only trusted startup backfill of terminal receipts may accept a
-    // previously pruned event.
+    // Only trusted backfill of an already-durable terminal owner/poison receipt may
+    // accept a previously pruned event.
     async fn acknowledge_on(
         txn: &DatabaseTransaction,
         consumer_key: &str,
@@ -558,7 +558,7 @@ impl OutboxConsumer {
         };
         if event.is_none() && allow_missing_source && backend == DatabaseBackend::Postgres {
             // Exclude a concurrent source insert before accepting an absent row.
-            // This stronger lock is used only by the trusted startup backfill path.
+            // This stronger lock is used only by the trusted terminal-receipt backfill path.
             txn.execute_unprepared("LOCK TABLE sys_events IN SHARE MODE NOWAIT")
                 .await?;
             event = sys_event::Entity::find_by_id(outbox_event_id)
