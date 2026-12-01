@@ -1470,7 +1470,13 @@ earlier locks. PostgreSQL regressions cover row and relation contention,
 scope isolation and repeat revocation. RFC 7009 family revocation, refresh
 replay and authorization-code replay also share an exact-scope token writer:
 its live-row predicate is identical for ordered PostgreSQL NOWAIT admission
-and UPDATE. Unrelated token families are not locked.
+and UPDATE. Unrelated token families are not locked. Both authorization-code
+replay entry paths use the corroborated application/credential clock under the
+app fence before the token write and again before commit, matching refresh replay.
+An unavailable clock aborts the transaction instead of recording an unchecked
+revocation timestamp; explicit operator/client revocation retains its separate
+contract. Inactive tenants can still receive protective replay revocation.
+Clock-failure rollback and scoped replay regression sources are unrun.
 PostgreSQL session revocation and exact/bulk OAuth credential revocation
 set transaction-local `row_security = off` before their scope probes. This
 rejects RLS-filtered statements instead of silently leaving hidden credentials

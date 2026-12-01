@@ -562,7 +562,7 @@ async fn validate_authorization_code(
         ));
     }
     if code.used_at.is_some() {
-        revoke_authorization_code_family(db, app, &code).await?;
+        revoke_authorization_code_family(db, app, &code, clock).await?;
         return Err(OAuthTokenProtocolError::invalid_grant(
             "Authorization code is invalid, expired, or already used",
         ));
@@ -1079,6 +1079,7 @@ async fn revoke_authorization_code_family(
     db: &DatabaseConnection,
     authenticated_app: &oauth_apps::Model,
     code: &oauth_codes::Model,
+    clock: &OAuthClock<'_>,
 ) -> Result<bool, OAuthTokenProtocolError> {
     // A replayed authorization code can be observed outside the exchange
     // transaction. Revoke its lineage under the same app-row fence used by
@@ -1127,7 +1128,7 @@ async fn revoke_authorization_code_family(
         return Ok(false);
     }
 
-    if let Err(error) = revoke_authorization_code_family_in_tx(&tx, &stored).await {
+    if let Err(error) = revoke_authorization_code_family_in_tx(&tx, &stored, clock).await {
         tx.rollback().await.map_err(|_| {
             OAuthTokenProtocolError::server_error(
                 "Failed to roll back authorization-code replay revocation",
@@ -1142,7 +1143,11 @@ async fn revoke_authorization_code_family(
 async fn revoke_authorization_code_family_in_tx(
     db: &sea_orm::DatabaseTransaction,
     code: &oauth_codes::Model,
+    clock: &OAuthClock<'_>,
 ) -> Result<(), OAuthTokenProtocolError> {
+    // Like refresh replay, use corroborated credential time inside the
+    // app fence. A fault before settlement must abort the security mutation.
+    let now = verify_application_clock(db, clock).await?;
     let revoked = revoke_oauth_token_scope_in_tx(
         db,
         sea_orm::Condition::all()
@@ -1151,12 +1156,13 @@ async fn revoke_authorization_code_family_in_tx(
             .add(oauth_tokens::Column::TenantId.eq(code.tenant_id))
             .add(oauth_tokens::Column::UserId.eq(code.user_id))
             .add(oauth_tokens::Column::GrantType.eq(AUTHORIZATION_CODE_GRANT)),
-        Utc::now(),
+        now,
     )
     .await
     .map_err(|_| {
         OAuthTokenProtocolError::server_error("Failed to revoke replayed authorization code")
     })?;
+    verify_application_clock(db, clock).await?;
     tracing::warn!(
         app_id = %code.app_id,
         tenant_id = %code.tenant_id,
@@ -1728,7 +1734,7 @@ async fn commit_authorization_code_exchange(
                 )
             })?;
             if error.error == "invalid_client" {
-                match revoke_authorization_code_family(db, authenticated_app, code).await {
+                match revoke_authorization_code_family(db, authenticated_app, code, clock).await {
                     Ok(true) => {
                         return Err(OAuthTokenProtocolError::invalid_grant(
                             "Authorization code is invalid, expired, or already used",
@@ -1800,7 +1806,7 @@ async fn commit_authorization_code_exchange(
             .and_then(|stored| stored.used_at)
             .is_some();
         if used {
-            revoke_authorization_code_family_in_tx(&tx, code).await?;
+            revoke_authorization_code_family_in_tx(&tx, code, clock).await?;
             commit_oauth_transaction(tx, "oauth_code_replay_revocation").await?;
         } else {
             tx.rollback().await.map_err(|_| {
@@ -2859,6 +2865,14 @@ mod tests {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("SQLite database");
+        db.execute_unprepared(
+            "CREATE TABLE auth_application_clock (id INTEGER PRIMARY KEY, host_ms BIGINT NOT NULL, database_ms BIGINT NOT NULL)",
+        )
+        .await
+        .expect("application clock table");
+        db.execute_unprepared("INSERT INTO auth_application_clock VALUES (1, 0, 0)")
+            .await
+            .expect("application clock floor");
         let backend = db.get_database_backend();
         let schema = Schema::new(backend);
         db.execute_raw(backend.build(&schema.create_table_from_entity(tenants::Entity)))
@@ -4755,6 +4769,14 @@ mod tests {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("connect sqlite");
+        db.execute_unprepared(
+            "CREATE TABLE auth_application_clock (id INTEGER PRIMARY KEY, host_ms BIGINT NOT NULL, database_ms BIGINT NOT NULL)",
+        )
+        .await
+        .expect("application clock table");
+        db.execute_unprepared("INSERT INTO auth_application_clock VALUES (1, 0, 0)")
+            .await
+            .expect("application clock floor");
         let backend = db.get_database_backend();
         let schema = Schema::new(backend);
         db.execute_raw(backend.build(&schema.create_table_from_entity(tenants::Entity)))
@@ -4887,7 +4909,7 @@ mod tests {
         // the lineage, even when it knows the original authorization code.
         let mut stale_client = client.clone();
         stale_client.client_secret_hash = Some("superseded-hash".to_string());
-        let error = super::revoke_authorization_code_family(&db, &stale_client, &code)
+        let error = super::revoke_authorization_code_family(&db, &stale_client, &code, &test_clock)
             .await
             .expect_err("stale client cannot authorize replay revocation");
         assert_eq!(error.error, "invalid_client");
@@ -4903,6 +4925,37 @@ mod tests {
             );
         }
 
+        // A clock/lease fault on either side of the write must prevent a
+        // committed replay effect. Inject errors without poisoning the
+        // process-wide production clock latch shared by other tests.
+        for fail_at in [0, 1] {
+            let observations = std::sync::atomic::AtomicUsize::new(0);
+            let clock = || {
+                if observations.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == fail_at {
+                    Err(super::OAuthTokenProtocolError::server_error("injected clock failure"))
+                } else {
+                    test_clock()
+                }
+            };
+            let error = super::revoke_authorization_code_family(&db, &client, &code, &clock)
+                .await
+                .expect_err("unavailable replay clock must abort settlement");
+            assert_eq!(error.error, "server_error");
+            assert_eq!(
+                observations.load(std::sync::atomic::Ordering::SeqCst),
+                fail_at + 1
+            );
+            for id in &ids[0..2] {
+                let stored = oauth_tokens::Entity::find_by_id(*id)
+                    .one(&db)
+                    .await
+                    .expect("lookup after clock failure")
+                    .expect("token");
+                assert!(stored.revoked_at.is_none());
+                assert_eq!(stored.updated_at, stored.created_at);
+            }
+        }
+
         // A persistence error must be observable: replay revocation must not
         // silently report a security effect that the database did not commit.
         db.execute_unprepared(
@@ -4911,7 +4964,7 @@ mod tests {
         )
         .await
         .expect("create revocation fault injection");
-        let error = super::revoke_authorization_code_family(&db, &client, &code)
+        let error = super::revoke_authorization_code_family(&db, &client, &code, &test_clock)
             .await
             .expect_err("a failed code replay revocation must propagate");
         assert_eq!(error.error, "server_error");
@@ -4930,7 +4983,7 @@ mod tests {
         db.execute_unprepared("DROP TRIGGER fail_code_replay_revocation")
             .await
             .expect("remove revocation fault injection");
-        super::revoke_authorization_code_family(&db, &client, &code)
+        super::revoke_authorization_code_family(&db, &client, &code, &test_clock)
             .await
             .expect("replay revocation succeeds after retry");
 
@@ -4942,7 +4995,7 @@ mod tests {
                 .expect("token exists");
             assert_eq!(stored.revoked_at.is_some(), index < 2);
         }
-        super::revoke_authorization_code_family(&db, &client, &code)
+        super::revoke_authorization_code_family(&db, &client, &code, &test_clock)
             .await
             .expect("replay revocation is idempotent");
     }
