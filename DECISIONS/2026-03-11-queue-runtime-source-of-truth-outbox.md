@@ -501,3 +501,18 @@ last check, routing-algorithm changes and SDK reconnect races remain outside
 this guarantee. The dedicated deterministic DLQ publisher has its separate
 existing routing contract and is not covered by the new send checks. Source
 regressions authored; compile and live Iggy tests pending.
+
+## Atomic interrupted-attempt recovery (source only)
+
+The relay now discovers an abandoned open intent and settles its failure in
+one transaction under the exact source claim and child-lock admission. The
+shared failure settlement checks that the complete checkpoint (or its prior
+absence) survives event and attempt writes unchanged, before committing and
+recording outcome metrics. A committed primary acknowledgement is not proof
+of complete fanout; crash recovery remains conservative and charges one
+uncertain attempt, preserving the route and evidence for a compatible retry
+or explicit DLQ reconciliation. No broker I/O is performed by recovery.
+Regression sources use a real lease expiry after primary confirmation and
+inject a checkpoint rewrite during failure settlement to verify rollback.
+The remote acceptance/SQL checkpoint crash window remains at-least-once;
+no broker-native exactly-once guarantee is implied. Runtime checks pending.

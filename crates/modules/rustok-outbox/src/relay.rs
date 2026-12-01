@@ -1134,19 +1134,25 @@ impl OutboxRelay {
         Ok(())
     }
 
-    // The refreshed claim fences the prior worker before this lookup.
     // A previous open intent is ambiguous even if no broker call occurred.
-    // Charge exactly one failed attempt, atomically closing the old intent.
+    // Discover and settle it under one exact claim/child-lock admission.
+    // Never infer success from a primary checkpoint: local delivery may
+    // still be outstanding, and only the committed checkpoint can be reused.
     async fn recover_interrupted_attempt(&self, model: &entity::Model) -> Result<Option<DispatchOutcome>> {
+        let txn = self.db.begin().await?;
+        self.lock_current_claim(&txn, model).await?;
         let Some(open) = attempts::Entity::find()
             .filter(attempts::Column::EventId.eq(model.id))
             .filter(attempts::Column::State.eq(attempts::OPEN))
-            .one(&self.db).await? else { return Ok(None) };
+            .one(&txn).await? else {
+                txn.commit().await?;
+                return Ok(None);
+            };
         if model.claimed_by.as_deref() == Some(open.claim_token.as_str()) {
             return Err(Error::External("current outbox claim already has an open dispatch attempt".into()));
         }
         let error = Error::External("outbox previous dispatch outcome unconfirmed after claim recovery; retry may redeliver".into());
-        self.mark_failed_attempt(model, error, false, Some((open.id, open.claim_token.as_str()))).await.map(Some)
+        self.mark_failed_attempt_locked(txn, model, error, false, Some((open.id, open.claim_token.as_str()))).await.map(Some)
     }
 
     // No broker effect has started, so this exact claim can be released
@@ -1222,6 +1228,20 @@ impl OutboxRelay {
     ) -> Result<DispatchOutcome> {
         let txn = self.db.begin().await?;
         self.lock_current_claim(&txn, model).await?;
+        self.mark_failed_attempt_locked(txn, model, error, terminal, attempt).await
+    }
+
+    // Only call with the exact event and its child rows already admitted.
+    // Own the transaction so metrics are emitted only after durable settlement.
+    async fn mark_failed_attempt_locked(
+        &self,
+        txn: DatabaseTransaction,
+        model: &entity::Model,
+        error: Error,
+        terminal: bool,
+        attempt: Option<(Uuid, &str)>,
+    ) -> Result<DispatchOutcome> {
+        let checkpoint_before = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
         let now = rustok_outbox_storage::database_now(&txn).await?;
         let retry_count = model.retry_count.checked_add(1).unwrap_or(i32::MAX);
         let terminal = terminal || model.retry_count == i32::MAX;
@@ -1273,6 +1293,12 @@ impl OutboxRelay {
         expected.status = status;
         expected.next_attempt_at = next_attempt_at;
         Self::verify_event_state(&txn, &expected).await?;
+        // Failure and crash recovery must not change durable primary evidence,
+        // including the absence of a checkpoint for legacy attempts.
+        let checkpoint_after = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
+        if checkpoint_after != checkpoint_before {
+            return Err(Error::External("outbox checkpoint changed during attempt failure settlement".into()));
+        }
         txn.commit().await?;
 
         if moved_to_dlq {
@@ -1951,17 +1977,32 @@ mod tests {
         let id = envelope.id;
         crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
         let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish)).with_config(
-            RelayConfig { max_attempts: 1, ..Default::default() }
+            RelayConfig {
+                max_attempts: 1,
+                claim_ttl: Duration::from_secs(1),
+                publish_timeout: Duration::from_millis(100),
+                ..Default::default()
+            }
         );
         let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
         let claimed = relay.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
         let renewed = relay.refresh_claim(&claimed).await.unwrap();
         let AttemptAdmission::Ready(attempt) = relay.begin_dispatch_attempt(&renewed).await.unwrap() else { panic!("intent"); };
-        // Simulate process loss after durable intent, before SQL completion.
-        entity::Entity::update_many().filter(entity::Column::Id.eq(id))
-            .set(entity::ActiveModel { claimed_at: Set(Some(Utc::now() - chrono::Duration::minutes(2))), ..Default::default() })
-            .exec(&db).await.unwrap();
+        // Simulate a crash after committed primary acceptance, before the
+        // full fanout outcome. Do not forge or backdate a claim timestamp.
+        let scope = DeliveryScope {
+            relay: relay.clone(), model: renewed.clone(), attempt_id: attempt,
+            deadline: Instant::now() + Duration::from_millis(100),
+        };
+        DELIVERY_SCOPE.scope(scope, async {
+            publish_primary_with_checkpoint(id, true, true, async { Ok(()) }).await.unwrap();
+        }).await;
+        let checkpoint = checkpoints::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        assert!(checkpoint.primary_confirmed_at.is_some());
+        assert_eq!(checkpoint.local_required, Some(true));
+        tokio::time::sleep(Duration::from_millis(1100)).await;
         assert_eq!(relay.process_pending_once(None).await.unwrap(), 1);
+        assert_eq!(checkpoints::Entity::find_by_id(id).one(&db).await.unwrap(), Some(checkpoint));
         let row = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
         assert_eq!(row.retry_count, 1);
         assert_eq!(row.status, SysEventStatus::Failed);
@@ -1971,7 +2012,51 @@ mod tests {
         assert_eq!(history[0].state, attempts::UNCERTAIN);
         assert!(history[0].finished_at.is_some());
         assert!(relay.mark_dispatched(&renewed, attempt).await.is_err());
+        assert!(relay.recover_interrupted_attempt(&renewed).await.is_err());
         assert_eq!(relay.process_pending_once(None).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn failure_settlement_rolls_back_checkpoint_rewrite() {
+        let db = database().await;
+        let envelope = EventEnvelope::new(
+            Uuid::new_v4(), None,
+            rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() },
+        );
+        let id = envelope.id;
+        crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
+        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish));
+        let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
+        let claimed = relay.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
+        let renewed = relay.refresh_claim(&claimed).await.unwrap();
+        let AttemptAdmission::Ready(attempt) = relay.begin_dispatch_attempt(&renewed).await.unwrap() else { panic!("intent"); };
+        let scope = DeliveryScope {
+            relay: relay.clone(), model: renewed.clone(), attempt_id: attempt,
+            deadline: Instant::now() + Duration::from_secs(30),
+        };
+        DELIVERY_SCOPE.scope(scope, async {
+            publish_primary_with_checkpoint(id, true, true, async { Ok(()) }).await.unwrap();
+        }).await;
+        let checkpoint = checkpoints::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        let before = attempts::Entity::find_by_id(attempt).one(&db).await.unwrap().unwrap();
+        // Disable only the checkpoint update guard to isolate the relay's
+        // independent complete-write-set check from schema enforcement.
+        db.execute_unprepared("DROP TRIGGER outbox_checkpoint_update_guard").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER rewrite_failure_checkpoint AFTER UPDATE OF state ON outbox_dispatch_attempts
+             WHEN NEW.state = 'uncertain'
+             BEGIN UPDATE outbox_delivery_checkpoints SET primary_confirmed_at = NULL WHERE event_id = NEW.event_id; END",
+        ).await.unwrap();
+        let token = OutboxRelay::claim_token(&renewed).unwrap();
+        assert!(relay.mark_failed_attempt(&renewed, Error::External("local failure".into()), false, Some((attempt, token))).await.is_err());
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), Some(renewed.clone()));
+        assert_eq!(attempts::Entity::find_by_id(attempt).one(&db).await.unwrap(), Some(before));
+        assert_eq!(checkpoints::Entity::find_by_id(id).one(&db).await.unwrap(), Some(checkpoint.clone()));
+        assert_eq!(relay.metrics().retry_total, 0);
+        db.execute_unprepared("DROP TRIGGER rewrite_failure_checkpoint").await.unwrap();
+        relay.mark_failed_attempt(&renewed, Error::External("local failure".into()), false, Some((attempt, token))).await.unwrap();
+        assert_eq!(checkpoints::Entity::find_by_id(id).one(&db).await.unwrap(), Some(checkpoint));
+        assert_eq!(relay.metrics().retry_total, 1);
     }
 
     #[tokio::test]

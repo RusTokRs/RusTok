@@ -562,3 +562,18 @@ before transport I/O. No SQL locks are held over external publication. This
 covers the claim-owned transition path, not arbitrary external locks or
 broker-native fencing. Regressions cover SQLite cross-trigger rollback and
 PostgreSQL child-table contention; compilation/runtime evidence is pending.
+
+## Atomic interrupted-attempt recovery (source only)
+
+The relay now discovers an abandoned open intent and settles its failure in
+one transaction under the exact source claim and child-lock admission. The
+shared failure settlement checks that the complete checkpoint (or its prior
+absence) survives event and attempt writes unchanged, before committing and
+recording outcome metrics. A committed primary acknowledgement is not proof
+of complete fanout; crash recovery remains conservative and charges one
+uncertain attempt, preserving the route and evidence for a compatible retry
+or explicit DLQ reconciliation. No broker I/O is performed by recovery.
+Regression sources use a real lease expiry after primary confirmation and
+inject a checkpoint rewrite during failure settlement to verify rollback.
+The remote acceptance/SQL checkpoint crash window remains at-least-once;
+no broker-native exactly-once guarantee is implied. Runtime checks pending.
