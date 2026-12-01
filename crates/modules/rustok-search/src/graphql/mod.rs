@@ -9,7 +9,7 @@ pub use forum_projection_reconciliation::{
     GqlForumSearchProjectionReconciliationStatus,
 };
 pub use mutation::SearchMutationRoot;
-pub use query::SearchQueryRoot;
+pub use query::{SearchQueryRoot, enforce_public_search_rate_limit};
 pub use rate_limit::{
     SearchGraphqlRateLimitError, SearchGraphqlRateLimitExceeded, SearchGraphqlRateLimiter,
     SearchGraphqlRateLimiterHandle,

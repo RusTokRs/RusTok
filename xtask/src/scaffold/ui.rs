@@ -2,6 +2,7 @@ use super::options::ScaffoldOptions;
 use std::path::PathBuf;
 
 mod admin;
+mod storefront;
 
 pub(super) const ADMIN_PAGES: &[(&str, &str, &str)] = &[
     ("records", "Records", "records-heading"),
@@ -26,7 +27,11 @@ pub(crate) fn render_ui_templates(opts: &ScaffoldOptions, pascal: &str) -> Vec<(
         }
     }
     if opts.ui.has_storefront() {
-        files.extend(render_ui_package(opts, pascal, "storefront"));
+        if opts.mounts_record_storefront() {
+            files.extend(storefront::render(opts, pascal));
+        } else {
+            files.extend(render_ui_package(opts, pascal, "storefront"));
+        }
     }
     files
 }
@@ -594,12 +599,16 @@ mod tests {
                 "Dioxus is a future sibling adapter, not a replacement yet"
             );
         }
-        assert!(files
-            .iter()
-            .any(|(p, _)| p.ends_with("src/ui/leptos/mod.rs")));
-        assert!(files
-            .iter()
-            .any(|(p, _)| p.ends_with("src/transport/mod.rs")));
+        assert!(
+            files
+                .iter()
+                .any(|(p, _)| p.ends_with("src/ui/leptos/mod.rs"))
+        );
+        assert!(
+            files
+                .iter()
+                .any(|(p, _)| p.ends_with("src/transport/mod.rs"))
+        );
     }
 
     #[test]

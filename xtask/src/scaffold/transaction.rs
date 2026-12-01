@@ -1,5 +1,5 @@
-use super::{ensure_no_symlink_ancestors, PlannedFile};
-use anyhow::{bail, ensure, Context, Result};
+use super::{PlannedFile, ensure_no_symlink_ancestors};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 const MAX_JOURNAL_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_FILES: usize = 128;
+const MAX_FILES: usize = 192;
 const JOURNAL_VERSION: u32 = 1;
 const RUNNER_NAME: &str = if cfg!(windows) {
     "recover.exe"
@@ -41,26 +41,35 @@ struct JournalFile {
 }
 
 impl Journal {
-    fn next_admin_dir(&self) -> Option<PathBuf> {
+    fn claimed_child(&self, parent: &str) -> Option<PathBuf> {
         let name = self
             .module_dir
             .file_name()?
             .to_str()?
             .strip_prefix("rustok-")?;
-        let path = Path::new(super::next_admin::PACKAGES).join(name);
+        let path = Path::new(parent).join(name);
         self.files
             .iter()
             .any(|entry| entry.original.is_none() && entry.path.starts_with(&path))
             .then_some(path)
     }
 
+    fn next_admin_dir(&self) -> Option<PathBuf> {
+        self.claimed_child(super::next_admin::PACKAGES)
+    }
+
     fn next_admin_route(&self) -> Option<PathBuf> {
-        let package = self.next_admin_dir()?;
-        let path = Path::new(super::next_admin::DASHBOARD).join(package.file_name()?);
-        self.files
-            .iter()
-            .any(|entry| entry.original.is_none() && entry.path.starts_with(&path))
-            .then_some(path)
+        self.next_admin_dir()?;
+        self.claimed_child(super::next_admin::DASHBOARD)
+    }
+
+    fn next_storefront_dir(&self) -> Option<PathBuf> {
+        self.claimed_child(super::next_storefront::PACKAGES)
+    }
+
+    fn next_storefront_route(&self) -> Option<PathBuf> {
+        self.next_storefront_dir()?;
+        self.claimed_child(super::next_storefront::ROUTES)
     }
 
     fn claimed_roots(&self) -> Vec<(PathBuf, &'static str)> {
@@ -70,6 +79,12 @@ impl Journal {
         }
         if let Some(path) = self.next_admin_route() {
             roots.push((path, "next-admin-route-claimed"));
+        }
+        if let Some(path) = self.next_storefront_dir() {
+            roots.push((path, "next-storefront-claimed"));
+        }
+        if let Some(path) = self.next_storefront_route() {
+            roots.push((path, "next-storefront-route-claimed"));
         }
         roots
     }
@@ -159,13 +174,17 @@ fn sync_file(path: &Path) -> Result<()> {
 
 fn normal_relative(path: &Path) -> bool {
     !path.as_os_str().is_empty()
-        && path.components().all(|part| {
+        && path.components().enumerate().all(|(index, part)| {
             let Component::Normal(name) = part else {
                 return false;
             };
             let Some(name) = name.to_str() else {
                 return false;
             };
+            if index == 4 && name == "[locale]" && path.starts_with(super::next_storefront::ROUTES)
+            {
+                return true;
+            }
             // Exclude Win32 aliases, alternate data streams and short names on all platforms.
             let stem = name
                 .split('.')
@@ -375,6 +394,7 @@ impl ScaffoldWorkspace {
         let mut seen = HashSet::new();
         let next_admin_dir = journal.next_admin_dir();
         let next_admin_route = journal.next_admin_route();
+        let next_storefront_route = journal.next_storefront_route();
         let roots = journal.claimed_roots();
         for entry in &journal.files {
             ensure!(
@@ -411,6 +431,16 @@ impl ScaffoldWorkspace {
                                 super::next_admin::HOST_CONFIG,
                                 super::next_admin::HOST_REGISTRY,
                                 super::registration_toml::ADMIN_HOST,
+                            ]
+                            .iter()
+                            .any(|target| entry.path == Path::new(target)))
+                        || (next_storefront_route.is_some()
+                            && [
+                                super::next_storefront::HOST_CONFIG,
+                                super::next_storefront::HOST_REGISTRY,
+                                super::registration_toml::STOREFRONT_HOST,
+                                super::next_storefront::CATALOGS[0],
+                                super::next_storefront::CATALOGS[1],
                             ]
                             .iter()
                             .any(|target| entry.path == Path::new(target)))
@@ -729,6 +759,8 @@ impl ScaffoldWorkspace {
                         "claimed",
                         "next-admin-claimed",
                         "next-admin-route-claimed",
+                        "next-storefront-claimed",
+                        "next-storefront-route-claimed",
                         "committed",
                         "decision.pending"
                     ]

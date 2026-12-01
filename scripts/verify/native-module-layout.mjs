@@ -493,9 +493,12 @@ function checkNextUiSurface(root, side, manifest, diagnostics) {
     diagnostics.push(relative(root, packageRoot) + ": Next.js /register source is missing");
   }
 
+  const scopedStorefrontPath = join(root, "apps", host, "src", "app", "[locale]", "modules", routeSegment, "page.tsx");
   const routePath = side === "admin"
     ? join(root, "apps", host, "src", "app", "dashboard", routeSegment, "page.tsx")
-    : join(root, "apps", host, "src", "app", "[locale]", routeSegment, "page.tsx");
+    : existsSync(scopedStorefrontPath)
+      ? scopedStorefrontPath
+      : join(root, "apps", host, "src", "app", "[locale]", routeSegment, "page.tsx");
   const routeSource = readRequired(root, routePath, diagnostics);
   if (routeSource && !hasStaticImport(routeSource, packageName)) {
     diagnostics.push(relative(root, routePath) +

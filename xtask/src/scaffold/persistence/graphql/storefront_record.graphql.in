@@ -1,0 +1,3 @@
+query __MODULE_STEM__StorefrontRecord($id: UUID!, $locale: String) {
+  storefront__MODULE_STEM__Record(id: $id, locale: $locale) { id title }
+}

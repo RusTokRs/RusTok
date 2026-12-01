@@ -193,6 +193,20 @@ cargo xtask scaffold knowledge_base --with-db --entity article --admin-resource 
 cargo test -p rustok-knowledge-base-admin --features ssr --lib
 ```
 
+Select `--ui storefront` for public Leptos and Next.js pages, or `--ui dual`
+with `--admin-resource` to register all four packages. Both storefront hosts
+serve `/{locale}/modules/<route>` for an enabled tenant module. The same owner
+operations serve the published Index feed, ranked Search and the record view
+selected by `?id=<uuid>`. A GET search form stores `q` and `page` in the URL.
+Ordinary browsing uses the opaque `after` cursor. The public Index and ranked
+Search reference use PostgreSQL. Channel admission and the tenant discovery
+setting apply to the feed, Search and record reads.
+
+```powershell
+cargo xtask scaffold knowledge_base --with-db --entity article --admin-resource Posts --ui dual
+cargo test -p rustok-knowledge-base-storefront --features ssr --lib
+```
+
 The generated editor creates drafts, opens and saves a translation, and
 publishes or withdraws a record. It shows read fallback separately and
 requires a fresh record read after a revision conflict.

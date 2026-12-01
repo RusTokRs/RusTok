@@ -1,0 +1,10 @@
+records = Published records
+search-label = Search records
+search-submit = Search
+loading = Loading records…
+failed = Records are temporarily unavailable.
+empty = No matching records.
+missing = This record is unavailable.
+back = All records
+previous = Previous page
+next = Next page

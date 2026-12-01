@@ -143,6 +143,21 @@ pub struct SearchResultItem {
 /// optional reply anchor before exposing it. Invalid or stale projections fail
 /// closed and require owner reindexing; Search never builds Forum result URLs.
 pub fn canonical_search_result_url(value: &SearchResultItem) -> Option<String> {
+    if let Some(record) = value.payload.get("module_record") {
+        let locale = rustok_api::TenantLocale::new(value.locale.as_deref()?).ok()?;
+        let route = record.get("route")?.as_str()?;
+        let slug = &value.source_module;
+        if value.id.is_nil() || !rustok_api::is_valid_module_slug(slug) {
+            return None;
+        }
+        let expected = format!(
+            "/{}/modules/{}?id={}",
+            locale.as_str(),
+            slug.replace('_', "-"),
+            value.id
+        );
+        return (route == expected).then_some(expected);
+    }
     match value.entity_type.as_str() {
         "product" if value.source_module == "commerce" => {
             Some(format!("/store/products/{}", value.id))
@@ -713,6 +728,31 @@ mod tests {
 
         for value in cases {
             assert_eq!(canonical_search_result_url(&value), None);
+        }
+    }
+
+    #[test]
+    fn canonical_url_uses_the_mounted_module_for_generated_node_records() {
+        let route = "/en/modules/knowledge-base?id=00000000-0000-0000-0000-000000000001";
+        let projected = |value| {
+            item(
+                "node",
+                "knowledge_base",
+                json!({"module_record": {"route": value}}),
+            )
+        };
+        let mut valid = projected(Some(route));
+        valid.locale = Some("en".into());
+        assert_eq!(canonical_search_result_url(&valid).as_deref(), Some(route));
+
+        for invalid in [
+            None,
+            Some("//example.com/"),
+            Some("/en/modules/blog?id=00000000-0000-0000-0000-000000000001"),
+        ] {
+            let mut item = projected(invalid);
+            item.locale = Some("en".into());
+            assert_eq!(canonical_search_result_url(&item), None);
         }
     }
 

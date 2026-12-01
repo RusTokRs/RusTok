@@ -6,6 +6,7 @@ use toml_edit::{Document, InlineTable, Item, TableLike, Value};
 
 pub(super) const SERVER: &str = "apps/server/Cargo.toml";
 pub(super) const ADMIN_HOST: &str = "apps/admin/Cargo.toml";
+pub(super) const STOREFRONT_HOST: &str = "apps/storefront/Cargo.toml";
 pub(super) const DISTRIBUTION: &str = "crates/modules/rustok-distribution/Cargo.toml";
 pub(super) const UDEPS_NORMAL: &[&str] =
     &["package", "metadata", "cargo-udeps", "ignore", "normal"];
@@ -104,6 +105,29 @@ pub(super) fn register(root: &Path, workspace_root: &Path, opts: &ScaffoldOption
         })?;
     }
 
+    if opts.mounts_record_storefront() {
+        let package = format!("{name}-storefront");
+        edit(root, STOREFRONT_HOST, |editor| {
+            editor.insert(
+                &["dependencies"],
+                &package,
+                &inline_table([
+                    (
+                        "path",
+                        Value::from(format!("../../{module_path}/storefront")),
+                    ),
+                    ("default-features", Value::from(false)),
+                    ("optional", Value::from(true)),
+                ]),
+            )?;
+            editor.append(
+                &["features", "ssr"],
+                &[format!("dep:{package}"), format!("{package}/ssr")],
+            )?;
+            editor.append(UDEPS_NORMAL, &[package])
+        })?;
+    }
+
     if !opts.skip_server_wire {
         let feature = format!("mod-{}", opts.slug);
         for relative in [SERVER, DISTRIBUTION] {
@@ -111,7 +135,7 @@ pub(super) fn register(root: &Path, workspace_root: &Path, opts: &ScaffoldOption
                 let mut edges = vec![format!("dep:{name}")];
                 if relative == SERVER {
                     edges.push(format!("rustok-distribution/{feature}"));
-                    if opts.admin_resource.is_some() {
+                    if opts.has_record_graphql() {
                         edges.push(format!("{name}/graphql"));
                     }
                     if editor.get(UDEPS_NORMAL).is_some() {

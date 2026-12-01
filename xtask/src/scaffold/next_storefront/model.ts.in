@@ -1,0 +1,47 @@
+export const PAGE_SIZE = 25;
+const PAGE_CAP = 1 + 10_000 / PAGE_SIZE;
+
+type Params = Record<string, string | string[] | undefined>;
+export type RecordSummary = { id: string; title: string };
+export type Page = { items: RecordSummary[]; hasMore: boolean; nextCursor: string | null };
+export type Route =
+  | { kind: 'browse'; after?: string }
+  | { kind: 'search'; term: string; page: number }
+  | { kind: 'record'; id: string }
+  | { kind: 'missing' };
+
+export const basePath = (locale: string) => `/${encodeURIComponent(locale)}/modules/__ROUTE__`;
+export const detailPath = (base: string, id: string) => `${base}?${new URLSearchParams({ id })}`;
+
+export function readRoute(query: Params): Route {
+  if (typeof query.id === 'string') {
+    const id = query.id.toLowerCase();
+    return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) && id !== '00000000-0000-0000-0000-000000000000'
+      ? { kind: 'record', id }
+      : { kind: 'missing' };
+  }
+
+  const term = typeof query.q === 'string' ? query.q.trim() : '';
+  if (term) {
+    const raw = typeof query.page === 'string' && /^\+?\d+$/.test(query.page) ? Number(query.page) : 1;
+    const page = raw <= 0xffff_ffff ? Math.min(PAGE_CAP, Math.max(1, raw)) : 1;
+    return { kind: 'search', term, page };
+  }
+  return { kind: 'browse', after: typeof query.after === 'string' && query.after ? query.after : undefined };
+}
+
+export function pageLinks(base: string, route: Route, result: Page) {
+  if (route.kind === 'search') {
+    const at = (page: number) => `${base}?${new URLSearchParams({ q: route.term, page: String(page) })}`;
+    return {
+      previous: route.page > 1 ? at(route.page - 1) : null,
+      next: route.page < PAGE_CAP && result.hasMore ? at(route.page + 1) : null
+    };
+  }
+  return {
+    previous: route.kind === 'browse' && route.after ? base : null,
+    next: result.hasMore && result.nextCursor
+      ? `${base}?${new URLSearchParams({ after: result.nextCursor })}`
+      : null
+  };
+}

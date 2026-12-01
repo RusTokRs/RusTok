@@ -1,0 +1,30 @@
+[package]
+name = "__CRATE__-storefront"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[features]
+default = []
+csr = ["leptos/csr"]
+hydrate = ["leptos/hydrate", "leptos-ui-routing/hydrate"]
+ssr = ["leptos/ssr", "leptos-ui-routing/ssr", "dep:leptos_axum", "dep:__CRATE__", "dep:rustok-api", "dep:rustok-search"]
+
+[dependencies]
+__CRATE__ = { path = "..", default-features = false, features = ["storefront"], optional = true }
+leptos.workspace = true
+leptos-ui-routing.workspace = true
+leptos_axum = { workspace = true, optional = true }
+rustok-api = { workspace = true, features = ["server"], optional = true }
+rustok-search = { workspace = true, optional = true }
+rustok-graphql.workspace = true
+rustok-ui-core.workspace = true
+rustok-ui-i18n.workspace = true
+rustok-ui-leptos.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true

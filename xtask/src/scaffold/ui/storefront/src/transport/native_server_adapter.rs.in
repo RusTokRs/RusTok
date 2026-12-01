@@ -1,0 +1,38 @@
+use leptos::prelude::*;
+use crate::model::{Route, View};
+
+#[server(name = Load__MODULE_STEM__PublicRecords, prefix = "/api", endpoint = "__SLUG__/storefront-records")]
+pub(super) async fn load_public_records(route: Route, locale: Option<String>) -> Result<View, ServerFnError> {
+    use rustok_api::{HostRuntimeContext, RequestContext, TenantContext, TenantLocale};
+    use rustok_search::StorefrontSearchTransport::NativeServer;
+    use crate::{core::PAGE_SIZE, model::{Page, Record}};
+    use __OWNER__::{PublicRecord, PublicRecordReader};
+
+    let unavailable = || ServerFnError::new("Public records are temporarily unavailable");
+    let runtime = use_context::<HostRuntimeContext>().ok_or_else(unavailable)?;
+    let settings = runtime.shared_get().ok_or_else(unavailable)?;
+    let reader = PublicRecordReader::from_runtime(&runtime, settings);
+    let tenant = leptos_axum::extract::<TenantContext>().await.map_err(|_| unavailable())?;
+    let mut request = leptos_axum::extract::<RequestContext>().await.map_err(|_| unavailable())?;
+    if let Some(locale) = locale {
+        request.locale = TenantLocale::new(&locale).map_err(|_| unavailable())?.into_inner();
+    }
+    let to_record = |record: PublicRecord| Record { id: record.id, title: record.title };
+
+    let (after, search, page) = match route {
+        Route::Missing => return Ok(View::Record(None)),
+        Route::Detail(id) => {
+            let item = reader.get(&tenant, &request, id).await.map_err(|_| unavailable())?;
+            return Ok(View::Record(item.map(to_record)));
+        }
+        Route::Browse { after } => (after, None, None),
+        Route::Search { term, page } => (None, Some(term), Some(page)),
+    };
+    let found = reader.list(&tenant, &request, PAGE_SIZE, after, search.as_deref(), page, NativeServer)
+        .await.map_err(|_| unavailable())?;
+    Ok(View::List(Page {
+        items: found.items.into_iter().map(to_record).collect(),
+        has_more: found.has_more,
+        next_cursor: found.next_cursor,
+    }))
+}

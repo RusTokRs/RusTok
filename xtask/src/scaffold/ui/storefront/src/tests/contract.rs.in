@@ -1,0 +1,12 @@
+use crate::{core::{pages, route}, model::{Page, Route}};
+
+#[test]
+fn search_and_browse_have_independent_page_state() {
+    let search = route(None, Some("  a & b  ".into()), Some("2".into()), Some("ignored".into()));
+    let results = Page { has_more: true, ..Page::default() };
+    assert_eq!(pages("/modules/test", &search, &results).1.as_deref(), Some("/modules/test?q=a+%26+b&page=3"));
+
+    let browse = route(None, None, Some("9".into()), Some("a+b".into()));
+    assert_eq!(browse, Route::Browse { after: Some("a+b".into()) });
+    assert_eq!(route(Some("bad-id".into()), None, None, None), Route::Missing);
+}

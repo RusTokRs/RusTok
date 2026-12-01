@@ -11,6 +11,7 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import {
   fetchStorefrontSearch,
   fetchStorefrontFilterPresets,
@@ -411,7 +412,11 @@ export function SearchStorefrontPage(
                 <div className='text-xs uppercase text-zinc-500'>
                   {item.entityType} • {item.sourceModule}
                 </div>
-                <h3 className='mt-2 text-lg font-semibold'>{item.title}</h3>
+                <h3 className='mt-2 text-lg font-semibold'>
+                  {item.url && /^\/(?![\/\\])/.test(item.url)
+                    ? <Link className='underline' href={item.url}>{item.title}</Link>
+                    : item.title}
+                </h3>
                 <p className='mt-2 text-zinc-600 dark:text-zinc-300'>
                   {item.snippet ?? 'No snippet returned.'}
                 </p>

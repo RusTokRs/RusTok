@@ -1,5 +1,5 @@
 use super::options::{ScaffoldOptions, ScaffoldUi};
-use crate::docs_markdown::{Document, Section, MODULE_COLUMNS, OPTIONAL_MODULES};
+use crate::docs_markdown::{Document, MODULE_COLUMNS, OPTIONAL_MODULES, Section};
 use anyhow::{Context, Result};
 use pulldown_cmark::HeadingLevel::{H2, H3};
 use std::{fs, ops::Range, path::Path};
@@ -188,15 +188,19 @@ fn projections(opts: &ScaffoldOptions) -> Vec<(&'static str, Vec<Entry>)> {
     let plan = format!("{base}/docs/implementation-plan.md");
     let desc = escape_text(&opts.description);
     let (surfaces, shape) = ui_layout(opts);
-    let ffa_status = if opts.has_record_admin() {
+    let ffa_status = if opts.has_record_admin() || opts.mounts_record_storefront() {
         "in_progress"
     } else {
         "not_started"
     };
     let release = if opts.entity.is_some() {
-        format!("| `{slug}` | `StatefulSchema` | `{slug}_records`, `{slug}_record_translations` | none | `DeniedMaintenanceOnly` | Owner schema generated. Release execution remains unverified. [Owner plan]({plan}) |")
+        format!(
+            "| `{slug}` | `StatefulSchema` | `{slug}_records`, `{slug}_record_translations` | none | `DeniedMaintenanceOnly` | Owner schema generated. Release execution remains unverified. [Owner plan]({plan}) |"
+        )
     } else {
-        format!("| `{slug}` | `Stateless` | `data boundary: none` | none | `DeniedMaintenanceOnly` | Draft identity; release and rollback execution unverified; [owner plan]({plan}) |")
+        format!(
+            "| `{slug}` | `Stateless` | `data boundary: none` | none | `DeniedMaintenanceOnly` | Draft identity; release and rollback execution unverified; [owner plan]({plan}) |"
+        )
     };
     let registry = vec![
         Entry::table(
@@ -243,7 +247,7 @@ fn projections(opts: &ScaffoldOptions) -> Vec<(&'static str, Vec<Entry>)> {
         &name,
         format!("| `{name}` | [docs]({base}/docs/README.md) | [plan]({plan}) |"),
     )];
-    let (status, priority) = if opts.has_record_admin() {
+    let (status, priority) = if opts.has_record_admin() || opts.mounts_record_storefront() {
         (
             "in_progress",
             "Mount the record workspace, add tenant settings and verify admin host parity.",
@@ -282,8 +286,8 @@ fn projections(opts: &ScaffoldOptions) -> Vec<(&'static str, Vec<Entry>)> {
             let link = format!("{base}/{surface}/README.md");
             let progress = if surface == "admin" && opts.mounts_record_admin() {
                 "registered in Leptos and Next Admin"
-            } else if surface == "admin" && opts.has_record_admin() {
-                "record workspace, unmounted"
+            } else if surface == "storefront" && opts.mounts_record_storefront() {
+                "registered in Leptos and Next.js"
             } else {
                 "draft, unmounted"
             };
@@ -321,7 +325,7 @@ fn escape_text(text: &str) -> String {
 fn ui_layout(opts: &ScaffoldOptions) -> (&'static str, &'static str) {
     match (opts.ui, opts.has_record_admin()) {
         (ScaffoldUi::Dual, true) => (
-            "admin workspace + storefront draft (unmounted)",
+            "admin and storefront workspaces (Leptos and Next)",
             "`core_transport_ui`",
         ),
         (ScaffoldUi::Admin, true) => ("admin workspace (Leptos and Next)", "`core_transport_ui`"),
@@ -330,6 +334,10 @@ fn ui_layout(opts: &ScaffoldOptions) -> (&'static str, &'static str) {
             "`core_transport_ui`",
         ),
         (ScaffoldUi::Admin, false) => ("admin (draft, unmounted)", "`core_transport_ui`"),
+        (ScaffoldUi::Storefront, _) if opts.mounts_record_storefront() => (
+            "storefront workspace (Leptos and Next)",
+            "`core_transport_ui`",
+        ),
         (ScaffoldUi::Storefront, _) => ("storefront (draft, unmounted)", "`core_transport_ui`"),
         (ScaffoldUi::None, _) => ("none", "`no_ui_boundary`"),
     }

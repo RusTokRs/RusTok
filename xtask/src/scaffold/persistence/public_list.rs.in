@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use rustok_api::{PortActor, PortContext, PortError, PortErrorKind, RequestContext};
+use rustok_api::{HostRuntimeContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext, SharedStaticModuleSettingsReader, TenantContext};
 use rustok_channel_ports::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
     ReadChannelPublicModule,
@@ -12,38 +12,52 @@ use rustok_index::{
     PostgresQueryPageBuildError, SchemaRef, SchemaVersion, SharedIndexQueryRuntime,
 };
 use uuid::Uuid;
+use rustok_search::{PgSearchEngine, SearchAudienceRegistry, SearchDictionaryService, SearchQuery, SearchRankingProfile, StorefrontSearchAudienceContext, StorefrontSearchTransport, execute_audience_eligible_search, resolve_trusted_storefront_channel};
+
+use crate::RecordError;
+use super::{repository, resolve_public_discovery};
 
 const MODULE: &str = "__SLUG__";
 
-pub(crate) struct PublicRecordReader {
+pub struct PublicRecordReader {
+    runtime: HostRuntimeContext,
+    settings: SharedStaticModuleSettingsReader,
     channel: Option<Arc<dyn ChannelPublicModuleReadPort>>,
     index: Option<SharedIndexQueryRuntime>,
 }
 
 impl PublicRecordReader {
-    pub(crate) fn new(
-        channel: Option<Arc<dyn ChannelPublicModuleReadPort>>,
-        index: Option<SharedIndexQueryRuntime>,
-    ) -> Self {
-        Self { channel, index }
+    pub fn from_runtime(runtime: &HostRuntimeContext, settings: SharedStaticModuleSettingsReader) -> Self {
+        Self { runtime: runtime.clone(), settings, channel: runtime.shared_get(), index: runtime.shared_get() }
     }
 
     /// The transport supplies a trusted, tenant-bound request scope.
-    pub(crate) async fn list(
+    pub async fn list(
         &self,
+        tenant: &TenantContext,
         request: &RequestContext,
         first: u32,
         after: Option<String>,
+        search: Option<&str>,
+        page: Option<u32>,
+        transport: StorefrontSearchTransport,
     ) -> Result<PublicRecordPage, PortError> {
+        let has_cursor = after.is_some();
         let pagination = Pagination::Cursor { first, after };
         pagination.validate().map_err(|error| {
             PortError::validation("__SLUG__.public_records.invalid_page", error.to_string())
         })?;
-        let Some(channel_id) = request.channel_id else {
+        if !self.available(tenant, request).await? {
             return Ok(PublicRecordPage::default());
-        };
-        if !self.channel_allowed(request, channel_id).await? {
-            return Ok(PublicRecordPage::default());
+        }
+        if let Some(term) = search.map(str::trim).filter(|term| !term.is_empty()) {
+            if term.chars().count() > __MAX_TITLE_CHARS__ || term.contains('\0') || has_cursor {
+                return Err(invalid_search());
+            }
+            let page = page.unwrap_or(1);
+            let offset = page.checked_sub(1).and_then(|page| page.checked_mul(first)).filter(|offset| *offset <= 10_000).ok_or_else(invalid_search)?;
+            if first > 50 { return Err(invalid_search()); }
+            return self.search(request, term, first as usize, offset as usize, transport).await;
         }
 
         let index = self.index.as_ref().ok_or_else(unavailable)?;
@@ -84,6 +98,45 @@ impl PublicRecordReader {
         }
     }
 
+    pub async fn get(&self, tenant: &TenantContext, request: &RequestContext, id: Uuid) -> Result<Option<PublicRecord>, PortError> {
+        if id.is_nil() || !self.available(tenant, request).await? { return Ok(None); }
+        match repository::load(self.runtime.db(), tenant.id, id, &request.locale, None, true).await {
+            Ok(view) => Ok(Some(PublicRecord { id: view.id, title: view.title })),
+            Err(RecordError::NotFound) => Ok(None),
+            Err(error) => Err(operation_error(error)),
+        }
+    }
+
+    async fn search(&self, request: &RequestContext, term: &str, limit: usize, offset: usize, transport: StorefrontSearchTransport) -> Result<PublicRecordPage, PortError> {
+        let registry = self.runtime.shared_get::<SearchAudienceRegistry>().ok_or_else(unavailable)?;
+        let channel = resolve_trusted_storefront_channel(request, request.tenant_id, None).map_err(operation_error)?;
+        let db = self.runtime.db();
+        let transform = SearchDictionaryService::transform_query(db, request.tenant_id, term).await.map_err(operation_error)?;
+        let result = execute_audience_eligible_search(db, &PgSearchEngine::new(self.runtime.db_clone()), SearchQuery {
+            tenant_id: Some(request.tenant_id), locale: Some(request.locale.clone()), channel_id: None,
+            original_query: transform.original_query, query: transform.effective_query, ranking_profile: SearchRankingProfile::Balanced,
+            preset_key: None, limit, offset, published_only: true, entity_types: vec!["__ENTITY_SLUG__".into()],
+            source_modules: vec![MODULE.into()], statuses: vec!["published".into()], category_ids: Vec::new(), tag: None,
+            attribute_filters: Vec::new(), sort_attribute_code: None, sort_desc: false,
+        }, &channel, StorefrontSearchAudienceContext {
+            registry: &registry, category_scope: None, auth: None, request_context: Some(request.clone()), transport,
+        }).await.map_err(operation_error)?;
+        Ok(PublicRecordPage {
+            items: result.items.into_iter().map(|item| PublicRecord { id: item.id, title: item.title }).collect(),
+            has_more: ((offset + limit) as u64) < result.total && offset + limit <= 10_000,
+            next_cursor: None,
+        })
+    }
+
+    async fn available(&self, tenant: &TenantContext, request: &RequestContext) -> Result<bool, PortError> {
+        if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
+            return Err(PortError::forbidden("__SLUG__.public_records.scope", "Invalid public request authority"));
+        }
+        let Some(channel_id) = request.channel_id else { return Ok(false); };
+        if !self.channel_allowed(request, channel_id).await? { return Ok(false); }
+        resolve_public_discovery(Some(&self.settings), tenant.id).await.map_err(operation_error)
+    }
+
     async fn channel_allowed(
         &self,
         request: &RequestContext,
@@ -116,13 +169,13 @@ impl PublicRecordReader {
     }
 }
 
-pub(crate) struct PublicRecord {
+pub struct PublicRecord {
     pub id: Uuid,
     pub title: String,
 }
 
 #[derive(Default)]
-pub(crate) struct PublicRecordPage {
+pub struct PublicRecordPage {
     pub items: Vec<PublicRecord>,
     pub has_more: bool,
     pub next_cursor: Option<String>,
@@ -159,6 +212,10 @@ fn unavailable() -> PortError {
         "__SLUG__.public_records.unavailable",
         "Public records unavailable",
     )
+}
+
+fn invalid_search() -> PortError {
+    PortError::validation("__SLUG__.public_records.invalid_search", "Invalid search or page")
 }
 
 fn operation_error(error: impl std::fmt::Display) -> PortError {

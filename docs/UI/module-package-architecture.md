@@ -256,7 +256,11 @@ navigation. Both bindings use the matching module slug for availability.
 The generator derives Records, Settings and Record settings from one page list.
 Both sidebars expose the group for an enabled tenant module. The settings
 operation checks `modules:manage` for the current actor.
-`--ui dual` with a draft storefront remains in the `future_ui` profile.
+The persisted `--ui storefront` profile mounts a route and a separate slot
+link in both hosts. `--ui dual` with a persisted record and an explicit admin
+resource mounts both admin and storefront pairs. Identity-only UI packages
+remain in the `future_ui` profile. The public feed, search and selected-record
+view share the owner's trusted tenant, locale and channel boundary.
 
 An admin child page may declare `nav_label_key` alongside its fallback
 `nav_label`. The Leptos host resolves the key through the package's public

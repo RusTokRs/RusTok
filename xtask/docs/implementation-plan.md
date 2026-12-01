@@ -376,6 +376,20 @@ standalone Outbox and owner migrations on a fresh PostgreSQL database. The
 list scenario ran independently of the generated full `record` suite, whose
 `rustok-modules` test dependency failed to compile in `security_epoch.rs`.
 
+### Executable storefront reference
+
+A persisted `--ui storefront` generates both public UI packages and their
+host registrations. With `--admin-resource`, `--ui dual` mounts all four
+packages. The public route is `/{locale}/modules/<segment>` in both hosts. It
+uses real GET navigation with independent ranked Search pages and Index cursors.
+The module-owned native and GraphQL adapters share the public record reader and
+its tenant, publication, discovery and Channel checks. Selecting a result loads
+the current record. The module renderer emits one pair of public GraphQL
+documents and projects the Leptos message keys into the Next catalogs.
+
+The scaffold matrix now builds the persisted storefront with the admin package
+and includes the public GraphQL scenario in the PostgreSQL publication test.
+
 The persisted profile can now publish the authenticated admin GraphQL
 contribution with `--admin-resource <Variant>`. The generator checks the
 resource against the platform permission catalog, forwards the GraphQL

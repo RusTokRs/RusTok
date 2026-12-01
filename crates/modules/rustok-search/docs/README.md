@@ -41,6 +41,10 @@ removing query-time SQL access to those projections is an isolation prerequisite
 
 - The public `SearchProjector` facade is backed by the canonical `projector_core.rs` implementation; repository filenames must not preserve retired `legacy` naming for current code.
 - Search projector operations are tenant-scoped: ingestion always takes `tenant_id` from `EventEnvelope`, and `PgSearchEngine` requires `SearchQuery.tenant_id`.
+- Registered native publication sources require a current Channel binding as
+  well as tenant discovery and current publication. Mounted generated records
+  project a locale-qualified module route. Search validates the route against
+  the owner slug and record UUID before exposing it as a result link.
 - Re-delivery of events must not corrupt the read model: the projector performs a scoped delete + rebuild/upsert in a transaction, and materialized rows are written via stable `document_key`.
 - The direct Content and Commerce projectors identify their rows by canonical
   `node:<uuid>:<locale>` and `product:<uuid>:<locale>` keys. Registered sources

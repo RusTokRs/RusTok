@@ -112,6 +112,16 @@ executing the Index query. Missing, inactive and foreign channels return an
 empty page. Provider failures return an operation error. Public field names
 use the host's storefront principal policy.
 
+A persisted storefront attaches the same module route in Leptos and Next.js.
+Browsing uses the Index cursor. A text query switches to the platform's ranked
+Search with explicit module and entity scope and separate page state. Opening a
+result reads the owner's current published record. The public owner operations
+share the trusted tenant and Channel admission check. Both transports use the
+same operation contract, while the two framework packages own their rendering.
+A storefront can be selected independently of the privileged admin resource.
+The root page has no automatic storefront slot. Both hosts register a separate
+link to the module route for enabled tenants.
+
 ## Failure semantics
 
 Unsupported or incomplete capability requests fail before apply. Generated

@@ -1,0 +1,7 @@
+rustok_ui_i18n::declare_module_i18n!(
+    "en",
+    &[
+        ("en", include_str!("../../locales/en.ftl")),
+        ("ru", include_str!("../../locales/ru.ftl")),
+    ],
+);

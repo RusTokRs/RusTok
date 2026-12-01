@@ -17,25 +17,29 @@ pub(crate) fn render_backend(opts: &ScaffoldOptions, pascal: &str) -> Vec<(PathB
     let module_type = format!("{pascal}Module");
     let entity = opts.entity.as_deref();
     let storage_dependencies = if entity.is_some() {
-        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache.workspace = true\nrustok-events.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n"
+        "chrono.workspace = true\nrustok-api = { workspace = true, features = [\"runtime\"] }\nrustok-cache.workspace = true\nrustok-events.workspace = true\nrustok-outbox-storage.workspace = true\nrustok-search.workspace = true\nsea-orm.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nthiserror.workspace = true\ntracing.workspace = true\nuuid.workspace = true\n\n[dev-dependencies]\nrustok-channel-ports.workspace = true\nrustok-migrations.workspace = true\nrustok-modules.workspace = true\nrustok-test-utils.workspace = true\ntokio.workspace = true\ntoml.workspace = true\n"
     } else {
         ""
     };
-    let (graphql_dependency, graphql_feature) = if opts.admin_resource.is_some() {
+    let (graphql_dependency, graphql_feature) = if opts.has_record_graphql() {
         (
             "async-graphql = { workspace = true, optional = true }\nrustok-channel-ports = { workspace = true, optional = true }\nrustok-index = { workspace = true, optional = true }\n",
-            "admin = [\"rustok-api/server\"]\ngraphql = [\"dep:async-graphql\", \"dep:rustok-channel-ports\", \"dep:rustok-index\", \"admin\"]\n",
+            if opts.admin_resource.is_some() {
+                "admin = [\"rustok-api/server\"]\nstorefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"admin\", \"rustok-search/graphql\"]\n"
+            } else {
+                "storefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"rustok-api/server\", \"rustok-search/graphql\"]\n"
+            },
         )
     } else {
         ("", "")
     };
     let ui_requested = opts.ui != super::options::ScaffoldUi::None;
-    let ui_classification = if opts.mounts_record_admin() {
-        "admin_only"
-    } else if ui_requested {
-        "future_ui"
-    } else {
-        "no_ui"
+    let ui_classification = match (opts.mounts_record_admin(), opts.mounts_record_storefront()) {
+        (true, true) => "dual_surface",
+        (true, false) => "admin_only",
+        (false, true) => "storefront_only",
+        (false, false) if ui_requested => "future_ui",
+        (false, false) => "no_ui",
     };
     let recommended_admin_surfaces = if opts.mounts_record_admin() {
         r#"["leptos-admin", "next-admin"]"#
@@ -48,7 +52,10 @@ pub(crate) fn render_backend(opts: &ScaffoldOptions, pascal: &str) -> Vec<(PathB
             "Leptos and Next Admin register a record table, localized editor and settings. Runtime parity requires operator verification."
         }
         (super::options::ScaffoldUi::Dual, true) => {
-            "Leptos admin package with a record table, localized editor and native/GraphQL adapters, plus a draft storefront package. Both remain unmounted."
+            "Leptos and Next.js register the admin workspace and the public record listing, search and detail."
+        }
+        (super::options::ScaffoldUi::Storefront, _) if opts.mounts_record_storefront() => {
+            "Leptos and Next.js register public record listing, search and detail."
         }
         (super::options::ScaffoldUi::Admin, false) => {
             "Draft Leptos admin crate created but NOT mounted in the host."
@@ -60,7 +67,9 @@ pub(crate) fn render_backend(opts: &ScaffoldOptions, pascal: &str) -> Vec<(PathB
             "Draft Leptos admin and storefront crates created but NOT mounted in hosts."
         }
     };
-    let ui_readiness = if ui_requested {
+    let ui_readiness = if opts.mounts_record_admin() || opts.mounts_record_storefront() {
+        "wired FFA packages; verify the selected host routes on an enabled tenant"
+    } else if ui_requested {
         "draft FFA packages, not_started; no live host route or owner operations"
     } else {
         "not applicable; no UI packages or live UI routes"
@@ -131,9 +140,22 @@ leptos_locales_path = "admin/locales"
     } else {
         String::new()
     };
-    let graphql_manifest = if opts.admin_resource.is_some() {
+    let storefront_manifest = if opts.mounts_record_storefront() {
+        let route = opts.kebab_name();
         format!(
-            "\n[provides.graphql]\nquery = \"graphql::{pascal}Query\"\nmutation = \"graphql::{pascal}AdminMutation\"\nruntime_data_factory = \"graphql::attach_schema_data\"\n"
+            "\n[provides.storefront_ui]\nleptos_crate = \"{crate_name}-storefront\"\nnext_package = \"@rustok/{route}-frontend\"\nroute_segment = \"{route}\"\npage_title = {title_toml}\n\n[[provides.storefront_ui.components]]\nid = \"{route}-public-records-link\"\ncomponent = \"StorefrontLink\"\nslot = \"home_after_catalog\"\n\n[provides.storefront_ui.i18n]\ndefault_locale = \"en\"\nsupported_locales = [\"en\", \"ru\"]\nleptos_locales_path = \"storefront/locales\"\n"
+        )
+    } else {
+        String::new()
+    };
+    let graphql_manifest = if opts.has_record_graphql() {
+        let mutation = opts
+            .admin_resource
+            .is_some()
+            .then(|| format!("mutation = \"graphql::{pascal}AdminMutation\"\n"))
+            .unwrap_or_default();
+        format!(
+            "\n[provides.graphql]\nquery = \"graphql::{pascal}Query\"\n{mutation}runtime_data_factory = \"graphql::attach_schema_data\"\n"
         )
     } else {
         String::new()
@@ -155,7 +177,7 @@ tags = ["{slug}"]
 
 [crate]
 entry_type = "{module_type}"
-{record_settings}{graphql_manifest}{admin_manifest}"#
+{record_settings}{graphql_manifest}{admin_manifest}{storefront_manifest}"#
     );
 
     let readme = format!(
@@ -372,13 +394,16 @@ Native runtime owner identity for {title}. No business API is published yet.
 "#
     );
 
-    let (lib_summary, modules, service_exports, migration_body, migration_assertion) = match entity {
+    let (lib_summary, modules, service_exports, migration_body, migration_assertion) = match entity
+    {
         Some(entity) => {
             let name = crate::manifest_validation::to_pascal_case(entity);
             (
                 "//! The owner service exposes a tenant-scoped localized record.",
                 "mod domain;\nmod dto;\nmod entities;\nmod error;\nmod integrations;\nmod migrations;\nmod services;\n",
-                format!("pub use dto::{{List{name}Records, {name}Page, {name}View, RecordOrder, RecordPublication, Save{name}Title}};\npub use error::RecordError;\npub use services::{name}Service;\n"),
+                format!(
+                    "pub use dto::{{List{name}Records, {name}Page, {name}View, RecordOrder, RecordPublication, Save{name}Title}};\npub use error::RecordError;\npub use services::{name}Service;\n"
+                ),
                 "vec![Box::new(crate::migrations::Migration)]\n    }\n\n    fn migration_dependencies(&self) -> Vec<rustok_core::MigrationDependencyDescriptor> {\n        vec![rustok_core::MigrationDependencyDescriptor::new(\n            crate::migrations::ID,\n            vec![\"m20250101_000001_create_tenants\", \"m20260211_000002_create_sys_events\"],\n        )]\n",
                 "assert_eq!(module.migrations().len(), 1);",
             )
@@ -391,10 +416,17 @@ Native runtime owner identity for {title}. No business API is published yet.
             "assert!(module.migrations().is_empty());",
         ),
     };
-    let graphql_module = if opts.admin_resource.is_some() {
-        "#[cfg(feature = \"admin\")]\npub use services::{admin_record_revision, admin_record_security};\n\n#[cfg(feature = \"graphql\")]\npub mod graphql;\n\n"
+    let graphql_module = if opts.has_record_graphql() {
+        let admin = if opts.admin_resource.is_some() {
+            "#[cfg(feature = \"admin\")]\npub use services::{admin_record_revision, admin_record_security};\n\n"
+        } else {
+            ""
+        };
+        format!(
+            "{admin}#[cfg(feature = \"storefront\")]\npub use services::{{PublicRecord, PublicRecordPage, PublicRecordReader}};\n\n#[cfg(feature = \"graphql\")]\npub mod graphql;\n\n"
+        )
     } else {
-        ""
+        String::new()
     };
     let lib = format!(
         r#"//! Native runtime module for {title}.

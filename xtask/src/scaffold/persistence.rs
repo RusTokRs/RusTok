@@ -28,9 +28,19 @@ pub(super) fn render(
         .strip_suffix("Module")
         .expect("generated module name");
     let module_field = super::options::graphql_field_prefix(module_stem);
+    let search_route = if options.mounts_record_storefront() {
+        format!(
+            r#"Some(format!("/{{}}/modules/{}?id={{}}", copy.locale, row.id))"#,
+            options.kebab_name()
+        )
+    } else {
+        "Option::<String>::None".into()
+    };
     let render = |source: &str| {
         source
             .replace("__ENTITY__", &entity_type)
+            .replace("__PUBLIC_SEARCH_ROUTE__", &search_route)
+            .replace("__STOREFRONT_ROUTE_SEGMENT__", &format!("{:?}", options.mounts_record_storefront().then(|| options.kebab_name())))
             .replace("__TABLE__", &table)
             .replace("__TRANSLATIONS__", &translations)
             .replace("__MIGRATION__", &migration)
@@ -38,6 +48,14 @@ pub(super) fn render(
             .replace("__MODULE__", module)
             .replace("__MODULE_STEM__", module_stem)
             .replace("__MODULE_FIELD__", &module_field)
+            .replace("// __GRAPHQL_ADMIN_MODULES__", if options.admin_resource.is_some() {
+                "mod mutation;\nmod query;\nmod types;\n\npub use mutation::__MODULE_STEM__AdminMutation;\npub use query::__MODULE_STEM__AdminQuery;"
+            } else { "" })
+            .replace("__GRAPHQL_ADMIN_ROOT__", if options.admin_resource.is_some() { "__MODULE_STEM__AdminQuery, " } else { "" })
+            .replace("__MODULE_STEM__", module_stem)
+            .replace("// __GRAPHQL_ADMIN_RUNTIME__", if options.admin_resource.is_some() { "mod admin;\npub(super) use admin::{AdminRequest, record_error, revision};" } else { "" })
+            .replace("    // __GRAPHQL_ADMIN_SETTINGS__", if options.admin_resource.is_some() { "    settings: SharedStaticModuleSettingsReader," } else { "" })
+            .replace("        // __GRAPHQL_ADMIN_SETTINGS_INIT__", if options.admin_resource.is_some() { "        settings: settings.clone()," } else { "" })
             .replace("// __GRAPHQL_TEST_MODULE__", if options.admin_resource.is_some() {
                 "#[cfg(feature = \"graphql\")]\nmod graphql;"
             } else {
@@ -72,7 +90,7 @@ pub(super) fn render(
         ("src/integrations/search/visibility.rs", include_str!("persistence/search_visibility.rs.in")),
         ("src/migrations/mod.rs", "mod __MIGRATION__;\n\npub(crate) use __MIGRATION__::Migration;\npub(crate) const ID: &str = stringify!(__MIGRATION__);\n"),
         (&migration_path, include_str!("persistence/migration.rs.in")),
-        ("src/services/mod.rs", "mod record;\n\npub use record::__ENTITY__Service;\npub(crate) use record::resolve_public_discovery;\n// __ADMIN_EXPORTS__\n"),
+        ("src/services/mod.rs", "mod record;\n\npub use record::__ENTITY__Service;\npub(crate) use record::resolve_public_discovery;\n// __ADMIN_EXPORTS__\n// __PUBLIC_EXPORTS__\n"),
         ("src/services/record/mod.rs", include_str!("persistence/service.rs.in")),
         ("src/services/record/commands.rs", include_str!("persistence/commands.rs.in")),
         ("src/services/record/list.rs", include_str!("persistence/list.rs.in")),
@@ -91,18 +109,22 @@ pub(super) fn render(
         ("tests/record/settings.rs", include_str!("persistence/tests/settings.rs.in")),
     ]
     .into_iter()
-    .chain(options.admin_resource.as_ref().into_iter().flat_map(|_| [
-        ("src/services/record/admin.rs", include_str!("persistence/admin.rs.in")),
+    .chain(options.has_record_graphql().then_some([
         ("src/services/record/public_list.rs", include_str!("persistence/public_list.rs.in")),
         ("src/graphql/mod.rs", include_str!("persistence/graphql/mod.rs.in")),
         ("src/graphql/runtime.rs", include_str!("persistence/graphql/runtime.rs.in")),
-        ("src/graphql/query.rs", include_str!("persistence/graphql/query.rs.in")),
         ("src/graphql/storefront.rs", include_str!("persistence/graphql/storefront.rs.in")),
+        ("contracts/graphql/storefront_records.graphql", include_str!("persistence/graphql/storefront_records.graphql.in")),
+        ("contracts/graphql/storefront_record.graphql", include_str!("persistence/graphql/storefront_record.graphql.in")),
+    ]).into_iter().flatten())
+    .chain(options.admin_resource.as_ref().into_iter().flat_map(|_| [
+        ("src/services/record/admin.rs", include_str!("persistence/admin.rs.in")),
+        ("src/graphql/query.rs", include_str!("persistence/graphql/query.rs.in")),
+        ("src/graphql/runtime/admin.rs", include_str!("persistence/graphql/admin_runtime.rs.in")),
         ("src/graphql/mutation.rs", include_str!("persistence/graphql/mutation.rs.in")),
         ("src/graphql/types.rs", include_str!("persistence/graphql/types.rs.in")),
         ("contracts/graphql/admin_record_fields.graphql", include_str!("persistence/graphql/admin_record_fields.graphql.in")),
         ("contracts/graphql/admin_records.graphql", include_str!("persistence/graphql/admin_records.graphql.in")),
-        ("contracts/graphql/storefront_records.graphql", include_str!("persistence/graphql/storefront_records.graphql.in")),
         ("contracts/graphql/admin_record.graphql", include_str!("persistence/graphql/admin_record.graphql.in")),
         ("contracts/graphql/create_admin_record.graphql", include_str!("persistence/graphql/create_admin_record.graphql.in")),
         ("contracts/graphql/save_admin_record_title.graphql", include_str!("persistence/graphql/save_admin_record_title.graphql.in")),
@@ -111,11 +133,17 @@ pub(super) fn render(
     ]))
     .map(|(path, source)| {
         let source = render(source);
+        let source = if options.has_record_graphql() {
+            source.replace("// __PUBLIC_ADAPTER__", "#[cfg(feature = \"storefront\")]\npub(super) mod public_list;")
+                .replace("// __PUBLIC_EXPORTS__", "#[cfg(feature = \"storefront\")]\npub use record::public_list::{PublicRecord, PublicRecordPage, PublicRecordReader};")
+        } else {
+            source.replace("// __PUBLIC_ADAPTER__\n", "").replace("// __PUBLIC_EXPORTS__\n", "")
+        };
         let source = if let Some(resource) = &options.admin_resource {
             source
                 .replace("__RESOURCE__", resource)
-                .replace("// __ADMIN_ADAPTER__", "#[cfg(feature = \"admin\")]\nmod admin;\n#[cfg(feature = \"admin\")]\npub use admin::{admin_record_revision, admin_record_security};\n#[cfg(feature = \"graphql\")]\npub(crate) mod public_list;")
-                .replace("// __ADMIN_EXPORTS__", "#[cfg(feature = \"admin\")]\npub use record::{admin_record_revision, admin_record_security};\n#[cfg(feature = \"graphql\")]\npub(crate) use record::public_list::{PublicRecordPage, PublicRecordReader};")
+                .replace("// __ADMIN_ADAPTER__", "#[cfg(feature = \"admin\")]\nmod admin;\n#[cfg(feature = \"admin\")]\npub use admin::{admin_record_revision, admin_record_security};")
+                .replace("// __ADMIN_EXPORTS__", "#[cfg(feature = \"admin\")]\npub use record::{admin_record_revision, admin_record_security};")
         } else {
             source
                 .replace("// __ADMIN_ADAPTER__\n", "")

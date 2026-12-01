@@ -3279,6 +3279,20 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
 - **Fast detection:** inspect every `DataGrid` / `DataTableShell` with server pagination and trace each filter control to the request input. Confirm that `count` and page rows share the same filter set and that the UI does not run a local-only second filter.
 - **Verification:** seed matching and nonmatching products across multiple pages; filter on page 2; verify total, last page, Back/Forward restoration, clear-all, and parity between native and GraphQL/Next transports. Tests added for this case have not been executed.
 
+### P-POSTGRES-BLOCK-DELIMITERS — Run procedural SQL fixtures against PostgreSQL
+
+- **Category / logic dimensions:** migration and fixture integrity, branch completeness.
+- **Observed failure:** a single `$` delimiter blocked fresh Outbox migrations
+  and the PostgreSQL security-epoch concurrency fixture before its assertions.
+- **Canonical remediation:** use a matching named PostgreSQL dollar quote on
+  both sides of the body and execute the migration or fixture on PostgreSQL.
+
+  ```sql
+  DO $schema_check$ BEGIN NULL; END; $schema_check$;
+  ```
+
+- **Fast detection:** `rg -n '(DO|AS) \$\s' crates/libs/rustok-outbox-storage/src crates/modules/rustok-modules/src`.
+
 ### P-SEARCH-PROJECTION-OWNER-IDENTITY — Scope shared projection writes by stored owner identity
 
 - **Category / logic dimensions:** projection ownership, destructive side effects, diagnostics correctness.

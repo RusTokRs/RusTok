@@ -17940,6 +17940,7 @@ dependencies = [
  "flex",
  "rustok-api",
  "rustok-blog",
+ "rustok-channel-ports",
  "rustok-core",
  "rustok-events",
  "rustok-forum",

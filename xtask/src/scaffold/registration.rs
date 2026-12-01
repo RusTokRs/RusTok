@@ -1,7 +1,9 @@
 use super::options::ScaffoldOptions;
 use super::registration_docs::{self, INDEX, PLANS, REGISTRY, UI_INDEX};
 use super::registration_rust::{self, DISTRIBUTION_SOURCE};
-use super::registration_toml::{self, ADMIN_HOST, DISTRIBUTION, SERVER, UDEPS_NORMAL};
+use super::registration_toml::{
+    self, ADMIN_HOST, DISTRIBUTION, SERVER, STOREFRONT_HOST, UDEPS_NORMAL,
+};
 use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,6 +51,9 @@ pub(crate) fn registration_target_paths(root: &Path, opts: &ScaffoldOptions) -> 
     }
     if opts.mounts_record_admin() {
         paths.push(root.join(ADMIN_HOST));
+    }
+    if opts.mounts_record_storefront() {
+        paths.push(root.join(STOREFRONT_HOST));
     }
     paths
 }
@@ -265,6 +270,33 @@ fn validate_registration(
             )?;
         }
     }
+    if opts.mounts_record_storefront() {
+        let host = read_toml(root, STOREFRONT_HOST)?;
+        let package = format!("{name}-storefront");
+        let dependency = host.get("dependencies").and_then(|deps| deps.get(&package));
+        require(
+            dependency.is_some_and(|dep| {
+                dep.get("path").and_then(toml::Value::as_str)
+                    == Some(format!("../../crates/modules/{name}/storefront").as_str())
+                    && dep.get("optional").and_then(toml::Value::as_bool) == Some(true)
+                    && dep.get("default-features").and_then(toml::Value::as_bool) == Some(false)
+            }),
+            "Leptos storefront dependency",
+        )?;
+        let edges = host["features"]["ssr"]
+            .as_array()
+            .context("Missing storefront SSR feature")?;
+        for edge in [format!("dep:{package}"), format!("{package}/ssr")] {
+            require(
+                edges
+                    .iter()
+                    .filter(|value| value.as_str() == Some(&edge))
+                    .count()
+                    == 1,
+                &edge,
+            )?;
+        }
+    }
     if !opts.skip_server_wire {
         let feature = format!("mod-{slug}");
         for relative in [SERVER, DISTRIBUTION] {
@@ -293,7 +325,7 @@ fn validate_registration(
             let direct = format!("dep:{name}");
             let distribution = format!("rustok-distribution/{feature}");
             let graphql = format!("{name}/graphql");
-            let expected = if relative == SERVER && opts.admin_resource.is_some() {
+            let expected = if relative == SERVER && opts.has_record_graphql() {
                 &[direct.as_str(), distribution.as_str(), graphql.as_str()][..]
             } else if relative == SERVER {
                 &[direct.as_str(), distribution.as_str()][..]

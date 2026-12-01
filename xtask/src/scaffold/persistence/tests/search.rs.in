@@ -1,4 +1,5 @@
-use rustok_api::{AuthContext, RequestContext};
+use rustok_api::{AuthContext, PortContext, PortError, RequestContext};
+use rustok_channel_ports::{ChannelPublicModuleReadPort, ChannelPublicModuleSelector, ReadChannelPublicModule};
 use rustok_core::events::EventHandler;
 use rustok_core::search_projection::SOURCE_REINDEX_TARGET_PREFIX;
 use rustok_core::{
@@ -16,11 +17,24 @@ use sea_orm::{DatabaseConnection, EntityTrait};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
+const PUBLIC_CHANNEL: Uuid = Uuid::from_u128(123);
+
+struct FixtureChannel;
+
+#[async_trait::async_trait]
+impl ChannelPublicModuleReadPort for FixtureChannel {
+    async fn is_public_module_available(&self, _: PortContext, input: ReadChannelPublicModule) -> Result<bool, PortError> {
+        Ok(input.module_slug == "__SLUG__" && input.channel == ChannelPublicModuleSelector::Id(PUBLIC_CHANNEL))
+    }
+}
+
 pub(super) struct SearchFixture {
     db: DatabaseConnection,
     handler: std::sync::Arc<dyn EventHandler>,
     engine: PgSearchEngine,
     audience: SearchAudienceRegistry,
+    #[cfg(feature = "graphql")]
+    host: rustok_api::HostRuntimeContext,
 }
 
 impl SearchFixture {
@@ -50,8 +64,11 @@ impl SearchFixture {
             .ok()
             .expect("one Search listener");
         let mut audience = SearchAudienceRegistry::new();
+        let mut extensions = extensions.clone();
+        let port: std::sync::Arc<dyn ChannelPublicModuleReadPort> = std::sync::Arc::new(FixtureChannel);
+        extensions.insert(port.clone());
         audience
-            .register_publication_sources(db, extensions)
+            .register_publication_sources(db, &extensions)
             .unwrap();
         assert_eq!(
             audience.audience_class("__SLUG__"),
@@ -61,7 +78,48 @@ impl SearchFixture {
             db: db.clone(),
             handler,
             engine: PgSearchEngine::new(db.clone()),
+            #[cfg(feature = "graphql")]
+            host: rustok_api::HostRuntimeContext::new(db.clone())
+                .with_shared_value(port)
+                .with_shared_value(extensions.get::<rustok_api::SharedStaticModuleSettingsReader>().unwrap().clone())
+                .with_shared_value(audience.clone()),
             audience,
+        }
+    }
+
+    #[cfg(feature = "graphql")]
+    pub(super) async fn assert_public_graphql(&self, tenant_id: Uuid, id: Uuid, locale: &str, term: &str) {
+        use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema, Variables};
+        use rustok_api::{TenantContext, graphql::GraphqlRuntimeInputs};
+        use serde_json::json;
+        use __OWNER__::graphql::{__MODULE_STEM__Query, attach_schema_data};
+
+        let runtime = attach_schema_data(&GraphqlRuntimeInputs::new(self.host.clone())).unwrap();
+        let schema = Schema::build(__MODULE_STEM__Query::default(), EmptyMutation, EmptySubscription).data(runtime).finish();
+        let request = |document: &str, variables, channel_id: Option<Uuid>| {
+            Request::new(document).variables(Variables::from_json(variables))
+                .data(TenantContext {
+                    id: tenant_id, name: "Fixture".into(), slug: tenant_id.to_string(),
+                    domain: None, settings: json!({}), default_locale: "en".into(), is_active: true,
+                }).data(RequestContext {
+                    tenant_id, user_id: None, channel_id, channel_slug: channel_id.map(|_| "main".into()),
+                    channel_resolution_source: None, locale: "en".into(), correlation_id: Uuid::new_v4().to_string(),
+                })
+        };
+        let list = include_str!("../../contracts/graphql/storefront_records.graphql");
+        let detail = include_str!("../../contracts/graphql/storefront_record.graphql");
+        let variables = json!({ "first": 5, "search": term, "locale": locale });
+        for (channel, found) in [(Some(PUBLIC_CHANNEL), true), (Some(Uuid::new_v4()), false), (None, false)] {
+            let response = schema.execute(request(list, variables.clone(), channel)).await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            let page = response.data.into_json().unwrap();
+            let items = page["storefront__MODULE_STEM__Records"]["items"].as_array().unwrap();
+            assert_eq!(items.len(), usize::from(found));
+            if found { assert_eq!(items[0]["id"], id.to_string()); }
+            let response = schema.execute(request(detail, json!({ "id": id, "locale": locale }), channel)).await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            let row = &response.data.into_json().unwrap()["storefront__MODULE_STEM__Record"];
+            assert_eq!(!row.is_null(), found);
         }
     }
 
@@ -136,8 +194,8 @@ impl SearchFixture {
         let request_context = RequestContext {
             tenant_id: tenant,
             user_id: auth.as_ref().map(|auth| auth.user_id),
-            channel_id: None,
-            channel_slug: None,
+            channel_id: Some(PUBLIC_CHANNEL),
+            channel_slug: Some("main".into()),
             channel_resolution_source: None,
             locale: locale.into(),
             correlation_id: Uuid::new_v4().to_string(),

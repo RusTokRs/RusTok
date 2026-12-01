@@ -245,10 +245,11 @@ async fn assert_owner_contract(db: DatabaseConnection) {
             .await;
         assert_eq!(hits.items[0].id, first.id);
         assert_eq!(hits.items[0].locale.as_deref(), Some(long_locale.as_str()));
-        assert_eq!(
-            rustok_search::canonical_search_result_url(&hits.items[0]),
-            None
-        );
+        let route: Option<&str> = __STOREFRONT_ROUTE_SEGMENT__;
+        let expected = route.map(|segment| format!("/{}/modules/{segment}?id={}", long_locale.as_str(), first.id));
+        assert_eq!(rustok_search::canonical_search_result_url(&hits.items[0]), expected);
+        #[cfg(feature = "graphql")]
+        search.assert_public_graphql(tenant, first.id, long_locale.as_str(), "Magnolia").await;
         let rebuilt = search
             .rebuild_and_find(tenant, long_locale.as_str(), "Magnolia")
             .await;

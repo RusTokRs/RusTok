@@ -1,0 +1,10 @@
+import { createElement } from 'react';
+import { registerStorefrontModule } from '@/modules/registry';
+import { basePath } from './model';
+
+registerStorefrontModule({
+  id: '__SLUG__-public-records-link',
+  moduleSlug: '__SLUG__',
+  slot: 'home:afterCatalog',
+  render: ({ locale }) => createElement('a', { href: basePath(locale), className: 'underline' }, __TITLE__),
+});

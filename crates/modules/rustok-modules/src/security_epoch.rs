@@ -338,7 +338,7 @@ impl SeaOrmSecurityEpochStore {
         now: DateTime<Utc>,
     ) -> Result<GlobalSecurityEpoch, SecurityEpochStoreError>
     where
-        C: sea_orm::ConnectionTrait + sea_orm::TransactionTrait,
+        C: sea_orm::TransactionTrait<Transaction = sea_orm::DatabaseTransaction>,
     {
         let tx = db.begin().await?;
         match Self::advance_on(&tx, reason, now).await {
@@ -668,10 +668,10 @@ mod tests {
         // outer UPDATE RETURNING row. Reject the entire attempted successor.
         let setup = transaction(&db, &schema).await;
         setup.execute_unprepared(
-            "CREATE FUNCTION rewrite_epoch() RETURNS trigger LANGUAGE plpgsql AS $
+            "CREATE FUNCTION rewrite_epoch() RETURNS trigger LANGUAGE plpgsql AS $rewrite_epoch$
              BEGIN IF NEW.epoch = OLD.epoch + 1 THEN
                UPDATE module_security_epoch SET epoch = NEW.epoch + 2 WHERE singleton_id = 1;
-             END IF; RETURN NULL; END $;
+             END IF; RETURN NULL; END; $rewrite_epoch$;
              CREATE TRIGGER rewrite_epoch AFTER UPDATE ON module_security_epoch
              FOR EACH ROW EXECUTE FUNCTION rewrite_epoch();",
         ).await.unwrap();

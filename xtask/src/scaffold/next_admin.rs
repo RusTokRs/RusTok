@@ -1,11 +1,11 @@
 use std::{collections::HashMap, fs, path::Path};
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use super::{
-    options::ScaffoldOptions, transaction::require_vacant_directory, ui::ADMIN_PAGES, PlannedFile,
+    PlannedFile, options::ScaffoldOptions, transaction::require_vacant_directory, ui::ADMIN_PAGES,
 };
 
 pub(super) const PACKAGES: &str = "apps/next-admin/packages";
@@ -190,7 +190,7 @@ fn check_new_message(original: &str, locale: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn edit_host_file(
+pub(super) fn edit_host_file(
     root: &Path,
     relative: &str,
     edit: impl FnOnce(&str) -> Result<String>,
@@ -198,7 +198,7 @@ fn edit_host_file(
     let path = root.join(relative);
     super::ensure_no_symlink_ancestors(root, &path)?;
     let original = fs::read_to_string(&path)
-        .with_context(|| format!("Cannot read Next Admin registration {}", path.display()))?;
+        .with_context(|| format!("Cannot read Next host registration {}", path.display()))?;
     let content = edit(&original)?;
     Ok(PlannedFile {
         path,
@@ -207,7 +207,7 @@ fn edit_host_file(
     })
 }
 
-fn match_line_endings(original: &str, addition: &str) -> String {
+pub(super) fn match_line_endings(original: &str, addition: &str) -> String {
     if original.contains("\r\n") {
         addition.replace('\n', "\r\n")
     } else {
@@ -306,7 +306,12 @@ fn render_mount(
     Ok(files)
 }
 
-fn register_aliases(source: &str, route: &str, package: &str, register: &str) -> Result<String> {
+pub(super) fn register_aliases(
+    source: &str,
+    route: &str,
+    package: &str,
+    register: &str,
+) -> Result<String> {
     #[derive(Deserialize)]
     struct Config<'a> {
         #[serde(rename = "compilerOptions", borrow)]
@@ -321,23 +326,23 @@ fn register_aliases(source: &str, route: &str, package: &str, register: &str) ->
 
     ensure!(
         source.trim_start().starts_with('{'),
-        "Next Admin TypeScript configuration must be a JSON object"
+        "Next host TypeScript configuration must be a JSON object"
     );
     let config: Config<'_> =
-        serde_json::from_str(source).context("Invalid Next Admin TypeScript configuration")?;
+        serde_json::from_str(source).context("Invalid Next host TypeScript configuration")?;
     let options = config.compiler_options.get();
     ensure!(
         options.starts_with('{'),
-        "Next Admin compilerOptions must be a JSON object"
+        "Next host compilerOptions must be a JSON object"
     );
     let options: CompilerOptions<'_> =
-        serde_json::from_str(options).context("Invalid Next Admin compilerOptions.paths")?;
+        serde_json::from_str(options).context("Invalid Next host compilerOptions.paths")?;
     let paths = options.paths.get();
     let existing: HashMap<String, Vec<String>> =
-        serde_json::from_str(paths).context("Invalid Next Admin compilerOptions.paths")?;
+        serde_json::from_str(paths).context("Invalid Next host compilerOptions.paths")?;
     ensure!(
         !existing.contains_key(package) && !existing.contains_key(register),
-        "Next Admin TypeScript aliases already exist: {package}"
+        "Next host TypeScript aliases already exist: {package}"
     );
 
     // RawValue borrows the exact JSON value from the input, including its layout.
@@ -345,10 +350,10 @@ fn register_aliases(source: &str, route: &str, package: &str, register: &str) ->
         .as_ptr()
         .addr()
         .checked_sub(source.as_ptr().addr())
-        .context("Next Admin compilerOptions.paths has no source offset")?;
+        .context("Next host compilerOptions.paths has no source offset")?;
     let (before, after) = source
         .split_at_checked(offset + 1)
-        .context("Invalid Next Admin compilerOptions.paths source span")?;
+        .context("Invalid Next host compilerOptions.paths source span")?;
     let [index, registration] = [(package, "index.ts"), (register, "register.ts")]
         .map(|(alias, file)| format!("\"{alias}\": [\"./packages/{route}/src/{file}\"]"));
     let separator = if existing.is_empty() { "" } else { "," };

@@ -1,0 +1,12 @@
+mod graphql_adapter;
+mod native_server_adapter;
+
+use crate::model::{Route, View};
+
+pub(crate) async fn load(route: Route, locale: Option<String>) -> Result<View, String> {
+    if cfg!(any(feature = "ssr", feature = "hydrate")) {
+        native_server_adapter::load_public_records(route, locale).await.map_err(|error| error.to_string())
+    } else {
+        graphql_adapter::load(route, locale).await
+    }
+}

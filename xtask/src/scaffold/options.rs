@@ -1,5 +1,5 @@
 use crate::module_cli_args::cli_option_value;
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::collections::HashSet;
 
 /// Architectural roles are distinct even when their output is a Rust crate.
@@ -203,7 +203,9 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
             entity.len() <= 32
                 && entity.split('_').all(|part| {
                     part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                        && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+                        && part
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
                 })
                 && slug.len() <= 40,
             "Persisted scaffolds require a snake_case entity of up to 32 bytes and a module slug of up to 40 bytes"
@@ -265,6 +267,11 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
         ScaffoldUi::None
     };
 
+    anyhow::ensure!(
+        ui != ScaffoldUi::Dual || entity.is_none() || skip_server_wire || admin_resource.is_some(),
+        "A persisted dual workspace requires --admin-resource for its admin surface"
+    );
+
     Ok(Some(ScaffoldOptions {
         profile,
         slug,
@@ -297,7 +304,15 @@ impl ScaffoldOptions {
     }
 
     pub(super) fn mounts_record_admin(&self) -> bool {
-        self.ui == ScaffoldUi::Admin && self.has_record_admin()
+        self.has_record_admin()
+    }
+
+    pub(super) fn mounts_record_storefront(&self) -> bool {
+        self.ui.has_storefront() && self.entity.is_some() && !self.skip_server_wire
+    }
+
+    pub(super) fn has_record_graphql(&self) -> bool {
+        self.admin_resource.is_some() || self.mounts_record_storefront()
     }
 }
 
@@ -318,7 +333,9 @@ pub fn print_scaffold_usage() {
     println!("  --category <cat>         Marketplace category (default: 'collaboration')");
     println!("  --no-db                  No storage schema (default)");
     println!("  --with-db --entity <name>  Generate a tenant-owned record with localized titles");
-    println!("  --admin-resource <Variant>  Generate authenticated admin GraphQL operations for that platform permission resource");
+    println!(
+        "  --admin-resource <Variant>  Generate authenticated admin GraphQL operations for that platform permission resource"
+    );
     println!(
         "  --ui <mode>              none (default), admin, storefront, dual; creates unmounted Leptos FFA crates"
     );

@@ -1,8 +1,15 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use rustok_api::search_publication::{TenantSearchPublication, TenantSearchPublicationSources};
-use rustok_api::{PortError, SharedStaticModuleSettingsReader, is_valid_module_slug};
+use rustok_api::{
+    PortActor, PortContext, PortError, PortErrorKind, SharedStaticModuleSettingsReader,
+    is_valid_module_slug,
+};
+use rustok_channel_ports::{
+    CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
+    ReadChannelPublicModule,
+};
 use rustok_core::ModuleRuntimeExtensions;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -33,6 +40,9 @@ impl SearchAudienceRegistry {
             })?;
 
         let mut registry = self.clone();
+        let channel = extensions
+            .get::<Arc<dyn ChannelPublicModuleReadPort>>()
+            .cloned();
         for source in sources {
             if !is_valid_module_slug(source.module_slug)
                 || !is_valid_module_slug(source.entity_type)
@@ -46,6 +56,7 @@ impl SearchAudienceRegistry {
                 slug: source.module_slug,
                 entity_type: source.entity_type,
                 owner: (source.build)(db.clone(), settings.clone()),
+                channel: channel.clone(),
             })?;
         }
         *self = registry;
@@ -57,6 +68,7 @@ struct PublicationAudience {
     slug: &'static str,
     entity_type: &'static str,
     owner: Arc<dyn TenantSearchPublication>,
+    channel: Option<Arc<dyn ChannelPublicModuleReadPort>>,
 }
 
 #[async_trait]
@@ -73,18 +85,25 @@ impl SearchAudiencePolicyPort for PublicationAudience {
         &self,
         request: SearchAudienceRequest,
     ) -> Result<Vec<Uuid>, PortError> {
-        let context_matches = request.request_context.as_ref().is_some_and(|context| {
-            context.tenant_id == request.tenant_id
-                && request.auth.as_ref().is_none_or(|auth| {
-                    auth.tenant_id == request.tenant_id && context.user_id == Some(auth.user_id)
-                })
-        });
-        if request.tenant_id.is_nil() || !context_matches {
-            return Err(PortError::forbidden(
-                "search.publication.request_context_mismatch",
-                "Search requires matching tenant and actor context",
-            ));
-        }
+        let context = request
+            .request_context
+            .as_ref()
+            .filter(|context| {
+                !request.tenant_id.is_nil()
+                    && context.tenant_id == request.tenant_id
+                    && request.auth.as_ref().is_none_or(|auth| {
+                        auth.tenant_id == request.tenant_id && context.user_id == Some(auth.user_id)
+                    })
+            })
+            .ok_or_else(|| {
+                PortError::forbidden(
+                    "search.publication.request_context_mismatch",
+                    "Search requires matching tenant and actor context",
+                )
+            })?;
+        let Some(channel_id) = context.channel_id.filter(|id| !id.is_nil()) else {
+            return Ok(Vec::new());
+        };
 
         let ids = request
             .candidates
@@ -96,6 +115,34 @@ impl SearchAudiencePolicyPort for PublicationAudience {
             .collect::<Vec<_>>();
         if ids.is_empty() {
             return Ok(Vec::new());
+        }
+        let channel = self.channel.as_ref().ok_or_else(|| {
+            PortError::unavailable(
+                "search.publication.channel_reader_missing",
+                "Search publication requires the channel reader",
+            )
+        })?;
+        match channel
+            .is_public_module_available(
+                PortContext::new(
+                    request.tenant_id.to_string(),
+                    PortActor::service("search"),
+                    context.locale.clone(),
+                    context.correlation_id.clone(),
+                )
+                .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+                .with_deadline(Duration::from_secs(2)),
+                ReadChannelPublicModule {
+                    channel: ChannelPublicModuleSelector::Id(channel_id),
+                    module_slug: self.slug.into(),
+                },
+            )
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return Ok(Vec::new()),
+            Err(error) if error.kind == PortErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
         }
         self.owner
             .filter_published_ids(request.tenant_id, ids)

@@ -11,6 +11,7 @@ mod backend;
 pub(crate) mod cli;
 pub(crate) mod matrix;
 mod next_admin;
+mod next_storefront;
 mod options;
 mod persistence;
 mod preview;
@@ -30,8 +31,8 @@ use transaction::ScaffoldWorkspace;
     reason = "scaffold options re-exported for cli and test consumers"
 )]
 pub use options::{
-    default_title_from_slug, is_valid_slug, parse_options, print_scaffold_usage, ScaffoldOptions,
-    ScaffoldProfile, ScaffoldUi,
+    ScaffoldOptions, ScaffoldProfile, ScaffoldUi, default_title_from_slug, is_valid_slug,
+    parse_options, print_scaffold_usage,
 };
 
 pub(crate) fn scaffold_command(args: &[String]) -> Result<()> {
@@ -174,6 +175,15 @@ fn build_scaffold_plan(
             &plan,
         )?);
     }
+    if options.mounts_record_storefront() {
+        plan.extend(next_storefront::render(
+            root,
+            module_dir,
+            options,
+            pascal_name,
+            &plan,
+        )?);
+    }
 
     for change in registration::plan_module_registration(root, options, pascal_name)? {
         plan.push(PlannedFile {
@@ -267,13 +277,22 @@ fn scaffold_in_workspace(
     if options.ui != ScaffoldUi::None {
         if options.has_record_admin() {
             if options.mounts_record_admin() {
-                println!("  [FFA] Registering the record administration workspace in Leptos and Next Admin");
+                println!(
+                    "  [FFA] Registering the record administration workspace in Leptos and Next Admin"
+                );
             } else {
                 println!("  [FFA] Creating record administration packages for preview");
             }
         }
-        if options.ui.has_storefront() || options.admin_resource.is_none() {
-            println!("  [DRAFT FFA] Creating unmounted development skeletons for UI without an owner contract");
+        if options.mounts_record_storefront() {
+            println!("  [FFA] Registering the public record workspace in Leptos and Next.js");
+        }
+        if (options.ui.has_storefront() && !options.mounts_record_storefront())
+            || (options.ui.has_admin() && !options.has_record_admin())
+        {
+            println!(
+                "  [DRAFT FFA] Creating unmounted development skeletons for UI without an owner contract"
+            );
         }
     }
 
@@ -335,7 +354,7 @@ fn scaffold_in_workspace(
             );
             println!("  Next steps:");
             if options.entity.is_some() {
-                let graphql = if options.admin_resource.is_some() {
+                let graphql = if options.has_record_graphql() {
                     " --features graphql"
                 } else {
                     ""
@@ -368,8 +387,8 @@ fn scaffold_in_workspace(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_scaffold_plan, scaffold, PlannedFile, ScaffoldOptions, ScaffoldProfile,
-        ScaffoldTransaction, ScaffoldUi,
+        PlannedFile, ScaffoldOptions, ScaffoldProfile, ScaffoldTransaction, ScaffoldUi,
+        build_scaffold_plan, scaffold,
     };
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -495,10 +514,12 @@ mod tests {
         let index_change = plan.iter().find(|file| file.path == index).unwrap();
         assert!(!index_change.content.ends_with('\n'));
         assert!(index_change.content.contains("\r\n"));
-        assert!(index_change
-            .content
-            .split_inclusive('\n')
-            .all(|line| !line.ends_with('\n') || line.ends_with("\r\n")));
+        assert!(
+            index_change
+                .content
+                .split_inclusive('\n')
+                .all(|line| !line.ends_with('\n') || line.ends_with("\r\n"))
+        );
         let render = || {
             let mut output = Vec::new();
             super::scaffold_in_workspace(&root, &options, &mut output, |_, _| {
@@ -746,8 +767,10 @@ mod tests {
             assert!(register.contains(&format!("i18nKey: '{route}-{key}'")));
             assert!(!planned(&next_root.join(subpath).join("page.tsx")).is_empty());
             for catalog in super::next_admin::CATALOGS {
-                assert!(planned(&root.join(catalog))
-                    .contains(&format!("app-nav-{route}-{key} = {{ {route}-{key} }}")));
+                assert!(
+                    planned(&root.join(catalog))
+                        .contains(&format!("app-nav-{route}-{key} = {{ {route}-{key} }}"))
+                );
             }
         }
         assert!(planned(&next_root.join("layout.tsx")).contains(&format!("slug='{}'", opts.slug)));
@@ -760,16 +783,21 @@ mod tests {
         assert!(planned(&leptos.join("table.rs")).contains("<DataGrid"));
         assert!(planned(&leptos.join("settings.rs")).contains("client.save_settings("));
         let next_table = planned(&next_package.join("src/components/record-table.tsx"));
-        assert!(next_table
-            .contains("serverPagination={{ pageIndex: page.page - 1, pageSize: page.perPage }}"));
+        assert!(
+            next_table.contains(
+                "serverPagination={{ pageIndex: page.page - 1, pageSize: page.perPage }}"
+            )
+        );
         assert!(next_table.contains("totalItems={page.total}"));
         assert!(
             planned(&next_package.join("src/components/settings-form.tsx"))
                 .contains("mergeSettingsJson(snapshot.settings, {")
         );
         assert!(planned(&module_dir.join("rustok-module.toml")).contains("# show_record_id = "));
-        assert!(planned(&root.join(super::registration_toml::ADMIN_HOST))
-            .contains(&format!("{package}-admin/ssr")));
+        assert!(
+            planned(&root.join(super::registration_toml::ADMIN_HOST))
+                .contains(&format!("{package}-admin/ssr"))
+        );
         assert!(!module_dir.exists());
     }
 
@@ -1017,9 +1045,11 @@ mod tests {
         let parsed: toml::Value = toml::from_str(planned).unwrap();
         assert!(parsed["modules"].get("example").is_some());
         assert!(parsed["modules"].get("some_example").is_some());
-        assert!(!fs::read_to_string(manifest)
-            .unwrap()
-            .contains("crate = \"rustok-example\""));
+        assert!(
+            !fs::read_to_string(manifest)
+                .unwrap()
+                .contains("crate = \"rustok-example\"")
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1415,18 +1445,70 @@ mod tests {
     }
 
     #[test]
-    fn draft_next_admin_package_does_not_claim_a_dashboard_route() {
+    fn dual_record_plan_rejects_an_occupied_admin_route() {
         let root = temp_root();
         copy_record_admin_inputs(&root);
         let route = root.join("apps/next-admin/src/app/dashboard/example");
         fs::create_dir_all(&route).unwrap();
         let module = root.join("crates/modules/rustok-example");
         let request = record_admin_options(ScaffoldUi::Dual);
+        let error = build_scaffold_plan(&root, &module, &request, "Example").unwrap_err();
+        assert!(error.to_string().contains(&route.display().to_string()));
+        assert!(!module.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn persisted_dual_workspace_mounts_each_storefront_with_the_shared_owner_documents() {
+        use super::{next_storefront, registration_toml::STOREFRONT_HOST};
+
+        let root = temp_root();
+        copy_record_admin_inputs(&root);
+        let workspace = crate::manifest_io::workspace_root();
+        for path in [next_storefront::PACKAGES, next_storefront::ROUTES] {
+            fs::create_dir_all(root.join(path)).unwrap();
+        }
+        for file in [
+            STOREFRONT_HOST,
+            next_storefront::HOST_CONFIG,
+            next_storefront::HOST_REGISTRY,
+        ]
+        .into_iter()
+        .chain(next_storefront::CATALOGS)
+        {
+            let destination = root.join(file);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::copy(workspace.join(file), destination).unwrap();
+        }
+
+        let module = root.join("crates/modules/rustok-example");
+        let request = record_admin_options(ScaffoldUi::Dual);
         let plan = build_scaffold_plan(&root, &module, &request, "Example").unwrap();
-        assert!(plan
-            .iter()
-            .any(|file| file.path == root.join("apps/next-admin/packages/example/package.json")));
-        assert!(!plan.iter().any(|file| file.path.starts_with(&route)));
+        let source = |path: &Path| {
+            plan.iter()
+                .find(|file| file.path == path)
+                .unwrap()
+                .content
+                .as_str()
+        };
+        let manifest = source(&module.join("rustok-module.toml"));
+        assert!(manifest.contains("ui_classification = \"dual_surface\""));
+        assert!(manifest.contains("[provides.admin_ui]"));
+        assert!(manifest.contains("[provides.storefront_ui]"));
+        assert!(source(&root.join(STOREFRONT_HOST)).contains("rustok-example-storefront/ssr"));
+        let operations = source(
+            &root
+                .join(next_storefront::PACKAGES)
+                .join("example/src/operations.ts"),
+        );
+        for contract in ["storefront_records", "storefront_record"] {
+            let document = source(&module.join(format!("contracts/graphql/{contract}.graphql")));
+            assert!(operations.contains(&serde_json::to_string(document).unwrap()));
+        }
+        assert!(
+            source(&root.join(next_storefront::ROUTES).join("example/page.tsx"))
+                .contains("@rustok/example-frontend")
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1472,10 +1554,12 @@ mod tests {
     fn database_requests_fail_even_in_preview_mode() {
         let mut request = options();
         request.with_db = true;
-        assert!(scaffold(&request, std::io::sink())
-            .unwrap_err()
-            .to_string()
-            .contains("--with-db"));
+        assert!(
+            scaffold(&request, std::io::sink())
+                .unwrap_err()
+                .to_string()
+                .contains("--with-db")
+        );
     }
 
     #[test]
@@ -1485,9 +1569,11 @@ mod tests {
             request.ui = mode;
             let planned = super::ui::render_ui_templates(&request, "Example");
             assert!(!planned.is_empty());
-            assert!(planned
-                .iter()
-                .any(|(path, _)| path.ends_with("src/ui/leptos/mod.rs")));
+            assert!(
+                planned
+                    .iter()
+                    .any(|(path, _)| path.ends_with("src/ui/leptos/mod.rs"))
+            );
             assert!(
                 scaffold(&request, std::io::sink()).is_ok(),
                 "dry-run must preview every UI mode"

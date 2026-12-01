@@ -54,7 +54,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
     };
     matrix.run(&scratch.root)?;
     println!(
-        "Scaffold matrix passed for all four modes, localized storage, record admin and the module-local CLI."
+        "Scaffold matrix passed for all four modes, localized storage, admin and storefront packages, and the module-local CLI."
     );
     Ok(())
 }
@@ -124,7 +124,7 @@ impl Matrix {
             "--admin-resource",
             "Posts",
             "--ui",
-            "admin",
+            "dual",
         ])?;
 
         self.attach_cli(scratch)?;
@@ -148,6 +148,7 @@ impl Matrix {
             "rustok-scaffold-matrix-dual-admin",
             "rustok-scaffold-matrix-dual-storefront",
             "rustok-scaffold-matrix-localized-admin",
+            "rustok-scaffold-matrix-localized-storefront",
         ];
         let mut packages = Vec::new();
         for package in owner_packages.into_iter().chain(ui_packages) {
@@ -181,13 +182,15 @@ impl Matrix {
             self.cargo("test", &args)?;
         }
         for feature in ["csr", "hydrate"] {
-            println!("Building the generated record workspace with the {feature} profile on WASM");
+            println!("Building the generated admin and storefront with the {feature} profile on WASM");
             self.cargo(
                 "build",
                 &[
                     "--locked",
                     "-p",
                     "rustok-scaffold-matrix-localized-admin",
+                    "-p",
+                    "rustok-scaffold-matrix-localized-storefront",
                     "--features",
                     feature,
                     "--target",
