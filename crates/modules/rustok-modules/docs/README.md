@@ -1188,6 +1188,9 @@ backends. PostgreSQL rejects active RLS on these internal tables and checks
 UPDATE/INSERT RETURNING against the expected successor. SQLite checks affected
 rows and required row existence under the writer. Cutover rejects missing or
 invalid witnesses for extant releases; it cannot reconstruct missed history.
+The canonical activation owner also checks its reservation result: PostgreSQL
+must affect exactly one row, and SQLite accepts zero only if the exact fence
+already exists. A suppressed reservation is not successful admission.
 Migration 000107 closes a remaining bypass at the activation fence itself:
 platform row birth and updates also try the same PostgreSQL advisory gate,
 including direct SQL, before a conflicting unique-key insert can wait.

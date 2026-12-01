@@ -257,6 +257,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sqlite_activation_owner_requires_an_existing_or_new_fence() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        setup(&SchemaManager::new(&db)).await;
+        Migration.up(&SchemaManager::new(&db)).await.unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER suppress_effect BEFORE INSERT ON module_artifact_activation_locks
+             BEGIN SELECT RAISE(IGNORE); END"
+        ).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        crate::installation::acquire_artifact_activation_lock(
+            &tx, &crate::ModuleInstallationScope::Platform, "sample",
+        ).await.unwrap();
+        assert!(crate::installation::acquire_artifact_activation_lock(
+            &tx, &crate::ModuleInstallationScope::Platform, "fresh",
+        ).await.is_err());
+        tx.rollback().await.unwrap();
+        assert_original(&db).await;
+    }
+
+    #[tokio::test]
     async fn sqlite_missing_release_witness_blocks_cutover_without_reseed() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         setup(&SchemaManager::new(&db)).await;
@@ -309,6 +329,25 @@ mod tests {
             let verify = transaction(&db, &schema).await;
             assert_original(&verify).await;
             verify.execute_unprepared(&format!("DROP TRIGGER suppress_effect ON {table}")).await.unwrap();
+            verify.commit().await.unwrap();
+        }
+        // The canonical activation lock helper must not claim success
+        // when either first insertion or an existing-row UPSERT is suppressed.
+        for (event, slug) in [("INSERT", "fresh"), ("UPDATE", "sample")] {
+            let tx = transaction(&db, &schema).await;
+            tx.execute_unprepared(&format!(
+                "CREATE TRIGGER suppress_effect BEFORE {event} ON module_artifact_activation_locks
+                 FOR EACH ROW EXECUTE FUNCTION suppress_effect()"
+            )).await.unwrap();
+            tx.commit().await.unwrap();
+            let tx = transaction(&db, &schema).await;
+            assert!(crate::installation::acquire_artifact_activation_lock(
+                &tx, &crate::ModuleInstallationScope::Platform, slug,
+            ).await.is_err());
+            tx.rollback().await.unwrap();
+            let verify = transaction(&db, &schema).await;
+            assert_original(&verify).await;
+            verify.execute_unprepared("DROP TRIGGER suppress_effect ON module_artifact_activation_locks").await.unwrap();
             verify.commit().await.unwrap();
         }
         let tx = transaction(&db, &schema).await;

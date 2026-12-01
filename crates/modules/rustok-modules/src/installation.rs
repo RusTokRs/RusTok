@@ -7366,15 +7366,35 @@ pub(crate) async fn acquire_artifact_activation_lock<C: ConnectionTrait>(
             (SELECT 1 FROM module_artifact_activation_locks \
              WHERE scope_kind = ?1 AND scope_tenant_key = ?2 AND slug = ?3)",
     };
-    connection
+    let result = connection
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             sql,
-            vec![scope_kind.into(), scope_tenant_key.into(), slug.into()],
+            vec![scope_kind.into(), scope_tenant_key.clone().into(), slug.into()],
         ))
         .await
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-    Ok(())
+    match (backend, result.rows_affected()) {
+        (_, 1) => Ok(()),
+        (SupportedBackend::Sqlite, 0) => {
+            // Zero is legitimate only when the exact fence already exists.
+            // A suppressed first insert must never authorize a missing fence.
+            let existing = connection.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                "SELECT 1 AS present FROM module_artifact_activation_locks \
+                 WHERE scope_kind = ?1 AND scope_tenant_key = ?2 AND slug = ?3",
+                vec![scope_kind.into(), scope_tenant_key.into(), slug.into()],
+            )).await.map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            if existing.is_some() {
+                Ok(())
+            } else {
+                Err(ModuleInstallationError::Store("artifact activation fence was not created".into()))
+            }
+        }
+        // PostgreSQL's UPSERT must insert or update exactly one row. A
+        // suppressed UPDATE is not equivalent to successful reservation.
+        _ => Err(ModuleInstallationError::Store("artifact activation fence was not acquired".into())),
+    }
 }
 
 /// A host-only continuity fence for effective selection. Installation and
