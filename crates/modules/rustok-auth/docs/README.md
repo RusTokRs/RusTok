@@ -1110,6 +1110,20 @@ commit. Existing proof-bound refresh recovery remains a separate fresh
 request; this does not add general idempotency or resolve a lost COMMIT
 acknowledgement. Source regression for error classification is unrun.
 
+## Cookie session transport admission
+
+All four cookie-session POST operations (login, register, refresh and logout)
+require exactly one `x-rustok-session-request: 1` marker. This extends the
+existing refresh/logout CSRF barrier to session establishment and replacement;
+the browser must still respect same-origin/CORS policy. Explicit JSON bearer
+REST and GraphQL are unchanged. The Leptos cookie adapter and Next admin
+server-side session creation send the marker. Upgrade cookie clients together
+with the server; older clients without the marker receive a bad request.
+Native cookie transport disables redirects before any redirected request is
+sent; invite acceptance shares that transport, including the browser
+SameOrigin/NoStore/redirect-error policy. Source redirect regression covers
+302, 307 and 308, unrun.
+
 ## Account recovery revision
 
 Password reset, email verification and successful email change re-read the
