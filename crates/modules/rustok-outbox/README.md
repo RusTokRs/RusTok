@@ -199,10 +199,12 @@ separate, unverified boundary.
 The fresh sealed transaction-only helper and server acknowledged-local target are source-wired
 for Inventory reservation invalidations. They reuse canonical `sys_events` and the existing
 relay retry/DLQ policy, not a new bus/queue. Under Iggy-first delivery a local failure may resend
-the same identity remotely; publication is not persistent remote consumption/ACK. Current scoped
-Rust/backend/real relay/Iggy/restart/DLQ evidence remains open. See the
-[API](CRATE_API.md#fresh-sealed-facts-and-local-acknowledgement-2026-11-01-source-only) and
-[Inventory source packet](../rustok-inventory/contracts/evidence/reservation-events-source.json).
+the same identity remotely; publication is not persistent remote consumption/ACK. The Social
+Graph Index consumer now registers its exact event type before opening its Iggy group and commits
+the Index inbox/projection with an exact tenant/type/payload Outbox ACK. Its decoded DLQ receipt
+and ACK also commit together before the exact cursor ACK. This is one owner integration, not a
+global bridge: other remote consumers still need review. Raw deserialization poison without a
+candidate envelope cannot release the Social Graph hold and remains retained for reconciliation.
 
 ## Database clock authority
 
