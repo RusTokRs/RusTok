@@ -84,7 +84,7 @@ BEGIN
         RETURN OLD;
     END IF;
     RETURN NULL;
-END; $;
+END; $$;
 
 CREATE TRIGGER rbac_role_natural_identity_insert
 BEFORE INSERT ON roles FOR EACH ROW
@@ -103,6 +103,7 @@ EXECUTE FUNCTION rbac_guard_role_lifecycle();
 CREATE FUNCTION rbac_reject_static_parent_truncate() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     RAISE EXCEPTION 'RBAC static parent history requires row-level mutation' USING ERRCODE = '23514';
+    RETURN NULL;
 END; $$;
 CREATE TRIGGER zz_rbac_role_no_truncate
 BEFORE TRUNCATE ON roles FOR EACH STATEMENT
@@ -119,9 +120,9 @@ BEGIN
     SELECT RAISE(ABORT, 'RBAC super administrator identity is reserved')
       WHERE lower(NEW.slug) = 'super_admin'
         AND (NEW.slug <> 'super_admin' OR NEW.is_system IS NOT 1);
-    -- RAISE(IGNORE) runs before the outer REPLACE conflict action, so the
-    -- existing parent and all of its children remain untouched.
-    SELECT RAISE(IGNORE)
+    -- Explicit ABORT overrides the caller's REPLACE/IGNORE policy and rolls
+    -- back the entire multi-row statement before any parent can be deleted.
+    SELECT RAISE(ABORT, 'RBAC role natural identity already exists')
       WHERE EXISTS (
         SELECT 1 FROM roles
         WHERE tenant_id IS NEW.tenant_id AND slug IS NEW.slug
@@ -138,7 +139,7 @@ WHEN EXISTS (
       AND id IS NOT NEW.id
 )
 BEGIN
-    SELECT RAISE(IGNORE);
+    SELECT RAISE(ABORT, 'RBAC permission natural identity already exists');
 END;
 
 CREATE TRIGGER rbac_role_lifecycle_update
@@ -301,19 +302,27 @@ mod tests {
         assert!(db.execute_unprepared("UPDATE roles SET slug = 'super_admin' WHERE slug = 'custom'").await.is_err());
         assert!(db.execute_unprepared("UPDATE OR REPLACE roles SET slug = 'admin' WHERE slug = 'custom'").await.is_err());
 
-        db.execute_unprepared(&format!(
+        assert!(db.execute_unprepared(&format!(
             "INSERT OR REPLACE INTO roles VALUES ('replacement','{TENANT}','Replacement','super_admin',1)"
-        )).await.unwrap();
-        db.execute_unprepared(&format!(
+        )).await.is_err());
+        assert!(db.execute_unprepared(&format!(
             "INSERT OR REPLACE INTO roles VALUES ('replacement-editor','{TENANT}','Replacement','editor',0)"
-        )).await.unwrap();
+        )).await.is_err());
+        // A conflict late in a multi-row REPLACE aborts the whole statement;
+        // it must not leave the earlier valid row partially inserted.
+        assert!(db.execute_unprepared(&format!(
+            "INSERT OR REPLACE INTO roles VALUES
+                ('batch-before','{TENANT}','Batch before','batch_before',0),
+                ('replacement-editor','{TENANT}','Replacement','editor',0)"
+        )).await.is_err());
+        assert_eq!(count(&db, "SELECT COUNT(*) AS count FROM roles WHERE slug = 'batch_before'").await, 0);
         assert_eq!(count(&db, &format!("SELECT COUNT(*) AS count FROM roles WHERE id = '{SUPER}'")).await, 1);
         assert_eq!(count(&db, &format!("SELECT COUNT(*) AS count FROM roles WHERE id = '{EDITOR}'")).await, 1);
         assert_eq!(count(&db, &format!("SELECT COUNT(*) AS count FROM user_roles WHERE role_id = '{EDITOR}'")).await, 1);
 
-        db.execute_unprepared(&format!(
+        assert!(db.execute_unprepared(&format!(
             "INSERT OR REPLACE INTO permissions VALUES ('replacement-permission','{TENANT}','posts','read')"
-        )).await.unwrap();
+        )).await.is_err());
         assert_eq!(count(&db, &format!("SELECT COUNT(*) AS count FROM permissions WHERE id = '{PERMISSION}'")).await, 1);
         assert_eq!(count(&db, &format!("SELECT COUNT(*) AS count FROM role_permissions WHERE id = '{GRANT}'")).await, 1);
 

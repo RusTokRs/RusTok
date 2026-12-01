@@ -581,7 +581,25 @@ impl RbacMutation {
                             "A role with slug '{slug}' already exists in this tenant"
                         )).into());
                     }
-                    Err(error) => return Err(error.into()),
+                    Err(error) => {
+                        // SQLite's natural-key guard uses ABORT (not IGNORE)
+                        // to preserve multi-row statement atomicity. A row
+                        // inserted by a concurrent creator is the same public
+                        // conflict as a unique-index violation.
+                        let existing = tx
+                            .query_one_raw(prepare_statement(
+                                backend,
+                                check_sql,
+                                vec![tenant.id.into(), slug.clone().into()],
+                            ))
+                            .await?;
+                        if existing.is_some() {
+                            return Err(<FieldError as GraphQLError>::bad_user_input(&format!(
+                                "A role with slug '{slug}' already exists in this tenant"
+                            )).into());
+                        }
+                        return Err(error.into());
+                    },
                 };
                 if inserted.rows_affected() != 1 {
                     // The database's natural-identity guard may deliberately

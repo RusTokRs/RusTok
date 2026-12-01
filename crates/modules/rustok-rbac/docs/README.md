@@ -913,9 +913,9 @@ A role cannot be deleted while any user membership remains; the canonical
 deletable, including seeded defaults. Role updates cannot replace another row
 through SQLite `UPDATE OR REPLACE`.
 
-SQLite `INSERT OR REPLACE` and PostgreSQL conflict-upsert attempts cannot
-replace an existing role or permission natural key with a different UUID.
-The insert becomes a no-op, allowing bootstrap's existing winner-readback
-contract to reuse the canonical row. Explicit deletion followed by a separate
+SQLite `INSERT OR REPLACE` conflicts abort the entire statement before a
+parent can be deleted; PostgreSQL's BEFORE INSERT guard declines the conflicting
+row. Bootstrap re-reads the canonical winner after the SQLite statement
+conflict or PostgreSQL no-op. Explicit deletion followed by a separate
 new insert remains a distinct operation; permission deletion continues to
 cascade grant removal through the existing revision and generation triggers.

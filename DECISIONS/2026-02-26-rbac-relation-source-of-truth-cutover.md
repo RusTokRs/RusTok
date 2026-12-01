@@ -54,11 +54,12 @@ host, while `apps/server` is limited to adapter/wiring responsibilities.
      and custom roles alike — can be edited within the actor's authority
      ceiling and deleted while unassigned.
    - Role and permission natural-key inserts cannot silently replace an
-     existing parent with a different UUID. SQLite REPLACE and PostgreSQL
-     conflict-upsert attempts become no-ops; exact same-ID reuse remains
-     rejected by the permanent identity witnesses. An explicit delete and
-     later insert is a separate operation governed by the role deletion and
-     grant-revision contracts.
+     existing parent with a different UUID. SQLite aborts the entire
+     conflicting statement before REPLACE can delete the parent; PostgreSQL's
+     BEFORE INSERT guard returns no row. Exact same-ID reuse remains rejected
+     by the permanent identity witnesses. An explicit delete and later insert
+     is a separate operation governed by the role deletion and grant-revision
+     contracts.
 
 4. **Module-first boundary is mandatory.**
    - `rustok-rbac` owns evaluator/runtime semantics.

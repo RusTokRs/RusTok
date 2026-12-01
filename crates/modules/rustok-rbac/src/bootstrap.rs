@@ -420,7 +420,7 @@ where
             self.fence_tenant_parent(tenant_id).await?;
         }
         let proposed_id = rustok_core::generate_id();
-        self.execute(
+        let insert = self.execute(
             "INSERT INTO roles (id, tenant_id, name, slug, description, is_system) VALUES ({id}, {tenant}, {name}, {slug}, NULL, TRUE) ON CONFLICT (tenant_id, slug) DO NOTHING",
             vec![
                 proposed_id.into(),
@@ -428,8 +428,19 @@ where
                 slug.clone().into(),
                 slug.clone().into(),
             ],
-        )
-        .await?;
+        ).await;
+        if let Err(error) = insert {
+            // SQLite aborts a conflicting natural-key statement before
+            // REPLACE can delete the current role. Re-read the winner in the
+            // still-usable transaction; unrelated failures remain failures.
+            if let Some((id, is_system)) = self.find_role(tenant_id, &slug).await? {
+                return Ok(EnsuredRole {
+                    id: validate_builtin_role(tenant_id, &slug, id, is_system)?,
+                    created: false,
+                });
+            }
+            return Err(error);
+        }
 
         let (id, is_system) = self
             .find_role(tenant_id, &slug)
@@ -518,7 +529,7 @@ where
         if backend == DbBackend::Postgres {
             self.fence_tenant_parent(tenant_id).await?;
         }
-        self.execute(
+        let insert = self.execute(
             "INSERT INTO permissions (id, tenant_id, resource, action, description) VALUES ({id}, {tenant}, {resource}, {action}, NULL) ON CONFLICT (tenant_id, resource, action) DO NOTHING",
             vec![
                 rustok_core::generate_id().into(),
@@ -526,8 +537,18 @@ where
                 resource.clone().into(),
                 action.clone().into(),
             ],
-        )
-        .await?;
+        ).await;
+        if let Err(error) = insert {
+            // SQLite's ABORT guard prevents hidden parent replacement. A
+            // canonical concurrent winner is still reusable after readback.
+            if let Some(id) = self.query_id(
+                select,
+                vec![tenant_id.into(), resource.clone().into(), action.clone().into()],
+            ).await? {
+                return Ok(id);
+            }
+            return Err(error);
+        }
 
         self.query_id(
             select,

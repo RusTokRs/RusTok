@@ -26,9 +26,9 @@ not live authority or a global generation, and cannot reconstruct identities
 deleted before cutover. Migration `m20261201_000243_guard_static_parent_identity` closes the
 natural-key replacement gap for both roles and permissions: an INSERT that
 would replace an existing (tenant, slug) or (tenant, resource, action) row
-with a different UUID is suppressed before SQLite REPLACE can delete the
-existing parent; PostgreSQL's BEFORE INSERT guard returns no row for the same
-case. Exact same-ID replacement remains rejected by the permanent UUID
+with a different UUID aborts the entire SQLite statement before REPLACE can
+delete the existing parent; PostgreSQL's BEFORE INSERT guard returns no row
+for the same case. Exact same-ID replacement remains rejected by the permanent UUID
 witness. Role UPDATE OR REPLACE collisions are rejected. Direct role deletion
 is rejected while any user membership exists, and the canonical
 `super_admin` role is never deletable or re-keyable by ordinary DML.
