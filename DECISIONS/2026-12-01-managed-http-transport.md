@@ -23,7 +23,7 @@ ConnectInfo is derived exclusively from the accepted peer address. Socket
 permits follow the IO object into upgrades. Configured first-request and HTTP/1
 header timers bound slow initial requests. Stop admission before graceful
 connection drain; abort and bounded-join remaining transport tasks after expiry.
-Report expiry as a host error. Preserve separate GraphQL upgrade and worker
+Report expiry as a host error. Preserve separate WebSocket upgrade and worker
 drains and the original JWT supervisor failure if both fail.
 
 ## Sources of truth and ownership
@@ -67,8 +67,8 @@ ordering is retained after HTTP drain.
 Malformed explicit transport settings fail startup. Accept errors retry with
 bounded backoff. Shutdown timeout aborts remaining transport tasks and reports
 a failure; a separate abort-join deadline bounds waiting for cooperative tasks.
-A non-yielding task cannot be guaranteed to stop. Upgraded GraphQL sockets use
-their existing close and reservation drain, not the ordinary HTTP deadline.
+A non-yielding task cannot be guaranteed to stop. Upgraded GraphQL and build-stream sockets use
+the shared close and reservation drain, not the ordinary HTTP deadline.
 
 ## Migration and cutover
 
@@ -87,7 +87,8 @@ ownership.
 
 Verify socket admission/release, incomplete initial headers, real HTTP peer
 identity, graceful completion, forced drain, HTTP/2 stream lifecycle and
-GraphQL upgrade compatibility. Focused regression sources are added; local
+GraphQL and build-stream upgrade compatibility, including shutdown admission
+and drain. Focused regression sources are added; local
 compilation, runtime and ADR gates remain pending.
 
 ## Consequences

@@ -281,8 +281,8 @@ covers subsequent requests. Transport shutdown stops accepting, closes the
 listener, requests graceful shutdown on existing connections and waits for
 the configured drain budget. At expiry it aborts remaining transport tasks
 and joins them within a separate two-second grace; deadline expiry is an
-error rather than clean shutdown. GraphQL upgrades retain their separate
-WebSocket shutdown contract. See the [transport ADR](../../../DECISIONS/2026-12-01-managed-http-transport.md)
+error rather than clean shutdown. GraphQL and build-stream upgrades retain
+their separate WebSocket shutdown contract. See the [transport ADR](../../../DECISIONS/2026-12-01-managed-http-transport.md)
 and [configuration reference](../../../docs/operations/configuration-reference.md#2-server--network-configuration).
 HTTP/2 extended CONNECT negotiation matches Axum's transport setting; the
 application's existing route methods and authorization are unchanged.
@@ -308,12 +308,15 @@ described above. The previous streaming regression sources remain unrun.
 ## HTTP and GraphQL WebSocket shutdown
 
 Axum graceful shutdown publishes a separate runtime-local HTTP shutdown
-signal. Readiness fails and new GraphQL WebSocket upgrades are rejected.
-Ordinary accepted HTTP requests retain access to the live worker runtime.
-An upgrade reserves a read guard before its response; completion, cancellation
-or failed upgrade releases it. Shutdown interrupts pending protocol work
-and attempts a bounded 1001 close. The inbound forwarder is joined on
-normal exit and aborted on cancellation.
+signal. Readiness fails and new GraphQL and build-stream WebSocket upgrades
+are rejected with HTTP 503. Ordinary accepted HTTP requests retain access
+to the live worker runtime.
+Both upgrade handlers reserve a read guard before the response; completion,
+cancellation or failed upgrade releases it. Shutdown interrupts pending
+protocol work, including build-stream authorization revalidation and event
+delivery, and attempts a bounded 1001 close. The GraphQL inbound forwarder
+is joined on normal exit and aborted on cancellation. Build-stream shutdown
+and post-stop admission regression sources are authored but unrun.
 
 Before draining producer handles, runtime shutdown closes upgrade admission
 and waits up to six seconds for reserved connections. Timeout is diagnosed
