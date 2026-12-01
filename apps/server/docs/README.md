@@ -1,5 +1,21 @@
 # Documentation: `apps/server`
 
+## Channel resolution in-flight invalidation fence
+
+HTTP and deferred GraphQL WebSocket resolution recheck the runtime-local
+tenant cache version after every awaited lookup, including negative results
+and direct owner resolution. If the version changes, or a cache-backed lookup
+loses its healthy invalidation listener, the result is discarded and retried.
+Three unsuccessful stabilization attempts return 503 rather than publish an
+obsolete context. This fences invalidations observed locally during resolution;
+it is not a transaction-bound authorization fence or protection from a
+durable generation change not yet observed by this replica. The existing
+owner policy order, valid-but-unmatched fallback, and artifact transaction
+generation authority remain unchanged. Explicit query channel values now
+require valid percent escapes and UTF-8; unrelated query parameters and
+well-formed form decoding retain their existing contract. Regression sources
+cover in-flight invalidation, bounded failure and malformed selectors; unrun.
+
 ## Request authority and tenant transport parity
 
 The canonical HTTP edge validates direct request authority before CORS or

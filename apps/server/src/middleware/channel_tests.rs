@@ -367,6 +367,22 @@ fn decodes_percent_encoded_query_channel_slug() {
 }
 
 #[test]
+fn rejects_malformed_channel_query_encoding_without_affecting_unrelated_parameters() {
+    for query in ["channel=%", "channel=%2", "channel=%GG", "channel=%FF", "channel=%C3%28",
+        "channel=valid&channel=%FF", "%63hannel=%FF"] {
+        assert_eq!(channel_slug_from_query(Some(query)), Err(axum::http::StatusCode::BAD_REQUEST));
+    }
+    assert_eq!(
+        channel_slug_from_query(Some("other=%FF&%63hannel=web%2Dstore")),
+        Ok(Some("web-store".to_string())),
+    );
+    assert_eq!(
+        channel_slug_from_query(Some("channel=mobile+app")),
+        Ok(Some("mobile app".to_string())),
+    );
+}
+
+#[test]
 fn cache_key_canonicalizes_equivalent_hosts() {
     let tenant_id = Uuid::new_v4();
     let base = build_request_facts(
