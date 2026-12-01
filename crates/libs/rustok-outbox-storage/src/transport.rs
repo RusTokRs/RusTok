@@ -119,7 +119,7 @@ impl OutboxTransport {
             ));
         }
 
-        let stored = entity::Entity::find_by_id(envelope_id)
+        let stored = publication_replay_query(txn.get_database_backend(), envelope_id)
             .one(txn)
             .await
             .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?
@@ -294,6 +294,19 @@ async fn reserve_publication_relations(txn: &impl ConnectionTrait) -> Result<()>
     Ok(())
 }
 
+// A conflicting INSERT does not itself pin the winning row for the rest
+// of the transaction. Protect that immutable identity against retention
+// until the owner commits, without waiting behind a concurrent row owner.
+fn publication_replay_query(backend: DbBackend, event_id: Uuid) -> sea_orm::Select<entity::Entity> {
+    let query = entity::Entity::find_by_id(event_id);
+    if backend == DbBackend::Postgres {
+        query.lock_with_behavior(LockType::KeyShare, LockBehavior::Nowait)
+    } else {
+        // Canonical SQLite publication already reserves the writer.
+        query
+    }
+}
+
 // Unconditional publication is not write-once replay. A suppressed/zero-row insert
 // cannot acknowledge an owner mutation whose required event was never persisted.
 fn require_inserted_event(affected: u64) -> Result<()> {
@@ -445,7 +458,7 @@ impl EventTransport for OutboxTransport {
             )));
         }
 
-        let stored = entity::Entity::find_by_id(envelope_id)
+        let stored = publication_replay_query(txn.get_database_backend(), envelope_id)
             .one(&txn)
             .await?
             .ok_or_else(|| Error::NotFound(format!("sys_event {envelope_id}")))?;
@@ -618,6 +631,22 @@ mod tests {
     use super::{
         OutboxTransport, require_inserted_event, same_contract_publication, same_root_publication,
     };
+
+    #[test]
+    fn publication_replay_pins_postgres_source_without_waiting() {
+        use sea_orm::{DbBackend, QueryTrait};
+
+        let id = Uuid::new_v4();
+        let postgres = super::publication_replay_query(DbBackend::Postgres, id)
+            .build(DbBackend::Postgres)
+            .to_string();
+        assert!(postgres.contains("FOR KEY SHARE NOWAIT"), "{postgres}");
+
+        let sqlite = super::publication_replay_query(DbBackend::Sqlite, id)
+            .build(DbBackend::Sqlite)
+            .to_string();
+        assert!(!sqlite.contains("FOR KEY SHARE"), "{sqlite}");
+    }
 
     #[test]
     fn unconditional_publication_rejects_zero_or_multiple_inserted_rows() {
