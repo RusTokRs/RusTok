@@ -995,6 +995,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bootstrap_reuses_role_and_permission_winners_after_sqlite_parent_conflict() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let role_winner = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA recursive_triggers = OFF;
+             CREATE TABLE users (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL);
+             CREATE TABLE roles (
+                 id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, name TEXT,
+                 slug TEXT, description TEXT, is_system BOOLEAN,
+                 UNIQUE (tenant_id, slug)
+             );
+             CREATE TABLE permissions (
+                 id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, resource TEXT,
+                 action TEXT, description TEXT,
+                 UNIQUE (tenant_id, resource, action)
+             );
+             CREATE TABLE user_roles (
+                 id BLOB PRIMARY KEY, user_id BLOB NOT NULL, role_id BLOB NOT NULL,
+                 UNIQUE (user_id, role_id)
+             );
+             CREATE TABLE role_permissions (
+                 id BLOB PRIMARY KEY, role_id BLOB NOT NULL, permission_id BLOB NOT NULL,
+                 UNIQUE (role_id, permission_id)
+             );
+             INSERT INTO users VALUES (X'{user}', X'{tenant}');",
+            user = user.simple(), tenant = tenant.simple(),
+        )).await.unwrap();
+
+        // Simulate a competing writer winning the natural key between the
+        // owner's initial lookup and INSERT. FAIL preserves the winner row
+        // while aborting the losing statement; the owner must read it back.
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER simulate_role_winner
+             BEFORE INSERT ON roles WHEN NEW.slug = 'manager'
+             BEGIN
+                 INSERT INTO roles (id, tenant_id, name, slug, description, is_system)
+                 VALUES (X'{role_winner}', NEW.tenant_id, NEW.name, NEW.slug,
+                         NEW.description, NEW.is_system);
+                 SELECT RAISE(FAIL, 'simulated concurrent role winner');
+             END;
+             CREATE TRIGGER simulate_permission_winner
+             BEFORE INSERT ON permissions
+             BEGIN
+                 INSERT INTO permissions (id, tenant_id, resource, action, description)
+                 VALUES (randomblob(16), NEW.tenant_id, NEW.resource, NEW.action, NEW.description);
+                 SELECT RAISE(FAIL, 'simulated concurrent permission winner');
+             END;"
+        )).await.unwrap();
+
+        RbacRoleAssignmentDbWriter::assign_role_permissions(
+            &db, tenant, user, UserRole::Manager,
+        ).await.unwrap();
+
+        let (persisted_role, is_system) = ConnectionRoleAssignmentWriter { db: &db }
+            .find_role(tenant, "manager").await.unwrap().unwrap();
+        assert_eq!(persisted_role, role_winner);
+        assert!(is_system);
+
+        let memberships: i64 = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM user_roles WHERE user_id = ?1",
+            vec![user.into()],
+        )).await.unwrap().unwrap().try_get("", "count").unwrap();
+        let permissions: i64 = db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM permissions".to_string(),
+        )).await.unwrap().unwrap().try_get("", "count").unwrap();
+        let grants: i64 = db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM role_permissions".to_string(),
+        )).await.unwrap().unwrap().try_get("", "count").unwrap();
+
+        assert_eq!(memberships, 1);
+        assert!(permissions > 0);
+        assert_eq!(grants, permissions);
+    }
+
+    #[tokio::test]
     async fn assign_role_rejects_nil_tenant_or_user() {
         use super::*;
         use rustok_core::UserRole;
