@@ -53,13 +53,24 @@ establish complete global lock-order freedom.
 
 ### Unique monotonic generation allocation
 
-Eight independent transactions reserve and commit RBAC invalidation generations
-concurrently through
+Eight independent transactions attempt to reserve and commit RBAC invalidation
+generations concurrently through
 `rustok_rbac::reserve_permission_invalidation_generation`.
+Typed NOWAIT conflicts roll back the entire transaction. Once the concurrent
+wave settles, each rejected reservation receives one fresh uncontended
+transaction. No commit error is retried.
 
-The retained execution must prove that the returned values are unique,
-contiguous and equal to the durable committed range immediately following the
-starting generation.
+The execution must prove that rejected attempts consume no generation and that
+the eight committed values are unique, contiguous and equal to the durable
+committed range immediately following the starting generation.
+
+### Explicit reservation visibility (source only)
+
+A transactional non-owner PostgreSQL role with a permissive RLS policy can
+read the singleton but cannot reserve its successor while RLS is active.
+After rollback removes the policy and temporary role, an unrestricted fresh
+transaction advances exactly once. Requires role creation privileges; source
+regression has not been executed.
 
 ## Fixture ownership
 

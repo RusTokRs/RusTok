@@ -277,16 +277,50 @@ async fn concurrent_generation_reservations_are_unique_contiguous_and_committed(
             tasks.push(tokio::spawn(async move {
                 barrier.wait().await;
                 let transaction = db.begin().await?;
-                let generation =
-                    rustok_rbac::reserve_permission_invalidation_generation(&transaction).await?;
-                transaction.commit().await?;
-                Ok::<u64, Box<dyn std::error::Error + Send + Sync>>(generation)
+                use rustok_core::resilience::retry::PostgresTransactionConflict;
+                use rustok_rbac::RbacInvalidationGenerationError;
+                match rustok_rbac::reserve_permission_invalidation_generation(&transaction).await {
+                    Ok(generation) => {
+                        transaction.commit().await?;
+                        Ok::<Option<u64>, Box<dyn std::error::Error + Send + Sync>>(Some(generation))
+                    }
+                    Err(RbacInvalidationGenerationError::Database(error))
+                        if PostgresTransactionConflict::classify(DbBackend::Postgres, &error)
+                            == Some(PostgresTransactionConflict::LockUnavailable) =>
+                    {
+                        transaction.rollback().await?;
+                        Ok(None)
+                    }
+                    Err(error) => {
+                        transaction.rollback().await?;
+                        Err(error.into())
+                    }
+                }
             }));
         }
 
         let mut generations = Vec::with_capacity(tasks.len());
+        let mut rejected = 0;
         for task in tasks {
-            generations.push(task.await??);
+            match task.await?? {
+                Some(generation) => generations.push(generation),
+                None => rejected += 1,
+            }
+        }
+        assert!(!generations.is_empty(), "at least one concurrent reservation must commit");
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db_a).await?,
+            generation_before + generations.len() as u64,
+            "rejected transactions must not consume generations"
+        );
+        // The concurrent wave has settled. Give each rejected operation one
+        // fresh SQL-only transaction without contention; never retry a commit.
+        for _ in 0..rejected {
+            let transaction = db_a.begin().await?;
+            let generation =
+                rustok_rbac::reserve_permission_invalidation_generation(&transaction).await?;
+            transaction.commit().await?;
+            generations.push(generation);
         }
         generations.sort_unstable();
         let expected = (generation_before + 1..=generation_before + 8).collect::<Vec<_>>();
@@ -309,6 +343,46 @@ async fn concurrent_generation_reservations_are_unique_contiguous_and_committed(
     })
     .await
     .unwrap_or_else(|error| panic!("RBAC generation allocation evidence failed: {error}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires PostgreSQL admin access"]
+async fn explicit_generation_reservation_rejects_active_rls_even_with_permissive_policy() {
+    with_rbac_postgres_database("rustok_rbac_generation_rls", |db_a, _db_b| async move {
+        let baseline = rustok_rbac::read_permission_invalidation_generation(&db_a).await?;
+        let tx = db_a.begin().await?;
+        // A transactional, non-owner role with a fully permissive policy.
+        // The admin connection itself could bypass even FORCE RLS.
+        let role = format!("rbac_generation_reader_{}", Uuid::new_v4().simple());
+        tx.execute_unprepared(&format!(
+            "CREATE ROLE {role} NOLOGIN;
+             GRANT USAGE ON SCHEMA public TO {role};
+             GRANT SELECT, UPDATE ON rbac_invalidation_state TO {role};
+             ALTER TABLE rbac_invalidation_state ENABLE ROW LEVEL SECURITY;
+             CREATE POLICY rbac_test_generation_visibility ON rbac_invalidation_state
+                 FOR ALL TO {role} USING (true) WITH CHECK (true);
+             SET LOCAL ROLE {role}"
+        )).await?;
+        let visible = rustok_rbac::read_permission_invalidation_generation(&tx).await?;
+        assert_eq!(visible, baseline);
+        let result = rustok_rbac::reserve_permission_invalidation_generation(&tx).await;
+        assert!(matches!(
+            result,
+            Err(rustok_rbac::RbacInvalidationGenerationError::CommitVisibility)
+        ), "active RLS must reject reservation: {result:?}");
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&tx).await?, baseline);
+        tx.rollback().await?;
+
+        // Rollback removes the test policy and role as well as any writes.
+        let retry = db_a.begin().await?;
+        assert_eq!(
+            rustok_rbac::reserve_permission_invalidation_generation(&retry).await?,
+            baseline + 1
+        );
+        retry.commit().await?;
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db_a).await?, baseline + 1);
+        Ok(())
+    }).await.unwrap_or_else(|error| panic!("RBAC generation visibility evidence failed: {error}"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

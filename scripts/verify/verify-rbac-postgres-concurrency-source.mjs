@@ -65,6 +65,9 @@ for (const marker of [
   "remaining_super_admins.len() != 1",
   "generation_before + 1",
   "reserve_permission_invalidation_generation(&transaction)",
+  "PostgresTransactionConflict::LockUnavailable",
+  "rejected transactions must not consume generations",
+  "explicit_generation_reservation_rejects_active_rls_even_with_permissive_policy",
   "generations.sort_unstable()",
   "generation_before + 1..=generation_before + 8",
   "generation_before + 8",
@@ -85,7 +88,8 @@ for (const forbidden of [
 for (const marker of [
   "rustok_rbac::replace_persisted_user_role_on( &tx, *tenant_id, *user_id, role.clone(), )",
   "flush_rbac_static_relation_generation(&tx)",
-  "tx.commit().await?",
+  "let settlement = tx.commit().await.map_err(",
+  "fence_unconfirmed_user_rbac_commit(settlement, tenant_id, user_id, true)",
 ]) requireNormalizedText(sources.committed, marker, `${files.committed}: production mutation path`);
 
 for (const marker of [

@@ -429,8 +429,10 @@ Single-role seed and grant paths order shared permission vocabulary keys by
 a concurrent winning persisted system role is left unchanged. The RBAC
 generation reservation rejects non-integer SQLite storage and exhausted
 counters, and returns the exact assigned successor. PostgreSQL reservation
-uses nonwaiting table and singleton fences, matching the artifact grant trigger;
-contention requires rollback and fresh admission, not a partial retry. GraphQL
+uses nonwaiting table and singleton fences, matching the artifact grant trigger.
+Explicit reservation also rejects active row-level security after reserving the
+table mode, even when its policy permits the existing singleton. Contention
+requires rollback and fresh admission, not a partial retry. GraphQL
 role create/update/delete now preserve owner statement errors and use the bounded
 rollback-only retry policy with fresh host prepare/lock and deadline checks.
 Existing role IDs remain pinned; post-commit notification stays outside retry.

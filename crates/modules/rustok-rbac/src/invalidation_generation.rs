@@ -14,7 +14,7 @@ pub enum RbacInvalidationGenerationError {
     MissingOrExhausted,
     #[error("durable RBAC invalidation generation is negative: {0}")]
     Negative(i64),
-    #[error("RBAC commit revalidation requires current, complete generation visibility")]
+    #[error("RBAC generation authority requires complete visibility and commit revalidation requires current visibility")]
     CommitVisibility,
 }
 
@@ -37,6 +37,22 @@ pub async fn reserve_permission_invalidation_generation(
         db.execute_unprepared("LOCK TABLE rbac_invalidation_state IN ROW EXCLUSIVE MODE NOWAIT")
             .await
             .map_err(RbacInvalidationGenerationError::Database)?;
+        // Match the relation-owned generation triggers: a permissive RLS
+        // policy for this row is not a complete singleton authority.
+        let visibility = db
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT NOT row_security_active('rbac_invalidation_state'::regclass) AS complete",
+            ))
+            .await
+            .map_err(RbacInvalidationGenerationError::Database)?
+            .ok_or(RbacInvalidationGenerationError::CommitVisibility)?;
+        if !visibility
+            .try_get::<bool>("", "complete")
+            .map_err(RbacInvalidationGenerationError::Database)?
+        {
+            return Err(RbacInvalidationGenerationError::CommitVisibility);
+        }
         db.query_one_raw(Statement::from_string(
             backend,
             format!("SELECT generation FROM rbac_invalidation_state WHERE scope = '{RBAC_PERMISSION_INVALIDATION_SCOPE}' FOR UPDATE NOWAIT"),
