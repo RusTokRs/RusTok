@@ -815,6 +815,15 @@ exact claim and checks its lease, attempt and checkpoint before atomically
 settling the original attempt as confirmed and the event as dispatched. No
 new publication, attempt or retry charge is made; success metrics follow commit.
 Failed route verification leaves the claim and open intent for later recovery.
+The same recovery authority also handles a current publication error or
+timeout after its checkpoint commit: require the exact non-inferred open
+attempt, confirmation between its start and the observed SQL time, and
+revalidate the route before confirmed settlement. Verification is bounded by
+the remaining claim lease and the publication timeout; recheck live authority
+after network I/O. A verification failure leaves the open intent recoverable
+rather than charging the retry budget. No SQL or wire change. SQLite source
+regressions exercise error, timeout, rejected route, missing confirmation
+and generic target isolation; runtime execution remains pending.
 Older inherited confirmations and generic targets retain the conservative path.
 Migration `m20261201_000222_allow_outbox_broker_recovery` permits this narrow
 reclaimed-token transition on PostgreSQL and SQLite, preserving ordinary ACK,

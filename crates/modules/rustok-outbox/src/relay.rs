@@ -884,12 +884,14 @@ impl OutboxRelay {
                 Ok(DispatchOutcome::Succeeded)
             }
             Err(err) => {
-                tracing::warn!(event_id = %event_id, error = %err, "Outbox event dispatch failed");
-                // The transport can have performed a remote effect before
-                // reporting a later local validation/serialization failure.
-                // Only relay-side envelope rejection is proven pre-publication.
-                let outcome = self.mark_failed_attempt(model, err, false, Some((attempt_id, Self::claim_token(model)?))).await?;
-                self.record_processed(&model.event_type, elapsed_ms, false);
+                tracing::warn!(event_id = %event_id, error = %err, "Outbox target returned an error; checking durable outcome");
+                // A timeout or error can race the checkpoint commit itself.
+                // Do not charge a retry if exact broker-only evidence proves
+                // this attempt already completed its entire delivery obligation.
+                let outcome = self.recover_or_settle_attempt(model, Some((attempt_id, err))).await?
+                    .ok_or_else(|| Error::External("outbox failed publication lost its dispatch intent".into()))?;
+                self.record_processed(&model.event_type, started.elapsed().as_millis() as u64,
+                    matches!(&outcome, DispatchOutcome::Succeeded));
                 Ok(outcome)
             }
         }
@@ -1288,44 +1290,73 @@ impl OutboxRelay {
         Ok(())
     }
 
-    // An interrupted intent is ambiguous unless an explicitly broker-only
-    // target has committed acceptance from that intent and revalidates the
-    // live route. Generic targets and fanout keep the conservative retry path.
     async fn recover_interrupted_attempt(&self, model: &entity::Model) -> Result<Option<DispatchOutcome>> {
+        self.recover_or_settle_attempt(model, None).await
+    }
+
+    // Both interrupted intents and current target failures are ambiguous
+    // unless an explicit broker-only target has committed acceptance from
+    // that exact intent and revalidates the live route. Generic targets and
+    // fanout keep the conservative retry path.
+    async fn recover_or_settle_attempt(
+        &self, model: &entity::Model, current_failure: Option<(Uuid, Error)>,
+    ) -> Result<Option<DispatchOutcome>> {
         let txn = self.db.begin().await?;
         self.lock_current_claim(&txn, model).await?;
         let Some(open) = attempts::Entity::find()
             .filter(attempts::Column::EventId.eq(model.id))
             .filter(attempts::Column::State.eq(attempts::OPEN))
             .one(&txn).await? else {
+                if current_failure.is_some() {
+                    return Err(Error::External("outbox failed publication lost its dispatch intent".into()));
+                }
                 txn.commit().await?;
                 return Ok(None);
             };
-        if model.claimed_by.as_deref() == Some(open.claim_token.as_str()) {
-            return Err(Error::External("current outbox claim already has an open dispatch attempt".into()));
+        let current_token = Self::claim_token(model)?;
+        match &current_failure {
+            Some((id, _)) if open.id != *id || open.claim_token != current_token => {
+                return Err(Error::External("outbox failed publication intent authority mismatch".into()));
+            }
+            None if open.claim_token == current_token => {
+                return Err(Error::External("current outbox claim already has an open dispatch attempt".into()));
+            }
+            _ => {}
         }
         if let Some(verifier) = &self.broker_only_recovery {
             let checkpoint = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
             let identity = Self::verify_primary_attempt_identity(&txn, model.id,
                 checkpoint.as_ref().and_then(|c| c.primary_confirmed_at), false).await?;
             let claimed_at = model.claimed_at.ok_or_else(|| Error::External("missing recovery claim timestamp".into()))?;
+            let observed_at = rustok_outbox_storage::database_now(&txn).await?;
+            // An old intent must have confirmed before reclaim. A current
+            // failed publication may have confirmed after this claim began.
+            let evidence_upper = if current_failure.is_some() { observed_at } else { claimed_at };
             if let Some(checkpoint) = checkpoint.filter(|c| {
                 identity == Some((open.id, false)) && c.route_key == self.delivery_route && c.local_required == Some(false)
                     && c.primary_confirmed_at.is_some_and(|at| {
-                        at >= model.created_at && at >= open.started_at && at <= claimed_at
+                        at >= model.created_at && at >= open.started_at && at <= evidence_upper
+                            && (current_failure.is_none() || open.started_at >= claimed_at)
                     })
             }) {
+                let ttl = chrono::Duration::from_std(self.config.claim_ttl)
+                    .map_err(|_| Error::Validation("outbox recovery lease duration out of range".into()))?;
+                if observed_at < claimed_at || observed_at.signed_duration_since(claimed_at) >= ttl {
+                    return Err(Error::External("outbox broker recovery claim expired".into()));
+                }
+                let remaining = (ttl - observed_at.signed_duration_since(claimed_at)).to_std()
+                    .map_err(|_| Error::External("outbox broker recovery lease budget exhausted".into()))?;
+                let deadline = Instant::now() + remaining.min(self.config.publish_timeout);
                 // Route verification may perform network I/O. Release all
                 // SQL locks, then reacquire and compare the entire evidence.
+                // A refusal or timeout leaves the open intent recoverable.
                 txn.commit().await?;
-                tokio::time::timeout(self.config.publish_timeout,
+                tokio::time::timeout_at(tokio::time::Instant::from_std(deadline),
                     verifier.verify_recovery_route(&self.delivery_route))
                     .await.map_err(|_| Error::External("outbox broker recovery route verification timed out".into()))??;
                 let txn = self.db.begin().await?;
                 self.lock_current_claim(&txn, model).await?;
                 let now = rustok_outbox_storage::database_now(&txn).await?;
-                let ttl = chrono::Duration::from_std(self.config.claim_ttl)
-                    .map_err(|_| Error::Validation("outbox recovery lease duration out of range".into()))?;
                 if now < claimed_at || now.signed_duration_since(claimed_at) >= ttl
                     || attempts::Entity::find_by_id(open.id).one(&txn).await?.as_ref() != Some(&open)
                     || checkpoints::Entity::find_by_id(model.id).one(&txn).await?.as_ref() != Some(&checkpoint)
@@ -1337,7 +1368,10 @@ impl OutboxRelay {
                 return Ok(Some(DispatchOutcome::Succeeded));
             }
         }
-        let error = Error::External("outbox previous dispatch outcome unconfirmed after claim recovery; retry may redeliver".into());
+        let error = match current_failure {
+            Some((_, error)) => error,
+            None => Error::External("outbox previous dispatch outcome unconfirmed after claim recovery; retry may redeliver".into()),
+        };
         self.mark_failed_attempt_locked(txn, model, error, false, Some((open.id, open.claim_token.as_str()))).await.map(Some)
     }
 
@@ -2305,6 +2339,113 @@ mod tests {
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].id, attempt_id);
         assert_eq!(history[0].state, attempts::CONFIRMED);
+    }
+
+
+    // Exercise the real relay error/timeout branch, not merely a manually
+    // seeded checkpoint. The same target without the dedicated recovery
+    // capability must remain conservative.
+    #[tokio::test]
+    async fn broker_only_current_failure_recovers_committed_acceptance_without_retry() {
+        struct Target {
+            sends: AtomicU64,
+            checks: AtomicU64,
+            timeout_after_confirmation: bool,
+            reject_route: bool,
+            confirm: bool,
+        }
+
+        #[async_trait::async_trait]
+        impl EventTransport for Target {
+            async fn publish(&self, envelope: EventEnvelope) -> Result<()> {
+                self.sends.fetch_add(1, Ordering::Relaxed);
+                if self.confirm {
+                    publish_primary_with_checkpoint(envelope.id, false, true, async { Ok(()) }).await?;
+                }
+                if self.timeout_after_confirmation {
+                    std::future::pending::<()>().await;
+                }
+                Err(Error::External("simulated failure after target entry".into()))
+            }
+            fn reliability_level(&self) -> rustok_core::events::ReliabilityLevel {
+                rustok_core::events::ReliabilityLevel::Streaming
+            }
+            fn as_any(&self) -> &dyn std::any::Any { self }
+        }
+        #[async_trait::async_trait]
+        impl BrokerOnlyRecoveryTransport for Target {
+            async fn verify_recovery_route(&self, route: &str) -> Result<()> {
+                self.checks.fetch_add(1, Ordering::Relaxed);
+                if self.reject_route || route != "current-broker-test" {
+                    return Err(Error::External("recovery route rejected".into()));
+                }
+                Ok(())
+            }
+        }
+
+        // (broker-only, confirm, timeout, reject route)
+        for (broker_only, confirm, timeout, reject_route) in [
+            (true, true, false, false),
+            (true, true, true, false),
+            (true, true, false, true),
+            (true, false, false, false),
+            (false, true, false, false),
+        ] {
+            let db = database().await;
+            let envelope = EventEnvelope::new(Uuid::new_v4(), None,
+                rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() });
+            let id = envelope.id;
+            crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
+            let target = Arc::new(Target {
+                sends: AtomicU64::new(0), checks: AtomicU64::new(0),
+                timeout_after_confirmation: timeout, reject_route, confirm,
+            });
+            let relay = if broker_only {
+                OutboxRelay::new_broker_only(db.clone(), target.clone())
+            } else {
+                OutboxRelay::new(db.clone(), target.clone())
+            }.with_delivery_route("current-broker-test").with_config(RelayConfig {
+                max_attempts: 1,
+                claim_ttl: Duration::from_secs(5),
+                publish_timeout: Duration::from_millis(500),
+                ..Default::default()
+            });
+
+            let report = relay.process_pending_once_report(None).await;
+            let row = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+            let history = attempts::Entity::find().filter(attempts::Column::EventId.eq(id)).all(&db).await.unwrap();
+            assert_eq!(history.len(), 1);
+            assert_eq!(target.sends.load(Ordering::Relaxed), 1);
+            assert_eq!(target.checks.load(Ordering::Relaxed), u64::from(broker_only && confirm));
+            if broker_only && confirm {
+                assert_eq!(row.retry_count, 0);
+                if reject_route {
+                    assert!(report.is_err());
+                    assert_eq!(row.status, SysEventStatus::Pending);
+                    assert!(row.claimed_by.is_some());
+                    assert_eq!(history[0].state, attempts::OPEN);
+                } else {
+                    let report = report.unwrap();
+                    assert_eq!(report.success_total, 1);
+                    assert_eq!(report.failure_total, 0);
+                    assert_eq!(report.dlq_total, 0);
+                    assert_eq!(relay.metrics().success_total, 1);
+                    assert_eq!(row.status, SysEventStatus::Dispatched);
+                    assert_eq!(history[0].state, attempts::CONFIRMED);
+                }
+            } else {
+                let report = report.unwrap();
+                assert_eq!(report.success_total, 0);
+                assert_eq!(report.dlq_total, 1);
+                assert_eq!(row.retry_count, 1);
+                assert_eq!(row.status, SysEventStatus::Failed);
+                assert_eq!(history[0].state, attempts::UNCERTAIN);
+            }
+            let read = db.begin().await.unwrap();
+            assert_eq!(OutboxRelay::primary_attempt_identity(&read, id).await.unwrap(),
+                if confirm { Some((history[0].id, false)) } else { None });
+            read.commit().await.unwrap();
+        }
     }
 
     #[tokio::test]
