@@ -34,7 +34,10 @@ handler before returning success to the relay.
   matching local module handler.
 - Handler retries use the existing dispatcher configuration and bounded
   handler capacity. Handler, capacity, task, and shutdown failures propagate
-  to the Outbox relay.
+  to the Outbox relay. Acknowledged listener predicates, handler invocation
+  and root error-hook unwinds return external delivery refusals, without panic
+  payloads in returned errors or inline panic retry. Concurrent root peers are
+  joined before refusal; partial effects still require idempotent durable replay.
 - The single-node `outbox` profile acknowledges a root event only after local
   module handlers complete.
 - The `outbox_iggy` profile sends the unchanged envelope to the configured

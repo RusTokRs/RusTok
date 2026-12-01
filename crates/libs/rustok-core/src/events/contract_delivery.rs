@@ -5,12 +5,14 @@
 //! transport-owned.
 
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
     Arc, RwLock, Weak,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Instant;
 
+use futures::FutureExt;
 use rustok_events::{ContractEventEnvelope, ContractEventPayload};
 use tokio::sync::{OwnedRwLockReadGuard, RwLock as AsyncRwLock, Semaphore};
 use tokio::task::JoinSet;
@@ -38,12 +40,58 @@ impl fmt::Debug for ContractListenerSet {
     }
 }
 
+// Callback panics are acknowledged delivery failures. Do not copy panic
+// payloads into returned errors or durable failure records.
+fn callback_panic(event_type: &str, stage: &'static str) -> Error {
+    rustok_telemetry::metrics::record_event_error(event_type, stage);
+    tracing::error!(event_type, stage, "Acknowledged module callback panicked");
+    Error::External(format!("acknowledged module callback panicked: {stage}"))
+}
+
+fn checked_match(event_type: &str, matches: impl FnOnce() -> bool) -> Result<bool> {
+    catch_unwind(AssertUnwindSafe(matches))
+        .map_err(|_| callback_panic(event_type, "listener_predicate_panic"))
+}
+
 async fn handle_root_handler(
     handler: Arc<dyn EventHandler>,
     envelope: EventEnvelope,
     config: &DispatcherConfig,
 ) -> Result<()> {
-    EventDispatcher::handle_with_retry(handler, envelope, config).await
+    let event_type = envelope.event.event_type();
+    // Includes handle(), name() and on_error(). No inline panic retry:
+    // durable replay owns ambiguous partial effects.
+    AssertUnwindSafe(async {
+        EventDispatcher::handle_with_retry(handler, envelope, config).await
+    })
+    .catch_unwind()
+    .await
+    .map_err(|_| callback_panic(event_type, "root_handler_panic"))?
+}
+
+async fn handle_sealed_handler(
+    handler: &dyn EventHandler,
+    envelope: &ContractEventEnvelope,
+) -> Result<()> {
+    let event_type = envelope.event_type();
+    AssertUnwindSafe(async {
+        let handler_name = handler.name();
+        let started = Instant::now();
+        let result = handler.handle_contract(envelope).await;
+        rustok_telemetry::metrics::record_event_dispatched(event_type, handler_name);
+        rustok_telemetry::metrics::record_event_processing_duration(
+            event_type,
+            handler_name,
+            started.elapsed().as_secs_f64(),
+        );
+        if result.is_err() {
+            rustok_telemetry::metrics::record_event_error(event_type, handler_name);
+        }
+        result
+    })
+    .catch_unwind()
+    .await
+    .map_err(|_| callback_panic(event_type, "sealed_handler_panic"))?
 }
 
 impl ContractListenerSet {
@@ -77,10 +125,19 @@ impl ContractListenerSet {
         Ok(())
     }
 
-    fn handles(&self, payload: &ContractEventPayload) -> bool {
-        self.handlers
-            .iter()
-            .any(|handler| handler.handles_contract(payload))
+    fn matching_contract_handlers(
+        &self,
+        event_type: &str,
+        payload: &ContractEventPayload,
+    ) -> Result<Vec<&Arc<dyn EventHandler>>> {
+        let mut handlers = Vec::new();
+        // Inspect every predicate before effects, including broker preflight.
+        for handler in &self.handlers {
+            if checked_match(event_type, || handler.handles_contract(payload))? {
+                handlers.push(handler);
+            }
+        }
+        Ok(handlers)
     }
 
     /// Delivers a root event through the same registered module handlers as the
@@ -88,12 +145,12 @@ impl ContractListenerSet {
     /// the outbox relay to acknowledge the event.
     async fn deliver_root(self: &Arc<Self>, envelope: &EventEnvelope) -> Result<()> {
         let delivery = self.admit_delivery()?;
-        let handlers = self
-            .handlers
-            .iter()
-            .filter(|handler| handler.handles(&envelope.event))
-            .cloned()
-            .collect::<Vec<_>>();
+        let mut handlers = Vec::new();
+        for handler in &self.handlers {
+            if checked_match(envelope.event.event_type(), || handler.handles(&envelope.event))? {
+                handlers.push(Arc::clone(handler));
+            }
+        }
         if handlers.is_empty() {
             return self.require_active();
         }
@@ -172,11 +229,7 @@ impl ContractListenerSet {
     async fn deliver(self: &Arc<Self>, envelope: &ContractEventEnvelope) -> Result<()> {
         let _delivery = self.admit_delivery()?;
         let payload = envelope.payload().map_err(invalid_envelope)?;
-        let handlers = self
-            .handlers
-            .iter()
-            .filter(|handler| handler.handles_contract(payload))
-            .collect::<Vec<_>>();
+        let handlers = self.matching_contract_handlers(envelope.event_type(), payload)?;
         if handlers.is_empty() {
             return Err(Error::External(format!(
                 "no module listener accepts sealed event `{}`",
@@ -199,24 +252,7 @@ impl ContractListenerSet {
                     Error::External("sealed module handler capacity is closed".to_owned())
                 })?;
             self.require_active()?;
-            let started = Instant::now();
-            let result = handler.handle_contract(envelope).await;
-            rustok_telemetry::metrics::record_event_dispatched(
-                envelope.event_type(),
-                handler.name(),
-            );
-            rustok_telemetry::metrics::record_event_processing_duration(
-                envelope.event_type(),
-                handler.name(),
-                started.elapsed().as_secs_f64(),
-            );
-            if result.is_err() {
-                rustok_telemetry::metrics::record_event_error(
-                    envelope.event_type(),
-                    handler.name(),
-                );
-            }
-            result?;
+            handle_sealed_handler(handler.as_ref(), envelope).await?;
         }
         // If shutdown raced an in-flight idempotent projection, retain durable work instead
         // of acknowledging an ambiguous handoff. Replay refetches current state again.
@@ -302,7 +338,9 @@ impl EventBus {
         let payload = envelope.payload().map_err(invalid_envelope)?;
         let state = self.contract_listener_set()?;
         state.require_active()?;
-        Ok(state.handles(payload))
+        let matched = !state.matching_contract_handlers(envelope.event_type(), payload)?.is_empty();
+        state.require_active()?;
+        Ok(matched)
     }
 
     /// Delivers a root envelope and waits for every matching module handler.
@@ -577,6 +615,179 @@ mod tests {
         task.await.unwrap().unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(bus.stats().events_published(), 1);
+    }
+
+    struct PanicListener {
+        predicate: bool,
+        on_error: bool,
+        calls: Arc<std::sync::Mutex<Vec<Uuid>>>,
+        panic_next: AtomicBool,
+    }
+
+    #[async_trait]
+    impl EventHandler for PanicListener {
+        fn name(&self) -> &'static str {
+            "acknowledged_panic_regression"
+        }
+
+        fn handles(&self, _: &DomainEvent) -> bool {
+            assert!(!self.predicate, "private predicate panic");
+            true
+        }
+
+        fn handles_contract(&self, _: &ContractEventPayload) -> bool {
+            assert!(!self.predicate, "private predicate panic");
+            true
+        }
+
+        async fn handle(&self, envelope: &EventEnvelope) -> Result<()> {
+            self.calls.lock().unwrap().push(envelope.id);
+            if self.on_error {
+                return Err(Error::External("projection error".to_owned()));
+            }
+            assert!(!self.panic_next.swap(false, Ordering::SeqCst), "private handler panic");
+            Ok(())
+        }
+
+        async fn on_error(&self, _: &EventEnvelope, _: &Error) {
+            panic!("private error callback panic");
+        }
+
+        async fn handle_contract(&self, envelope: &ContractEventEnvelope) -> Result<()> {
+            self.calls.lock().unwrap().push(envelope.id());
+            assert!(!self.panic_next.swap(false, Ordering::SeqCst), "private handler panic");
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn acknowledged_panic_refuses_ack_and_replays_original_identity() {
+        for (root, fail_fast) in [(true, false), (true, true), (false, false)] {
+            let bus = EventBus::new();
+            let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let _binding = bus.bind_contract_listeners(
+                vec![Arc::new(PanicListener {
+                    predicate: false,
+                    on_error: false,
+                    calls: calls.clone(),
+                    panic_next: AtomicBool::new(true),
+                })],
+                DispatcherConfig { fail_fast, retry_count: 2, ..config(1) },
+            ).unwrap();
+            let root_event = root_envelope();
+            let sealed_event = envelope();
+            let id = if root { root_event.id } else { sealed_event.id() };
+            for expected_success in [false, true] {
+                let result = if root {
+                    bus.publish_root_envelope_and_wait(root_event.clone()).await
+                } else {
+                    bus.publish_contract_envelope(sealed_event.clone()).await
+                };
+                if expected_success {
+                    result.unwrap();
+                } else {
+                    let error = result.unwrap_err().to_string();
+                    assert!(error.contains("callback panicked"));
+                    assert!(!error.contains("private handler panic"));
+                    assert_eq!(bus.stats().events_published(), 0);
+                    assert_eq!(*calls.lock().unwrap(), vec![id],
+                        "panic must not retry inline");
+                }
+            }
+            assert_eq!(*calls.lock().unwrap(), vec![id, id]);
+            assert_eq!(bus.stats().events_published(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn predicate_panic_refuses_preflight_and_delivery_before_any_handler_runs() {
+        let bus = EventBus::new();
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let _binding = bus.bind_contract_listeners(
+            [false, true].into_iter().map(|predicate| {
+                Arc::new(PanicListener {
+                    predicate,
+                    on_error: false,
+                    calls: calls.clone(),
+                    panic_next: AtomicBool::new(false),
+                }) as Arc<dyn EventHandler>
+            }).collect(),
+            config(2),
+        ).unwrap();
+        let sealed = envelope();
+        assert!(bus.has_contract_handler(&sealed).is_err(),
+            "a later predicate panic must not be hidden by an earlier match");
+        assert!(bus.publish_contract_envelope(sealed).await.is_err());
+        assert!(bus.publish_root_envelope_and_wait(root_envelope()).await.is_err());
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(bus.stats().events_published(), 0);
+    }
+
+    #[tokio::test]
+    async fn acknowledged_root_error_callback_panic_is_a_refusal() {
+        for fail_fast in [false, true] {
+            let bus = EventBus::new();
+            let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let _binding = bus.bind_contract_listeners(
+                vec![Arc::new(PanicListener {
+                    predicate: false,
+                    on_error: true,
+                    calls: calls.clone(),
+                    panic_next: AtomicBool::new(false),
+                })],
+                DispatcherConfig { fail_fast, ..config(1) },
+            ).unwrap();
+            let event = root_envelope();
+            let error = bus.publish_root_envelope_and_wait(event.clone()).await.unwrap_err();
+            assert!(error.to_string().contains("root_handler_panic"));
+            assert_eq!(*calls.lock().unwrap(), vec![event.id]);
+            assert_eq!(bus.stats().events_published(), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_root_panic_waits_for_peer_before_returning_refusal() {
+        let bus = EventBus::new();
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let peer_calls = Arc::new(AtomicUsize::new(0));
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let _binding = bus.bind_contract_listeners(
+            vec![
+                Arc::new(PanicListener {
+                    predicate: false,
+                    on_error: false,
+                    calls: calls.clone(),
+                    panic_next: AtomicBool::new(true),
+                }),
+                Arc::new(RootListener {
+                    calls: peer_calls.clone(),
+                    failure: false,
+                    entered: Some(entered.clone()),
+                    release: Some(release.clone()),
+                }),
+            ],
+            config(2),
+        ).unwrap();
+        let event = root_envelope();
+        let id = event.id;
+        let mut delivery = tokio::spawn({
+            let bus = bus.clone();
+            async move { bus.publish_root_envelope_and_wait(event).await }
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(2), entered.notified())
+            .await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while calls.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(20), &mut delivery).await.is_err());
+        release.notify_one();
+        assert!(delivery.await.unwrap().is_err());
+        assert_eq!(*calls.lock().unwrap(), vec![id]);
+        assert_eq!(peer_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(bus.stats().events_published(), 0);
     }
 
     #[tokio::test]

@@ -147,6 +147,12 @@ propagated through the dispatcher join after admitted peers have drained;
 host shutdown therefore records it as incomplete. This does not promise
 delivery of unread broadcast messages or durable replay. Regressions unrun.
 
+Acknowledged root/sealed callback panics return delivery errors rather than
+unwinding the relay pass. No inline panic retry is added; the original row
+follows existing durable retry/DLQ rules. Concurrent root delivery waits
+for admitted peers before returning failure. Sealed preflight refuses a
+panicking predicate even after an earlier match. Source regressions unrun.
+
 ## Event forwarder reliability
 
 The in-process event forwarder is a bridge into the durable outbox. It retries

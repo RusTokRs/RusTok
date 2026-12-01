@@ -149,6 +149,10 @@ The prelude exports foundational types (`AppContext`, `CacheBackend`, `InMemoryC
   root envelope and awaits every matching root handler through the same live registry; an
   initialized empty registry accepts an unmatched root event. Capacity is bounded with immediate
   refusal, not an extra in-memory queue. Closed/unbound registry and handler errors propagate.
+  Acknowledged predicates and handler callbacks (including root error hooks) convert unwinds
+  to external delivery refusals without exposing panic payloads in returned errors. Panics are
+  not retried inline; Outbox retains the original identity. Concurrent root peers still join
+  before refusal. Sealed preflight evaluates all predicates before broker publication.
 - The fallible typed startup rejects concurrency/queue settings above Tokio's `MAX_PERMITS`
   before binding or spawning; invalid bounds cannot panic while poisoning the listener registry.
 
