@@ -360,9 +360,14 @@ is mutation authority.
   approval carries no grants. The RBAC owner supplies transaction-tail
   exact receipt revalidation under the current generation fence, including
   flushing its named deferred generation effects; this is not grant carry
-  or actor authorization. Actual stable scope-grant carry/rollback
-  reconciliation, wiring the transaction-tail fence, and trusted manifest
-  provenance remain separate implementation gates. Source regressions are unrun.
+  or actor authorization. The installer now registers empty vocabularies;
+  activation and rollback reject incomplete target permission registration.
+  Migration m20261201_000224_require_sealed_permission_registration resets legacy completion acknowledgements for exact
+  admission replay, without changing serving state or grants. Legacy
+  empty not_required is a no-grants serving baseline only, not a seal.
+  Actual stable scope-grant carry/rollback reconciliation, wiring the
+  transaction-tail fence, and trusted manifest provenance remain separate
+  implementation gates. Source regressions are unrun.
 - A first enable/add has an explicit absent/disabled serving baseline. Failure
   before activation leaves the installation disabled without a rollback
   attempt. An eligible regression after activation may contain it back to that

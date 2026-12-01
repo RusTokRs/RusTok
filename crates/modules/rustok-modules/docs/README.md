@@ -4,6 +4,23 @@ New to the crate? Start with the [architecture guide](./architecture.md) for
 the subsystem map, the main command flows, and the invariants to respect
 before changing durable behavior.
 
+
+Permission registration and serving selection (source only): the installer
+now sends empty declarations to the RBAC admission/projection port as well.
+A successful zero-key registration is `registered`; legacy `not_required`
+remains a no-grants serving baseline and is not a seal witness. Fresh
+activation and direct-predecessor rollback re-read the target's durable
+permission registration under the serving fence and compare the observed
+status in the activation CAS. Pending or contradictory permission-bearing
+targets are rejected. Migration `m20261201_000224_require_sealed_permission_registration` conservatively resets old
+`registered` acknowledgements to `pending`; drain old writers and replay
+the original immutable admission commands to re-register from their stored
+descriptors. Existing active selections, grants, revisions and receipts are
+not rewritten. The status is still an owner-port acknowledgement, not
+independent proof of grant continuity. Actual stable grant carry and rollback
+reconciliation remain unimplemented; no old grant rows are copied by this
+change. Regression execution is pending.
+
 ## Purpose
 
 This Core module owns the module platform control plane and artifact lifecycle.

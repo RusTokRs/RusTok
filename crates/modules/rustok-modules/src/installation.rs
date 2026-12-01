@@ -1044,7 +1044,8 @@ impl ArtifactAdmissionCommand {
 /// Admission and permission projection are separate side effects owned by
 /// different boundaries. `Pending` therefore remains explicit in the
 /// admission result until the shared RBAC port has admitted the release
-/// definitions and projected them into the installation scope.
+/// definitions and projected them into the installation scope. `NotRequired`
+/// is the empty/no-grants baseline, not a durable release admission witness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactPermissionRegistrationStatus {
@@ -1126,8 +1127,9 @@ pub trait ArtifactAdmissionStore: Send + Sync {
         request_digest: &str,
     ) -> Result<Option<ArtifactAdmissionReplay>, ModuleInstallationError>;
 
-    /// Marks the scoped RBAC permission projection complete for an admitted
-    /// installation. Implementations must make an already-complete call a
+    /// Marks complete RBAC release admission and scoped projection for an
+    /// admitted installation, including an explicit empty vocabulary.
+    /// Implementations must make an already-complete call a
     /// no-op so an admission retry can safely heal a lost acknowledgement.
     async fn mark_permission_registration_complete(
         &self,
@@ -2321,6 +2323,9 @@ impl SeaOrmArtifactInstallationStore {
             )
         })?;
         acquire_artifact_serving_locks(&transaction, &request.scope, &slug).await?;
+        let candidate_permission_registration = require_activation_permission_registration(
+            &transaction, backend, request.installation_id, &request.scope, &candidate_descriptor,
+        ).await?;
         // A governed activation retains the epoch from before the first
         // serving-domain write through the selection/checkpoint commit.
         let governed_security_registry = if governed.is_some() {
@@ -2705,11 +2710,14 @@ impl SeaOrmArtifactInstallationStore {
                 format!(
                     "UPDATE module_artifact_admissions SET status = 'active', revision = revision + 1 \
                      WHERE installation_id = {} AND revision = {} \
-                       AND status IN ('admitted', 'installed', 'inactive')",
+                       AND status IN ('admitted', 'installed', 'inactive') \
+                       AND permission_registration_status = {}",
                     if backend == SupportedBackend::Postgres { "$1" } else { "?1" },
                     if backend == SupportedBackend::Postgres { "$2" } else { "?2" },
+                    backend.placeholder(3),
                 ),
-                vec![backend.uuid_value(request.installation_id), candidate_revision.into()],
+                vec![backend.uuid_value(request.installation_id), candidate_revision.into(),
+                     candidate_permission_registration.as_str().into()],
             ))
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
@@ -3914,6 +3922,9 @@ impl SeaOrmArtifactInstallationStore {
                 "rollback predecessor descriptor is invalid".into(),
             )
         })?;
+        let target_permission_registration = require_activation_permission_registration(
+            &transaction, backend, target_installation_id, &request.scope, &target_descriptor,
+        ).await?;
         assert_artifact_ui_contributions_available(
             &transaction,
             &request.scope,
@@ -4031,8 +4042,8 @@ impl SeaOrmArtifactInstallationStore {
         }
         let target = transaction.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
-            format!("UPDATE module_artifact_admissions SET status = 'active', revision = revision + 1 WHERE installation_id = {} AND revision = {} AND status IN ('admitted', 'installed', 'inactive', 'rolled_back')", placeholders.0, placeholders.1),
-            vec![backend.uuid_value(target_installation_id), target_expected_revision.into()],
+            format!("UPDATE module_artifact_admissions SET status = 'active', revision = revision + 1 WHERE installation_id = {} AND revision = {} AND status IN ('admitted', 'installed', 'inactive', 'rolled_back') AND permission_registration_status = {}", placeholders.0, placeholders.1, backend.placeholder(3)),
+            vec![backend.uuid_value(target_installation_id), target_expected_revision.into(), target_permission_registration.as_str().into()],
         )).await.map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         if target.rows_affected() != 1 {
             return Err(ModuleInstallationError::AdmissionRevisionConflict(
@@ -5671,6 +5682,33 @@ async fn stored_admission_permission_facts<C: ConnectionTrait>(
     }))
 }
 
+// Serving selection must not bypass the separately committed RBAC projection.
+// A legacy empty descriptor may still serve without grants; NotRequired is
+// never accepted as a continuity witness.
+async fn require_activation_permission_registration(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    installation_id: Uuid,
+    scope: &ModuleInstallationScope,
+    descriptor: &ModuleArtifactDescriptor,
+) -> Result<ArtifactPermissionRegistrationStatus, ModuleInstallationError> {
+    let facts = stored_admission_permission_facts(transaction, backend, installation_id, scope)
+        .await?
+        .ok_or_else(|| ModuleInstallationError::AdmissionRevisionConflict(
+            "permission registration evidence is absent for the serving target".into(),
+        ))?;
+    if &facts.descriptor != descriptor
+        || !(facts.permission_registration == ArtifactPermissionRegistrationStatus::Registered
+            || (descriptor.permissions.is_empty()
+                && facts.permission_registration == ArtifactPermissionRegistrationStatus::NotRequired))
+    {
+        return Err(ModuleInstallationError::AdmissionRevisionConflict(
+            "serving target requires completed artifact permission registration".into(),
+        ));
+    }
+    Ok(facts.permission_registration)
+}
+
 #[async_trait]
 impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
     async fn find_admission_replay(
@@ -5788,17 +5826,13 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
                 })?;
         match facts.permission_registration {
             ArtifactPermissionRegistrationStatus::Registered => {}
-            ArtifactPermissionRegistrationStatus::NotRequired => {
-                return Err(ModuleInstallationError::Store(
-                    "permission registration completion was requested for an artifact without permissions"
-                        .into(),
-                ));
-            }
-            ArtifactPermissionRegistrationStatus::Pending => {
-                if facts.descriptor.permissions.is_empty() {
+            ArtifactPermissionRegistrationStatus::Pending
+            | ArtifactPermissionRegistrationStatus::NotRequired => {
+                if facts.permission_registration == ArtifactPermissionRegistrationStatus::NotRequired
+                    && !facts.descriptor.permissions.is_empty()
+                {
                     return Err(ModuleInstallationError::Store(
-                        "stored artifact permission registration is pending without declared permissions"
-                            .into(),
+                        "permission-bearing artifact has an invalid not_required registration state".into(),
                     ));
                 }
                 let updated = transaction
@@ -5818,17 +5852,28 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
                                 .as_str()
                                 .into(),
                             backend.uuid_value(installation_id),
-                            ArtifactPermissionRegistrationStatus::Pending
-                                .as_str()
-                                .into(),
+                            facts.permission_registration.as_str().into(),
                         ],
                     ))
                     .await
                     .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
                 if updated.rows_affected() != 1 {
-                    return Err(ModuleInstallationError::Store(
-                        "artifact permission registration state changed before completion".into(),
-                    ));
+                    // A concurrent exact replay may have committed the same
+                    // acknowledgement. Accept only the same scoped descriptor.
+                    let current = stored_admission_permission_facts(
+                        &transaction, backend, installation_id, scope,
+                    ).await?;
+                    if !current.is_some_and(|current| {
+                        current.permission_registration == ArtifactPermissionRegistrationStatus::Registered
+                            && current.descriptor == facts.descriptor
+                            && current.registry == facts.registry
+                            && current.repository == facts.repository
+                            && current.manifest_digest == facts.manifest_digest
+                    }) {
+                        return Err(ModuleInstallationError::Store(
+                            "artifact permission registration state changed before completion".into(),
+                        ));
+                    }
                 }
             }
         }
@@ -8235,9 +8280,12 @@ where
         scope: &ModuleInstallationScope,
         descriptor: &ModuleArtifactDescriptor,
     ) -> ArtifactAdmissionResult {
-        if result.permission_registration != ArtifactPermissionRegistrationStatus::Pending {
+        if result.permission_registration == ArtifactPermissionRegistrationStatus::Registered {
             return result;
         }
+        // An empty descriptor has no grants to project, but still needs a
+        // release completeness witness before it can participate in continuity.
+        // Legacy NotRequired is not evidence that this witness exists.
         if self
             .register_admitted_permissions(result.installation_id, scope, descriptor)
             .await
@@ -8259,9 +8307,6 @@ where
         scope: &ModuleInstallationScope,
         descriptor: &ModuleArtifactDescriptor,
     ) -> Result<(), ModuleInstallationError> {
-        if descriptor.permissions.is_empty() {
-            return Ok(());
-        }
         let scope = match scope {
             ModuleInstallationScope::Platform => ArtifactPermissionScope::Platform,
             ModuleInstallationScope::Tenant { tenant_id } => ArtifactPermissionScope::Tenant {
@@ -10340,6 +10385,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn empty_descriptor_still_registers_complete_release_vocabulary() {
+        let package = package(ArtifactPayloadKind::Rhai);
+        assert!(package.descriptor.permissions.is_empty());
+        let reference = package.reference.clone();
+        let registrar = RecordingArtifactPermissionRegistrar::default();
+        let installer = ModuleInstaller::new(
+            FixtureRegistry(package),
+            CapturingStore::default(),
+            InMemoryArtifactBlobStore::default(),
+            trust_verifier(),
+            trust_policy(),
+            registrar.clone(),
+        );
+        let result = installer.admit(admission_command(
+            reference, ModuleInstallationScope::Platform,
+        )).await.unwrap();
+        assert_eq!(result.permission_registration, ArtifactPermissionRegistrationStatus::Registered);
+        let admissions = registrar.admissions.lock().unwrap();
+        assert_eq!(admissions.len(), 1);
+        assert!(admissions[0].permissions.is_empty());
+        let projections = registrar.projections.lock().unwrap();
+        assert_eq!(projections.len(), 1);
+        assert_eq!(projections[0].installation_id, result.installation_id);
+    }
+
+    #[tokio::test]
     async fn static_promotion_is_not_a_runtime_install_path() {
         let package = package(ArtifactPayloadKind::StaticPromoted);
         let reference = package.reference.clone();
@@ -10539,6 +10610,18 @@ mod tests {
             ArtifactPermissionRegistrationStatus::Pending
         );
 
+        let activation = ArtifactActivationRequest {
+            installation_id: first.installation_id,
+            scope: ModuleInstallationScope::Tenant { tenant_id },
+            expected_revision: 1,
+            context: lifecycle_context(Some(tenant_id)),
+            reason: "activate only after permission registration".into(),
+        };
+        assert!(matches!(
+            store.activate_artifact(activation.clone()).await,
+            Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+                if reason == "serving target requires completed artifact permission registration"
+        ));
         let registrar = RecordingArtifactPermissionRegistrar::default();
         let replayed = ModuleInstaller::new(
             UnavailableRegistry,
@@ -10566,6 +10649,7 @@ mod tests {
             1
         );
 
+        store.activate_artifact(activation).await.expect("registered artifact activates");
         let replayed_again = ModuleInstaller::new(
             UnavailableRegistry,
             store,
@@ -12204,6 +12288,21 @@ mod tests {
             ))
             .await
             .expect("clear irreversible migration flag");
+
+        // A previously completed projection acknowledgement can be reset by
+        // the seal cutover. Rollback must not select that pending target.
+        database.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_admissions SET permission_registration_status = 'pending' WHERE installation_id = ?1",
+            vec![predecessor.installation_id.to_string().into()],
+        )).await.unwrap();
+        assert!(matches!(
+            store.rollback_artifact(request.clone()).await,
+            Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+                if reason == "serving target requires completed artifact permission registration"
+        ));
+        store.mark_permission_registration_complete(predecessor.installation_id, &ModuleInstallationScope::Platform)
+            .await.unwrap();
 
         let result = store
             .rollback_artifact(request.clone())
