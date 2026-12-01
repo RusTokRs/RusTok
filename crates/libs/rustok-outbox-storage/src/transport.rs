@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
-    QueryFilter, QuerySelect, Set, TransactionTrait, TryIntoModel,
+    QueryFilter, QuerySelect, Set, Statement, TransactionTrait, TryIntoModel,
     sea_query::{Expr, LockBehavior, LockType, OnConflict},
 };
 use std::any::Any;
@@ -155,6 +155,9 @@ impl OutboxTransport {
         if same_contract_publication(&stored_envelope, &envelope)
             .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?
         {
+            verify_reserved_identity(txn, envelope_id)
+                .await
+                .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
             Ok(envelope_id)
         } else {
             Err(ContractEventWriteOnceError::Conflict)
@@ -291,6 +294,31 @@ async fn verify_inserted_event(txn: &impl ConnectionTrait, expected: &entity::Mo
             expected.id
         )));
     }
+    verify_reserved_identity(txn, expected.id).await
+}
+
+// The permanent UUID witness is independent of the retained source row.
+async fn verify_reserved_identity(txn: &impl ConnectionTrait, event_id: Uuid) -> Result<()> {
+    let backend = txn.get_database_backend();
+    let (sql, value) = match backend {
+        DbBackend::Postgres => (
+            "SELECT event_id FROM outbox_event_identities WHERE event_id = $1",
+            sea_orm::Value::from(event_id),
+        ),
+        DbBackend::Sqlite => (
+            "SELECT event_id FROM outbox_event_identities WHERE event_id = ?",
+            sea_orm::Value::from(event_id.simple().to_string()),
+        ),
+        _ => return Err(Error::Validation("unsupported outbox identity backend".into())),
+    };
+    if txn.query_one_raw(Statement::from_sql_and_values(backend, sql, [value]))
+        .await?
+        .is_none()
+    {
+        return Err(Error::External(format!(
+            "outbox event {event_id} permanent identity reservation is missing"
+        )));
+    }
     Ok(())
 }
 
@@ -412,6 +440,7 @@ impl EventTransport for OutboxTransport {
                 "outbox event id {envelope_id} already belongs to different canonical facts"
             )));
         }
+        verify_reserved_identity(&txn, envelope_id).await?;
         txn.commit().await?;
         Ok(())
     }
@@ -621,6 +650,37 @@ mod tests {
 
         stored.trace_id = Some("valid-trace".to_string());
         assert!(same_root_publication(&stored, &expected));
+    }
+
+    #[tokio::test]
+    async fn root_publication_requires_permanent_identity_witness() {
+        use rustok_core::events::EventTransport;
+        use sea_orm::{ConnectionTrait, Database, EntityTrait};
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        crate::SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        let transport = OutboxTransport::new(db.clone());
+        let valid = envelope();
+        transport.publish(valid.clone()).await.unwrap();
+        transport.publish(valid).await.unwrap();
+
+        db.execute_unprepared("DROP TRIGGER outbox_event_identity_reserve")
+            .await.unwrap();
+        let missing = envelope();
+        let error = transport.publish(missing.clone()).await
+            .expect_err("publication must not commit without a permanent witness");
+        assert!(error.to_string().contains("permanent identity reservation is missing"));
+        assert!(crate::entity::Entity::find_by_id(missing.id)
+            .one(&db).await.unwrap().is_none());
+
+        // Simulate historical source data written without the trigger.
+        let now = crate::database_now(&db).await.unwrap();
+        let row = OutboxTransport::model_from_envelope(missing.clone(), now).unwrap();
+        crate::entity::Entity::insert(row).exec_without_returning(&db).await.unwrap();
+        let error = transport.publish(missing).await
+            .expect_err("exact replay must not confirm an unreserved identity");
+        assert!(error.to_string().contains("permanent identity reservation is missing"));
     }
 
     #[test]
