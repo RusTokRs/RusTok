@@ -7,6 +7,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::services::module_availability::PermissionAvailability;
+use crate::services::relation_permission_resolver::decode_permission;
 
 /// Host-neutral authenticated facts required by the RBAC control-plane policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,9 +169,7 @@ pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
             }
         };
         if row.try_get::<Option<Uuid>>("", "permission_id")?.is_some() {
-            let resource: String = row.try_get("", "resource")?;
-            let action: String = row.try_get("", "action")?;
-            record.permissions.push(format!("{resource}:{action}"));
+            record.permissions.push(decode_permission(&row)?.to_string());
         }
     }
 

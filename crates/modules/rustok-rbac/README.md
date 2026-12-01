@@ -95,7 +95,11 @@ watermark, not a complete raw-DML change feed.
   the control plane stay deleted. GraphQL and native role overview use the same
   read-only owner query; listing an empty tenant never runs repair. Role rows,
   tenant-scoped grants and localized display names share one SQL statement.
-  Both transports order system roles first, then by slug.
+  Both transports order system roles first, then by slug. Static grant keys in
+  role overviews, mutation responses, dormant retention checks and the GraphQL
+  catalog use the same typed decoder as authorization. Parseable aliases are
+  projected canonically; malformed stored static grants fail closed. Catalog
+  collisions prefer metadata from the canonical stored spelling.
 - The decision engine is the platform's own set-based evaluator over the
   resolved permission set (see
   `DECISIONS/2026-02-26-rbac-relation-source-of-truth-cutover.md`).

@@ -25,7 +25,14 @@ statement reads roles, tenant-matching grants and localized display names;
 roles with no grants remain visible and empty tenants return an empty list.
 Listing does not seed or repair authority. Bootstrap and explicit operator
 repair retain their separate write boundaries. Both transports use system-first,
-slug-ordered results. Regression source is authored; execution is pending.
+slug-ordered results. Static role grants are decoded through the same typed
+permission reader as runtime authorization before comparison or presentation.
+Accepted noncanonical spellings do not create extra catalog entries or hide
+module dormancy; grant replacements can retain an existing dormant alias.
+Malformed static rows return an error, not a misleading successful projection.
+The static catalog prefers canonical-row metadata on alias collisions and
+includes the built-in `messages:manage` grant. Regression sources are authored;
+execution is pending.
 
 ## Transaction-bound management alternatives
 

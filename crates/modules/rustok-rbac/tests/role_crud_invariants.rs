@@ -1169,7 +1169,7 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
     .unwrap();
     db.execute_raw(Statement::from_sql_and_values(
         sea_orm::DbBackend::Sqlite,
-        "INSERT INTO permissions (id, tenant_id, resource, action) VALUES (?, ?, 'blog_posts', 'create') ON CONFLICT (tenant_id, resource, action) DO NOTHING",
+        "INSERT INTO permissions (id, tenant_id, resource, action) VALUES (?, ?, 'blog_posts', ' create ') ON CONFLICT (tenant_id, resource, action) DO NOTHING",
         vec![dormant_perm_candidate.into(), tenant_id.into()],
     ))
     .await
@@ -1177,7 +1177,7 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
     let dormant_perm_id: Uuid = db
         .query_one_raw(Statement::from_sql_and_values(
             sea_orm::DbBackend::Sqlite,
-            "SELECT id FROM permissions WHERE tenant_id = ? AND resource = 'blog_posts' AND action = 'create'",
+            "SELECT id FROM permissions WHERE tenant_id = ? AND resource = 'blog_posts' AND action = ' create '",
             vec![tenant_id.into()],
         ))
         .await
@@ -1212,6 +1212,42 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
         locked_availability,
         false,
     );
+
+    // Administrative views must agree with the typed runtime before a
+    // grant replacement normalizes the persisted spelling.
+    let before = schema
+        .execute(
+            async_graphql::Request::new(
+                "{ roles { slug permissions inactivePermissions } platformPermissions { id moduleStatus } }",
+            )
+            .data(availability.clone()),
+        )
+        .await;
+    assert!(before.errors.is_empty(), "{:?}", before.errors);
+    let before = before.data.into_json().unwrap();
+    let role = before["roles"].as_array().unwrap().iter()
+        .find(|role| role["slug"] == "content_editor").unwrap();
+    assert_eq!(role["permissions"], serde_json::json!(["blog_posts:create"]));
+    assert_eq!(role["inactivePermissions"], serde_json::json!(["blog_posts:create"]));
+    let catalog = before["platformPermissions"].as_array().unwrap();
+    assert_eq!(catalog.iter().filter(|item| item["id"] == "blog_posts:create").count(), 1);
+    assert!(!catalog.iter().any(|item| item["id"] == "blog_posts: create "));
+    assert_eq!(catalog.iter().find(|item| item["id"] == "blog_posts:create").unwrap()["moduleStatus"], "disabled");
+    assert!(catalog.iter().any(|item| item["id"] == "messages:manage"));
+
+    let metadata = schema
+        .execute(
+            async_graphql::Request::new(
+                r#"mutation { updateRole(input: { slug: "content_editor", name: "Content Editor" }) { role { permissions inactivePermissions } } }"#,
+            )
+            .data(availability.clone())
+            .data(locked_authority.clone()),
+        )
+        .await;
+    assert!(metadata.errors.is_empty(), "{:?}", metadata.errors);
+    let metadata = metadata.data.into_json().unwrap();
+    assert_eq!(metadata["updateRole"]["role"]["permissions"], serde_json::json!(["blog_posts:create"]));
+    assert_eq!(metadata["updateRole"]["role"]["inactivePermissions"], serde_json::json!(["blog_posts:create"]));
 
     // 1. Saving with existing dormant grant + active grant succeeds, AND description can be cleared with null.
     let res = schema

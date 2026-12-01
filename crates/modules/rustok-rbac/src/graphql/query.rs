@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_graphql::{Context, FieldError, Object, Result};
 use rustok_api::{
@@ -11,6 +11,7 @@ use super::control_plane::{
     availability_snapshot, prepare_statement, require_direct_control_plane_user,
 };
 use super::types::{PlatformPermissionItem, RoleInfo};
+use crate::services::relation_permission_resolver::decode_permission;
 
 /// Map a storage failure to a generic internal error. Raw database errors
 /// are logged server-side and never returned to GraphQL clients, and a failed
@@ -520,7 +521,7 @@ fn platform_permission_catalog() -> Vec<(Resource, Vec<Action>)> {
         ),
         (
             Resource::Messages,
-            vec![Action::Create, Action::Read, Action::Delete, Action::List],
+            vec![Action::Create, Action::Read, Action::Delete, Action::List, Action::Manage],
         ),
         (
             Resource::Newsletter,
@@ -636,7 +637,8 @@ impl RbacQuery {
             }
         }
 
-        // 2. Overlay any database records for tenant (captures custom/artifact permissions & descriptions)
+        // 2. Overlay persisted static vocabulary and descriptions. Artifact grants
+        // have a separate owner catalog and must not enter this typed surface.
         let db = ctx.data::<DatabaseConnection>()?;
         let backend = db.get_database_backend();
         let perm_query_sql = "SELECT DISTINCT resource, action, description FROM permissions WHERE tenant_id = ? ORDER BY resource ASC, action ASC";
@@ -649,17 +651,27 @@ impl RbacQuery {
             .await
             .map_err(|error| internal_db_error("list tenant permissions", error))?;
         {
+            let mut overlaid = BTreeSet::new();
             for row in rows {
-                let resource: String = row
+                let permission = decode_permission(&row)
+                    .map_err(|error| internal_db_error("decode tenant permission", error))?;
+                let resource = permission.resource.to_string();
+                let action = permission.action.to_string();
+                let permission_id = permission.to_string();
+                let stored_resource: String = row
                     .try_get("", "resource")
                     .map_err(|error| internal_db_error("read tenant permission", error))?;
-                let action: String = row
+                let stored_action: String = row
                     .try_get("", "action")
                     .map_err(|error| internal_db_error("read tenant permission", error))?;
+                // Prefer canonical metadata when stored spellings collide.
+                let first = overlaid.insert(permission_id.clone());
+                if !first && (stored_resource != resource || stored_action != action) {
+                    continue;
+                }
                 let description: Option<String> = row
                     .try_get("", "description")
                     .map_err(|error| internal_db_error("read tenant permission", error))?;
-                let permission_id = format!("{resource}:{action}");
                 let (module_slug, module_status) = availability_fields(&permission_id);
                 permissions_map.insert(
                     permission_id.clone(),

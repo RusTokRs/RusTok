@@ -47,6 +47,7 @@ Sources of truth for RBAC/server verification:
 
 - [ ] `Permission`, `Resource`, `Action` from `rustok-core` remain the single source of permission vocabulary.
 - [ ] Server-side authorization does not fall back to stringly-typed permissions or local role aliases.
+- [ ] Role overview, role-update response, dormant grant retention and the static catalog use the canonical typed permission decoder; parseable persisted aliases have one identity, malformed rows fail closed. See `role_crud_invariants` (regression source, not executed).
 - [ ] Local docs and central docs do not diverge from the current permission model.
 
 ### 2.2 Module ownership
