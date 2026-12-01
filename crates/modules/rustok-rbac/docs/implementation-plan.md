@@ -375,6 +375,14 @@ close the component.
 
 ### Artifact permission identity, mutation, and events
 
+- Current artifact authority holders are now protected at common locked
+  user-admin update/deactivation admission, including password, email, status,
+  profile and role changes. The owner checks every tenant membership with the
+  same direct-session admitted/live module ceiling used for destination roles.
+  Source regression covers multiple memberships, missing ceilings, OAuth,
+  foreign tenant isolation, and grant removal; unrun. Host execution and
+  PostgreSQL contention evidence remain pending.
+
 - Membership delegation now applies the direct-session artifact control-plane
   rule to user-admin creation and replacement of artifact-bearing roles,
   independently of their static grant ceiling. Invitations cannot delegate

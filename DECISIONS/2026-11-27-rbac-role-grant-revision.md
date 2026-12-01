@@ -170,3 +170,20 @@ requires READ COMMITTED, complete RLS visibility and a nonwaiting relation
 lock; SQLite uses its existing writer serialization. No new schema or wire
 contract. The change is not a full account-management or cross-owner lock-order
 proof. Source regressions authored, unrun.
+
+## Current artifact authority holder protection (2026-12-01)
+
+Admin update and deletion must protect the target's existing dynamic grants,
+not only a requested destination role. Changing credentials, status, profile
+or memberships can control an artifact-bearing account without assigning a
+new artifact grant. The common locked user-admin admission requires a direct
+session with both admitted and live `modules:manage` for any administrative
+update/deactivation of such an account (including self-targeting admin calls).
+Existing hierarchy, static ceilings and credential checks still apply.
+Self-service account lifecycle is not changed. RBAC checks all current tenant
+memberships under the existing target user and UUID-ordered role union; both
+platform and tenant artifact grants count, even if runtime-inactive. The shared
+visibility guard rejects stale PostgreSQL transaction isolation, active RLS on
+any participating table, and conflicting table locks without waiting. SQLite
+uses the existing writer fence. No schema or wire change. Source regressions
+cover the owner predicate; host runtime and PostgreSQL contention remain unrun.

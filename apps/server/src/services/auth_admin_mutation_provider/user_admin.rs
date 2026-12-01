@@ -287,6 +287,7 @@ pub(super) fn map_role_mutation_policy_error(
         | RbacRoleMutationPolicyError::RequestAuthorityCeiling { .. }
         | RbacRoleMutationPolicyError::CustomRequestAuthorityCeiling { .. }
         | RbacRoleMutationPolicyError::ArtifactRoleDelegationForbidden
+        | RbacRoleMutationPolicyError::ArtifactUserManagementForbidden
         | RbacRoleMutationPolicyError::BuiltInRoleRequiresCanonicalPath(_)
         | RbacRoleMutationPolicyError::CannotManagePeerOrHigherUser
         | RbacRoleMutationPolicyError::ActorTenantMismatch
@@ -700,22 +701,38 @@ impl ServerAuthAdminMutationProvider {
                 "current user administration permission is required".to_string(),
             ));
         }
-        if let Some(slug) = requested_slug {
-            // The destination is already locked in the ordered role union.
-            // A static role grant check cannot witness dynamic permissions.
+        // Both existing and requested authority must be protected. A
+        // password/email change can transfer current dynamic permissions
+        // without assigning a new role; status and deletion can control
+        // the same authority. The ordered role union is already locked.
+        if target_id.is_some() || requested_slug.is_some() {
             let principal_kind = credential_for_admin(context)?
                 .map(|evidence| evidence.principal_kind);
             let admitted_permissions = self.request_permissions(context)?;
-            rustok_rbac::ensure_role_artifact_delegation_on(
-                tx,
-                context.tenant_id,
-                slug,
-                principal_kind,
-                &admitted_permissions,
-                &permissions,
-            )
-            .await
-            .map_err(super::super_admin_guard::persistence_error)?;
+            if let Some(user_id) = target_id {
+                rustok_rbac::ensure_user_artifact_management_on(
+                    tx,
+                    context.tenant_id,
+                    user_id,
+                    principal_kind,
+                    &admitted_permissions,
+                    &permissions,
+                )
+                .await
+                .map_err(super::super_admin_guard::persistence_error)?;
+            }
+            if let Some(slug) = requested_slug {
+                rustok_rbac::ensure_role_artifact_delegation_on(
+                    tx,
+                    context.tenant_id,
+                    slug,
+                    principal_kind,
+                    &admitted_permissions,
+                    &permissions,
+                )
+                .await
+                .map_err(super::super_admin_guard::persistence_error)?;
+            }
         }
         let role =
             RbacService::get_user_role_authoritative(tx, &context.tenant_id, &context.actor_id)

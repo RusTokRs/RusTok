@@ -758,7 +758,10 @@ policy fence; persisted issuer and role authority are checked in the transaction
 The locked destination's dynamic artifact grants are checked separately from
 static permission delegation. User creation/replacement requires admitted
 direct-session `modules:manage` in both request and live ceilings for an
-artifact-bearing role; invite issuance and acceptance reject such destinations
+artifact-bearing role. Administrative update/deactivation also checks all
+current target memberships, including when no role was requested; the same
+module administration gate applies to password, email, status and profile
+changes. Self-service is unchanged. Invite issuance and acceptance reject such destinations
 until the ledger can witness dynamic authority. Storage failures during role authority validation remain internal errors rather
 than being reported as invalid invitations. Administrative user creation and
 password replacement enforce the runtime's configured minimum password length,

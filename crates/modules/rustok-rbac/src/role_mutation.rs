@@ -129,6 +129,8 @@ pub enum RbacRoleMutationPolicyError {
     },
     #[error("assigning a role with artifact permissions requires direct-session module administration authority")]
     ArtifactRoleDelegationForbidden,
+    #[error("managing a user with artifact permissions requires direct-session module administration authority")]
+    ArtifactUserManagementForbidden,
     #[error("RBAC role mutation durable generation must be greater than zero")]
     InvalidDurableGeneration,
 }
@@ -820,6 +822,58 @@ async fn load_role_permissions_on<C: sea_orm::ConnectionTrait>(
     Ok(permissions)
 }
 
+fn has_artifact_administration_authority(
+    principal_kind: Option<rustok_api::AuthPrincipalKind>,
+    admitted_permissions: &[rustok_api::Permission],
+    live_permissions: &[rustok_api::Permission],
+) -> bool {
+    let required = rustok_api::Permission::MODULES_MANAGE;
+    principal_kind == Some(rustok_api::AuthPrincipalKind::DirectUser)
+        && crate::has_effective_permission_in_set(admitted_permissions, &required)
+        && crate::has_effective_permission_in_set(live_permissions, &required)
+}
+
+/// A role fence alone cannot refresh an older repeatable-read snapshot:
+/// artifact grants do not increment the static role revision. Never infer
+/// absence from an incomplete view of any participating relation.
+async fn ensure_artifact_grant_visibility_on(
+    tx: &sea_orm::DatabaseTransaction,
+    include_memberships: bool,
+) -> Result<(), RbacRolePersistenceError> {
+    use sea_orm::{ConnectionTrait, DbBackend};
+    match tx.get_database_backend() {
+        DbBackend::Sqlite => return Ok(()),
+        DbBackend::Postgres => {}
+        _ => return Err(sea_orm::DbErr::Custom(
+            "RBAC artifact administration requires PostgreSQL or SQLite".into(),
+        ).into()),
+    }
+    // The host has already acquired its ordered user and role fences.
+    // Avoid waiting for a conflicting table lock while holding those rows.
+    let (lock, visibility) = if include_memberships {
+        (
+            "LOCK TABLE users, user_roles, roles, rbac_artifact_role_permissions IN ACCESS SHARE MODE NOWAIT",
+            "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('users'::regclass) AND NOT row_security_active('user_roles'::regclass) AND NOT row_security_active('roles'::regclass) AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AS safe",
+        )
+    } else {
+        (
+            "LOCK TABLE roles, rbac_artifact_role_permissions IN ACCESS SHARE MODE NOWAIT",
+            "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('roles'::regclass) AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AS safe",
+        )
+    };
+    tx.execute_unprepared(lock).await?;
+    let row = tx
+        .query_one_raw(role_statement(tx, visibility, vec![])?)
+        .await?
+        .ok_or(RbacRolePersistenceError::InconsistentAuthority)?;
+    if !row.try_get::<bool>("", "safe")? {
+        return Err(sea_orm::DbErr::Custom(
+            "RBAC artifact administration requires current and complete grant visibility".into(),
+        ).into());
+    }
+    Ok(())
+}
+
 /// Check the separate artifact authorization plane before delegating a role.
 ///
 /// The host must already hold the exact destination role in its ordered
@@ -836,39 +890,12 @@ pub async fn ensure_role_artifact_delegation_on(
     admitted_permissions: &[rustok_api::Permission],
     live_permissions: &[rustok_api::Permission],
 ) -> Result<(), RbacRolePersistenceError> {
-    use sea_orm::{ConnectionTrait, DbBackend};
+    use sea_orm::ConnectionTrait;
     validate_identity("tenant_id", tenant_id)?;
-    let modules_manage = rustok_api::Permission::MODULES_MANAGE;
-    if principal_kind == Some(rustok_api::AuthPrincipalKind::DirectUser)
-        && crate::has_effective_permission_in_set(admitted_permissions, &modules_manage)
-        && crate::has_effective_permission_in_set(live_permissions, &modules_manage)
-    {
+    if has_artifact_administration_authority(principal_kind, admitted_permissions, live_permissions) {
         return Ok(());
     }
-
-    // A row lock alone does not refresh an older repeatable-read snapshot
-    // because artifact grants do not increment the static role revision.
-    // Also reject partial visibility rather than interpreting it as absence.
-    if tx.get_database_backend() == DbBackend::Postgres {
-        tx.execute_unprepared(
-            "LOCK TABLE rbac_artifact_role_permissions IN ACCESS SHARE MODE NOWAIT",
-        )
-        .await?;
-        let visibility = tx
-            .query_one_raw(role_statement(
-                tx,
-                "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('roles'::regclass) AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AS safe",
-                vec![],
-            )?)
-            .await?
-            .ok_or(RbacRolePersistenceError::InconsistentAuthority)?;
-        if !visibility.try_get::<bool>("", "safe")? {
-            return Err(sea_orm::DbErr::Custom(
-                "RBAC artifact delegation requires current and complete grant visibility".into(),
-            ).into());
-        }
-    }
-
+    ensure_artifact_grant_visibility_on(tx, false).await?;
     let row = tx
         .query_one_raw(role_statement(
             tx,
@@ -879,6 +906,40 @@ pub async fn ensure_role_artifact_delegation_on(
         .ok_or_else(|| RbacRolePersistenceError::RoleNotFound(role_slug.to_owned()))?;
     if row.try_get::<bool>("", "has_grants")? {
         return Err(RbacRoleMutationPolicyError::ArtifactRoleDelegationForbidden.into());
+    }
+    Ok(())
+}
+
+/// Protect the current holder of dynamic authority, not only the requested
+/// destination role. Administrative account mutation can transfer credentials,
+/// activate dormant authority or remove an existing privileged membership.
+/// The host must hold the exact target user and all its tenant membership
+/// roles (SQLite: writer fence) until the account effect commits.
+pub async fn ensure_user_artifact_management_on(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    principal_kind: Option<rustok_api::AuthPrincipalKind>,
+    admitted_permissions: &[rustok_api::Permission],
+    live_permissions: &[rustok_api::Permission],
+) -> Result<(), RbacRolePersistenceError> {
+    use sea_orm::ConnectionTrait;
+    validate_identity("tenant_id", tenant_id)?;
+    validate_identity("target_user_id", user_id)?;
+    if has_artifact_administration_authority(principal_kind, admitted_permissions, live_permissions) {
+        return Ok(());
+    }
+    ensure_artifact_grant_visibility_on(tx, true).await?;
+    let row = tx
+        .query_one_raw(role_statement(
+            tx,
+            "SELECT EXISTS (SELECT 1 FROM user_roles membership JOIN roles r ON r.id = membership.role_id AND r.tenant_id = u.tenant_id JOIN rbac_artifact_role_permissions grant_row ON grant_row.role_id = r.id AND grant_row.tenant_id = r.tenant_id WHERE membership.user_id = u.id) AS has_grants FROM users u WHERE u.tenant_id = ? AND u.id = ?",
+            vec![tenant_id.into(), user_id.into()],
+        )?)
+        .await?
+        .ok_or(RbacRolePersistenceError::TargetNotFound)?;
+    if row.try_get::<bool>("", "has_grants")? {
+        return Err(RbacRoleMutationPolicyError::ArtifactUserManagementForbidden.into());
     }
     Ok(())
 }
@@ -1105,6 +1166,80 @@ pub async fn replace_persisted_user_role_by_slug_on(
 mod tests {
     use super::*;
     use rustok_events::{RBAC_EVENT_USER_ROLE_ASSIGNMENT_REPAIRED, RBAC_EVENT_USER_ROLE_REPLACED};
+
+    #[tokio::test]
+    async fn artifact_user_management_checks_all_current_tenant_memberships() {
+        use rustok_api::{AuthPrincipalKind, Permission};
+        use sea_orm::{ConnectionTrait, Database, TransactionTrait};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE users (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);
+             CREATE TABLE roles (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL);
+             CREATE TABLE user_roles (user_id TEXT NOT NULL, role_id TEXT NOT NULL);
+             CREATE TABLE rbac_artifact_role_permissions (tenant_id TEXT NOT NULL, role_id TEXT NOT NULL);",
+        ).await.unwrap();
+        let tenant = Uuid::new_v4();
+        let foreign = Uuid::new_v4();
+        let target = Uuid::new_v4();
+        let ordinary = Uuid::new_v4();
+        let plain_role = Uuid::new_v4();
+        let dynamic_role = Uuid::new_v4();
+        let foreign_role = Uuid::new_v4();
+        let tx = db.begin().await.unwrap();
+        for (sql, values) in [
+            ("INSERT INTO users VALUES (?, ?)", vec![target.into(), tenant.into()]),
+            ("INSERT INTO users VALUES (?, ?)", vec![ordinary.into(), tenant.into()]),
+            ("INSERT INTO roles VALUES (?, ?)", vec![plain_role.into(), tenant.into()]),
+            ("INSERT INTO roles VALUES (?, ?)", vec![dynamic_role.into(), tenant.into()]),
+            ("INSERT INTO roles VALUES (?, ?)", vec![foreign_role.into(), foreign.into()]),
+            ("INSERT INTO user_roles VALUES (?, ?)", vec![target.into(), plain_role.into()]),
+            ("INSERT INTO user_roles VALUES (?, ?)", vec![target.into(), dynamic_role.into()]),
+            ("INSERT INTO user_roles VALUES (?, ?)", vec![ordinary.into(), plain_role.into()]),
+            // Deliberately malformed foreign membership is not tenant authority.
+            ("INSERT INTO user_roles VALUES (?, ?)", vec![ordinary.into(), foreign_role.into()]),
+            ("INSERT INTO rbac_artifact_role_permissions VALUES (?, ?)", vec![tenant.into(), dynamic_role.into()]),
+            ("INSERT INTO rbac_artifact_role_permissions VALUES (?, ?)", vec![foreign.into(), foreign_role.into()]),
+        ] {
+            tx.execute_raw(role_statement(&tx, sql, values).unwrap()).await.unwrap();
+        }
+        let modules = [Permission::MODULES_MANAGE];
+        let users = [Permission::USERS_MANAGE];
+        for (principal, admitted, live) in [
+            (None, &modules[..], &modules[..]),
+            (Some(AuthPrincipalKind::DelegatedUser), &modules[..], &modules[..]),
+            (Some(AuthPrincipalKind::Service), &modules[..], &modules[..]),
+            (Some(AuthPrincipalKind::DirectUser), &users[..], &modules[..]),
+            (Some(AuthPrincipalKind::DirectUser), &modules[..], &users[..]),
+        ] {
+            assert!(matches!(
+                ensure_user_artifact_management_on(
+                    &tx, tenant, target, principal, admitted, live,
+                ).await,
+                Err(RbacRolePersistenceError::Policy(
+                    RbacRoleMutationPolicyError::ArtifactUserManagementForbidden
+                ))
+            ));
+        }
+        ensure_user_artifact_management_on(
+            &tx, tenant, target, Some(AuthPrincipalKind::DirectUser), &modules, &modules,
+        ).await.unwrap();
+        ensure_user_artifact_management_on(
+            &tx, tenant, ordinary, Some(AuthPrincipalKind::DirectUser), &users, &users,
+        ).await.unwrap();
+        assert!(matches!(
+            ensure_user_artifact_management_on(&tx, foreign, target, None, &[], &[]).await,
+            Err(RbacRolePersistenceError::TargetNotFound)
+        ));
+        // Removing the actual grant releases the extra administration gate.
+        tx.execute_raw(role_statement(
+            &tx, "DELETE FROM rbac_artifact_role_permissions WHERE tenant_id = ? AND role_id = ?",
+            vec![tenant.into(), dynamic_role.into()],
+        ).unwrap()).await.unwrap();
+        ensure_user_artifact_management_on(&tx, tenant, target, None, &[], &[])
+            .await.unwrap();
+        tx.rollback().await.unwrap();
+    }
 
     #[tokio::test]
     async fn artifact_role_delegation_requires_both_direct_session_ceilings() {

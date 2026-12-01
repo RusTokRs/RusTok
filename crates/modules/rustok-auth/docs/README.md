@@ -674,7 +674,10 @@ registration IDs, a nil session and an admitted OAuth access grant. The
 Signature admission does not replace the host's live session or OAuth row
 checks. User-admin provisioning of an artifact-bearing role additionally
 requires direct-session module administration in both request and live
-ceilings. Invite issuance and acceptance deny such roles because the ledger
+ceilings. The same rule protects all current memberships of an existing
+artifact-bearing user during administrative update/deactivation, including
+password, email and status changes; self-service is unchanged.
+Invite issuance and acceptance deny such roles because the ledger
 binds only static role grants; a grant attached after issuance cannot be
 inherited through the invitation. Invite issuance and verification share the same custom-role predicate:
 custom roles require the Customer baseline and a nonblank slug of at most 64

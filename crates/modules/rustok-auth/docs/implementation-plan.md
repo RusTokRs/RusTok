@@ -566,6 +566,11 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
 
 - Invite revocation revalidates active actor and current module-filtered `users:manage` under actor/invite/module/ordered actor-role fences, including idempotent retries. Issuer and target-role validity are not prerequisites. Shared RBAC role-row query retains the invitation binding format. Source regression covers stale authority, event failure rollback, successful retry, idempotence and accepted receipt conflict; unrun. PostgreSQL contention and artifact/runtime grant fences remain open.
 
+- Common locked user-admin update/deactivation admission protects current
+  artifact-bearing target accounts as well as requested destination roles.
+  Both direct-session ceilings are required before credential, profile,
+  status or membership changes. Owner regression authored, unrun; host and
+  PostgreSQL evidence pending.
 - User-admin provisioning and role replacement now check dynamic artifact
   grants under the destination role fence; artifact-bearing roles require
   direct-session `modules:manage` in both authority views. Invite issuance and

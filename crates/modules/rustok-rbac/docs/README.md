@@ -81,6 +81,13 @@ regression evidence is authored but unrun.
   static role revision binding cannot witness dynamic grants. PostgreSQL
   restricted reads require READ COMMITTED and complete visibility; SQLite
   uses its writer fence. Source regression unrun.
+- `ensure_user_artifact_management_on` protects the current target user in
+  admin update/deactivation (including credential and status changes). All
+  tenant memberships participate, not just the primary role or requested
+  destination. Existing artifact grants require the same direct-session
+  admitted/live module administration authority, even when dormant. The
+  caller retains the user and ordered role fences; incomplete visibility
+  and stale snapshot isolation fail closed. Self-service is unchanged.
 - `lock_invite_role_grant_binding_on` locks all issuer membership roles and
   the requested role in stable identity order and returns their canonical
   revision binding. Static grants and role identity changes advance the role

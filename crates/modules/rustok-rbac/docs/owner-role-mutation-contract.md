@@ -110,7 +110,11 @@ delegates this rule to the owner. `require_role_assignment` and
 The static ceiling is not sufficient for artifact-bearing roles. The host calls
 `ensure_role_artifact_delegation_on` under the exact destination role fence:
 both admitted and live `modules:manage` plus an admitted direct session are
-required. Invitations refuse dynamic-grant destinations until their ledger
+required. The common user-admin transaction also checks all existing
+target memberships through `ensure_user_artifact_management_on` before
+update/deactivation; credential transfer and status changes are not an
+alternate delegation path. This includes administrative self-targeting calls;
+the separate self-service account contract is unchanged. Invitations refuse dynamic-grant destinations until their ledger
 can bind that separate authority. Low-level trusted writers are not bearer
 authorization entrypoints.
 
