@@ -131,6 +131,13 @@ impl OutboxTransport {
                 )
             })?;
 
+        // A conflict is authoritative only if the existing source has a
+        // permanent identity witness. Missing evidence is unavailability,
+        // even when the requested event differs from the stored payload.
+        verify_reserved_identity(txn, envelope_id)
+            .await
+            .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
+
         if stored.event_type.as_str() != envelope.event_type()
             || stored.schema_version
                 != i16::try_from(envelope.schema_version()).map_err(|error| {
@@ -160,9 +167,6 @@ impl OutboxTransport {
         if same_contract_publication(&stored_envelope, &envelope)
             .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?
         {
-            verify_reserved_identity(txn, envelope_id)
-                .await
-                .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
             Ok(envelope_id)
         } else {
             Err(ContractEventWriteOnceError::Conflict)
