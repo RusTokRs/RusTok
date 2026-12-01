@@ -89,7 +89,7 @@ async fn delete_before(
     let sql = match backend {
         DbBackend::Postgres => format!(
             "WITH candidates AS MATERIALIZED (
-                 SELECT id FROM {table} WHERE expires_at {comparison} {param}
+                 SELECT id FROM {table} WHERE isfinite(expires_at) AND expires_at {comparison} {param}
                  ORDER BY id FOR UPDATE NOWAIT
              )
              DELETE FROM {table} target USING candidates
@@ -123,7 +123,7 @@ async fn delete_expired_invite_receipts(
         tx.execute_unprepared("LOCK TABLE auth_invite_consumptions IN ROW EXCLUSIVE MODE NOWAIT").await?;
     }
     let expiry = match backend {
-        DbBackend::Postgres => format!("c.expires_at < {param}"),
+        DbBackend::Postgres => format!("isfinite(c.expires_at) AND c.expires_at < {param}"),
         DbBackend::Sqlite => format!("julianday(c.expires_at) < julianday({param})"),
         _ => return Err(DbErr::Custom("Unsupported auth retention database".into())),
     };
@@ -267,8 +267,10 @@ async fn lock_oauth_retention_apps(
     let rows = tx.query_all_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "SELECT app.id FROM oauth_apps app
-         WHERE EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.app_id = app.id AND t.expires_at < $1)
-            OR EXISTS (SELECT 1 FROM oauth_authorization_codes c WHERE c.app_id = app.id AND c.expires_at < $2)
+         WHERE EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.app_id = app.id
+                       AND isfinite(t.expires_at) AND t.expires_at < $1)
+            OR EXISTS (SELECT 1 FROM oauth_authorization_codes c WHERE c.app_id = app.id
+                       AND isfinite(c.expires_at) AND c.expires_at < $2)
          ORDER BY app.id FOR UPDATE OF app NOWAIT",
         [token_cutoff.into(), code_cutoff.into()],
     )).await?;
@@ -288,9 +290,12 @@ async fn delete_postgres_oauth_artifacts(
         let roots = tx.query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "SELECT root.id FROM oauth_tokens root
-             WHERE root.app_id = $1 AND root.id = root.family_id AND root.expires_at < $2
+             WHERE root.app_id = $1 AND root.id = root.family_id
+               AND isfinite(root.expires_at) AND root.expires_at < $2
                AND NOT EXISTS (SELECT 1 FROM oauth_tokens member
-                   WHERE member.family_id = root.id AND member.expires_at >= $2)
+                   WHERE member.family_id = root.id
+                     AND (member.expires_at IS NULL OR NOT isfinite(member.expires_at)
+                          OR member.expires_at >= $2))
              ORDER BY root.id FOR UPDATE OF root NOWAIT",
             [app.into(), token_cutoff.into()],
         )).await?;
@@ -308,13 +313,15 @@ async fn delete_postgres_oauth_artifacts(
                 DbBackend::Postgres,
                 "DELETE FROM oauth_tokens t WHERE t.family_id = $1 AND t.id <> t.family_id
                    AND NOT EXISTS (SELECT 1 FROM oauth_tokens member
-                       WHERE member.family_id = $1 AND member.expires_at >= $2)",
+                       WHERE member.family_id = $1
+                         AND (member.expires_at IS NULL OR NOT isfinite(member.expires_at)
+                              OR member.expires_at >= $2))",
                 [family.into(), token_cutoff.into()],
             )).await?;
             let root = tx.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 "DELETE FROM oauth_tokens t WHERE t.id = $1 AND t.family_id = $1
-                   AND t.expires_at < $2
+                   AND isfinite(t.expires_at) AND t.expires_at < $2
                    AND NOT EXISTS (SELECT 1 FROM oauth_tokens member
                        WHERE member.family_id = $1 AND member.id <> $1)",
                 [family.into(), token_cutoff.into()],
@@ -327,7 +334,7 @@ async fn delete_postgres_oauth_artifacts(
             DbBackend::Postgres,
             "WITH candidates AS MATERIALIZED (
                  SELECT c.id FROM oauth_authorization_codes c
-                 WHERE c.app_id = $1 AND c.expires_at < $2
+                 WHERE c.app_id = $1 AND isfinite(c.expires_at) AND c.expires_at < $2
                    AND NOT EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.authorization_code_id = c.id)
                  ORDER BY c.id FOR UPDATE OF c NOWAIT
              )
@@ -345,6 +352,12 @@ async fn delete_artifacts(
 ) -> Result<AuthRetentionPurge, DbErr> {
     let common_cutoff = cutoff(now, AUTH_ARTIFACT_RETENTION_DAYS)?;
     let backend = tx.get_database_backend();
+    if backend == DbBackend::Postgres {
+        // A global destructive sweep must see every member and linked row.
+        // PostgreSQL row_security=off raises an error if a query would be
+        // subject to RLS; it does not bypass policies. Keep it transaction-local.
+        tx.execute_unprepared("SET LOCAL row_security = off").await?;
+    }
     let oauth_cutoff = cutoff(now, OAUTH_TOKEN_RETENTION_DAYS)?;
     let code_cutoff = cutoff(now, OAUTH_AUTHORIZATION_CODE_RETENTION_DAYS)?;
     let apps = if !sessions_only && backend == DbBackend::Postgres {
@@ -779,6 +792,33 @@ mod tests {
         ).await.unwrap();
         setup.commit().await.unwrap();
         let now = DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
+
+        // FORCE RLS applies to owners without superuser/BYPASSRLS privileges.
+        let policy = postgres_tx(&db, &schema).await;
+        policy.execute_unprepared(
+            "ALTER TABLE oauth_tokens ENABLE ROW LEVEL SECURITY;
+             ALTER TABLE oauth_tokens FORCE ROW LEVEL SECURITY;
+             CREATE POLICY retention_hidden_member ON oauth_tokens
+             USING (id <> '40000000-0000-0000-0000-000000000004')"
+        ).await.unwrap();
+        let active = policy.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT row_security_active('oauth_tokens'::regclass) AS active",
+        )).await.unwrap().unwrap().try_get::<bool>("", "active").unwrap();
+        policy.commit().await.unwrap();
+        if active {
+            let writer = postgres_tx(&db, &schema).await;
+            let result = delete_artifacts(&writer, now, false).await;
+            assert!(result.is_err(), "partial OAuth family visibility must deny retention");
+            assert!(finish_purge(writer, result).await.is_err());
+        }
+        let policy = postgres_tx(&db, &schema).await;
+        policy.execute_unprepared(
+            "ALTER TABLE oauth_tokens DISABLE ROW LEVEL SECURITY;
+             DROP POLICY retention_hidden_member ON oauth_tokens"
+        ).await.unwrap();
+        policy.commit().await.unwrap();
+
         for lock in [
             "LOCK TABLE oauth_apps IN EXCLUSIVE MODE",
             "LOCK TABLE oauth_tokens IN SHARE MODE",
@@ -838,6 +878,49 @@ mod tests {
             "SELECT token_hash FROM session_refresh_history",
         )).await.unwrap().unwrap();
         assert_eq!(history.try_get::<String>("", "token_hash").unwrap(), "live-session-history");
+        writer.commit().await.unwrap();
+
+        // -infinity sorts before every legitimate cutoff but is not a
+        // usable credential instant. Preserve linked evidence as well.
+        let writer = postgres_tx(&db, &schema).await;
+        writer.execute_unprepared(
+            "INSERT INTO auth_invites (id, expires_at, token_hash) VALUES
+                ('50000000-0000-0000-0000-000000000001', '-infinity', 'invalid-ledger');
+             INSERT INTO auth_invite_consumptions (id, expires_at, token_hash) VALUES
+                ('60000000-0000-0000-0000-000000000001', '2000-01-01 UTC', 'invalid-ledger'),
+                ('60000000-0000-0000-0000-000000000002', '-infinity', 'invalid-receipt');
+             INSERT INTO auth_email_change_requests VALUES
+                ('70000000-0000-0000-0000-000000000001', '-infinity');
+             INSERT INTO oauth_authorization_codes VALUES
+                ('30000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000001', '-infinity'),
+                ('30000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '2000-01-01 UTC'),
+                ('30000000-0000-0000-0000-000000000005', '20000000-0000-0000-0000-000000000001', '2000-01-01 UTC');
+             INSERT INTO oauth_tokens VALUES
+                ('40000000-0000-0000-0000-000000000005','20000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000005','30000000-0000-0000-0000-000000000004','2000-01-01 UTC'),
+                ('40000000-0000-0000-0000-000000000006','20000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000005','30000000-0000-0000-0000-000000000004','-infinity'),
+                ('40000000-0000-0000-0000-000000000007','20000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000007',NULL,'-infinity'),
+                ('40000000-0000-0000-0000-000000000008','20000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000008',NULL,'infinity')"
+        ).await.unwrap();
+        let report = delete_artifacts(&writer, now, false).await.unwrap();
+        assert_eq!(report.invites, 0);
+        assert_eq!(report.invite_consumptions, 0);
+        assert_eq!(report.email_change_requests, 0);
+        assert_eq!(report.oauth_tokens, 0);
+        assert_eq!(report.oauth_authorization_codes, 1);
+        for (table, expected) in [
+            ("auth_invites", 1_i64),
+            ("auth_invite_consumptions", 2),
+            ("auth_email_change_requests", 1),
+            ("oauth_tokens", 6),
+            ("oauth_authorization_codes", 3),
+        ] {
+            let count = writer.query_one_raw(Statement::from_string(
+                DbBackend::Postgres, format!("SELECT COUNT(*) AS count FROM {table}"),
+            )).await.unwrap().unwrap().try_get::<i64>("", "count").unwrap();
+            assert_eq!(count, expected, "{table}");
+        }
+        let repeat = delete_artifacts(&writer, now, false).await.unwrap();
+        assert_eq!(repeat.oauth_tokens + repeat.oauth_authorization_codes, 0);
         writer.commit().await.unwrap();
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
     }

@@ -383,6 +383,12 @@ retains serialized writes. Source regressions are unrun.
 All SQLite Auth artifact expiry comparisons normalize offset timestamps;
 unparseable deadlines preserve rows and complete OAuth families. Existing
 retention horizons and linked evidence rules are unchanged. Source regression unrun.
+PostgreSQL also retains nonfinite expiry values and entire OAuth families
+containing such values. The global sweep uses transaction-local
+`row_security = off` to reject policy-filtered reads or writes, not to bypass
+RLS. Incomplete evidence visibility rolls back the sweep. PostgreSQL source
+regressions are unrun; the RLS denial case requires a non-BYPASSRLS,
+non-superuser schema-owning test role.
 
 The RBAC-owned migration 000013 retains permanent user/role/permission UUID
 birth witnesses. A post-cutover hard-deleted user cannot be recreated under

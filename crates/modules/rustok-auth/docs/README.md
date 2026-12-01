@@ -851,7 +851,13 @@ SQLite compares normalized expiry instants for all retained Auth artifacts.
 Unparseable expiry values retain the row and, for OAuth, the entire family;
 linked authorization-code and invite receipt evidence remains protected.
 The existing strict retention cutoffs and inclusive email-change expiry are
-unchanged. Mixed-offset and invalid-expiry source regressions are unrun. The shared application clock guard
+unchanged. Mixed-offset and invalid-expiry source regressions are unrun.
+PostgreSQL also retains nonfinite expiry values and entire OAuth families
+containing such values. The global sweep uses transaction-local
+`row_security = off` to reject policy-filtered reads or writes, not to bypass
+RLS. Incomplete evidence visibility rolls back the sweep. PostgreSQL source
+regressions are unrun; the RLS denial case requires a non-BYPASSRLS,
+non-superuser schema-owning test role. The shared application clock guard
 is independent of JWT signing lease availability: the CLI does not need signing
 material.
 The same bounded-clock assumptions apply; a fresh process with coherently
