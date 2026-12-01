@@ -465,6 +465,7 @@ pub fn compose_application_router(
 
     // Release binaries retain production security gates even with a staging/development label.
     let is_production = crate::common::is_production_security_mode();
+    let cookie_security = (rustok_settings.runtime.request_trust.clone(), is_production);
     let settings_origins = settings_snapshot
         .pointer("/rustok/cors/allowed_origins")
         .map(|value| {
@@ -508,6 +509,10 @@ pub fn compose_application_router(
             allowed_origins.as_deref(),
             timeout_seconds,
         )
+        .layer(axum_middleware::from_fn_with_state(
+            cookie_security,
+            crate::common::request_trust::enforce_response_cookie_security,
+        ))
         .layer(axum_middleware::from_fn(
             middleware::security_headers::security_headers,
         ));
@@ -728,9 +733,14 @@ pub fn compose_application_router(
         allowed_origins.as_deref(),
         timeout_seconds,
     );
-    Ok(router.layer(axum_middleware::from_fn(
-        middleware::security_headers::security_headers,
-    )))
+    Ok(router
+        .layer(axum_middleware::from_fn_with_state(
+            cookie_security,
+            crate::common::request_trust::enforce_response_cookie_security,
+        ))
+        .layer(axum_middleware::from_fn(
+            middleware::security_headers::security_headers,
+        )))
 }
 
 #[cfg(all(test, feature = "embed-admin"))]

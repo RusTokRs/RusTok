@@ -1,5 +1,21 @@
 # Documentation: `apps/server`
 
+## Host response cookie security
+
+The composed HTTP host now applies a final monotonic Secure-cookie policy
+to all Set-Cookie fields, including native Leptos responses and embedded
+storefront document refresh rotation. Production always requires Secure;
+otherwise the existing request-trust resolver may require it for trusted
+HTTPS proxy evidence. Raw Origin or untrusted forwarding cannot decide
+the host policy. Existing Secure attributes are never removed, each cookie
+field and its other attributes are preserved, and all values are marked
+sensitive. This intentionally covers every host-issued cookie, including
+deletion cookies, in full and registry/worker profiles. The host does not
+rewrite cookie names, values, domain, Path, HttpOnly or SameSite, and this
+is not CSRF protection. Independent standalone UI servers do not receive
+this host guard. Cookie-based UI identity remains a projection, not a
+native API principal. Regression sources are unrun.
+
 ## Native server-function HTTP admission
 
 The canonical `POST /api/fn/*` dispatcher now requires an explicit,

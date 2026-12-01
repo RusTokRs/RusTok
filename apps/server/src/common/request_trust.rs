@@ -443,6 +443,67 @@ pub fn secure_cookie_required_for_environment(
             .is_some_and(|value| value.eq_ignore_ascii_case("https"))
 }
 
+/// Final host-side cookie policy, shared by every composed HTTP transport.
+pub(crate) async fn enforce_response_cookie_security(
+    axum::extract::State((settings, production)): axum::extract::State<(RequestTrustSettings, bool)>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let secure = secure_cookie_required_for_environment(
+        request.headers(),
+        peer_ip_from_extensions(request.extensions()),
+        &settings,
+        production,
+    );
+    let mut response = next.run(request).await;
+    if protect_response_cookies(response.headers_mut(), secure).is_err() {
+        // Never reflect a cookie or send a partially rewritten cookie set.
+        tracing::error!(
+            error_code = "response_cookie_security_failed",
+            "Could not enforce response cookie security"
+        );
+        return rustok_web::HttpError::new(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "response_cookie_security_failed",
+            "Response cookie security unavailable",
+        ).into_response();
+    }
+    response
+}
+
+fn protect_response_cookies(
+    headers: &mut HeaderMap,
+    require_secure: bool,
+) -> Result<(), axum::http::header::InvalidHeaderValue> {
+    use axum::http::{HeaderValue, header::SET_COOKIE};
+    let mut protected = Vec::new();
+    for cookie in headers.get_all(SET_COOKIE).iter() {
+        // Set-Cookie is a separate field for each cookie. Do not join fields
+        // or split on commas (Expires may contain a comma). The first
+        // segment is the name/value, never a Secure attribute.
+        let has_secure = cookie.as_bytes().split(|byte| *byte == b';')
+            .skip(1)
+            .any(|attribute| attribute.trim_ascii().eq_ignore_ascii_case(b"secure"));
+        let mut value = if require_secure && !has_secure {
+            let mut bytes = cookie.as_bytes().to_vec();
+            bytes.extend_from_slice(b"; Secure");
+            HeaderValue::from_bytes(&bytes)?
+        } else {
+            cookie.clone()
+        };
+        value.set_sensitive(true);
+        protected.push(value);
+    }
+    if !protected.is_empty() {
+        headers.remove(SET_COOKIE);
+        for value in protected {
+            headers.append(SET_COOKIE, value);
+        }
+    }
+    Ok(())
+}
+
 pub fn extract_effective_proto(
     headers: &HeaderMap,
     peer_ip: Option<IpAddr>,
@@ -556,6 +617,63 @@ mod tests {
         for value in ["tenant.test:443", "[2001:db8::1]:443", "[2001:db8::1]", "Tenant.Example.test"] {
             headers.insert("x-forwarded-host", HeaderValue::from_str(value).unwrap());
             assert_eq!(extract_effective_host(&headers, peer, &settings).as_deref(), Some(value));
+        }
+    }
+
+    #[test]
+    fn response_cookie_security_preserves_fields_and_existing_attributes() {
+        use axum::http::header::SET_COOKIE;
+        let mut headers = HeaderMap::new();
+        headers.append(SET_COOKIE, HeaderValue::from_static(
+            "rustok-admin-refresh-v1=fixture; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+        ));
+        headers.append(SET_COOKIE, HeaderValue::from_static(
+            "other=fixture; Expires=Wed, 21 Oct 2015 07:28:00 GMT; sEcUrE",
+        ));
+        headers.append(SET_COOKIE, HeaderValue::from_static("Secure=fixture; Path=/"));
+        protect_response_cookies(&mut headers, true).unwrap();
+        let cookies = headers.get_all(SET_COOKIE).iter().collect::<Vec<_>>();
+        assert_eq!(cookies.len(), 3);
+        assert_eq!(cookies[0], "rustok-admin-refresh-v1=fixture; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure");
+        assert_eq!(cookies[1], "other=fixture; Expires=Wed, 21 Oct 2015 07:28:00 GMT; sEcUrE");
+        assert_eq!(cookies[2], "Secure=fixture; Path=/; Secure");
+        assert!(cookies.iter().all(|cookie| cookie.is_sensitive()));
+        let before = headers.clone();
+        protect_response_cookies(&mut headers, true).unwrap();
+        assert_eq!(headers, before);
+        protect_response_cookies(&mut headers, false).unwrap();
+        assert_eq!(headers, before, "a handler's Secure attribute must never be removed");
+    }
+
+    #[tokio::test]
+    async fn composed_cookie_guard_uses_host_trust_not_origin_or_raw_forwarding() {
+        use axum::{Router, body::Body, http::{Request, header::{SET_COOKIE, ORIGIN}},
+            middleware::from_fn_with_state, response::IntoResponse, routing::get};
+        use tower::ServiceExt;
+        for (production, peer, proto, expected_secure) in [
+            (true, "192.0.2.1:1234", "http", true),
+            (false, "192.0.2.1:1234", "https", false),
+            (false, "10.1.2.3:1234", "http, https", true),
+            (false, "10.1.2.3:1234", "https, http", false),
+        ] {
+            let app = Router::new().route("/", get(|| async {
+                let mut response = "document".into_response();
+                response.headers_mut().append(SET_COOKIE,
+                    HeaderValue::from_static("rustok-admin-refresh-v1=fixture; HttpOnly; Path=/"));
+                response
+            })).layer(from_fn_with_state(
+                (trusted_settings(), production),
+                enforce_response_cookie_security,
+            ));
+            let mut request = Request::builder().uri("/")
+                .header("x-forwarded-proto", proto)
+                .header(ORIGIN, "https://untrusted.test")
+                .body(Body::empty()).unwrap();
+            request.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+            let response = app.oneshot(request).await.unwrap();
+            let cookie = &response.headers()[SET_COOKIE];
+            assert_eq!(cookie.to_str().unwrap().ends_with("; Secure"), expected_secure);
+            assert!(cookie.is_sensitive());
         }
     }
 
