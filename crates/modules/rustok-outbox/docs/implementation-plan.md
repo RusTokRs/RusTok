@@ -1130,3 +1130,27 @@ has not advanced, while genuine advances still require exactly one affected
 row and exact readback. A deterministic same-tick regression and paired
 SQLite/PostgreSQL checkpoint closure regression sources were added. Drain
 writers before upgrading; compilation, migrations and tests remain unrun.
+
+## Exact attempt outcome and retry accounting (2026-12-01; source only)
+
+Migration `m20261201_000226_fence_outbox_attempt_accounting` and standalone
+schema setup record the expected outcome for the exact open attempt UUID
+when its pending claimed parent releases the claim. Successful dispatch
+requires confirmed; a charged retry or DLQ requires uncertain (including
+saturated terminal retry counters); an unchanged pending release requires
+not_started. Pre-publication failure without an intent and legacy ACK retain
+their existing paths. A composite deferred foreign key from the immutable
+settlement record to the exact event/attempt/outcome makes incomplete split
+commits invalid on PostgreSQL and on SQLite with foreign keys enabled. The
+attempt guard rejects mismatched outcomes before closure; the relay reads
+back the record before commit. Settlement records cascade with the attempt
+and terminal event, with NOWAIT relation/row preflight in PostgreSQL retention.
+The migration requires SQLite FK enforcement and rejects pre-existing open
+attempts on unclaimed/terminal events. Relay SQLite transactions also verify
+foreign_keys. Closed historical attempts are not backfilled, because their
+original retry delta is not reconstructible. Direct SQLite writers must keep
+foreign keys enabled; arbitrary privileged DDL or disabled constraints remain
+outside the guarantee. The record establishes state/charge pairing, not broker
+truth, policy backoff enforcement, or exact primary receipt attribution.
+Drain writers before upgrade. Regression sources added; compilation,
+migrations and tests remain unrun.

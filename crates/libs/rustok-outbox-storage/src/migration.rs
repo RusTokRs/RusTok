@@ -45,10 +45,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_broker_recovery_integrity(manager).await?;
         create_outbox_delivery_time_integrity(manager).await?;
         create_outbox_checkpoint_outcome_integrity(manager).await?;
+        create_outbox_attempt_accounting_integrity(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_attempt_accounting_integrity(manager).await?;
         drop_outbox_checkpoint_outcome_integrity(manager).await?;
         drop_outbox_delivery_time_integrity(manager).await?;
         drop_outbox_attempt_settlement_integrity(manager).await?;
@@ -231,6 +233,221 @@ pub async fn drop_outbox_relation_lock_fences(manager: &SchemaManager<'_>) -> Re
 
 
 
+
+
+const POSTGRES_ATTEMPT_ACCOUNTING_GUARDS: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_capture_attempt_outcome() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    outcome text;
+BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox attempt accounting requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    outcome := CASE WHEN NEW.status = 'dispatched' THEN 'confirmed'
+                    WHEN NEW.status = 'failed' OR NEW.retry_count <> OLD.retry_count THEN 'uncertain'
+                    ELSE 'not_started' END;
+    EXECUTE format('LOCK TABLE %I.outbox_dispatch_attempts IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('LOCK TABLE %I.outbox_attempt_settlements IN ROW EXCLUSIVE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('INSERT INTO %I.outbox_attempt_settlements (attempt_id, event_id, expected_state) SELECT id, event_id, $1 FROM %I.outbox_dispatch_attempts WHERE event_id = $2 AND state = ''open''', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA)
+        USING outcome, NEW.id;
+    RETURN NULL;
+END $body$;
+
+CREATE OR REPLACE FUNCTION outbox_guard_attempt_settlement_record() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    parent_status text;
+    open_exists boolean;
+    parent_exists boolean;
+BEGIN
+    IF TG_OP IN ('UPDATE', 'TRUNCATE') THEN
+        RAISE EXCEPTION 'outbox attempt settlement record is immutable' USING ERRCODE = '23514';
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        EXECUTE format('LOCK TABLE %I.sys_events IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+        EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.sys_events WHERE id = $1)', TG_TABLE_SCHEMA)
+            INTO parent_exists USING OLD.event_id;
+        IF parent_exists THEN
+            RAISE EXCEPTION 'outbox attempt settlement follows event retention' USING ERRCODE = '23514';
+        END IF;
+        RETURN OLD;
+    END IF;
+    EXECUTE format('LOCK TABLE %I.sys_events IN ROW SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('LOCK TABLE %I.outbox_dispatch_attempts IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT status FROM %I.sys_events WHERE id = $1 AND claimed_by IS NULL AND claimed_at IS NULL FOR UPDATE NOWAIT', TG_TABLE_SCHEMA)
+        INTO parent_status USING NEW.event_id;
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.outbox_dispatch_attempts WHERE id = $1 AND event_id = $2 AND state = ''open'')', TG_TABLE_SCHEMA)
+        INTO open_exists USING NEW.attempt_id, NEW.event_id;
+    IF parent_status IS NULL OR NOT open_exists
+       OR (parent_status = 'dispatched' AND NEW.expected_state <> 'confirmed')
+       OR (parent_status = 'failed' AND NEW.expected_state <> 'uncertain')
+       OR (parent_status = 'pending' AND NEW.expected_state NOT IN ('uncertain', 'not_started')) THEN
+        RAISE EXCEPTION 'outbox settlement record requires its open attempt and released parent' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+
+CREATE OR REPLACE FUNCTION outbox_guard_attempt_accounting() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    matches_outcome boolean;
+BEGIN
+    EXECUTE format('LOCK TABLE %I.outbox_attempt_settlements IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.outbox_attempt_settlements WHERE attempt_id = $1 AND event_id = $2 AND expected_state = $3)', TG_TABLE_SCHEMA)
+        INTO matches_outcome USING OLD.id, OLD.event_id, NEW.state;
+    IF NOT matches_outcome THEN
+        RAISE EXCEPTION 'outbox attempt outcome does not match parent retry accounting' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+
+CREATE OR REPLACE FUNCTION outbox_guard_settlement_delete_locks() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+BEGIN
+    EXECUTE format('LOCK TABLE %I.outbox_attempt_settlements IN ROW EXCLUSIVE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT 1 FROM %I.outbox_attempt_settlements WHERE event_id = $1 FOR UPDATE NOWAIT', TG_TABLE_SCHEMA)
+        USING OLD.id;
+    RETURN OLD;
+END $body$;
+"#;
+
+const SQLITE_ATTEMPT_ACCOUNTING_GUARDS: &str = r#"
+CREATE TRIGGER outbox_capture_attempt_outcome AFTER UPDATE ON sys_events
+WHEN OLD.status = 'pending' AND OLD.claimed_by IS NOT NULL AND OLD.claimed_at IS NOT NULL
+ AND NEW.claimed_by IS NULL AND NEW.claimed_at IS NULL
+BEGIN
+    INSERT INTO outbox_attempt_settlements (attempt_id, event_id, expected_state)
+    SELECT id, event_id, CASE WHEN NEW.status = 'dispatched' THEN 'confirmed'
+        WHEN NEW.status = 'failed' OR NEW.retry_count <> OLD.retry_count THEN 'uncertain'
+        ELSE 'not_started' END
+    FROM outbox_dispatch_attempts WHERE event_id = NEW.id AND state = 'open';
+END;
+
+CREATE TRIGGER outbox_settlement_record_insert_guard BEFORE INSERT ON outbox_attempt_settlements
+WHEN EXISTS (SELECT 1 FROM outbox_attempt_settlements s WHERE s.attempt_id = NEW.attempt_id)
+ OR NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a JOIN sys_events e ON e.id = a.event_id
+    WHERE a.id = NEW.attempt_id AND a.event_id = NEW.event_id AND a.state = 'open'
+      AND e.claimed_by IS NULL AND e.claimed_at IS NULL
+      AND ((e.status = 'dispatched' AND NEW.expected_state = 'confirmed')
+        OR (e.status = 'failed' AND NEW.expected_state = 'uncertain')
+        OR (e.status = 'pending' AND NEW.expected_state IN ('uncertain', 'not_started'))))
+BEGIN SELECT RAISE(ABORT, 'outbox settlement record requires its open attempt and released parent'); END;
+
+CREATE TRIGGER outbox_settlement_record_update_guard BEFORE UPDATE ON outbox_attempt_settlements
+BEGIN SELECT RAISE(ABORT, 'outbox attempt settlement record is immutable'); END;
+
+CREATE TRIGGER outbox_settlement_record_delete_guard BEFORE DELETE ON outbox_attempt_settlements
+WHEN EXISTS (SELECT 1 FROM sys_events WHERE id = OLD.event_id)
+BEGIN SELECT RAISE(ABORT, 'outbox attempt settlement follows event retention'); END;
+
+CREATE TRIGGER outbox_attempt_accounting_guard BEFORE UPDATE ON outbox_dispatch_attempts
+WHEN OLD.state = 'open' AND NEW.state <> 'open'
+ AND NOT EXISTS (SELECT 1 FROM outbox_attempt_settlements
+     WHERE attempt_id = OLD.id AND event_id = OLD.event_id AND expected_state = NEW.state)
+BEGIN SELECT RAISE(ABORT, 'outbox attempt outcome does not match parent retry accounting'); END;
+"#;
+
+/// Record the parent transition's exact expected outcome before closing the
+/// attempt. The deferred composite FK rejects a split commit, including on
+/// SQLite when FK enforcement is enabled. Historical closed attempts are
+/// intentionally not backfilled: their original retry delta is unknowable.
+async fn set_outbox_attempt_accounting_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let nested = SchemaManager::new(&txn);
+    let backend = txn.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE sys_events, outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            if nested.has_table("outbox_attempt_settlements").await? {
+                txn.execute_unprepared("LOCK TABLE outbox_attempt_settlements IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            }
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            if install {
+                let fk = txn.query_one_raw(Statement::from_string(backend, "PRAGMA foreign_keys")).await?
+                    .ok_or_else(|| DbErr::Migration("outbox attempt accounting requires SQLite foreign keys".into()))?;
+                if fk.try_get::<i64>("", "foreign_keys")? != 1 {
+                    return Err(DbErr::Migration("outbox attempt accounting requires SQLite foreign keys".into()));
+                }
+            }
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox attempt accounting backend".into())),
+    }
+    if install {
+        let row = txn.query_one_raw(Statement::from_string(backend,
+            "SELECT COUNT(*) AS count FROM outbox_dispatch_attempts a JOIN sys_events e ON e.id = a.event_id WHERE a.state = 'open' AND (e.status <> 'pending' OR e.claimed_by IS NULL OR e.claimed_at IS NULL)",
+        )).await?.ok_or_else(|| DbErr::Migration("outbox attempt accounting validation unavailable".into()))?;
+        if row.try_get::<i64>("", "count")? != 0 {
+            return Err(DbErr::Migration("outbox unresolved settlement requires offline reconciliation".into()));
+        }
+        txn.execute_unprepared("CREATE UNIQUE INDEX IF NOT EXISTS uq_outbox_attempt_outcome_identity ON outbox_dispatch_attempts (event_id, id, state)").await?;
+        let without_rowid = if backend == DbBackend::Sqlite { " WITHOUT ROWID" } else { "" };
+        txn.execute_unprepared(&format!(
+            "CREATE TABLE IF NOT EXISTS outbox_attempt_settlements (
+                attempt_id UUID NOT NULL PRIMARY KEY,
+                event_id UUID NOT NULL,
+                expected_state VARCHAR(32) NOT NULL CHECK (expected_state IN ('confirmed', 'uncertain', 'not_started')),
+                CONSTRAINT outbox_attempt_settlement_fk FOREIGN KEY (event_id, attempt_id, expected_state)
+                    REFERENCES outbox_dispatch_attempts (event_id, id, state)
+                    ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+            ){without_rowid}"
+        )).await?;
+        txn.execute_unprepared("CREATE INDEX IF NOT EXISTS idx_outbox_attempt_settlements_event ON outbox_attempt_settlements (event_id)").await?;
+        let row = txn.query_one_raw(Statement::from_string(backend,
+            "SELECT COUNT(*) AS count FROM outbox_attempt_settlements s LEFT JOIN outbox_dispatch_attempts a ON a.id = s.attempt_id AND a.event_id = s.event_id AND a.state = s.expected_state WHERE a.id IS NULL",
+        )).await?.ok_or_else(|| DbErr::Migration("outbox attempt settlement record validation unavailable".into()))?;
+        if row.try_get::<i64>("", "count")? != 0 {
+            return Err(DbErr::Migration("invalid outbox attempt settlement record".into()));
+        }
+    }
+    match backend {
+        DbBackend::Postgres => {
+            for (trigger, table) in [
+                ("outbox_capture_attempt_outcome", "sys_events"),
+                ("outbox_00_settlement_delete_locks", "sys_events"),
+                ("outbox_attempt_accounting_guard", "outbox_dispatch_attempts"),
+                ("outbox_settlement_record_guard", "outbox_attempt_settlements"),
+                ("outbox_settlement_record_no_truncate", "outbox_attempt_settlements"),
+            ] {
+                if nested.has_table(table).await? {
+                    txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger} ON {table}")).await?;
+                }
+            }
+            if install {
+                txn.execute_unprepared(POSTGRES_ATTEMPT_ACCOUNTING_GUARDS).await?;
+                for sql in [
+                    "CREATE TRIGGER outbox_capture_attempt_outcome AFTER UPDATE ON sys_events FOR EACH ROW WHEN (OLD.status = 'pending' AND OLD.claimed_by IS NOT NULL AND OLD.claimed_at IS NOT NULL AND NEW.claimed_by IS NULL AND NEW.claimed_at IS NULL) EXECUTE FUNCTION outbox_capture_attempt_outcome()",
+                    "CREATE TRIGGER outbox_00_settlement_delete_locks BEFORE DELETE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_settlement_delete_locks()",
+                    "CREATE TRIGGER outbox_attempt_accounting_guard BEFORE UPDATE ON outbox_dispatch_attempts FOR EACH ROW WHEN (OLD.state = 'open' AND NEW.state <> 'open') EXECUTE FUNCTION outbox_guard_attempt_accounting()",
+                    "CREATE TRIGGER outbox_settlement_record_guard BEFORE INSERT OR UPDATE OR DELETE ON outbox_attempt_settlements FOR EACH ROW EXECUTE FUNCTION outbox_guard_attempt_settlement_record()",
+                    "CREATE TRIGGER outbox_settlement_record_no_truncate BEFORE TRUNCATE ON outbox_attempt_settlements FOR EACH STATEMENT EXECUTE FUNCTION outbox_guard_attempt_settlement_record()",
+                ] { txn.execute_unprepared(sql).await?; }
+            } else {
+                for function in ["outbox_capture_attempt_outcome", "outbox_guard_settlement_delete_locks", "outbox_guard_attempt_accounting", "outbox_guard_attempt_settlement_record"] {
+                    txn.execute_unprepared(&format!("DROP FUNCTION IF EXISTS {function}()")).await?;
+                }
+            }
+        }
+        DbBackend::Sqlite => {
+            for trigger in ["outbox_capture_attempt_outcome", "outbox_attempt_accounting_guard", "outbox_settlement_record_insert_guard", "outbox_settlement_record_update_guard", "outbox_settlement_record_delete_guard"] {
+                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}")).await?;
+            }
+            if install { txn.execute_unprepared(SQLITE_ATTEMPT_ACCOUNTING_GUARDS).await?; }
+        }
+        _ => unreachable!(),
+    }
+    if !install {
+        txn.execute_unprepared("DROP TABLE IF EXISTS outbox_attempt_settlements").await?;
+        txn.execute_unprepared("DROP INDEX IF EXISTS uq_outbox_attempt_outcome_identity").await?;
+    }
+    txn.commit().await
+}
+
+pub async fn create_outbox_attempt_accounting_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_attempt_accounting_integrity(manager, true).await
+}
+
+pub async fn drop_outbox_attempt_accounting_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_attempt_accounting_integrity(manager, false).await
+}
 
 const POSTGRES_CHECKPOINT_OUTCOME_GUARD: &str = r#"
 CREATE OR REPLACE FUNCTION outbox_guard_checkpoint_outcome() RETURNS TRIGGER LANGUAGE plpgsql AS $body$

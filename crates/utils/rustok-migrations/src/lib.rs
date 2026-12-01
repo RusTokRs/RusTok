@@ -98,6 +98,7 @@ mod composition {
     mod m20261201_000222_allow_outbox_broker_recovery;
     mod m20261201_000223_fence_outbox_delivery_time;
     mod m20261201_000225_fence_outbox_checkpoint_outcome;
+    mod m20261201_000226_fence_outbox_attempt_accounting;
 
     #[cfg(test)]
     mod contract_tests;
@@ -581,6 +582,7 @@ mod composition {
         all.push(Box::new(m20261201_000222_allow_outbox_broker_recovery::Migration));
         all.push(Box::new(m20261201_000223_fence_outbox_delivery_time::Migration));
         all.push(Box::new(m20261201_000225_fence_outbox_checkpoint_outcome::Migration));
+        all.push(Box::new(m20261201_000226_fence_outbox_attempt_accounting::Migration));
         all
     }
 

@@ -708,6 +708,10 @@ async fn assert_dispatch_attempt_history(db: &DatabaseConnection) -> TestResult<
     assert_eq!(retention.prune_once().await?.pruned, 1);
     assert_eq!(count_state(db, "confirmed").await?, 0);
     assert_eq!(count_state(db, "uncertain").await?, 0);
+    let row = db.query_one_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT COUNT(*) AS count FROM outbox_attempt_settlements",
+    )).await?.expect("settlement count");
+    assert_eq!(row.try_get::<i64>("", "count")?, 0);
     Ok(())
 }
 
@@ -738,7 +742,8 @@ async fn postgres_attempt_settlement_requires_atomic_event_and_attempt_update() 
         let txn = db.begin().await?;
         assert_eq!(txn.execute_unprepared(sql).await?.rows_affected(), 1);
         let error = txn.commit().await.expect_err("an open attempt cannot survive settlement");
-        assert!(error.to_string().contains("must close its open attempt"), "{error}");
+        assert!(error.to_string().contains("must close its open attempt")
+            || error.to_string().contains("outbox_attempt_settlement_fk"), "{error}");
         assert_eq!(entity::Entity::find_by_id(event.id).one(&db).await?.as_ref(), Some(&before));
     }
 
@@ -828,6 +833,76 @@ async fn postgres_delivery_time_rejects_future_and_expired_evidence() -> TestRes
     assert_delivery_time_integrity(&db).await
 }
 
+
+
+async fn assert_attempt_accounting_integrity(db: &DatabaseConnection) -> TestResult<()> {
+    RelayConfig::default().verify_execution_admission(db).await?;
+    let event = seed_event(db).await?;
+    let now = rustok_outbox_storage::database_now(db).await?;
+    entity::Entity::update_many()
+        .filter(entity::Column::Id.eq(event.id))
+        .set(entity::ActiveModel {
+            claimed_by: Set(Some("accounting-worker".into())),
+            claimed_at: Set(Some(now)),
+            ..Default::default()
+        }).exec(db).await?;
+    db.execute_unprepared("INSERT INTO outbox_delivery_checkpoints (event_id, route_key) SELECT id, 'accounting-route' FROM sys_events").await?;
+    db.execute_unprepared("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT id, id, claimed_by, claimed_at, 'open' FROM sys_events").await?;
+    let before = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
+    let (stamp, deadline) = match db.get_database_backend() {
+        DatabaseBackend::Postgres => ("clock_timestamp()", "clock_timestamp() + interval '1 second'"),
+        DatabaseBackend::Sqlite => ("strftime('%Y-%m-%d %H:%M:%f+00:00','now')", "strftime('%Y-%m-%d %H:%M:%f+00:00','now','+1 second')"),
+        _ => unreachable!(),
+    };
+    let release = "UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL";
+    let retry = format!("UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL, retry_count = retry_count + 1, last_error = 'retry', next_attempt_at = {deadline}");
+    // An autocommit parent-only release or charged retry must not persist.
+    for sql in [release, retry.as_str()] {
+        assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
+        assert_eq!(entity::Entity::find_by_id(event.id).one(db).await?.as_ref(), Some(&before));
+    }
+    for (parent, wrong) in [(release, "uncertain"), (retry.as_str(), "not_started")] {
+        let txn = db.begin().await?;
+        txn.execute_unprepared(parent).await?;
+        assert!(txn.execute_unprepared(&format!("UPDATE outbox_dispatch_attempts SET state = '{wrong}', finished_at = {stamp}")).await.is_err());
+        txn.rollback().await?;
+        assert_eq!(entity::Entity::find_by_id(event.id).one(db).await?.as_ref(), Some(&before));
+    }
+    let txn = db.begin().await?;
+    txn.execute_unprepared(&retry).await?;
+    txn.execute_unprepared(&format!("UPDATE outbox_dispatch_attempts SET state = 'uncertain', finished_at = {stamp}")).await?;
+    txn.commit().await?;
+    let row = db.query_one_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT expected_state FROM outbox_attempt_settlements",
+    )).await?.expect("settlement");
+    assert_eq!(row.try_get::<String>("", "expected_state")?, "uncertain");
+    let event_after = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
+    assert_eq!(event_after.retry_count, 1);
+    assert!(event_after.claimed_by.is_none());
+    for sql in [
+        "UPDATE outbox_attempt_settlements SET expected_state = 'not_started'",
+        "DELETE FROM outbox_attempt_settlements",
+        "INSERT INTO outbox_attempt_settlements SELECT * FROM outbox_attempt_settlements",
+    ] { assert!(db.execute_unprepared(sql).await.is_err(), "{sql}"); }
+    if db.get_database_backend() == DatabaseBackend::Sqlite {
+        assert!(db.execute_unprepared("INSERT OR REPLACE INTO outbox_attempt_settlements SELECT * FROM outbox_attempt_settlements").await.is_err());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_attempt_accounting_matches_parent_transition() -> TestResult<()> {
+    let db = setup_sqlite_db().await?;
+    assert_attempt_accounting_integrity(&db).await
+}
+
+#[tokio::test]
+async fn postgres_attempt_accounting_matches_parent_transition() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else { return Ok(()) };
+    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    assert_attempt_accounting_integrity(&db).await
+}
 
 async fn assert_checkpoint_outcome_integrity(db: &DatabaseConnection) -> TestResult<()> {
     RelayConfig {

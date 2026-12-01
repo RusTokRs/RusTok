@@ -970,6 +970,11 @@ impl OutboxRelay {
             }
             DatabaseBackend::Sqlite => {
                 txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+                let fk = txn.query_one_raw(Statement::from_string(DatabaseBackend::Sqlite, "PRAGMA foreign_keys"))
+                    .await?.ok_or_else(|| Error::External("outbox attempt accounting requires SQLite foreign keys".into()))?;
+                if fk.try_get::<i64>("", "foreign_keys")? != 1 {
+                    return Err(Error::External("outbox attempt accounting requires SQLite foreign keys".into()));
+                }
                 query.one(txn).await?
             }
             _ => return Err(Error::Validation("unsupported outbox dispatch backend".into())),
@@ -981,7 +986,7 @@ impl OutboxRelay {
             // A direct SQL writer can already own a child row or maintenance
             // fence. Refuse contention instead of waiting with the event locked.
             txn.execute_unprepared(
-                "LOCK TABLE outbox_dispatch_attempts, outbox_delivery_checkpoints IN ROW EXCLUSIVE MODE NOWAIT",
+                "LOCK TABLE outbox_dispatch_attempts, outbox_delivery_checkpoints, outbox_attempt_settlements IN ROW EXCLUSIVE MODE NOWAIT",
             ).await?;
             let _ = attempts::Entity::find()
                 .filter(attempts::Column::EventId.eq(model.id))
@@ -1216,6 +1221,17 @@ impl OutboxRelay {
         let saved = attempts::Entity::find_by_id(attempt_id).one(txn).await?;
         if saved.as_ref() != Some(&expected) {
             return Err(Error::External(format!("outbox event {event_id} attempt outcome readback mismatch")));
+        }
+        let backend = txn.get_database_backend();
+        let sql = match backend {
+            DatabaseBackend::Postgres => "SELECT expected_state FROM outbox_attempt_settlements WHERE attempt_id = $1 AND event_id = $2",
+            DatabaseBackend::Sqlite => "SELECT expected_state FROM outbox_attempt_settlements WHERE attempt_id = ? AND event_id = ?",
+            _ => return Err(Error::Validation("unsupported outbox attempt accounting backend".into())),
+        };
+        let recorded = txn.query_one_raw(Statement::from_sql_and_values(backend, sql, [attempt_id.into(), event_id.into()]))
+            .await?.ok_or_else(|| Error::External(format!("outbox event {event_id} settlement record missing")))?;
+        if recorded.try_get::<String>("", "expected_state")? != state {
+            return Err(Error::External(format!("outbox event {event_id} settlement record mismatch")));
         }
         if let Some(confirmed_at) = checkpoints::Entity::find_by_id(event_id).one(txn).await?
             .and_then(|checkpoint| checkpoint.primary_confirmed_at)

@@ -256,7 +256,7 @@ impl OutboxRetention {
             // Reserve the modes required by DELETE and its FK cascades
             // before locking candidates. SKIP LOCKED only applies to rows.
             txn.execute_unprepared(
-                "LOCK TABLE sys_events, outbox_dispatch_attempts, outbox_delivery_checkpoints, sys_event_consumer_receipts IN ROW EXCLUSIVE MODE NOWAIT",
+                "LOCK TABLE sys_events, outbox_dispatch_attempts, outbox_delivery_checkpoints, sys_event_consumer_receipts, outbox_attempt_settlements IN ROW EXCLUSIVE MODE NOWAIT",
             ).await?;
             txn.execute_unprepared(
                 "LOCK TABLE outbox_event_identities, outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT",
@@ -346,6 +346,7 @@ impl OutboxRetention {
             ("outbox_dispatch_attempts", "event_id"),
             ("outbox_delivery_checkpoints", "event_id"),
             ("sys_event_consumer_receipts", "outbox_event_id"),
+            ("outbox_attempt_settlements", "event_id"),
         ] {
             // Aggregate outside the locking subquery to avoid returning an
             // unbounded history to the worker. Values remain bound UUIDs.
