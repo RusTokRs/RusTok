@@ -21,6 +21,7 @@ pub struct RbacPermissionsSectionViewModel {
 pub struct RbacPermissionRowViewModel {
     pub module_slug: String,
     pub permission: String,
+    pub inactive: bool,
     pub roles: Vec<String>,
 }
 
@@ -96,6 +97,7 @@ pub fn build_rbac_permission_rows(
             rows.push(RbacPermissionRowViewModel {
                 module_slug: group.module_slug.clone(),
                 permission: perm.clone(),
+                inactive: group.inactive_permissions.contains(perm),
                 roles: matching_roles,
             });
         }
@@ -223,6 +225,7 @@ mod tests {
                 module_permissions: vec![RbacModulePermissionGroup {
                     module_slug: "catalog".to_string(),
                     permissions: vec!["catalog.read".to_string()],
+                    inactive_permissions: Vec::new(),
                 }],
                 roles: vec![RbacRoleInfo {
                     id: None,
@@ -231,6 +234,7 @@ mod tests {
                     description: None,
                     is_system: true,
                     permissions: vec!["settings:read".to_string()],
+                    inactive_permissions: Vec::new(),
                 }],
             },
         );
@@ -299,6 +303,7 @@ mod tests {
                 description: None,
                 is_system: true,
                 permissions: vec!["settings:read".to_string(), "users:create".to_string()],
+                inactive_permissions: Vec::new(),
             },
             RbacRoleInfo {
                 id: None,
@@ -307,6 +312,7 @@ mod tests {
                 description: None,
                 is_system: true,
                 permissions: vec!["catalog:read".to_string()],
+                inactive_permissions: Vec::new(),
             },
         ];
 
@@ -322,10 +328,12 @@ mod tests {
             RbacModulePermissionGroup {
                 module_slug: "users".to_string(),
                 permissions: vec!["users:create".to_string(), "users:read".to_string()],
+                inactive_permissions: vec!["users:create".to_string()],
             },
             RbacModulePermissionGroup {
                 module_slug: "catalog".to_string(),
                 permissions: vec!["catalog:read".to_string()],
+                inactive_permissions: Vec::new(),
             },
         ];
         let roles = vec![RbacRoleInfo {
@@ -335,12 +343,16 @@ mod tests {
             description: None,
             is_system: true,
             permissions: vec!["users:create".to_string(), "catalog:read".to_string()],
+            inactive_permissions: Vec::new(),
         }];
 
         let rows = build_rbac_permission_rows(&groups, &roles);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].permission, "catalog:read");
         assert_eq!(rows[0].roles, vec!["Admin".to_string()]);
+        let dormant = rows.iter().find(|row| row.permission == "users:create").unwrap();
+        assert!(dormant.inactive);
+        assert_eq!(dormant.roles, vec!["Admin".to_string()]);
 
         let filtered_mod = filter_rbac_permission_rows(&rows, "", Some("users"));
         assert_eq!(filtered_mod.len(), 2);

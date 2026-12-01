@@ -22,8 +22,12 @@ implementation. HTTP/1 and HTTP/2 auto negotiation and upgrades remain supported
 ConnectInfo is derived exclusively from the accepted peer address. Socket
 permits follow the IO object into upgrades. Configured first-request and HTTP/1
 header timers bound slow initial requests. Stop admission before graceful
-connection drain; abort and bounded-join remaining transport tasks after expiry.
-Report expiry as a host error. Preserve separate GraphQL upgrade and worker
+connection drain; continuously reap both task sets and close executor
+admission after connections finish or receive forced abort. Give residual
+executor tasks the remaining shared drain budget; abort and bounded-join
+remaining transport tasks only after expiry. An unexpected task join
+failure stops admission and triggers drain. Report the first task or
+deadline failure as a host error. Preserve separate WebSocket upgrade and worker
 drains and the original JWT supervisor failure if both fail.
 
 ## Sources of truth and ownership
@@ -37,8 +41,12 @@ persisted state or alternative API router exists.
 A socket is accepted only with a permit; failed admission/accept and IO drop
 release it. Shutdown closes the listener before joining connections. The
 executor registry closes before its task snapshot and does not self-own.
+The serving future is its single join consumer, including while idle.
+Task join failure is terminal; normal peer protocol errors are not.
 HTTP transport drain precedes worker teardown; a timeout cannot claim clean
-shutdown. Socket addresses never come from untrusted headers.
+shutdown. Runtime drain failures remain visible to the executable even
+after repeated drain calls; intentionally cancelled read-only listeners
+must be joined, and a forced cooperative-worker abort is not clean shutdown. Socket addresses never come from untrusted headers.
 
 ## Non-goals
 
@@ -64,11 +72,18 @@ ordering is retained after HTTP drain.
 
 ## Failure semantics
 
-Malformed explicit transport settings fail startup. Accept errors retry with
-bounded backoff. Shutdown timeout aborts remaining transport tasks and reports
-a failure; a separate abort-join deadline bounds waiting for cooperative tasks.
-A non-yielding task cannot be guaranteed to stop. Upgraded GraphQL sockets use
-their existing close and reservation drain, not the ordinary HTTP deadline.
+Malformed explicit transport settings or OS shutdown-handler registration
+fail startup. A shutdown signal stream failure is a host error: drain
+accepted work and preserve the original failure. Unix requires both SIGINT
+and SIGTERM handlers. Accept errors retry with
+bounded backoff. Connection-local Hyper protocol/IO errors remain isolated.
+Unexpected connection/executor task panic or cancellation is terminal.
+One graceful deadline covers connection and executor drain; expiry aborts
+both remaining task groups and a separate abort-join deadline bounds
+waiting for cooperative tasks. Later cleanup errors do not erase the first
+transport failure.
+A non-yielding task cannot be guaranteed to stop. Upgraded GraphQL and build-stream sockets use
+the shared close and reservation drain, not the ordinary HTTP deadline.
 
 ## Migration and cutover
 
@@ -86,8 +101,10 @@ ownership.
 ## Verification
 
 Verify socket admission/release, incomplete initial headers, real HTTP peer
-identity, graceful completion, forced drain, HTTP/2 stream lifecycle and
-GraphQL upgrade compatibility. Focused regression sources are added; local
+identity, graceful completion, forced drain, HTTP/1 and HTTP/2 task panic
+without further admission, residual executor task completion/timeout,
+and GraphQL and build-stream upgrade compatibility, including shutdown
+admission and drain. Focused regression sources are added; local
 compilation, runtime and ADR gates remain pending.
 
 ## Consequences

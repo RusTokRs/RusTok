@@ -42,7 +42,7 @@ pub use ports::{
     TransactionalEventWriter, require_outbox_relay_policy,
 };
 pub use relay::{
-    MAX_RELAY_BATCH_SIZE, MAX_RELAY_CONCURRENCY, OutboxRelay, RelayConfig, RelayMetricsSnapshot,
+    BrokerOnlyRecoveryTransport, MAX_RELAY_BATCH_SIZE, MAX_RELAY_CONCURRENCY, OutboxRelay, RelayConfig, RelayMetricsSnapshot,
     publish_primary_with_checkpoint,
 };
 pub use retention::{

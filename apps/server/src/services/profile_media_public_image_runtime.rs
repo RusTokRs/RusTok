@@ -1,11 +1,12 @@
+#[cfg(all(feature = "mod-profiles", feature = "mod-media"))]
 use std::sync::Arc;
 
 use rustok_core::ModuleRuntimeExtensions;
 
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
-/// Selects the Profiles public-image provider once and publishes the same typed wrapper to every
-/// host surface through `ModuleRuntimeExtensions`.
+/// Selects the Profiles public-image provider during extension construction,
+/// before any host surface or worker snapshots the registry.
 ///
 /// Selection order is deployment-owned:
 /// 1. a provider pre-seeded in `ServerRuntimeContext` (for example an extracted Media adapter);
@@ -15,10 +16,10 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 /// Profiles consumers remain transport-neutral. They receive only
 /// `ProfileMediaPublicImageProvider` and never inspect gRPC endpoints, storage credentials, or
 /// Media public route construction.
-pub fn attach_profile_media_public_image_provider(
+pub(super) fn register_profile_media_public_image_provider(
     ctx: &ServerRuntimeContext,
-    extensions: Arc<ModuleRuntimeExtensions>,
-) -> Arc<ModuleRuntimeExtensions> {
+    extensions: &mut ModuleRuntimeExtensions,
+) {
     #[cfg(all(feature = "mod-profiles", feature = "mod-media"))]
     {
         use rustok_media::{MediaPublicImageReadPort, MediaPublicImageService};
@@ -36,31 +37,24 @@ pub fn attach_profile_media_public_image_provider(
                     })
             });
 
-        let Some(selected) = selected else {
-            return extensions;
-        };
-
-        let mut enriched = extensions.as_ref().clone();
-        enriched.insert(selected.clone());
-        let enriched = Arc::new(enriched);
-
-        // Persist both values so later GraphQL and server-function composition observes the same
-        // provider even when it builds a fresh HostRuntimeContext.
-        ctx.shared_insert(selected);
-        ctx.shared_insert(enriched.clone());
-        enriched
+        if let Some(selected) = selected {
+            extensions.insert(selected.clone());
+            // Publish the selected port for host consumers, but leave the
+            // complete extension registry to its bootstrap owner. Replacing
+            // an already published Arc would split the runtime generation.
+            ctx.shared_insert(selected);
+        }
     }
 
     #[cfg(not(all(feature = "mod-profiles", feature = "mod-media")))]
     {
-        let _ = ctx;
-        extensions
+        let _ = (ctx, extensions);
     }
 }
 
 #[cfg(all(test, feature = "mod-profiles", feature = "mod-media"))]
 mod tests {
-    use super::attach_profile_media_public_image_provider;
+    use super::register_profile_media_public_image_provider;
     use crate::common::settings::RustokSettings;
     use crate::services::server_runtime_context::ServerRuntimeContext;
     use rustok_core::ModuleRuntimeExtensions;
@@ -100,17 +94,21 @@ mod tests {
             deployment_port.clone(),
         ));
 
-        let resolved = attach_profile_media_public_image_provider(&runtime, Arc::new(extensions));
-        let resolved_provider = resolved
+        register_profile_media_public_image_provider(&runtime, &mut extensions);
+        let resolved_provider = extensions
             .get::<ProfileMediaPublicImageProvider>()
             .expect("selected provider should be published");
         assert!(Arc::ptr_eq(&deployment_port, &resolved_provider.port()));
 
-        let host = resolved.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db));
+        let host = extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db));
         let host_provider = host
             .shared_get::<ProfileMediaPublicImageProvider>()
             .expect("selected provider should reach server functions");
         assert!(Arc::ptr_eq(&deployment_port, &host_provider.port()));
+        assert!(
+            !runtime.shared_contains::<Arc<ModuleRuntimeExtensions>>(),
+            "provider registration must not publish the incomplete extension registry"
+        );
     }
 
     #[tokio::test]
@@ -122,12 +120,10 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary media directory should exist");
         runtime.shared_insert(local_storage(&directory));
 
-        let resolved = attach_profile_media_public_image_provider(
-            &runtime,
-            Arc::new(ModuleRuntimeExtensions::default()),
-        );
+        let mut extensions = ModuleRuntimeExtensions::default();
+        register_profile_media_public_image_provider(&runtime, &mut extensions);
 
-        assert!(resolved.contains::<ProfileMediaPublicImageProvider>());
+        assert!(extensions.contains::<ProfileMediaPublicImageProvider>());
         assert!(
             runtime
                 .shared_get::<ProfileMediaPublicImageProvider>()

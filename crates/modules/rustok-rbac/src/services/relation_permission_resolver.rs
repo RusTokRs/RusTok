@@ -224,7 +224,7 @@ impl<C: ConnectionTrait> ConnectionRelationPermissionStore<'_, C> {
     }
 }
 
-fn decode_permission(row: &sea_orm::QueryResult) -> Result<Permission, sea_orm::DbErr> {
+pub(crate) fn decode_permission(row: &sea_orm::QueryResult) -> Result<Permission, sea_orm::DbErr> {
     let resource: String = row.try_get("", "resource")?;
     let action: String = row.try_get("", "action")?;
     Ok(Permission::new(

@@ -1,12 +1,13 @@
 use std::collections::BTreeSet;
 
-use rustok_api::{TenantRbacCatalog, TenantRbacPermission, TenantRbacRole};
+use rustok_api::{Permission, TenantRbacCatalog, TenantRbacPermission, TenantRbacRole};
 use rustok_core::{Rbac, UserRole};
 use uuid::Uuid;
 
 /// Platform-default RBAC provider for the generic tenant catalog contract.
 ///
-/// This publishes the built-in role vocabulary (bootstrap defaults). It is
+/// This publishes built-in role selection values (bootstrap defaults) and
+/// the complete advertised static permission vocabulary. It is
 /// intentionally not a view of tenant-persisted roles: the synchronous
 /// catalog contract cannot read the database, so tenant state (including
 /// custom roles) is exposed through the GraphQL `roles` query instead.
@@ -45,11 +46,10 @@ impl TenantRbacCatalog for BuiltinTenantRbacCatalog {
             .collect()
     }
 
-    fn permissions(&self, tenant_id: Uuid) -> Vec<TenantRbacPermission> {
-        let permission_slugs = self
-            .roles(tenant_id)
-            .into_iter()
-            .flat_map(|role| role.permission_slugs)
+    fn permissions(&self, _tenant_id: Uuid) -> Vec<TenantRbacPermission> {
+        let permission_slugs = Permission::CATALOG
+            .iter()
+            .map(ToString::to_string)
             .collect::<BTreeSet<_>>();
         permission_slugs
             .into_iter()
@@ -76,6 +76,27 @@ mod tests {
     use uuid::Uuid;
 
     use super::BuiltinTenantRbacCatalog;
+
+    #[test]
+    fn selection_catalog_matches_static_vocabulary_and_contains_every_seed_grant() {
+        let catalog = BuiltinTenantRbacCatalog;
+        let tenant_id = Uuid::new_v4();
+        let published: std::collections::BTreeSet<_> = catalog
+            .permissions(tenant_id)
+            .into_iter()
+            .map(|permission| permission.slug)
+            .collect();
+        let expected: std::collections::BTreeSet<_> = rustok_api::Permission::CATALOG
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(published, expected);
+        for role in catalog.roles(tenant_id) {
+            assert!(role.permission_slugs.iter().all(|slug| published.contains(slug)));
+        }
+        assert!(catalog.validate_assignment(tenant_id, &[], &["users:create".to_string()]).is_ok());
+        assert!(catalog.validate_assignment(tenant_id, &[], &["messages:run".to_string()]).is_err());
+    }
 
     #[test]
     fn catalog_exposes_roles_and_validates_only_published_assignment_values() {

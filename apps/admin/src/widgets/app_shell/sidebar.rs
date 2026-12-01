@@ -7,7 +7,7 @@ use crate::app::modules::module_navigation_entries;
 use crate::app::providers::enabled_modules::use_enabled_modules;
 use crate::use_admin_locale;
 use crate::widgets::app_shell::core::{
-    NavChild, build_module_nav_groups, href_is_active, module_group_icon,
+    NavChild, build_module_nav_groups, can_inspect_rbac, href_is_active, module_group_icon,
 };
 
 #[component]
@@ -18,7 +18,9 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
     let enabled_modules = use_enabled_modules();
 
     let module_nav_groups = Signal::derive(move || {
-        let enabled = enabled_modules.get();
+        let mut enabled = enabled_modules.get();
+        // RBAC has its own permission-gated navigation entry below.
+        enabled.remove("rbac");
         build_module_nav_groups(
             module_navigation_entries(),
             &enabled,
@@ -160,6 +162,13 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                     }
                     .into_any()
                 }}
+
+                <Show when=move || {
+                    enabled_modules.get().contains("rbac")
+                        && current_user.get().is_some_and(|user| can_inspect_rbac(&user.permissions))
+                }>
+                    <NavLink sidebar_open=sidebar_open href="/modules/rbac" icon="users" label="RBAC" />
+                </Show>
 
                 <div class="pt-3">
                     <Show when=move || sidebar_open.get()>

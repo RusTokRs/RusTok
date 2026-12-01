@@ -6,7 +6,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/shadcn/alert';
 import { Button } from '@/shared/ui/shadcn/button';
 
 /** Fail closed on a policy read error without presenting it as a denial. */
-export function ModulePolicyError() {
+export function ModulePolicyError({ onRetry }: { onRetry?: () => void } = {}) {
   const t = useTranslations('modules');
   const router = useRouter();
 
@@ -16,7 +16,7 @@ export function ModulePolicyError() {
         <AlertTitle>{t('policy.error.title')}</AlertTitle>
         <AlertDescription>{t('policy.error.description')}</AlertDescription>
       </Alert>
-      <Button type='button' variant='outline' onClick={() => router.refresh()}>
+      <Button type='button' variant='outline' onClick={onRetry ?? (() => router.refresh())}>
         {t('policy.error.retry')}
       </Button>
     </div>

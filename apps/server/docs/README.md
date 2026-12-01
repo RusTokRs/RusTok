@@ -1,5 +1,22 @@
 # Documentation: `apps/server`
 
+## Auth admin transaction settlement and request lifetime
+
+User/invite and OAuth admin transaction checkpoints now require the exact
+still-valid admitted credential evidence before and after the existing
+transaction-local clock/signing-authority check. A successful locked
+permission decision does not revive a request invalidated during later
+writes, receipt reads or event publication. The check uses the original
+context and task-local state, does not acquire earlier-ranked locks or
+open a second connection, and precedes commit, including idempotent invite
+settlement. Existing operator authority checks use the same helper.
+A failed settlement leaves the transaction uncommitted; existing typed
+pre-commit retries and no-retry-on-commit-error contracts are unchanged.
+This is the last application-side admission checkpoint, not an atomic
+fence against local invalidation after commit is submitted. The regression
+injects terminal scope invalidation during a successful transactional event
+callback and requires rollback of the invite ledger update. Sources unrun.
+
 ## Request-owned lifetime for captured RBAC authority
 
 The task-local admission wrapper now owns a non-cloneable RAII scope guard.
@@ -248,8 +265,24 @@ retain owner recovery rules. Readiness reports an observed incomplete or
 failed bootstrap as critical. Contexts constructed by lower-level callers
 without a bootstrap claim retain their existing readiness contract.
 
-Manifest validation runs before publishing application service identities
-or opening storage. Existing per-worker safe retry policies are unchanged.
+Manifest validation runs before configuring Product and Profile Media
+deployment providers, publishing application service identities, or opening
+storage. Standalone runtime and full router bootstrap execute the same
+deployment selection; an invalid remote configuration cannot silently fall
+back to embedded execution through the standalone entrypoint. The Profiles
+public-image port is selected while building the single extension registry,
+before capability factories, event listeners, module work and GraphQL or
+native API consumers capture it. GraphQL consumes the published registry
+without replacing it. The context owns the effective settings Arc; the
+legacy explicit router settings argument is only a consistency assertion
+and conflicting input is rejected before top-level bootstrap claims a phase.
+Router composition rejects authentication context and rate-limit trust
+policy mismatches. The raw host document (including CORS and native
+adapter settings) is bound once per runtime and cannot be replaced by a
+later router call; the executable binds its original document before
+startup. CORS environment precedence is unchanged. The typed shared
+settings wrapper uses the same Arc as context extractors, not a copied
+configuration. Existing per-worker safe retry policies are unchanged.
 See the [bootstrap ADR](../../../DECISIONS/2026-12-01-runtime-bootstrap-single-generation.md).
 Focused regression sources are unrun.
 
@@ -262,15 +295,22 @@ including HTTP/1 upgrades. The first-request deadline covers protocol
 detection and the first complete request; Hyper's HTTP/1 header timer also
 covers subsequent requests. Transport shutdown stops accepting, closes the
 listener, requests graceful shutdown on existing connections and waits for
-the configured drain budget. At expiry it aborts remaining transport tasks
-and joins them within a separate two-second grace; deadline expiry is an
-error rather than clean shutdown. GraphQL upgrades retain their separate
-WebSocket shutdown contract. See the [transport ADR](../../../DECISIONS/2026-12-01-managed-http-transport.md)
+one configured drain budget shared by connections and Hyper executor tasks.
+The serving future continuously reaps both task sets, including when no new
+stream is submitted. An unexpected task panic or cancellation stops
+transport admission and triggers the same ordered drain; ordinary peer
+protocol/IO errors remain connection-local. After connections finish,
+executor admission closes atomically and residual tasks receive the
+remaining grace. Only expiry forces abort, followed by a separate
+two-second bounded join. The first transport failure is preserved even if
+cleanup also fails; task failure or deadline expiry is not clean shutdown. GraphQL and build-stream upgrades retain
+their separate WebSocket shutdown contract. See the [transport ADR](../../../DECISIONS/2026-12-01-managed-http-transport.md)
 and [configuration reference](../../../docs/operations/configuration-reference.md#2-server--network-configuration).
 HTTP/2 extended CONNECT negotiation matches Axum's transport setting; the
 application's existing route methods and authorization are unchanged.
-Network regression sources cover graceful HTTP/1 completion and forced HTTP/2
-stream cancellation as well as socket admission and incomplete first requests.
+Network regression sources cover graceful HTTP/1 completion, HTTP/1 and
+HTTP/2 task panic, forced HTTP/2 stream cancellation, residual executor
+completion/timeout, socket admission and incomplete first requests.
 This is not an absolute process-exit deadline, a per-HTTP/2-stream header
 timer, or a durable mutation cancellation guarantee. Tests are unrun.
 
@@ -280,6 +320,13 @@ Fatal JWT supervision now signals the same HTTP shutdown path and awaits
 Axum's connection drain before worker teardown; a secondary drain failure
 does not replace the original supervisor error. The OS signal and supervisor
 remain independently polled during normal serving and graceful drain.
+Failure to register or receive the required OS shutdown signals is fatal,
+not an ordinary successful stop. Unix installs both SIGINT and SIGTERM
+handlers before asynchronous startup advances. A signal-handling failure
+during migration waits for the migration to finish; during serving it
+closes admission and drains HTTP before worker teardown. The initial
+failure remains the returned error even if drain also fails. Regression
+sources for signal failure and ordinary signal completion are unrun.
 The router-wide semaphore is acquired inside the request deadline and
 retained through response body completion, error or drop, including streaming
 responses. Body frames, trailers and size hints remain unchanged; this is
@@ -291,12 +338,15 @@ described above. The previous streaming regression sources remain unrun.
 ## HTTP and GraphQL WebSocket shutdown
 
 Axum graceful shutdown publishes a separate runtime-local HTTP shutdown
-signal. Readiness fails and new GraphQL WebSocket upgrades are rejected.
-Ordinary accepted HTTP requests retain access to the live worker runtime.
-An upgrade reserves a read guard before its response; completion, cancellation
-or failed upgrade releases it. Shutdown interrupts pending protocol work
-and attempts a bounded 1001 close. The inbound forwarder is joined on
-normal exit and aborted on cancellation.
+signal. Readiness fails and new GraphQL and build-stream WebSocket upgrades
+are rejected with HTTP 503. Ordinary accepted HTTP requests retain access
+to the live worker runtime.
+Both upgrade handlers reserve a read guard before the response; completion,
+cancellation or failed upgrade releases it. Shutdown interrupts pending
+protocol work, including build-stream authorization revalidation and event
+delivery, and attempts a bounded 1001 close. The GraphQL inbound forwarder
+is joined on normal exit and aborted on cancellation. Build-stream shutdown
+and post-stop admission regression sources are authored but unrun.
 
 Before draining producer handles, runtime shutdown closes upgrade admission
 and waits up to six seconds for reserved connections. Timeout is diagnosed
@@ -304,6 +354,20 @@ and worker drain continues. Interrupted GraphQL mutations retain the same
 durable recovery obligations as peer disconnect. No exactly-once guarantee
 is introduced; ordinary HTTP shutdown is bounded by the managed transport.
 Focused admission, readiness and cancellation regressions are unrun.
+
+## Runtime shutdown completion evidence
+
+The ordered runtime drain returns an error when a startup publication
+barrier or WebSocket drain expires, a cooperative worker fails or requires
+forced abort, or accepted installer/email work cannot finish within grace.
+Deliberately cancelled read-only listeners are successful only if their
+cancellation joins within the bound. A runtime-local failure set survives
+repeated drains, including cancellation of the drain itself; an empty
+registry cannot prove that discarded work completed. All downstream stages
+still run, including dispatcher and forwarder, and the executable returns
+the original host failure when one already exists. This is process-local
+completion evidence, not a proof of durable business success or a hard
+process-exit bound. Regression sources are unrun.
 
 ## Concurrent runtime shutdown ownership
 

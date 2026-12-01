@@ -39,9 +39,9 @@ for (const marker of [
 }
 
 const principalIndex = source.indexOf('require_direct_control_plane_user(principal, tenant.id)');
-const permissionIndex = source.indexOf('Permission::SETTINGS_READ');
+const permissionIndex = source.indexOf('has_control_plane_read_permission(&auth.permissions)');
 if (principalIndex < 0 || permissionIndex < 0 || principalIndex >= permissionIndex) {
-  fail('RBAC Admin must admit a typed direct matching principal before SETTINGS_READ');
+  fail('RBAC Admin must admit a typed direct matching principal before the shared owner read gate');
 }
 
 for (const forbidden of [
@@ -58,6 +58,8 @@ for (const forbidden of [
 
 for (const marker of [
   'pub struct RbacControlPlanePrincipal',
+  'pub fn has_control_plane_read_permission(',
+  'Permission::SETTINGS_READ, Permission::USERS_READ',
   'pub principal_kind: AuthPrincipalKind',
   '!principal.principal_kind.is_direct_user()',
   'principal.tenant_id != tenant_id',

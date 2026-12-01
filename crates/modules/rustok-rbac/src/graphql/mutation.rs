@@ -8,6 +8,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use crate::RbacPresentationResourceKind;
+use crate::services::relation_permission_resolver::decode_permission;
 
 use super::control_plane::{prepare_statement, require_direct_control_plane_user};
 use super::types::{
@@ -731,11 +732,7 @@ impl RbacMutation {
                     previous_grant_count = current_rows.len() as u64;
                     let mut current_grants = Vec::with_capacity(current_rows.len());
                     for row in current_rows {
-                        let resource: String = row
-                            .try_get("", "resource")?;
-                        let action: String = row
-                            .try_get("", "action")?;
-                        current_grants.push(format!("{resource}:{action}"));
+                        current_grants.push(decode_permission(&row)?.to_string());
                     }
                     authorize_role_permissions(
                         &auth.permissions,
@@ -864,11 +861,7 @@ impl RbacMutation {
                         .await?;
                     let mut existing_permissions = Vec::with_capacity(rows.len());
                     for row in rows {
-                        let resource: String = row
-                            .try_get("", "resource")?;
-                        let action: String = row
-                            .try_get("", "action")?;
-                        existing_permissions.push(format!("{resource}:{action}"));
+                        existing_permissions.push(decode_permission(&row)?.to_string());
                     }
                     existing_permissions
                 };

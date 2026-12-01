@@ -145,7 +145,8 @@ pub async fn run() -> Result<()> {
     let mut shutdown_signal = Box::pin(wait_for_shutdown_signal());
     let config = tokio::select! {
         biased;
-        _ = &mut shutdown_signal => {
+        signal = &mut shutdown_signal => {
+            signal?;
             tracing::info!("Shutdown signal received before server startup");
             return Ok(());
         }
@@ -172,7 +173,7 @@ pub async fn run() -> Result<()> {
         .map_err(|error| Error::BadRequest(format!("Invalid rustok settings: {error}")))?;
     let prepared = tokio::select! {
         biased;
-        _ = &mut shutdown_signal => return Ok(()),
+        signal = &mut shutdown_signal => return signal,
         result = prepare_jwt_bootstrap(&config, production) => result?,
     };
     let PreparedJwtBootstrap {
@@ -192,7 +193,7 @@ pub async fn run() -> Result<()> {
     let independent_fence = match authority {
         Some(authority) => Some(tokio::select! {
             biased;
-            _ = &mut shutdown_signal => return Ok(()),
+            signal = &mut shutdown_signal => return signal,
             result = authority.open_for(&auth_config) => result.map_err(crate::auth::auth_err)?,
         }),
         None if !production => None,
@@ -205,7 +206,8 @@ pub async fn run() -> Result<()> {
 
     let db = tokio::select! {
         biased;
-        _ = &mut shutdown_signal => {
+        signal = &mut shutdown_signal => {
+            signal?;
             tracing::info!("Shutdown signal received before database connection");
             return Ok(());
         }
@@ -223,9 +225,17 @@ pub async fn run() -> Result<()> {
                 result?;
                 false
             }
-            _ = &mut shutdown_signal => {
-                tracing::info!("Shutdown signal received during database migration; waiting for migration to finish");
-                migration.await?;
+            signal = &mut shutdown_signal => {
+                tracing::info!("Shutdown requested during database migration; waiting for migration to finish");
+                let migrated = migration.await;
+                if signal.is_err() && migrated.is_err() {
+                    tracing::error!(
+                        failure_code = "host_migration_failed_after_signal_failure",
+                        "Database migration also failed after shutdown signal handling failed"
+                    );
+                }
+                signal?;
+                migrated?;
                 true
             }
         }
@@ -238,7 +248,7 @@ pub async fn run() -> Result<()> {
     // It never borrows from the domain pool while a transaction holds locks.
     tokio::select! {
         biased;
-        _ = &mut shutdown_signal => return Ok(()),
+        signal = &mut shutdown_signal => return signal,
         result = rustok_auth::application_clock::configure_late_observation_store(&db, &database_uri) => {
             result.map_err(Error::Database)?;
         }
@@ -250,7 +260,7 @@ pub async fn run() -> Result<()> {
     loop {
         let admission = tokio::select! {
             biased;
-            _ = &mut shutdown_signal => return Ok(()),
+            signal = &mut shutdown_signal => return signal,
             result = fence.admit(generation, &auth_config) => result.map_err(crate::auth::auth_err)?,
         };
         if admission == rustok_auth::JwtAdmission::Admitted {
@@ -258,7 +268,7 @@ pub async fn run() -> Result<()> {
         }
         tokio::select! {
             biased;
-            _ = &mut shutdown_signal => return Ok(()),
+            signal = &mut shutdown_signal => return signal,
             _ = tokio::time::sleep(JWT_RELOAD_INTERVAL) => {}
         }
     }
@@ -277,7 +287,7 @@ pub async fn run() -> Result<()> {
     // revoking local authority; a committed grant retains its durable horizon.
     let granted = tokio::select! {
         biased;
-        _ = &mut shutdown_signal => return Ok(()),
+        signal = &mut shutdown_signal => return signal,
         result = supervisor.fence.renew(&supervisor.publisher) => {
             result.map_err(crate::auth::auth_err)?
         }
@@ -287,7 +297,10 @@ pub async fn run() -> Result<()> {
     }
     tracing::info!(generation, "JWT keyring runtime initialized");
 
-    let runtime_ctx = ServerRuntimeContext::new(db, rustok_settings.clone());
+    let runtime_ctx = ServerRuntimeContext::new(db, rustok_settings);
+    // Bind the original validated host document before any consumer can
+    // construct an HTTP surface using a different snapshot.
+    runtime_ctx.bind_router_settings_snapshot(config.settings.clone())?;
     runtime_ctx.shared_insert(
         supervisor
             .publisher
@@ -307,16 +320,17 @@ pub async fn run() -> Result<()> {
             initialize_server_context(&runtime_ctx, &config.auth.jwt.mac_root, &database_uri)
                 .await?;
 
-            let router =
-                application_router(rustok_settings.runtime.host_mode, &rustok_settings).with_state(
-                    ServerAuthRuntime::new(runtime_ctx.clone(), auth_config.clone()),
-                );
+            let router = application_router(
+                runtime_ctx.settings().runtime.host_mode,
+                runtime_ctx.settings(),
+            )
+            .with_state(ServerAuthRuntime::new(runtime_ctx.clone(), auth_config.clone()));
             let router = bootstrap_application_router(
                 router,
                 runtime_ctx.clone(),
                 auth_config,
                 config.settings,
-                rustok_settings,
+                runtime_ctx.settings().clone(),
             )
             .await?;
 
@@ -328,7 +342,8 @@ pub async fn run() -> Result<()> {
 
         let (listener, router) = tokio::select! {
             biased;
-            _ = &mut shutdown_signal => {
+            signal = &mut shutdown_signal => {
+                signal?;
                 tracing::info!("Shutdown signal received during server bootstrap");
                 return Ok(());
             }
@@ -352,35 +367,44 @@ pub async fn run() -> Result<()> {
 async fn serve_with_supervisor(
     http_shutdown: &crate::services::stop_handle::HttpShutdown,
     serve: impl std::future::Future<Output = Result<()>>,
-    shutdown_signal: impl std::future::Future<Output = ()>,
+    shutdown_signal: impl std::future::Future<Output = Result<()>>,
     supervisor: impl std::future::Future<Output = Result<()>>,
 ) -> Result<()> {
     tokio::pin!(serve, shutdown_signal, supervisor);
-    let supervisor_result = tokio::select! {
+    let (primary, supervisor_finished) = tokio::select! {
         biased;
-        result = &mut supervisor => Some(result),
-        _ = &mut shutdown_signal => None,
+        result = &mut supervisor => (result, true),
+        result = &mut shutdown_signal => (result, false),
         result = &mut serve => return result,
     };
     http_shutdown.begin().await;
-    let supervisor_result = match supervisor_result {
-        Some(result) => result,
-        None => tokio::select! {
+    let drained = if supervisor_finished {
+        serve.await
+    } else {
+        // Keep renewing JWT authority while accepted requests drain. If
+        // supervision fails, the transport still owns its bounded drain.
+        tokio::select! {
             biased;
-            result = &mut supervisor => result,
-            result = &mut serve => return result,
-        },
+            result = &mut supervisor => {
+                let drained = serve.await;
+                if result.is_err() && drained.is_err() {
+                    tracing::warn!(
+                        failure_code = "host_http_drain_failed",
+                        "HTTP drain failed after JWT supervision terminated"
+                    );
+                }
+                result.and(drained)
+            }
+            result = &mut serve => result,
+        }
     };
-    // JWT supervision has ended. Still let HTTP drain, without replacing
-    // the original supervision failure.
-    let drained = serve.await;
-    if supervisor_result.is_err() && drained.is_err() {
+    if primary.is_err() && drained.is_err() {
         tracing::warn!(
-            failure_code = "host_http_drain_failed",
-            "HTTP drain failed after JWT supervision terminated"
+            failure_code = "host_shutdown_secondary_failure",
+            "HTTP drain or JWT supervision also failed after the initial shutdown failure"
         );
     }
-    supervisor_result.and(drained)
+    primary.and(drained)
 }
 
 // Once initialization can spawn work, every ordinary result path must drain
@@ -391,9 +415,18 @@ async fn with_runtime_shutdown<T>(
 ) -> Result<T> {
     let mut shutdown_on_drop = RuntimeShutdownOnDrop::new(ctx.clone());
     let result = run.await;
-    shutdown_runtime_workers(ctx).await;
+    let drained = shutdown_runtime_workers(ctx).await;
     shutdown_on_drop.disarm();
-    result
+    if result.is_err() && drained.is_err() {
+        tracing::error!(
+            failure_code = "runtime_shutdown_secondary_failure",
+            "Runtime shutdown also failed after the host terminated with an error"
+        );
+    }
+    match result {
+        Ok(value) => drained.map(|()| value),
+        Err(error) => Err(error),
+    }
 }
 
 /// Schedules worker shutdown if the host lifecycle future is cancelled or unwinds.
@@ -425,7 +458,12 @@ impl Drop for RuntimeShutdownOnDrop {
                     tracing::warn!(
                         "Host lifecycle was cancelled or unwound; scheduling runtime worker shutdown"
                     );
-                    shutdown_runtime_workers(&ctx).await;
+                    if shutdown_runtime_workers(&ctx).await.is_err() {
+                        tracing::error!(
+                            failure_code = "runtime_shutdown_incomplete",
+                            "Runtime drain after lifecycle cancellation did not complete cleanly"
+                        );
+                    }
                 });
             }
             Err(_error) => tracing::error!(
@@ -1197,53 +1235,40 @@ fn resolve_server_endpoint(config: &ServerConfig) -> Result<(String, u16)> {
     Ok((binding, port))
 }
 
-async fn wait_for_shutdown_signal() {
+async fn wait_for_shutdown_signal() -> Result<()> {
     #[cfg(unix)]
     {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut terminate) => {
-                tokio::select! {
-                    result = tokio::signal::ctrl_c() => {
-                        if let Err(_error) = result {
-                            tracing::warn!(
-                                failure_code = "host_ctrl_c_signal_failed",
-                                "Failed to receive Ctrl-C shutdown signal"
-                            );
-                        } else {
-                            tracing::info!("RusTok Axum host received Ctrl-C");
-                        }
-                    }
-                    _ = terminate.recv() => {
-                        tracing::info!("RusTok Axum host received SIGTERM");
-                    }
-                }
+        use tokio::signal::unix::{SignalKind, signal};
+
+        // Register both handlers before startup advances. A failed
+        // registration or closed stream is not a successful OS shutdown.
+        let mut terminate = signal(SignalKind::terminate()).map_err(|_| {
+            Error::Message("Failed to register SIGTERM shutdown handler".into())
+        })?;
+        let mut interrupt = signal(SignalKind::interrupt()).map_err(|_| {
+            Error::Message("Failed to register SIGINT shutdown handler".into())
+        })?;
+        tokio::select! {
+            received = interrupt.recv() => {
+                received.ok_or_else(|| Error::Message("SIGINT shutdown signal stream closed".into()))?;
+                tracing::info!("RusTok Axum host received Ctrl-C");
             }
-            Err(_error) => {
-                tracing::warn!(
-                    failure_code = "host_sigterm_handler_registration_failed",
-                    "Failed to register SIGTERM handler; falling back to Ctrl-C shutdown handling"
-                );
-                if let Err(_error) = tokio::signal::ctrl_c().await {
-                    tracing::warn!(
-                        failure_code = "host_shutdown_signal_failed",
-                        "Failed to receive shutdown signal"
-                    );
-                } else {
-                    tracing::info!("RusTok Axum host received Ctrl-C");
-                }
+            received = terminate.recv() => {
+                received.ok_or_else(|| Error::Message("SIGTERM shutdown signal stream closed".into()))?;
+                tracing::info!("RusTok Axum host received SIGTERM");
             }
         }
     }
 
     #[cfg(not(unix))]
-    if let Err(_error) = tokio::signal::ctrl_c().await {
-        tracing::warn!(
-            failure_code = "host_shutdown_signal_failed",
-            "Failed to receive shutdown signal"
-        );
-    } else {
+    {
+        tokio::signal::ctrl_c().await.map_err(|_| {
+            Error::Message("Failed to receive Ctrl-C shutdown signal".into())
+        })?;
         tracing::info!("RusTok Axum host received Ctrl-C");
     }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1366,6 +1391,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signal_failure_drains_http_and_preserves_the_original_error() {
+        use crate::services::stop_handle::{HttpShutdown, StopHandle};
+
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            Default::default(),
+        );
+        let shutdown = HttpShutdown::ensure(&ctx);
+        let workers = StopHandle::ensure(&ctx);
+        let signal = shutdown.clone();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let runner = tokio::spawn(async move {
+            super::serve_with_supervisor(
+                &shutdown,
+                async move {
+                    signal.wait().await;
+                    started_tx.send(()).expect("HTTP drain started");
+                    release_rx.await.expect("release drain");
+                    Err(crate::error::Error::Message("secondary HTTP failure".into()))
+                },
+                async { Err(crate::error::Error::Message("shutdown signal failed".into())) },
+                std::future::pending(),
+            )
+            .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(1), started_rx)
+            .await
+            .expect("signal failure starts HTTP drain")
+            .expect("HTTP drain started");
+        assert!(!runner.is_finished());
+        assert!(!workers.is_stopping());
+        release_tx.send(()).expect("release drain");
+        let error = runner.await.expect("join").expect_err("signal failure");
+        assert!(error.to_string().contains("shutdown signal failed"));
+    }
+
+    #[tokio::test]
+    async fn successful_os_signal_preserves_successful_http_drain() {
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            Default::default(),
+        );
+        let shutdown = crate::services::stop_handle::HttpShutdown::ensure(&ctx);
+        let signal = shutdown.clone();
+        super::serve_with_supervisor(
+            &shutdown,
+            async move {
+                signal.wait().await;
+                Ok(())
+            },
+            async { Ok(()) },
+            std::future::pending(),
+        )
+        .await
+        .expect("ordinary shutdown remains successful");
+    }
+
+    #[tokio::test]
     async fn host_shutdown_runs_after_success_and_preserves_startup_error() {
         use crate::common::settings::RustokSettings;
         use crate::services::app_lifecycle::{ModuleWorkSchedulerHandle, StopHandle};
@@ -1400,6 +1484,35 @@ mod tests {
                     assert_eq!(message, "original startup failure")
                 }
                 _ => panic!("host result was not preserved"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn host_reports_worker_shutdown_failure_without_replacing_primary_error() {
+        use crate::services::app_lifecycle::ModuleWorkSchedulerHandle;
+
+        for primary_failure in [false, true] {
+            let ctx = super::ServerRuntimeContext::new(
+                sea_orm::DatabaseConnection::default(),
+                Default::default(),
+            );
+            ctx.shared_insert(ModuleWorkSchedulerHandle::new(tokio::spawn(async {
+                panic!("test worker failure");
+            })));
+            let result = super::with_runtime_shutdown(&ctx, async {
+                if primary_failure {
+                    Err(crate::error::Error::Message("primary host failure".into()))
+                } else {
+                    Ok(())
+                }
+            })
+            .await
+            .expect_err("host must not report successful shutdown");
+            if primary_failure {
+                assert!(result.to_string().contains("primary host failure"));
+            } else {
+                assert!(result.to_string().contains("Module work scheduler"));
             }
         }
     }

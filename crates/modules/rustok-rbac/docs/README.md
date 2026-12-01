@@ -25,7 +25,35 @@ statement reads roles, tenant-matching grants and localized display names;
 roles with no grants remain visible and empty tenants return an empty list.
 Listing does not seed or repair authority. Bootstrap and explicit operator
 repair retain their separate write boundaries. Both transports use system-first,
-slug-ordered results. Regression source is authored; execution is pending.
+slug-ordered results. Static role grants are decoded through the same typed
+permission reader as runtime authorization before comparison or presentation.
+Accepted noncanonical spellings do not create extra catalog entries or hide
+module dormancy; grant replacements can retain an existing dormant alias.
+Malformed static rows return an error, not a misleading successful projection.
+The static catalog prefers canonical-row metadata on alias collisions and
+includes the built-in `messages:manage` grant. The advertised base comes from
+`rustok_api::Permission::CATALOG`; the generic tenant catalog consumes the same
+vocabulary, independent of default-role grants. This does not change parsing,
+bootstrap grants, the authority ceiling, or the typed tenant overlay.
+Regression sources are authored; execution is pending.
+
+## RBAC navigation admission
+
+GraphQL `rbacReadAllowed` is a read-only hint derived from the same direct-principal,
+tenant and permission gate as the role/catalog resolvers. It is not a grant or
+an authorization substitute. Next.js observes this hint through the browser BFF;
+Leptos filters its RBAC link using the typed effective permission snapshot, not
+role labels. The actual owner reads independently enforce admission. Next.js loads the dashboard module policy through the BFF without the removed Auth.js bearer projection; the RBAC overview and mutations carry an explicit expected session identity. The BFF rejects mismatched lineage before forwarding the operation. Other shell routes retain their own policies; composed-host verification remains pending.
+
+## Administrative read parity
+
+GraphQL and native Leptos share the owner catalog reader and read permission gate.
+The native adapter uses the Modules definition catalog and requires the composed
+policy reader, preserving all stored role grants and marking inactive keys.
+Next.js selection keeps existing dormant grants when adding all available grants,
+shows exact stored SuperAdmin grants, and omits unchanged grant replacements on
+metadata-only edits. Native writes and Next.js navigation permission parity remain
+separate gates. Source regressions authored, unrun.
 
 ## Transaction-bound management alternatives
 
@@ -420,18 +448,43 @@ owner admission. Cross-tenant FK substitution is rejected; source only.
 
 ## Artifact continuity preview authority
 
-Artifact continuity preview checks both supplied key sets against the exact
-persisted release vocabulary of one module and observes the durable watermark
-in the same read snapshot (PostgreSQL repeatable read or SQLite transaction).
-Unknown or incomplete nonempty vocabulary, cross-module definitions and
-duplicate input keys fail closed. Empty definitions alone are not evidence of
-admission, so a zero-key release cannot automatically approve grant carry.
-The v2 receipt digest domain-separates and length-frames identity fields and
-all four diff buckets. Regenerate pre-v2 preview receipts before carry; no
-schema or wire-field change. This is not a commit-time fence, a proof of
-immutable whole-release admission, or a zero-key admission witness. The
-transition owner must still acquire the RBAC conflict fence and revalidate
-the epoch and exact vocabulary. Source regressions are unrun.
+Migration `m20261201_000222_seal_artifact_release_vocabulary` seals the complete language-neutral
+permission set for each release digest in
+`rbac_artifact_release_permission_admissions`, including an explicit empty
+set. The trusted manifest supplies the module and exact keys; repeat admission
+can update localized copy but cannot add, remove, or rebind keys. PostgreSQL
+uses a nonwaiting per-release transaction advisory fence at READ COMMITTED
+with complete visibility and late table locks NOWAIT; SQLite reserves the
+writer before reading. The seal and all definitions/translation writes commit
+atomically. SQL guards reject sealed definition birth/removal, witness
+replacement/removal and PostgreSQL truncation. No automatic legacy seal
+backfill: drain old writers, re-admit each existing release from a trusted
+manifest, requiring exact nonempty persisted release keys and every existing
+scoped projection to match. Mismatches require operator reconciliation;
+existing grants are not rewritten. Do not downgrade by deleting seals.
+
+Projection and continuity require the durable seal and compare it with the
+actual definitions; an unknown release is not an admitted empty release.
+Projection also verifies the exact scoped definition set before commit.
+Suppressed localization writes reject admission or projection.
+Continuity observes the durable watermark and both seals/definitions in one
+snapshot (PostgreSQL repeatable read or SQLite transaction). Equal admitted
+empty sets may approve continuity without carrying any grants. The v2 receipt
+digest remains unchanged; regenerate earlier previews under the new seal
+contract. No wire-field change. The RBAC owner exposes
+`RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on`
+for a caller-owned transaction's SQL-only tail. It rechecks sealed vocabulary,
+flushes named deferred RBAC generation effects on PostgreSQL, takes the
+current singleton with NOWAIT (SQLite writer reservation), and recomputes
+the entire approved receipt without advancing the watermark. Reject stale or
+altered evidence; rollback the whole owner transaction on error. Earlier
+selection/role/grant/receipt locks must already be held and no earlier lock
+or RBAC write may follow. This is a receipt/generation fence only: Modules
+must still wire the actual grant carry/reconciliation, role-level authority
+and rollback under the same transaction. The global recovery watermark
+alone is not a complete grant or credential authorization witness. Privileged
+SQL/restore and arbitrary scoped grant DML remain separate boundaries.
+Source regressions are unrun.
 
 ## Artifact grant generation coupling
 

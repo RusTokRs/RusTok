@@ -13,6 +13,23 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
 - Provide `AuthModule` metadata for the runtime registry.
 - Own the shared browser/session FFA boundary in [`ui`](./ui/README.md), used by both hosts, and the admin pages in [`admin`](./admin/README.md).
 - Expose auth primitives used by `apps/server` transport adapters and lifecycle services.
+- Bound persisted Argon2 PHC verification before expensive work, for passwords
+  and OAuth client secrets: at most 512 encoded bytes, 64 MiB memory, six
+  iterations, four lanes and 256 MiB-passes of cumulative memory cost. The
+  same admission gate classifies malformed/over-budget hashes for existing
+  login timing equalization. Issuance defaults and admitted legacy rehash
+  behavior are unchanged. Over-budget stored credentials require reset or
+  secret rotation; do not lower their PHC parameters in storage. Source
+  regressions authored, unrun.
+- Share one process-wide Argon2 work budget across hashing and verification
+  (including dummy verification, OAuth and bootstrap). Four admitted jobs,
+  32 asynchronous waiters and a two-second admission deadline bound the
+  queue before spawn_blocking; synchronous callers fail fast on saturation.
+  The blocking worker owns its permit until exit, including request
+  cancellation. Overload is a typed owner failure, not a bad password.
+  Direct REST lifecycle maps it to 503 and OAuth to temporarily_unavailable;
+  GraphQL/admin adapters retain their existing internal-failure envelope.
+  Source regressions authored, unrun.
 - Publish the typed `users:*` RBAC surface through `AUTH_USER_PERMISSIONS` and `RusToKModule::permissions()`.
 - Own typed `AuthLifecyclePort`, `UserAdminMutationPort`, and `OAuthAdminPort` boundaries used by GraphQL and native adapters.
 - Own the auth lifecycle and OAuth GraphQL query, mutation, input, and output surfaces behind the
@@ -369,7 +386,50 @@ migration for explicit reconciliation. Source tests unrun.
 Bulk session and OAuth revocation reject late PostgreSQL relation and row
 contention with ROW EXCLUSIVE NOWAIT and UUID-ordered FOR UPDATE NOWAIT.
 Session revocation remains tenant/user scoped and excludes the proving session
-when requested. Source regressions cover contention and idempotent retry; unrun.
+when requested. Proving-session admission reserves the eventual PostgreSQL
+relation mode before locking that row: ROW EXCLUSIVE NOWAIT for password
+replacement, authenticated email confirmation and bearer revocation; ROW SHARE
+NOWAIT for profile updates and email challenge issuance. Read-only proof
+does not conflict with SHARE maintenance. Source regressions cover contention
+and idempotent retry; unrun.
+The bulk session writer takes the caller's checked transition timestamp.
+Password replacement/reset, email change, administrative credential changes
+and bearer-authorized session revocation no longer sample an independent
+wall clock for session invalidation. Password epochs, session revocation and
+OAuth invalidation share the same transition instant where applicable.
+Independent logout and replay protection contracts are unchanged. Source
+regressions for timestamp equality are unrun.
+Compound OAuth revocation, consent replacement, first-party manifest policy
+updates and user deactivation require a concrete caller-owned
+`DatabaseTransaction`, not a generic connection. Owner fences, transaction-local
+RLS admission and dependent writes therefore cannot accidentally run in
+separate autocommit statements. A SQLite regression injects a failure during
+code invalidation after token revocation and verifies explicit rollback,
+then successful retry and idempotence. Source regression unrun.
+Email-change issuance and authenticated confirmation require the original
+admitted direct-session credential (session ID, access deadline and account
+recovery revision), not just UUIDs. The GraphQL host resolves exact request
+scope evidence; authenticated failures never fall back to token-only
+confirmation. Access expiry and the session ceiling are rechecked before
+challenge replacement, identity transition and transaction settlement,
+including challenge-consuming error paths. Token-only confirmation remains
+supported and revokes every session. Source regressions are unrun.
+Email-change confirmation now locks the user and optional proving session
+before the exact challenge. Issuance, confirmation and reclamation reject
+policy-filtered PostgreSQL reads/writes; challenge writers reserve the DELETE
+relation mode and lock exact rows NOWAIT. Password replacement/reset and
+administrative account changes use the same tenant/user-scoped invalidation
+helper. A busy challenge aborts the owner transaction; unrelated reservations
+are not locked. The PostgreSQL source regression covers relation/row contention,
+rollback, isolation and idempotence; unrun.
+Auth outer transaction settlement uses one commit attempt and maps an
+unconfirmed commit to a terminal internal failure, not a pre-commit database
+conflict or a confirmed rollback. Static operation labels identify the
+boundary without logging driver details or credentials. No automatic replay,
+compensation, success response, or post-commit action follows an unconfirmed
+commit. Existing proof-bound refresh recovery remains a separate fresh
+request; this does not add general idempotency or resolve a lost COMMIT
+acknowledgement. Source regression for error classification is unrun.
 PostgreSQL session revocation and exact/bulk OAuth credential revocation
 set transaction-local `row_security = off` before their scope probes. This
 rejects RLS-filtered statements instead of silently leaving hidden credentials

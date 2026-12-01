@@ -56,8 +56,13 @@ Reset, verification, email change and invite acceptance recheck their
 applicable credential deadlines immediately before requesting commit, after
 transactional writes and outbox publication. Expiry at that observation
 rolls back the entire transition. Authenticated email-change confirmation
-also rechecks the locked proving session's lifetime at the transition and
-pre-commit boundaries. Invite acceptance checks both signed and persisted
+also binds the original host-admitted direct-session credential, checking
+the recovery revision under the user fence and the original access deadline
+against the locked session's effective lifetime at admission, transition and
+pre-commit boundaries, including challenge-consuming error paths. Issuance
+uses the same direct-session proof. Authenticated failure cannot downgrade to
+token-only confirmation; the separately supported unauthenticated challenge
+path does not require a bearer credential. Invite acceptance checks both signed and persisted
 ledger expiry. This is an application observation, not a database commit-time
 deadline guarantee or protection against wall-clock rollback.
 

@@ -160,7 +160,7 @@ has not taken the higher UUID, in both former orders. Compilation is pending.
 - Runtime kind: `Core`
 - Rollback unit: `Component`
 - Data boundary owner: `roles`, `permissions`, `role_permissions`, `user_roles`, `rbac_invalidation_generations`, `rbac_artifact_release_permission_definitions`, `rbac_artifact_release_permission_translations`, `rbac_artifact_permission_installations`, `rbac_artifact_permission_definitions`, `rbac_artifact_permission_translations`, `rbac_artifact_role_permissions`, `rbac_artifact_role_permission_operations`
-- Native migrations: 5 canonical migrations (`m20260714_900001`, `m20260714_900002`, `m20260716_000001`, `m20260717_000001`, `m20260803_000001`)
+- Native migrations: owner inventory in `RbacModule::migrations`, including the permanent release admission seal.
 - Supported migration policy: `AdditiveOnly`
 - Predecessor standby strategy: `Standby DB + Slot`
 - Rollback eligibility: `AutomaticSingleAttempt`
@@ -171,18 +171,43 @@ has not taken the higher UUID, in both former orders. Compilation is pending.
 
 ## Artifact continuity preview (source verification pending)
 
-Artifact continuity preview checks both supplied key sets against the exact
-persisted release vocabulary of one module and observes the durable watermark
-in the same read snapshot (PostgreSQL repeatable read or SQLite transaction).
-Unknown or incomplete nonempty vocabulary, cross-module definitions and
-duplicate input keys fail closed. Empty definitions alone are not evidence of
-admission, so a zero-key release cannot automatically approve grant carry.
-The v2 receipt digest domain-separates and length-frames identity fields and
-all four diff buckets. Regenerate pre-v2 preview receipts before carry; no
-schema or wire-field change. This is not a commit-time fence, a proof of
-immutable whole-release admission, or a zero-key admission witness. The
-transition owner must still acquire the RBAC conflict fence and revalidate
-the epoch and exact vocabulary. Source regressions are unrun.
+Migration `m20261201_000222_seal_artifact_release_vocabulary` seals the complete language-neutral
+permission set for each release digest in
+`rbac_artifact_release_permission_admissions`, including an explicit empty
+set. The trusted manifest supplies the module and exact keys; repeat admission
+can update localized copy but cannot add, remove, or rebind keys. PostgreSQL
+uses a nonwaiting per-release transaction advisory fence at READ COMMITTED
+with complete visibility and late table locks NOWAIT; SQLite reserves the
+writer before reading. The seal and all definitions/translation writes commit
+atomically. SQL guards reject sealed definition birth/removal, witness
+replacement/removal and PostgreSQL truncation. No automatic legacy seal
+backfill: drain old writers, re-admit each existing release from a trusted
+manifest, requiring exact nonempty persisted release keys and every existing
+scoped projection to match. Mismatches require operator reconciliation;
+existing grants are not rewritten. Do not downgrade by deleting seals.
+
+Projection and continuity require the durable seal and compare it with the
+actual definitions; an unknown release is not an admitted empty release.
+Projection also verifies the exact scoped definition set before commit.
+Suppressed localization writes reject admission or projection.
+Continuity observes the durable watermark and both seals/definitions in one
+snapshot (PostgreSQL repeatable read or SQLite transaction). Equal admitted
+empty sets may approve continuity without carrying any grants. The v2 receipt
+digest remains unchanged; regenerate earlier previews under the new seal
+contract. No wire-field change. The RBAC owner exposes
+`RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on`
+for a caller-owned transaction's SQL-only tail. It rechecks sealed vocabulary,
+flushes named deferred RBAC generation effects on PostgreSQL, takes the
+current singleton with NOWAIT (SQLite writer reservation), and recomputes
+the entire approved receipt without advancing the watermark. Reject stale or
+altered evidence; rollback the whole owner transaction on error. Earlier
+selection/role/grant/receipt locks must already be held and no earlier lock
+or RBAC write may follow. This is a receipt/generation fence only: Modules
+must still wire the actual grant carry/reconciliation, role-level authority
+and rollback under the same transaction. The global recovery watermark
+alone is not a complete grant or credential authorization witness. Privileged
+SQL/restore and arbitrary scoped grant DML remain separate boundaries.
+Source regressions are unrun.
 
 ## Current role ownership verification
 

@@ -4,7 +4,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use rustok_core::events::{EventTransport, ReliabilityLevel};
 use rustok_events::{ContractEventEnvelope, EventEnvelope};
 use rustok_iggy::{IggyConfig, IggyMode, IggyTransport};
-use rustok_outbox::{OutboxRelay, RelayConfig, SysEvents, entity, publish_primary_with_checkpoint};
+use rustok_outbox::{BrokerOnlyRecoveryTransport, OutboxRelay, RelayConfig, SysEvents, entity, publish_primary_with_checkpoint};
 use rustok_telemetry::{LogFormat, TelemetryConfig};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection, EntityTrait, QuerySelect};
 use url::Url;
@@ -48,6 +48,17 @@ impl EventTransport for StandaloneIggyDelivery {
     }
 }
 
+#[async_trait::async_trait]
+impl BrokerOnlyRecoveryTransport for StandaloneIggyDelivery {
+    async fn verify_recovery_route(&self, route: &str) -> rustok_core::Result<()> {
+        if route != format!("standalone-iggy:{}", self.broker.admitted_route_fingerprint()) {
+            return Err(rustok_core::Error::Validation("outbox broker recovery route mismatch".into()));
+        }
+        self.broker.verify_admitted_route().await?;
+        Ok(())
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     rustok_telemetry::init(TelemetryConfig {
@@ -80,7 +91,7 @@ async fn main() -> Result<()> {
     let target = Arc::new(StandaloneIggyDelivery {
         broker: broker.clone(),
     });
-    let relay = OutboxRelay::new(database, target)
+    let relay = OutboxRelay::new_broker_only(database, target)
         .with_config(relay_config)
         .with_delivery_route(delivery_route);
     tracing::info!("Outbox relay started");

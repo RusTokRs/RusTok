@@ -30,6 +30,8 @@ use crate::services::module_event_dispatcher::{
 };
 use crate::services::oauth_app::sync_manifest_managed_apps_for_all_tenants;
 use crate::services::platform_composition::PlatformCompositionService;
+use crate::services::product_catalog_deployment::configure_product_catalog_deployment;
+use crate::services::profile_media_public_image_deployment::configure_profile_media_public_image_deployment;
 use crate::services::server_runtime_context::{ServerRuntimeContext, published_worker_running};
 use rustok_cache::CacheService;
 use rustok_core::ModuleRuntimeExtensions;
@@ -153,8 +155,32 @@ pub(super) async fn bootstrap_app_runtime_inner(
     ManifestManager::validate(&manifest)
         .and_then(|_| ManifestManager::validate_with_registry(&manifest, &registry))
         .map_err(|error| Error::BadRequest(format!("modules.toml validation failed: {error}")))?;
+    // Both public application entrypoints must honor the same deployment
+    // selections before any provider-dependent host snapshot is constructed.
+    let Some(product_catalog_result) =
+        await_worker_startup_or_stop(&stop, configure_product_catalog_deployment(&runtime_ctx))
+            .await
+    else {
+        return Err(Error::Message(
+            "server shutdown started during product catalog deployment bootstrap".to_string(),
+        ));
+    };
+    product_catalog_result?;
+
+    let Some(profile_media_result) = await_worker_startup_or_stop(
+        &stop,
+        configure_profile_media_public_image_deployment(&runtime_ctx),
+    )
+    .await
+    else {
+        return Err(Error::Message(
+            "server shutdown started during profile media deployment bootstrap".to_string(),
+        ));
+    };
+    profile_media_result?;
+
     let cache_service = ensure_cache_service(&runtime_ctx);
-    runtime_ctx.shared_insert(SharedRustokSettings(Arc::new(settings.clone())));
+    runtime_ctx.shared_insert(SharedRustokSettings(runtime_ctx.settings_arc()));
     init_marketplace_catalog(&runtime_ctx)?;
 
     if !settings.runtime.is_registry_only() {
@@ -1521,6 +1547,10 @@ mod tests {
             .await
             .expect("registry-only runtime should bootstrap");
         let extensions = runtime_ctx.module_runtime_extensions();
+        let published_settings = runtime_ctx
+            .shared_get::<super::SharedRustokSettings>()
+            .expect("typed settings published during bootstrap");
+        assert!(std::sync::Arc::ptr_eq(&published_settings.0, &runtime_ctx.settings_arc()));
         let error = super::bootstrap_app_runtime(runtime_ctx.clone(), auth_config)
             .await
             .err()

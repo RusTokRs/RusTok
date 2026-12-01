@@ -27,6 +27,7 @@ use uuid::Uuid;
 use crate::extractors::auth::{CurrentUser, WebSocketAuthLease};
 use crate::services::build_event_hub::build_event_hub_from_context;
 use crate::services::server_runtime_context::ServerAuthRuntime;
+use crate::services::stop_handle::HttpShutdown;
 use rustok_build::BuildEvent;
 
 const BUILD_WS_AUTH_REVALIDATION_INTERVAL: Duration = Duration::from_secs(30);
@@ -145,9 +146,16 @@ pub async fn ws_builds(
 
     let lease = WebSocketAuthLease::new(bearer.token().to_owned(), &current_user);
     let hub = build_event_hub_from_context(auth_runtime.runtime_ctx());
+    let shutdown = HttpShutdown::ensure(auth_runtime.runtime_ctx());
+    let Some(admission) = shutdown.admit_websocket() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
     ws.max_message_size(BUILD_WS_MAX_MESSAGE_SIZE)
         .max_frame_size(BUILD_WS_MAX_MESSAGE_SIZE)
-        .on_upgrade(move |socket| handle_socket(socket, hub, auth_runtime, lease, host_authority))
+        .on_upgrade(move |socket| async move {
+            let _admission = admission;
+            handle_socket(socket, hub, auth_runtime, lease, host_authority, shutdown).await;
+        })
         .into_response()
 }
 
@@ -180,6 +188,36 @@ async fn handle_socket(
     auth_runtime: ServerAuthRuntime,
     lease: WebSocketAuthLease,
     host_authority: Option<rustok_api::HostAuthorityContext>,
+    shutdown: HttpShutdown,
+) {
+    // Cancel pending read-only revalidation and event delivery as well as an
+    // idle receive. The admission guard remains owned through the close attempt.
+    let stopping = tokio::select! {
+        biased;
+        _ = shutdown.wait() => true,
+        _ = stream_build_events(&mut socket, hub, auth_runtime, lease, host_authority) => false,
+    };
+    if stopping {
+        let result = tokio::time::timeout(
+            BUILD_WS_SEND_TIMEOUT,
+            socket.send(Message::Close(Some(CloseFrame {
+                code: 1001,
+                reason: "server shutting down".into(),
+            }))),
+        )
+        .await;
+        if !matches!(result, Ok(Ok(()))) {
+            tracing::debug!("Failed to send build WebSocket shutdown close");
+        }
+    }
+}
+
+async fn stream_build_events(
+    socket: &mut WebSocket,
+    hub: std::sync::Arc<crate::services::build_event_hub::BuildEventHub>,
+    auth_runtime: ServerAuthRuntime,
+    lease: WebSocketAuthLease,
+    host_authority: Option<rustok_api::HostAuthorityContext>,
 ) {
     let mut rx = hub.subscribe();
     let mut revalidation = tokio::time::interval(BUILD_WS_AUTH_REVALIDATION_INTERVAL);
@@ -190,12 +228,12 @@ async fn handle_socket(
     loop {
         tokio::select! {
             _ = &mut expiry => {
-                close_for_auth_change(&mut socket).await;
+                close_for_auth_change(socket).await;
                 break;
             }
             _ = revalidation.tick() => {
                 if !check_build_ws_auth(&auth_runtime, &lease, host_authority).await {
-                    close_for_auth_change(&mut socket).await;
+                    close_for_auth_change(socket).await;
                     break;
                 }
             }
@@ -205,7 +243,7 @@ async fn handle_socket(
                         // Revalidate the authority before sending each event,
                         // even when the periodic validation tick has not fired yet.
                         if !check_build_ws_auth(&auth_runtime, &lease, host_authority).await {
-                            close_for_auth_change(&mut socket).await;
+                            close_for_auth_change(socket).await;
                             break;
                         }
                         let msg: WsBuildMessage = event.into();
@@ -213,7 +251,7 @@ async fn handle_socket(
                             Ok(json) => {
                                 let send_timeout = BUILD_WS_SEND_TIMEOUT.min(lease.remaining());
                                 if send_timeout.is_zero() {
-                                    close_for_auth_change(&mut socket).await;
+                                    close_for_auth_change(socket).await;
                                     break;
                                 }
                                 if !matches!(
@@ -246,7 +284,7 @@ async fn handle_socket(
                     Some(Ok(Message::Ping(payload))) => {
                         let send_timeout = BUILD_WS_SEND_TIMEOUT.min(lease.remaining());
                         if send_timeout.is_zero() {
-                            close_for_auth_change(&mut socket).await;
+                            close_for_auth_change(socket).await;
                             break;
                         }
                         if !matches!(
@@ -288,6 +326,15 @@ mod tests {
 
     #[tokio::test]
     async fn build_socket_closes_before_forwarding_after_session_revocation() {
+        assert_build_socket_closes(false).await;
+    }
+
+    #[tokio::test]
+    async fn build_socket_drains_on_shutdown_and_rejects_later_upgrades() {
+        assert_build_socket_closes(true).await;
+    }
+
+    async fn assert_build_socket_closes(shutdown_instead_of_revocation: bool) {
         use super::*;
         use crate::auth::encode_access_token;
         use crate::common::settings::RustokSettings;
@@ -360,6 +407,7 @@ mod tests {
         .expect("access token");
         let runtime = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
         let hub = build_event_hub_from_context(&runtime);
+        let shutdown = HttpShutdown::ensure(&runtime);
         let auth_runtime = ServerAuthRuntime::new(runtime, config);
         let tenant_ctx = TenantContext {
             id: tenant.id,
@@ -401,20 +449,44 @@ mod tests {
                 build_id: Uuid::new_v4(),
             });
             assert_eq!(frame(&mut stream).await.0, 0x01);
-            sessions::Entity::delete_by_id(session_id)
-                .exec(&db)
-                .await
-                .expect("revoke session");
-            hub.publish(BuildEvent::BuildCompleted {
-                build_id: Uuid::new_v4(),
-            });
+            let expected_close_code = if shutdown_instead_of_revocation {
+                shutdown.begin().await;
+                1001
+            } else {
+                sessions::Entity::delete_by_id(session_id)
+                    .exec(&db)
+                    .await
+                    .expect("revoke session");
+                hub.publish(BuildEvent::BuildCompleted {
+                    build_id: Uuid::new_v4(),
+                });
+                BUILD_WS_AUTH_CHANGED_CODE
+            };
             let (opcode, payload) = frame(&mut stream).await;
-            assert_eq!(opcode, 0x08, "revoked session must not receive the event");
+            assert_eq!(opcode, 0x08, "the fenced connection must close");
             assert!(payload.len() >= 2);
             assert_eq!(
                 u16::from_be_bytes([payload[0], payload[1]]),
-                BUILD_WS_AUTH_CHANGED_CODE
+                expected_close_code
             );
+            if shutdown_instead_of_revocation {
+                assert!(
+                    shutdown.drain_websockets(Duration::from_secs(2)).await,
+                    "the build socket must release its shutdown reservation"
+                );
+                assert_eq!(hub.receiver_count(), 0);
+
+                let mut later = tokio::net::TcpStream::connect(addr)
+                    .await
+                    .expect("connect after shutdown signal");
+                later.write_all(request.as_bytes()).await.expect("late upgrade");
+                let mut response = Vec::new();
+                while !response.ends_with(b"\r\n\r\n") {
+                    response.push(later.read_u8().await.expect("late response"));
+                    assert!(response.len() < 16 * 1024);
+                }
+                assert!(response.starts_with(b"HTTP/1.1 503"), "late upgrade must fail");
+            }
         })
         .await
         .expect("WebSocket test deadline");

@@ -450,6 +450,22 @@ pub fn compose_application_router(
     runtime: AppRuntimeBootstrap,
     rustok_settings: &RustokSettings,
 ) -> Result<AxumRouter> {
+    middleware_runtime_ctx.require_matching_settings(rustok_settings)?;
+    if !middleware_runtime_ctx.same_runtime(auth_runtime.runtime_ctx()) {
+        return Err(Error::BadRequest(
+            "Router authentication context belongs to a different runtime".into(),
+        ));
+    }
+    let settings = middleware_runtime_ctx.settings_arc();
+    if runtime.rate_limit_state.request_trust != settings.runtime.request_trust
+        || runtime.rate_limit_state.trusted_auth_dimensions != settings.rate_limit.trusted_auth_dimensions
+    {
+        return Err(Error::BadRequest(
+            "Router rate-limit policy does not match the runtime context".into(),
+        ));
+    }
+    let settings_snapshot = middleware_runtime_ctx.bind_router_settings_snapshot(settings_snapshot)?;
+
     // Observability and global registry boundaries are not tied to a particular
     // deployment profile. Install them before profile-specific middleware
     // diverges so registry-only cannot bypass the same guards.
@@ -468,7 +484,7 @@ pub fn compose_application_router(
 
     // Release binaries retain production security gates even with a staging/development label.
     let is_production = crate::common::is_production_security_mode();
-    let cookie_security = (rustok_settings.runtime.request_trust.clone(), is_production);
+    let cookie_security = (settings.runtime.request_trust.clone(), is_production);
     let settings_origins = settings_snapshot
         .pointer("/rustok/cors/allowed_origins")
         .map(|value| {
@@ -486,7 +502,7 @@ pub fn compose_application_router(
 
     // Keep CSP reporting unauthenticated and tenant-independent, but behind the public API
     // rate limiter. The report gate therefore sits outside auth/tenant and inside rate limiting.
-    if rustok_settings.runtime.is_registry_only() || rustok_settings.runtime.is_worker_only() {
+    if settings.runtime.is_registry_only() || settings.runtime.is_worker_only() {
         let router = router
             .layer(Extension(runtime.registry))
             .layer(axum_middleware::from_fn_with_state(
@@ -565,7 +581,7 @@ pub fn compose_application_router(
             )
             .with_shared_value(static_installed_module_reader)
             .with_shared_value(static_module_registry_reader)
-            .with_shared_value(HostSettingsSnapshot::new(settings_snapshot))
+            .with_shared_value(HostSettingsSnapshot::new(settings_snapshot.as_ref().clone()))
             // The cache admin server functions report real runtime health and persist the
             // `cache` settings category; without these handles they would have to fake both.
             .with_shared_value(crate::services::cache_runtime::ensure_cache_service(
@@ -835,6 +851,59 @@ mod tests {
                 .and_then(|value| value.to_str().ok()),
             Some("public, max-age=0, must-revalidate")
         );
+    }
+
+    #[tokio::test]
+    async fn router_rejects_foreign_auth_context_and_mismatched_rate_limit_policy() {
+        use super::{AppRuntimeBootstrap, RustokSettings, ServerAuthRuntime, ServerRuntimeContext};
+        use crate::graphql::schema::{Mutation, Query, Subscription};
+        use crate::middleware::rate_limit::PathRateLimitMiddlewareState;
+        use crate::modules::DeploymentSurfaceContract;
+        use std::sync::Arc;
+
+        let settings = RustokSettings::default();
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(), settings.clone(),
+        );
+        let other = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(), settings.clone(),
+        );
+        let runtime = |trust_matches: bool| AppRuntimeBootstrap {
+            deployment_surfaces: DeploymentSurfaceContract {
+                profile: rustok_build::DeploymentProfile::HeadlessApi,
+                embed_admin: false,
+                embed_storefront: false,
+            },
+            registry: rustok_core::ModuleRegistry::new(),
+            graphql_schema: Arc::new(async_graphql::Schema::build(
+                Query::default(), Mutation::default(), Subscription::default(),
+            ).finish()),
+            rate_limit_state: PathRateLimitMiddlewareState {
+                policies: Arc::new(Vec::new()),
+                auth_config: None,
+                trusted_auth_dimensions: if trust_matches {
+                    settings.rate_limit.trusted_auth_dimensions
+                } else {
+                    !settings.rate_limit.trusted_auth_dimensions
+                },
+                request_trust: settings.runtime.request_trust.clone(),
+            },
+        };
+
+        let error = super::compose_application_router(
+            AxumRouter::new(), ctx.clone(),
+            ServerAuthRuntime::without_auth(other),
+            serde_json::json!({}), runtime(true), &settings,
+        ).expect_err("foreign auth context must be rejected");
+        assert!(error.to_string().contains("different runtime"));
+
+        let error = super::compose_application_router(
+            AxumRouter::new(), ctx.clone(),
+            ServerAuthRuntime::without_auth(ctx.clone()),
+            serde_json::json!({}), runtime(false), &settings,
+        ).expect_err("mismatched rate-limit policy must be rejected");
+        assert!(error.to_string().contains("rate-limit policy"));
+        assert!(!ctx.shared_contains::<rustok_core::ModuleRegistry>());
     }
 
     #[tokio::test]
@@ -1825,7 +1894,7 @@ mod tests {
                     prefixes: Arc::new(vec!["/api/"]),
                 }]),
                 auth_config: Some(auth_config.clone()),
-                trusted_auth_dimensions: false,
+                trusted_auth_dimensions: settings.rate_limit.trusted_auth_dimensions,
                 request_trust: settings.runtime.request_trust.clone(),
             };
             let runtime = AppRuntimeBootstrap {

@@ -46,7 +46,7 @@ impl OAuthAppService {
             })?;
 
         Self::grant_locked_user_consent(&tx, &app, &user, scopes).await?;
-        tx.commit().await?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "grant_consent_strict").await?;
         Ok(())
     }
 

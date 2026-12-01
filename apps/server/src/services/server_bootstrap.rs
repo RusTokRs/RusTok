@@ -12,10 +12,8 @@ use crate::services::app_router::compose_application_router;
 use crate::services::app_runtime::bootstrap_app_runtime_inner;
 use crate::services::cache_runtime::ensure_cache_service;
 use crate::services::channel_cache_invalidation::start_channel_cache_invalidation_listener;
-use crate::services::product_catalog_deployment::configure_product_catalog_deployment;
 #[cfg(feature = "mod-product")]
 use crate::services::product_index_refresh_worker;
-use crate::services::profile_media_public_image_deployment::configure_profile_media_public_image_deployment;
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
 use crate::services::rbac_invalidation_generation::start_rbac_invalidation_generation_watchdog;
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
@@ -412,30 +410,13 @@ pub async fn bootstrap_application_router(
             "server shutdown started before application router bootstrap".to_string(),
         ));
     };
+    // Reject conflicting caller input before claiming a generation or
+    // publishing services. An invalid settings argument does not consume
+    // the bootstrap generation.
+    runtime_ctx.require_matching_settings(&rustok_settings)?;
     let attempt = BootstrapAttempt::begin(&runtime_ctx, BootstrapPhase::Router)?;
+    let settings_snapshot = runtime_ctx.bind_router_settings_snapshot(settings_snapshot)?;
     tracing::info!("RusTok application bootstrap started");
-
-    let Some(product_catalog_result) =
-        await_worker_startup_or_stop(&stop, configure_product_catalog_deployment(&runtime_ctx))
-            .await
-    else {
-        return Err(crate::error::Error::Message(
-            "server shutdown started during product catalog deployment bootstrap".to_string(),
-        ));
-    };
-    product_catalog_result?;
-
-    let Some(profile_media_result) = await_worker_startup_or_stop(
-        &stop,
-        configure_profile_media_public_image_deployment(&runtime_ctx),
-    )
-    .await
-    else {
-        return Err(crate::error::Error::Message(
-            "server shutdown started during profile media deployment bootstrap".to_string(),
-        ));
-    };
-    profile_media_result?;
 
     let runtime = bootstrap_app_runtime_inner(runtime_ctx.clone(), auth_config.clone()).await?;
     if stop.is_stopping() {
@@ -449,9 +430,9 @@ pub async fn bootstrap_application_router(
         router,
         runtime_ctx.clone(),
         ServerAuthRuntime::new(runtime_ctx.clone(), auth_config),
-        settings_snapshot,
+        settings_snapshot.as_ref().clone(),
         runtime,
-        &rustok_settings,
+        runtime_ctx.settings(),
     )?;
     if stop.is_stopping() {
         return Err(crate::error::Error::Message(
@@ -665,6 +646,29 @@ mod tests {
             super::RustokSettings::default(),
         );
         assert!(BootstrapAttempt::begin(&fresh, BootstrapPhase::Runtime).is_ok());
+    }
+
+    #[tokio::test]
+    async fn mismatched_router_settings_fail_before_bootstrap_publication() {
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            super::RustokSettings::default(),
+        );
+        let mut supplied = ctx.settings().clone();
+        supplied.runtime.request_trust.trusted_proxy_cidrs.push("127.0.0.1/32".into());
+        let error = super::bootstrap_application_router(
+            axum::Router::new(),
+            ctx.clone(),
+            crate::auth::test_auth_config("test-secret-must-be-at-least-32-bytes-long".into()),
+            serde_json::json!({}),
+            supplied,
+        )
+        .await
+        .expect_err("conflicting settings must fail before any bootstrap work");
+        assert!(error.to_string().contains("settings do not match"));
+        assert!(!ctx.shared_contains::<super::BootstrapProgress>());
+        assert!(!ctx.shared_contains::<rustok_core::ModuleRegistry>());
+        assert!(super::bootstrap_readiness_failure(&ctx).is_none());
     }
 
     #[tokio::test]

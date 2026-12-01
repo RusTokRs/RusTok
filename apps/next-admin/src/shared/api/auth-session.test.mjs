@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isRustokAccessTokenExpiring, isSameOriginRequest, parseRustokSessionCookie, encodeRustokRefreshCredential, parseRustokRefreshCredential, parseRustokHostCookies, retryAmbiguousRefresh, isCanonicalSessionId, rustokDirectSessionClaims, matchesRustokDirectSession, authRouteAction, handleConfirmedLogout, requestConfirmedLogout } from './auth-session.ts';
+import { isRustokAccessTokenExpiring, isSameOriginRequest, parseRustokSessionCookie, encodeRustokRefreshCredential, parseRustokRefreshCredential, parseRustokHostCookies, retryAmbiguousRefresh, isCanonicalSessionId, rustokDirectSessionClaims, matchesRustokDirectSession, matchesExpectedRustokSession, authRouteAction, handleConfirmedLogout, requestConfirmedLogout } from './auth-session.ts';
 
 const refreshToken = '0123456789abcdef'.repeat(4);
 const retrySeed = 'b1'.repeat(32);
@@ -243,4 +243,16 @@ test('browser logout sends a frozen lineage and requires explicit success', asyn
   await assert.rejects(requestConfirmedLogout(logoutSessionId,async () => {
     throw new Error('network outage');
   }));
+});
+
+
+test('explicit BFF session intent fails closed after account switch, logout or malformed header', () => {
+  const first = '11111111-1111-4111-8111-111111111111';
+  const second = '22222222-2222-4222-8222-222222222222';
+  assert.equal(matchesExpectedRustokSession(first, first), true);
+  assert.equal(matchesExpectedRustokSession(first, second), false);
+  assert.equal(matchesExpectedRustokSession(first, null), false);
+  assert.equal(matchesExpectedRustokSession(first + ',' + first, first), false);
+  assert.equal(matchesExpectedRustokSession('', first), false);
+  assert.equal(matchesExpectedRustokSession(null, first), true);
 });

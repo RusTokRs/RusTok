@@ -11,7 +11,10 @@ fn module_metadata() {
 }
 
 #[test]
-fn module_migrations_count() {
+fn module_migrations_include_release_seal() {
     let module = RbacModule;
-    assert_eq!(module.migrations().len(), 8);
+    let migrations = module.migrations();
+    let names: std::collections::BTreeSet<_> = migrations.iter().map(|migration| migration.name()).collect();
+    assert_eq!(names.len(), migrations.len());
+    assert!(names.contains("m20261201_000222_seal_artifact_release_vocabulary"));
 }

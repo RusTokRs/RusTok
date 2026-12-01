@@ -34,6 +34,7 @@ mod m20261127_000207_couple_static_relation_generation;
 mod m20261127_000208_fence_static_relation_rowids;
 mod m20261128_000004_fence_rbac_static_parent_cascades;
 mod m20261201_000216_fence_static_revision_write_modes;
+mod m20261201_000222_seal_artifact_release_vocabulary;
 mod membership_revision;
 pub mod module;
 pub mod ports;
@@ -63,6 +64,7 @@ pub use catalog::BuiltinTenantRbacCatalog;
 pub use consistency::{RbacConsistencyStats, load_consistency_stats};
 pub use control_plane::{
     RbacControlPlaneAdmissionError, RbacControlPlanePrincipal, TenantRoleOverviewRecord,
+    TenantPermissionCatalogRecord, has_control_plane_read_permission, load_tenant_permission_catalog_on,
     load_tenant_roles_overview_on, require_direct_control_plane_user,
 };
 pub use error::RbacError;

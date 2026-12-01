@@ -36,7 +36,7 @@ Every non-debug `apps/server` binary enforces production-grade host security gat
 | `server.port` | `PORT`, `RUSTOK_PORT` | `5150` | TCP port for HTTP and GraphQL API listener. |
 | — | `RUSTOK_HTTP_MAX_CONNECTIONS` | `1024` | Per-host accepted TCP sockets, including upgraded HTTP/1 sockets; range 1–16384. Saturation leaves connections in the OS listen backlog. |
 | — | `RUSTOK_HTTP_HEADER_TIMEOUT_SECONDS` | `15` | First complete request deadline (including protocol detection) and HTTP/1 header timeout; range 1–120 seconds. |
-| — | `RUSTOK_HTTP_SHUTDOWN_GRACE_SECONDS` | `30` | HTTP connection graceful drain budget; range 1–3600 seconds, followed by a two-second abort-join grace. Separate from worker and WebSocket drains. Set appropriately for long accepted uploads. |
+| — | `RUSTOK_HTTP_SHUTDOWN_GRACE_SECONDS` | `30` | Shared HTTP connection and Hyper executor graceful drain budget; range 1–3600 seconds, followed on expiry by a two-second abort-join grace. Separate from worker and WebSocket drains. Set appropriately for long accepted uploads. |
 | — | `RUSTOK_CONFIG_DIR` | adjacent `config/` or compiled `apps/server/config/` | Directory containing `{RUSTOK_ENV}.yaml`; the path is read as an OS path, not restricted to UTF-8. |
 | — | `RUSTOK_ENV`, `RUST_ENV`, `APP_ENV` | `development` in debug builds; `production` in release builds | Selects the configuration filename. If multiple aliases are set, their normalized values must agree. |
 | — | `RUSTOK_HOST`, `APP_HOST` | unset | Development-only CORS bind-host hints; never browser-origin grants in production. Listener binding uses `RUSTOK_BINDING` or `HOST`. |

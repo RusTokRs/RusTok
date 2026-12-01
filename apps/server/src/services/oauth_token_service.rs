@@ -112,6 +112,19 @@ fn check_application_clock() -> Result<(), OAuthTokenProtocolError> {
     })
 }
 
+/// Keep all OAuth grant and replay settlement failures on the same
+/// protocol boundary; the original database error is never retry advice.
+async fn commit_oauth_transaction(
+    tx: sea_orm::DatabaseTransaction,
+    operation: &'static str,
+) -> Result<(), OAuthTokenProtocolError> {
+    crate::services::auth_lifecycle::commit_auth_transaction(tx, operation)
+        .await
+        .map_err(|_| {
+            OAuthTokenProtocolError::server_error("OAuth transaction commit was not confirmed")
+        })
+}
+
 pub struct OAuthTokenService;
 
 impl OAuthTokenService {
@@ -171,11 +184,7 @@ impl OAuthTokenService {
                 persist_prepared_tokens(&tx, &prepared).await?;
                 let now = verify_application_clock(&tx, &clock).await?;
                 validate_prepared_deadlines(&prepared, now, None)?;
-                tx.commit().await.map_err(|_| {
-                    OAuthTokenProtocolError::server_error(
-                        "Failed to commit client-credentials exchange",
-                    )
-                })?;
+                commit_oauth_transaction(tx, "oauth_client_credentials").await?;
 
                 (prepared, scopes)
             }
@@ -427,7 +436,17 @@ async fn authenticate_client(
     let valid =
         OAuthAppService::verify_client_secret_async(secret.to_string(), secret_hash.to_string())
             .await
-            .map_err(|_| OAuthTokenProtocolError::invalid_client("Invalid client credentials"))?;
+            .map_err(|error| {
+                if auth::is_credential_work_unavailable(&error) {
+                    OAuthTokenProtocolError::new(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "temporarily_unavailable",
+                        "Credential processing is temporarily unavailable",
+                    )
+                } else {
+                    OAuthTokenProtocolError::server_error("Client credential verification failed")
+                }
+            })?;
 
     if valid {
         Ok(())
@@ -1048,10 +1067,7 @@ async fn detect_oauth_refresh_reuse(
         ));
     }
     verify_application_clock(&tx, clock).await?;
-    tx.commit().await.map_err(|error| {
-        tracing::error!(%error, family_id = %family_id, "Failed to commit OAuth refresh replay revocation");
-        OAuthTokenProtocolError::server_error("Failed to commit refresh-token reuse revocation")
-    })?;
+    commit_oauth_transaction(tx, "oauth_refresh_replay_revocation").await?;
     Ok(true)
 }
 
@@ -1120,11 +1136,7 @@ async fn revoke_authorization_code_family(
         })?;
         return Err(error);
     }
-    tx.commit().await.map_err(|_| {
-        OAuthTokenProtocolError::server_error(
-            "Failed to commit authorization-code replay revocation",
-        )
-    })?;
+    commit_oauth_transaction(tx, "oauth_code_replay_revocation").await?;
     Ok(true)
 }
 
@@ -1202,14 +1214,16 @@ pub(crate) async fn revoke_oauth_token_scope_in_tx(
 /// user-wide). Its caller already holds the corresponding owner mutation
 /// fence. Never acquire a new app after a user: prelock exact credential
 /// rows in stable order without waiting, or abort the entire transaction.
+/// A concrete transaction is mandatory: statement-scoped locks and SET LOCAL
+/// on an autocommit connection cannot protect the subsequent mutations.
 pub(crate) enum BulkOAuthRevocationScope {
     Application(Uuid),
     User(Uuid),
     Consent { app_id: Uuid, user_id: Uuid },
 }
 
-pub(crate) async fn lock_bulk_oauth_credentials<C: ConnectionTrait>(
-    db: &C,
+pub(crate) async fn lock_bulk_oauth_credentials(
+    db: &sea_orm::DatabaseTransaction,
     tenant_id: Uuid,
     scope: BulkOAuthRevocationScope,
 ) -> Result<(), sea_orm::DbErr> {
@@ -1276,15 +1290,12 @@ pub(crate) async fn lock_bulk_oauth_credentials<C: ConnectionTrait>(
 /// credential-change transaction. Registered access rows are revoked here,
 /// and the user's `password_changed_at` epoch remains a second fence at
 /// validation time.
-pub(crate) async fn revoke_user_delegated_tokens_in_tx<C>(
-    db: &C,
+pub(crate) async fn revoke_user_delegated_tokens_in_tx(
+    db: &sea_orm::DatabaseTransaction,
     tenant_id: Uuid,
     user_id: Uuid,
     now: chrono::DateTime<Utc>,
-) -> Result<u64, sea_orm::DbErr>
-where
-    C: ConnectionTrait,
-{
+) -> Result<u64, sea_orm::DbErr> {
     lock_bulk_oauth_credentials(db, tenant_id, BulkOAuthRevocationScope::User(user_id)).await?;
     let revoked = oauth_tokens::Entity::update_many()
         .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(now))
@@ -1791,11 +1802,7 @@ async fn commit_authorization_code_exchange(
             .is_some();
         if used {
             revoke_authorization_code_family_in_tx(&tx, code).await?;
-            tx.commit().await.map_err(|_| {
-                OAuthTokenProtocolError::server_error(
-                    "Failed to commit authorization-code replay revocation",
-                )
-            })?;
+            commit_oauth_transaction(tx, "oauth_code_replay_revocation").await?;
         } else {
             tx.rollback().await.map_err(|_| {
                 OAuthTokenProtocolError::server_error(
@@ -1811,9 +1818,7 @@ async fn commit_authorization_code_exchange(
     let now = verify_application_clock(&tx, clock).await?;
     validate_prepared_deadlines(prepared, now, None)?;
 
-    tx.commit().await.map_err(|_| {
-        OAuthTokenProtocolError::server_error("Failed to commit authorization-code exchange")
-    })
+    commit_oauth_transaction(tx, "oauth_code_exchange").await
 }
 
 #[derive(Debug)]
@@ -2037,9 +2042,7 @@ async fn commit_refresh_rotation(
         // converting the admitted request into theft evidence. New post-grace
         // presentations are handled by validate_refresh_token at admission.
         let window = recover_refresh_in_tx(&tx, &stored, &family, prepared, clock).await?;
-        tx.commit().await.map_err(|_| {
-            OAuthTokenProtocolError::server_error("Failed to commit OAuth refresh recovery")
-        })?;
+        commit_oauth_transaction(tx, "oauth_refresh_recovery").await?;
         window.ensure_live(clock()?)?;
         return Ok(Some(window));
     }
@@ -2093,9 +2096,7 @@ async fn commit_refresh_rotation(
         now,
         Some(refresh_family_deadline(family.created_at)?),
     )?;
-    tx.commit().await.map_err(|_| {
-        OAuthTokenProtocolError::server_error("Failed to commit refresh-token rotation")
-    })?;
+    commit_oauth_transaction(tx, "oauth_refresh_rotation").await?;
     Ok(None)
 }
 
@@ -3905,10 +3906,35 @@ mod tests {
         .await
         .expect("insert pending authorization code");
 
-        let revoked = super::revoke_user_delegated_tokens_in_tx(&db, tenant_id, user_id, now)
+        // Fail the second mutation after the token update has succeeded.
+        // The owner must be able to roll back the entire credential change.
+        db.execute_unprepared(
+            "CREATE TRIGGER reject_code_invalidation BEFORE UPDATE OF used_at
+             ON oauth_authorization_codes
+             BEGIN SELECT RAISE(ABORT, 'injected code invalidation failure'); END;"
+        ).await.expect("install failure trigger");
+        let tx = db.begin().await.expect("begin failing revocation");
+        assert!(super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
+            .await.is_err());
+        let staged = oauth_tokens::Entity::find_by_id(token_id)
+            .one(&tx).await.unwrap().unwrap();
+        assert!(staged.revoked_at.is_some(), "token update preceded the failed code update");
+        tx.rollback().await.expect("rollback failed revocation");
+        let token = oauth_tokens::Entity::find_by_id(token_id)
+            .one(&db).await.unwrap().unwrap();
+        let code = oauth_codes::Entity::find_by_id(code_id)
+            .one(&db).await.unwrap().unwrap();
+        assert!(token.revoked_at.is_none());
+        assert!(code.used_at.is_none());
+        db.execute_unprepared("DROP TRIGGER reject_code_invalidation")
+            .await.expect("remove failure trigger");
+
+        let tx = db.begin().await.expect("begin revocation");
+        let revoked = super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
             .await
             .expect("revoke delegated tokens");
         assert_eq!(revoked, 1);
+        tx.commit().await.expect("commit revocation");
 
         let stored = oauth_tokens::Entity::find_by_id(token_id)
             .one(&db)
@@ -3924,10 +3950,12 @@ mod tests {
             .expect("authorization code exists");
         assert!(stored_code.used_at.is_some());
 
-        let second = super::revoke_user_delegated_tokens_in_tx(&db, tenant_id, user_id, now)
+        let tx = db.begin().await.expect("begin repeat revocation");
+        let second = super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
             .await
             .expect("idempotent revoke");
         assert_eq!(second, 0);
+        tx.commit().await.expect("commit repeat revocation");
     }
 
     #[tokio::test]

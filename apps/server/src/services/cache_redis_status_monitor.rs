@@ -176,6 +176,7 @@ pub(crate) async fn take_task_for_shutdown(ctx: &ServerRuntimeContext) -> Option
             tracing::warn!(
                 "Timed out waiting for Cache Redis status monitor startup during shutdown"
             );
+            crate::services::app_lifecycle::record_runtime_shutdown_failure(ctx, "Redis status startup barrier");
             return None;
         }
     };

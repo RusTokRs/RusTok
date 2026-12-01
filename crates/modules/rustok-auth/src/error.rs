@@ -23,6 +23,9 @@ pub enum AuthError {
     #[error("Password hashing failed")]
     PasswordHashFailed,
 
+    #[error("Credential processing is temporarily unavailable")]
+    CredentialWorkUnavailable,
+
     #[error("Refresh token generation failed")]
     RefreshTokenGenerationFailed,
 

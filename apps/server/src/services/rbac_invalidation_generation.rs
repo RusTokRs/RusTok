@@ -383,7 +383,14 @@ pub(crate) async fn take_watchdog_task_for_shutdown(
 ) -> Option<JoinHandle<()>> {
     let start_lock =
         ctx.shared_get_or_insert_with(RbacInvalidationGenerationWatchdogStartLock::default);
-    let _start_guard = start_lock.0.lock().await;
+    let _start_guard = match tokio::time::timeout(std::time::Duration::from_secs(5), start_lock.0.lock()).await {
+        Ok(guard) => guard,
+        Err(_) => {
+            crate::services::app_lifecycle::record_runtime_shutdown_failure(ctx, "RBAC generation startup barrier");
+            tracing::warn!("Timed out waiting for RBAC generation watchdog startup during shutdown");
+            return None;
+        }
+    };
     ctx.shared_take::<RbacInvalidationGenerationWatchdogHandle>()
         .and_then(|watchdog| watchdog.take_task())
 }

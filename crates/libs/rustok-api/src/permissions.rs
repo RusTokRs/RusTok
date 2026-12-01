@@ -350,6 +350,11 @@ impl fmt::Display for Permission {
 macro_rules! permission_constants {
     ($( $name:ident => ($resource:ident, $action:ident) ),* $(,)?) => {
         $(pub const $name: Self = Self::new(Resource::$resource, Action::$action);)*
+
+        /// Published static permission vocabulary, generated from the same
+        /// declarations as the named constants. This is selection metadata,
+        /// not a grant set or the full Resource × Action Cartesian product.
+        pub const CATALOG: &'static [Self] = &[$(Self::$name),*];
     };
 }
 
@@ -449,6 +454,7 @@ impl Permission {
         POSTS_DELETE => (Posts, Delete),
         POSTS_LIST => (Posts, List),
         POSTS_MANAGE => (Posts, Manage),
+        POSTS_PUBLISH => (Posts, Publish),
         NODES_CREATE => (Nodes, Create),
         NODES_READ => (Nodes, Read),
         NODES_UPDATE => (Nodes, Update),
@@ -490,8 +496,10 @@ impl Permission {
         FLEX_ENTRIES_MANAGE => (FlexEntries, Manage),
         ANALYTICS_READ => (Analytics, Read),
         ANALYTICS_EXPORT => (Analytics, Export),
+        ANALYTICS_MANAGE => (Analytics, Manage),
         LOGS_READ => (Logs, Read),
         LOGS_LIST => (Logs, List),
+        LOGS_MANAGE => (Logs, Manage),
         BLOG_POSTS_CREATE => (BlogPosts, Create),
         BLOG_POSTS_READ => (BlogPosts, Read),
         BLOG_POSTS_UPDATE => (BlogPosts, Update),
@@ -560,14 +568,23 @@ impl Permission {
         AI_TASK_PROFILES_MANAGE => (AiTaskProfiles, Manage),
         AI_SESSIONS_READ => (AiSessions, Read),
         AI_SESSIONS_RUN => (AiSessions, Run),
+        AI_SESSIONS_MANAGE => (AiSessions, Manage),
         AI_RUNS_CANCEL => (AiRuns, Cancel),
+        AI_RUNS_MANAGE => (AiRuns, Manage),
         AI_APPROVALS_RESOLVE => (AiApprovals, Resolve),
+        AI_APPROVALS_MANAGE => (AiApprovals, Manage),
         AI_ROUTER_OVERRIDE => (AiRouter, Override),
+        AI_ROUTER_MANAGE => (AiRouter, Manage),
         AI_TASKS_TEXT_RUN => (AiTextTasks, Run),
+        AI_TASKS_TEXT_MANAGE => (AiTextTasks, Manage),
         AI_TASKS_IMAGE_RUN => (AiImageTasks, Run),
+        AI_TASKS_IMAGE_MANAGE => (AiImageTasks, Manage),
         AI_TASKS_CODE_RUN => (AiCodeTasks, Run),
+        AI_TASKS_CODE_MANAGE => (AiCodeTasks, Manage),
         AI_TASKS_ALLOY_RUN => (AiAlloyTasks, Run),
+        AI_TASKS_ALLOY_MANAGE => (AiAlloyTasks, Manage),
         AI_TASKS_MULTIMODAL_RUN => (AiMultimodalTasks, Run),
+        AI_TASKS_MULTIMODAL_MANAGE => (AiMultimodalTasks, Manage),
         WORKFLOWS_CREATE => (Workflows, Create),
         WORKFLOWS_READ => (Workflows, Read),
         WORKFLOWS_UPDATE => (Workflows, Update),
@@ -577,6 +594,7 @@ impl Permission {
         WORKFLOWS_MANAGE => (Workflows, Manage),
         WORKFLOW_EXECUTIONS_READ => (WorkflowExecutions, Read),
         WORKFLOW_EXECUTIONS_LIST => (WorkflowExecutions, List),
+        WORKFLOW_EXECUTIONS_MANAGE => (WorkflowExecutions, Manage),
         CATEGORIES_CREATE => (Categories, Create),
         CATEGORIES_READ => (Categories, Read),
         CATEGORIES_UPDATE => (Categories, Update),
@@ -645,6 +663,7 @@ impl Permission {
         MESSAGES_READ => (Messages, Read),
         MESSAGES_DELETE => (Messages, Delete),
         MESSAGES_LIST => (Messages, List),
+        MESSAGES_MANAGE => (Messages, Manage),
         NEWSLETTER_CREATE => (Newsletter, Create),
         NEWSLETTER_READ => (Newsletter, Read),
         NEWSLETTER_UPDATE => (Newsletter, Update),
@@ -657,6 +676,19 @@ impl Permission {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_catalog_has_unique_round_trippable_permissions() {
+        let unique: std::collections::HashSet<_> = Permission::CATALOG.iter().copied().collect();
+        assert_eq!(unique.len(), Permission::CATALOG.len());
+        assert!(!unique.is_empty());
+        for permission in Permission::CATALOG {
+            assert_eq!(permission.to_string().parse::<Permission>().unwrap(), *permission);
+        }
+        assert!(unique.contains(&Permission::MESSAGES_MANAGE));
+        assert!(unique.contains(&Permission::AI_TASKS_TEXT_MANAGE));
+        assert!(!unique.contains(&Permission::new(Resource::Messages, Action::Run)));
+    }
 
     #[test]
     fn parse_permission_from_str_canonical() {

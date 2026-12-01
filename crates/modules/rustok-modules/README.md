@@ -2,6 +2,23 @@
 
 See [CRATE_API.md](CRATE_API.md) for the formal public API surface, capability bindings, and minimum contract set.
 
+
+Permission registration and serving selection (source only): the installer
+now sends empty declarations to the RBAC admission/projection port as well.
+A successful zero-key registration is `registered`; legacy `not_required`
+remains a no-grants serving baseline and is not a seal witness. Fresh
+activation and direct-predecessor rollback re-read the target's durable
+permission registration under the serving fence and compare the observed
+status in the activation CAS. Pending or contradictory permission-bearing
+targets are rejected. Migration `m20261201_000224_require_sealed_permission_registration` conservatively resets old
+`registered` acknowledgements to `pending`; drain old writers and replay
+the original immutable admission commands to re-register from their stored
+descriptors. Existing active selections, grants, revisions and receipts are
+not rewritten. The status is still an owner-port acknowledgement, not
+independent proof of grant continuity. Actual stable grant carry and rollback
+reconciliation remain unimplemented; no old grant rows are copied by this
+change. Regression execution is pending.
+
 ## Purpose
 
 `rustok-modules` is the mandatory Core owner of module artifact, marketplace,

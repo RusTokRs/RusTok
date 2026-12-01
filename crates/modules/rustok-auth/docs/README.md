@@ -18,6 +18,77 @@ invite/reset, email verification, profile/password, sessions, user list/detail, 
 authorize/consent, browser-session and revocation flows live in `rustok-auth::rest`; the server
 controller modules re-export or import those owner DTOs only for OpenAPI/route compatibility.
 
+## Identity email admission
+
+New or changed identity email addresses use `normalize_email`, which trims
+surrounding whitespace, lowercases the address and delegates basic syntax to
+`rustok_core::utils::is_valid_email`. Empty dot-separated mailbox atoms or
+DNS labels, leading/trailing label hyphens and overlong ASCII DNS labels
+are rejected before persistence. The existing address and local-part byte
+limits still apply. Syntax admission does not prove mailbox ownership;
+email verification remains a separate lifecycle operation. Existing stored
+identities are not rewritten by this validation change.
+
+## Argon2 verification resource admission
+
+Stored PHC parameters are inputs to Argon2 verification, not trusted
+issuance configuration. Before invoking Argon2, the shared credential
+owner rejects PHC strings longer than 512 bytes, unsupported algorithms or
+versions, absent salt/digest, invalid parameters, and costs outside these
+per-verification limits:
+
+- memory: 65,536 KiB (64 MiB);
+- iterations: 6;
+- lanes: 4;
+- memory × iterations: 262,144 KiB-passes (256 MiB-passes), computed in u64.
+
+These are fixed admission ceilings, not recommended issuance settings or a
+measured CPU-time guarantee. The current Argon2id defaults remain unchanged;
+a compile-time assertion keeps their cost inside the verifier budget.
+Supported legacy Argon2 variants and versions remain verifiable within the
+budget, with existing successful-login rehash behavior. The same parser
+feeds the login rehash/timing-mask decision: rejected hashes fail verification
+without Argon2 work and are eligible for the existing fixed-cost dummy check.
+This does not make all accepted legacy costs constant-time.
+
+Both account passwords and stored OAuth client-secret hashes use this
+boundary. Imported or manually provisioned hashes outside the budget must
+be replaced through the password-reset or client-secret rotation flow, not
+edited in place; no database or wire-format migration is needed. Source
+regressions cover individual/combined limits, malformed/incomplete hashes,
+legacy verification and host timing-mask classification; unrun.
+
+### Process-wide credential work admission
+
+The Auth owner shares one four-slot budget across sync and async password
+hashing, verification, login rehash, dummy work, OAuth secrets and bootstrap.
+At the per-job memory ceiling this admits up to 256 MiB of Argon2 working
+memory, excluding runtime/allocator overhead. Synchronous helpers fail fast;
+async helpers admit at most 32 additional waiters for up to two seconds,
+then submit work to the blocking pool only after acquiring a running slot.
+The waiting permit is dropped on timeout or cancellation. The running
+permit is moved into the blocking closure and survives cancellation of
+the awaiting request until the closure exits, including unwind. Admission
+timeout does not impose a deadline on an already admitted computation or
+the runtime blocking pool's scheduling. Malformed verifier inputs are
+rejected before acquiring a slot.
+
+Saturation is `AuthError::CredentialWorkUnavailable`, not a password
+mismatch or failed-login counter increment. The direct REST lifecycle
+maps it to HTTP 503 with Retry-After; OAuth client authentication returns
+503 temporarily_unavailable rather than invalid_client. Other execution
+failures remain server failures; GraphQL/admin adapters retain their
+existing internal-error envelopes. Cold dummy initialization publishes a
+completed hash only, avoiding blocking on Argon2 under the OnceCell
+initialization lock; the host prewarms it at startup. Bootstrap also
+uses the async owner path rather than blocking its runtime thread.
+
+This is a fixed per-process cap, not a per-tenant or cluster scheduler,
+and it does not certify constant-time behavior, wall-clock CPU time or
+aggregate deployment memory. Synchronous callers must handle overload
+(including highly parallel test fixtures). Source regressions cover
+queue saturation, timeout, cancellation and worker failure; unrun.
+
 ## Purpose
 
 - keep auth domain logic outside `apps/server`;
@@ -759,8 +830,13 @@ recovery revision must both still match. The original access ceiling is
 checked after password replacement, revocation of other sessions and delegated
 OAuth credentials/codes, mailbox challenge deletion and outbox persistence;
 the password write itself advances the revision and preserves the proving
-session. This is a self-service effect fence, not global cancellation of
-admitted requests. Source regressions are authored, unrun.
+session. PostgreSQL proving-session admission reserves ROW EXCLUSIVE NOWAIT
+before locking the proving row for password replacement, authenticated email
+confirmation and bearer-authorized revocation. Profile updates and email
+challenge issuance need only ROW SHARE NOWAIT: they do not upgrade the
+session relation for bulk revocation. This is a self-service effect fence,
+not global cancellation of admitted requests. Source regressions for relation
+admission and contention are authored, unrun.
 
 Bearer-authorized single-session and all-other-session revocation now share
 the exact admitted direct-session evidence, recovery revision and original
@@ -923,6 +999,49 @@ the same lockout-clearing behavior. Administrative credential mutations and
 password reset reuse the lifecycle's tenant/user-scoped bulk session
 revocation; the shared writer updates both revocation and modification
 timestamps and does not rewrite previously revoked rows.
+The bulk session writer takes the caller's checked transition timestamp.
+Password replacement/reset, email change, administrative credential changes
+and bearer-authorized session revocation no longer sample an independent
+wall clock for session invalidation. Password epochs, session revocation and
+OAuth invalidation share the same transition instant where applicable.
+Independent logout and replay protection contracts are unchanged. Source
+regressions for timestamp equality are unrun.
+Compound OAuth revocation, consent replacement, first-party manifest policy
+updates and user deactivation require a concrete caller-owned
+`DatabaseTransaction`, not a generic connection. Owner fences, transaction-local
+RLS admission and dependent writes therefore cannot accidentally run in
+separate autocommit statements. A SQLite regression injects a failure during
+code invalidation after token revocation and verifies explicit rollback,
+then successful retry and idempotence. Source regression unrun.
+Email-change issuance and authenticated confirmation bind the exact
+GraphQL host-admitted direct-session credential, including the original
+access deadline and recovery revision. UUID-only or non-direct authority
+is insufficient. The revision is compared under the user fence and the
+original access deadline must fit within the locked session's effective
+lifetime. Recheck that proof before challenge replacement, mailbox mutation,
+and transaction settlement (including challenge-consuming error branches).
+The mailbox write itself advances the revision; the pre-write proof is
+retained for the final deadline check. Token-only confirmation keeps its
+separate one-time challenge authority and revokes all sessions. The
+GraphQL schema is unchanged; there is no separate REST email-change route.
+Source regressions for stale revision, expired access and excessive access
+ceiling are authored, unrun.
+Email-change confirmation now locks the user and optional proving session
+before the exact challenge. Issuance, confirmation and reclamation reject
+policy-filtered PostgreSQL reads/writes; challenge writers reserve the DELETE
+relation mode and lock exact rows NOWAIT. Password replacement/reset and
+administrative account changes use the same tenant/user-scoped invalidation
+helper. A busy challenge aborts the owner transaction; unrelated reservations
+are not locked. The PostgreSQL source regression covers relation/row contention,
+rollback, isolation and idempotence; unrun.
+Auth outer transaction settlement uses one commit attempt and maps an
+unconfirmed commit to a terminal internal failure, not a pre-commit database
+conflict or a confirmed rollback. Static operation labels identify the
+boundary without logging driver details or credentials. No automatic replay,
+compensation, success response, or post-commit action follows an unconfirmed
+commit. Existing proof-bound refresh recovery remains a separate fresh
+request; this does not add general idempotency or resolve a lost COMMIT
+acknowledgement. Source regression for error classification is unrun.
 
 ## Account recovery revision
 

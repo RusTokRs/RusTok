@@ -93,6 +93,14 @@ mod composition {
     mod m20261201_000215_create_outbox_dlq_replay_audit;
     mod m20261201_000217_fence_outbox_delete_locks;
     mod m20261201_000219_fence_outbox_relation_locks;
+    mod m20261201_000220_fence_outbox_policy_relation_locks;
+    mod m20261201_000221_fence_outbox_attempt_settlement;
+    mod m20261201_000222_allow_outbox_broker_recovery;
+    mod m20261201_000223_fence_outbox_delivery_time;
+    mod m20261201_000225_fence_outbox_checkpoint_outcome;
+    mod m20261201_000226_fence_outbox_attempt_accounting;
+    mod m20261201_000227_fence_outbox_retry_deadline;
+    mod m20261201_000228_bind_outbox_primary_attempt;
 
     #[cfg(test)]
     mod contract_tests;
@@ -596,6 +604,30 @@ mod composition {
         ));
         all.push(Box::new(
             m20261201_000219_fence_outbox_relation_locks::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000220_fence_outbox_policy_relation_locks::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000221_fence_outbox_attempt_settlement::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000222_allow_outbox_broker_recovery::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000223_fence_outbox_delivery_time::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000225_fence_outbox_checkpoint_outcome::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000226_fence_outbox_attempt_accounting::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000227_fence_outbox_retry_deadline::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000228_bind_outbox_primary_attempt::Migration,
         ));
         all
     }

@@ -37,6 +37,7 @@ const createApiModule = (mockGraphqlRequest) => {
       ASSIGN_USER_ROLE_MUTATION,
       listRoles,
       listPlatformPermissions,
+      loadRbacOverview,
       createRole,
       updateRole,
       deleteRole,
@@ -60,11 +61,11 @@ compileFunction(`${cleanNavSource}\nnavModule.rbacNavItems = rbacNavItems;`, [
 ])(navModule);
 const { rbacNavItems } = navModule;
 
-test('rbacNavItems specifies correct dashboard route, shortcut, and admin access requirement', () => {
+test('rbacNavItems specifies correct dashboard route, shortcut, and owner read capability', () => {
   assert.equal(rbacNavItems.length, 1);
   const root = rbacNavItems[0];
   assert.equal(root.title, 'Access Control');
-  assert.deepEqual(root.access, { role: 'admin' });
+  assert.deepEqual(root.access, { capability: 'rbac.read' });
   assert.equal(root.items.length, 1);
   const sub = root.items[0];
   assert.equal(sub.title, 'Roles & Permissions');
@@ -315,4 +316,81 @@ test('assignUserRole validates user UUID format and role slug', async () => {
       roleSlug: 'manager'
     }
   });
+});
+
+// Exercise the transport-independent selection helpers without rendering React.
+const selectionSource = stripTypeScriptTypes(
+  readFileSync(new URL('./permission-selection.ts', import.meta.url), 'utf8')
+    .replace("import type { PlatformPermissionItem } from './api/roles';", '')
+    .replaceAll('export ', '')
+);
+const selection = {};
+compileFunction(
+  selectionSource + '\nObject.assign(selection, { addAvailablePermissions, changedPermissionSet });',
+  ['selection']
+)(selection);
+
+test('select all preserves existing dormant grants and does not add new dormant grants', () => {
+  const selected = ['posts:read', 'old:hidden'];
+  const catalog = [
+    { id: 'posts:read', moduleStatus: 'disabled' },
+    { id: 'posts:manage', moduleStatus: 'disabled' },
+    { id: 'users:read', moduleStatus: 'enabled' }
+  ];
+  assert.deepEqual(selection.addAvailablePermissions(selected, catalog), [
+    'posts:read', 'old:hidden', 'users:read'
+  ]);
+});
+
+test('metadata-only role edits omit grant replacement; intentional removal remains explicit', () => {
+  assert.equal(selection.changedPermissionSet(['a', 'b'], ['b', 'a', 'a']), undefined);
+  assert.deepEqual(selection.changedPermissionSet(['a'], []), []);
+  assert.deepEqual(selection.changedPermissionSet(['a'], ['b']), ['b']);
+});
+
+test('protected role matrix displays persisted selections, not synthetic all-checked state', () => {
+  const matrix = readFileSync(new URL('./components/permission-matrix.tsx', import.meta.url), 'utf8');
+  assert.match(matrix, /const isChecked = selectedSet\.has\(item\.id\)/);
+  assert.doesNotMatch(matrix, /isSuperAdmin \|\| selectedSet\.has/);
+});
+
+
+test('RBAC navigation and direct route consume the owner read capability, not a session role or bearer', () => {
+  const host = new URL('../../../src/', import.meta.url);
+  const nav = readFileSync(new URL('shared/hooks/use-nav.ts', host), 'utf8');
+  const route = readFileSync(new URL('app/dashboard/roles/page.tsx', host), 'utf8');
+  const provider = readFileSync(new URL('shared/lib/rbac-read-access.tsx', host), 'utf8');
+  const page = readFileSync(new URL('./pages/roles-page.tsx', import.meta.url), 'utf8');
+  assert.match(nav, /useRbacReadAccess\(\).status === 'allowed'/);
+  assert.doesNotMatch(route, /rustokToken|user\?\.role/);
+  assert.match(provider, /rbacReadAllowed/);
+  assert.match(page, /access.status !== 'allowed'/);
+  assert.match(page, /key=\{access.scope.key\}/);
+});
+
+
+test('RBAC overview and mutations carry the frozen browser tenant and session intent', async () => {
+  const calls = [];
+  const api = createApiModule(async (...args) => {
+    calls.push(args);
+    return {
+      roles: [], platformPermissions: [],
+      createRole: { success: true }, updateRole: { success: true },
+      deleteRole: { success: true }, assignUserRole: { success: true }
+    };
+  });
+  const opts = { tenantSlug: 'tenant', tenantId: 'tenant-id', expectedSessionId: 'session-id' };
+  await api.loadRbacOverview(opts);
+  await api.listRoles(opts);
+  await api.listPlatformPermissions(opts);
+  await api.createRole({ name: 'Editor', slug: 'editor', permissions: [] }, opts);
+  await api.updateRole({ slug: 'editor', name: 'Editor' }, opts);
+  await api.deleteRole('editor', opts);
+  await api.assignUserRole({ userId: '11111111-1111-4111-8111-111111111111', roleSlug: 'editor' }, opts);
+  assert.equal(calls.length, 7);
+  for (const call of calls) {
+    assert.equal(call[2], undefined);
+    assert.equal(call[3], 'tenant');
+    assert.deepEqual(call[4], { tenantId: 'tenant-id', expectedSessionId: 'session-id' });
+  }
 });

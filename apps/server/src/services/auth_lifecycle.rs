@@ -15,7 +15,7 @@ use crate::auth::{
     validate_password_policy, verify_password_async,
 };
 use crate::models::{
-    _entities::session_refresh_history, auth_email_change_requests, sessions, users,
+    _entities::session_refresh_history, sessions, users,
 };
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::server_runtime_context::ServerRuntimeContext;
@@ -23,6 +23,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::instrument;
 
 use super::rbac_service::RbacService;
+
+/// Relation admission must cover the strongest session operation that the
+/// owner transaction will perform after locking its proving row.
+#[derive(Clone, Copy)]
+pub(crate) enum ProvingSessionUse {
+    ReadOnly,
+    RevokeSessions,
+}
 
 pub struct AuthTokens {
     pub access_token: String,
@@ -170,6 +178,28 @@ impl std::fmt::Display for AuthLifecycleError {
             AuthLifecycleError::Internal(err) => write!(formatter, "{err}"),
         }
     }
+}
+
+/// An outer COMMIT is a settlement boundary, not a retryable statement.
+/// A failed acknowledgement may mean the server committed but the client
+/// did not receive confirmation. Do not expose a driver conflict here or
+/// claim rollback, and never re-execute the mutation inside this helper.
+pub(crate) async fn commit_auth_transaction(
+    tx: DatabaseTransaction,
+    operation: &'static str,
+) -> Result<(), Error> {
+    tx.commit().await.map_err(|error| unconfirmed_auth_commit(operation, error))
+}
+
+fn unconfirmed_auth_commit(operation: &'static str, _error: sea_orm::DbErr) -> Error {
+    // Driver details may contain credential or identity values. The static
+    // operation label is sufficient to locate the uncertain boundary.
+    tracing::error!(
+        operation,
+        error_code = "auth_commit_unconfirmed",
+        "Auth transaction commit was not confirmed"
+    );
+    Error::Message("Auth transaction commit was not confirmed".into())
 }
 
 impl From<Error> for AuthLifecycleError {
@@ -432,7 +462,7 @@ impl AuthLifecycleService {
             DomainEvent::UserAccountRegistered { user_id: user.id },
         )
         .await?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user_runtime").await.map_err(AuthLifecycleError::from)?;
         Ok(user)
     }
 
@@ -452,7 +482,7 @@ impl AuthLifecycleService {
 
         let user = Self::create_user_in_tx(&tx, tenant_id, prepared, role, status).await?;
 
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user_db").await.map_err(AuthLifecycleError::from)?;
 
         Ok(user)
     }
@@ -590,14 +620,11 @@ impl AuthLifecycleService {
     /// Deactivate a tenant user without erasing records referenced by audits,
     /// orders, sessions, or permissions. Session revocation is coordinated by
     /// the administrative mutation in the same transaction.
-    pub(crate) async fn deactivate_user_in_tx<C>(
-        db: &C,
+    pub(crate) async fn deactivate_user_in_tx(
+        db: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
-    ) -> std::result::Result<(), AuthLifecycleError>
-    where
-        C: ConnectionTrait,
-    {
+    ) -> std::result::Result<(), AuthLifecycleError> {
         let user = users::Entity::find_by_id(user_id)
             .filter(users::Column::TenantId.eq(tenant_id))
             .one(db)
@@ -661,7 +688,12 @@ impl AuthLifecycleService {
             return Err(AuthLifecycleError::InvalidCredentials);
         }
         let (session, _) = Self::lock_admitted_direct_session_in_tx(
-            &tx, tenant_id, user_id, session_id, expires_at,
+            &tx,
+            tenant_id,
+            user_id,
+            session_id,
+            expires_at,
+            ProvingSessionUse::ReadOnly,
         )
         .await?;
 
@@ -688,7 +720,7 @@ impl AuthLifecycleService {
         // in the original credential's exclusive admission deadline.
         let final_now = rustok_auth::application_clock::verified_now(&tx).await?;
         Self::ensure_admitted_session_live_at(&session, expires_at, final_now)?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "update_profile_db").await.map_err(AuthLifecycleError::from)?;
         Ok(updated)
     }
 
@@ -730,7 +762,7 @@ impl AuthLifecycleService {
         .await?;
 
         prepared_tokens.ensure_live(Self::credential_now(&tx, config).await?)?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "register_runtime").await.map_err(AuthLifecycleError::from)?;
 
         Ok((user, prepared_tokens.finish_live(config)?))
     }
@@ -901,7 +933,7 @@ impl AuthLifecycleService {
         )
         .await?;
         prepared_tokens.ensure_live(Self::credential_now(&txn, config).await?)?;
-        txn.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(txn, "login_with_config").await.map_err(AuthLifecycleError::from)?;
 
         Ok((user, prepared_tokens.finish_live(config)?))
     }
@@ -955,7 +987,7 @@ impl AuthLifecycleService {
             active.update(&tx).await.map_err(AuthLifecycleError::from)?;
         }
         rustok_auth::application_clock::verified_now(&tx).await?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "register_failed_login_attempt").await.map_err(AuthLifecycleError::from)?;
         Ok(())
     }
 
@@ -1266,7 +1298,7 @@ impl AuthLifecycleService {
                     // Commit a possible lineage revocation before reporting
                     // an invalid historical credential.
                     Self::credential_now(&txn, config).await?;
-                    txn.commit().await.map_err(AuthLifecycleError::from)?;
+                    crate::services::auth_lifecycle::commit_auth_transaction(txn, "refresh_with_config_db").await.map_err(AuthLifecycleError::from)?;
                     return Err(AuthLifecycleError::InvalidRefreshToken);
                 }
             }
@@ -1423,7 +1455,7 @@ impl AuthLifecycleService {
         // Reject dead credentials before committing, but account for commit
         // latency too. A recovered operation does not change the lineage.
         tokens.ensure_live(finished_at)?;
-        txn.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(txn, "refresh_with_config_db").await.map_err(AuthLifecycleError::from)?;
         let committed_at = Self::response_now(config)?;
         Self::ensure_refresh_recovery_within_grace(recovery_rotation, committed_at)?;
         let mut tokens = tokens.finish(committed_at)?;
@@ -1492,7 +1524,7 @@ impl AuthLifecycleService {
         // the caller still receives TenantInactive below.
         Self::reserve_refresh_history_relation(&txn, false).await?;
         let _ = Self::detect_refresh_reuse_in_tx(&txn, config, session, token_hash).await?;
-        txn.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(txn, "detect_refresh_reuse_after_tenant_deactivation").await.map_err(AuthLifecycleError::from)?;
         Ok(())
     }
 
@@ -1579,12 +1611,32 @@ impl AuthLifecycleService {
             .map_err(AuthLifecycleError::from)
     }
 
+    async fn reserve_proving_session_relation(
+        txn: &DatabaseTransaction,
+        session_use: ProvingSessionUse,
+    ) -> Result<(), AuthLifecycleError> {
+        if txn.get_database_backend() == DatabaseBackend::Postgres {
+            let sql = match session_use {
+                ProvingSessionUse::ReadOnly => "LOCK TABLE sessions IN ROW SHARE MODE NOWAIT",
+                ProvingSessionUse::RevokeSessions => {
+                    "LOCK TABLE sessions IN ROW EXCLUSIVE MODE NOWAIT"
+                }
+            };
+            txn.execute_unprepared(sql).await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn find_current_session_for_password_change_in_tx(
         txn: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
         session_id: uuid::Uuid,
+        session_use: ProvingSessionUse,
     ) -> std::result::Result<Option<sessions::Model>, AuthLifecycleError> {
+        // Reserve the eventual relation mode before taking any session row
+        // lock. A read-only proof must not demand the bulk writer's mode.
+        Self::reserve_proving_session_relation(txn, session_use).await?;
         // Use corroborated time to avoid locking an obviously expired
         // candidate, then revalidate after the database row-lock wait.
         let candidate_now = rustok_auth::application_clock::verified_now(txn).await?;
@@ -1639,15 +1691,16 @@ impl AuthLifecycleService {
     /// Revalidate the original access ceiling, not just the sliding refresh
     /// lifetime. The caller must hold the user fence and, for operations
     /// requiring active-tenant admission, the preceding tenant fence.
-    async fn lock_admitted_direct_session_in_tx(
+    pub(super) async fn lock_admitted_direct_session_in_tx(
         txn: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
         session_id: uuid::Uuid,
         expires_at: chrono::DateTime<Utc>,
+        session_use: ProvingSessionUse,
     ) -> Result<(sessions::Model, chrono::DateTime<Utc>), AuthLifecycleError> {
         let session = Self::find_current_session_for_password_change_in_tx(
-            txn, tenant_id, user_id, session_id,
+            txn, tenant_id, user_id, session_id, session_use,
         )
         .await?
         .ok_or(AuthLifecycleError::SessionExpired)?;
@@ -1656,7 +1709,7 @@ impl AuthLifecycleService {
         Ok((session, now))
     }
 
-    fn ensure_admitted_session_live_at(
+    pub(super) fn ensure_admitted_session_live_at(
         session: &sessions::Model,
         expires_at: chrono::DateTime<Utc>,
         now: chrono::DateTime<Utc>,
@@ -1752,6 +1805,7 @@ impl AuthLifecycleService {
             user_id,
             current_session_id,
             expires_at,
+            ProvingSessionUse::RevokeSessions,
         )
         .await?;
         let mut user_active: users::ActiveModel = user.into();
@@ -1766,6 +1820,7 @@ impl AuthLifecycleService {
             tenant_id,
             user_id,
             Some(current_session_id),
+            now,
         )
         .await?;
         let _revoked_oauth_tokens =
@@ -1774,12 +1829,9 @@ impl AuthLifecycleService {
             )
             .await
             .map_err(AuthLifecycleError::from)?;
-        auth_email_change_requests::Entity::delete_many()
-            .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
-            .filter(auth_email_change_requests::Column::UserId.eq(user_id))
-            .exec(&txn)
-            .await
-            .map_err(AuthLifecycleError::from)?;
+        crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
+            &txn, tenant_id, user_id,
+        ).await?;
         Self::publish_user_event_in_tx(
             ctx,
             &txn,
@@ -1792,7 +1844,7 @@ impl AuthLifecycleService {
         // The password replacement itself advances recovery_revision; do not
         // reject our own write by comparing that successor to the old revision.
         Self::ensure_admitted_session_live_at(&session, expires_at, final_now)?;
-        txn.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(txn, "change_password_db").await.map_err(AuthLifecycleError::from)?;
         AUTH_CHANGE_PASSWORD_SESSIONS_REVOKED_TOTAL.fetch_add(revoked_sessions, Ordering::Relaxed);
 
         Ok(())
@@ -1885,7 +1937,7 @@ impl AuthLifecycleService {
         }
 
         Self::persist_logout_in_tx(ctx, &txn, session).await?;
-        txn.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(txn, "logout_by_refresh_token_runtime").await.map_err(AuthLifecycleError::from)?;
         Ok(())
     }
 
@@ -1947,7 +1999,7 @@ impl AuthLifecycleService {
             Self::persist_logout_in_tx(ctx, &tx, session).await?;
         }
 
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "logout_db").await.map_err(AuthLifecycleError::from)?;
         Ok(())
     }
 
@@ -2079,17 +2131,13 @@ impl AuthLifecycleService {
         if user.recovery_revision != recovery_revision {
             return Err(AuthLifecycleError::InvalidCredentials);
         }
-        // Reserve UPDATE's table mode before locking the proving session,
-        // rather than upgrading a relation lock while holding session rows.
         if tx.get_database_backend() == DatabaseBackend::Postgres {
             // Never report successful revocation of a policy-filtered scope.
-            tx.execute_unprepared("SET LOCAL row_security = off")
-                .await?;
-            tx.execute_unprepared("LOCK TABLE sessions IN ROW EXCLUSIVE MODE NOWAIT")
-                .await?;
+            tx.execute_unprepared("SET LOCAL row_security = off").await?;
         }
-        let (proving_session, _) = Self::lock_admitted_direct_session_in_tx(
+        let (proving_session, now) = Self::lock_admitted_direct_session_in_tx(
             &tx, tenant_id, user_id, session_id, expires_at,
+            ProvingSessionUse::RevokeSessions,
         )
         .await?;
         let count = if let Some(target_id) = target_session_id {
@@ -2100,7 +2148,6 @@ impl AuthLifecycleService {
                     [tenant_id.into(), user_id.into(), target_id.into()],
                 )).await?;
             }
-            let now = Utc::now();
             sessions::Entity::update_many()
                 .col_expr(sessions::Column::RevokedAt, Expr::value(now))
                 .col_expr(sessions::Column::UpdatedAt, Expr::value(now))
@@ -2112,7 +2159,7 @@ impl AuthLifecycleService {
                 .await?
                 .rows_affected
         } else {
-            Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user_id, Some(session_id))
+            Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user_id, Some(session_id), now)
                 .await?
         };
 
@@ -2121,7 +2168,7 @@ impl AuthLifecycleService {
         // this check fail, but the original access deadline still applies.
         let final_now = rustok_auth::application_clock::verified_now(&tx).await?;
         Self::ensure_admitted_session_live_at(&proving_session, expires_at, final_now)?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_admitted_sessions_db").await.map_err(AuthLifecycleError::from)?;
         Ok(count)
     }
 
@@ -2145,7 +2192,7 @@ impl AuthLifecycleService {
         )
         .await?;
         prepared.ensure_live(Self::credential_now(&tx, config).await?)?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_session_and_tokens_db").await.map_err(AuthLifecycleError::from)?;
         prepared.finish_live(config)
     }
 
@@ -2280,11 +2327,13 @@ impl AuthLifecycleService {
     /// Revoke sessions under the caller's user mutation fence. A late
     /// session lock must not wait while the transaction holds other owner
     /// identities (including RBAC roles during administrative changes).
+    /// Use the caller's checked transition timestamp for all invalidations.
     pub(crate) async fn revoke_user_sessions_db_with_connection(
         db: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
         except_session_id: Option<uuid::Uuid>,
+        now: chrono::DateTime<Utc>,
     ) -> std::result::Result<u64, AuthLifecycleError> {
         match db.get_database_backend() {
             DatabaseBackend::Postgres => {
@@ -2321,7 +2370,6 @@ impl AuthLifecycleService {
                 .into());
             }
         }
-        let now = Utc::now();
         let mut query = sessions::Entity::update_many()
             .col_expr(sessions::Column::RevokedAt, Expr::value(now))
             .col_expr(sessions::Column::UpdatedAt, Expr::value(now))
@@ -2347,9 +2395,17 @@ impl AuthLifecycleService {
         Self::find_user_for_update_in_tx(&tx, tenant_id, user_id)
             .await?
             .ok_or(AuthLifecycleError::UserNotFound)?;
-        let count =
-            Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user_id, None).await?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        let count = Self::revoke_user_sessions_db_with_connection(
+            &tx,
+            tenant_id,
+            user_id,
+            None,
+            Utc::now(),
+        )
+        .await?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_sessions_db")
+            .await
+            .map_err(AuthLifecycleError::from)?;
         Ok(count)
     }
 }
@@ -2381,6 +2437,18 @@ mod tests {
     use serial_test::serial;
     use std::sync::atomic::Ordering;
     use uuid::Uuid;
+
+    #[test]
+    fn unconfirmed_commit_never_escapes_as_a_precommit_database_error() {
+        let error = super::unconfirmed_auth_commit(
+            "test_settlement", sea_orm::DbErr::RecordNotFound("private driver detail".into()),
+        );
+        assert!(matches!(&error, Error::Message(_)));
+        assert_eq!(error.to_string(), "Auth transaction commit was not confirmed");
+        let mapped = AuthLifecycleError::from(error);
+        assert!(matches!(&mapped, AuthLifecycleError::Internal(Error::Message(_))));
+        assert!(!mapped.to_string().contains("private driver detail"));
+    }
 
     // These isolated SQLite tests intentionally simulate elapsed time without
     // waiting for the replay grace period. Restore the exact production
@@ -2837,6 +2905,17 @@ mod tests {
             "candidate",
             "malformed-hash",
         ));
+        let incomplete = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ";
+        let over_budget = format!(
+            "$argon2id$v=19$m=65537,t=2,p=1$c29tZXNhbHQ${}",
+            "A".repeat(43),
+        );
+        for rejected in [incomplete, over_budget.as_str()] {
+            assert!(AuthLifecycleService::requires_password_timing_mask(
+                "candidate",
+                rejected,
+            ));
+        }
         assert!(!AuthLifecycleService::requires_password_timing_mask(
             "candidate",
             &current_hash,
@@ -3916,7 +3995,7 @@ mod tests {
 
         let tx = db.begin().await.expect("transaction");
         let found = AuthLifecycleService::find_current_session_for_password_change_in_tx(
-            &tx, tenant.id, user.id, session.id,
+            &tx, tenant.id, user.id, session.id, ProvingSessionUse::ReadOnly,
         )
         .await
         .expect("session fence");
@@ -5264,6 +5343,39 @@ mod tests {
             .await
             .expect("rollback denied session");
 
+        // A read-only proving session is compatible with SHARE, but password
+        // and mailbox replacement must reserve UPDATE's stronger mode before
+        // reading time or locking the proving row. This fixture intentionally
+        // has no application-clock table: the typed conflict must occur first.
+        let proof_read = db.begin().await.expect("proof read");
+        proof_read.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await.expect("search path");
+        AuthLifecycleService::reserve_proving_session_relation(
+            &proof_read, ProvingSessionUse::ReadOnly,
+        ).await.expect("read-only proof is compatible with SHARE");
+        proof_read.rollback().await.expect("release read-only proof");
+
+        let proof_write = db.begin().await.expect("proof write");
+        proof_write.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await.expect("search path");
+        let denied = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            AuthLifecycleService::find_current_session_for_password_change_in_tx(
+                &proof_write, Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(),
+                ProvingSessionUse::RevokeSessions,
+            ),
+        ).await.expect("proving session write admission must not wait").unwrap_err();
+        let AuthLifecycleError::Internal(Error::Database(error)) = denied else {
+            panic!("proving session relation contention must return a database conflict");
+        };
+        assert_eq!(
+            rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                sea_orm::DatabaseBackend::Postgres, &error,
+            ),
+            Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
+        );
+        proof_write.rollback().await.expect("rollback denied proof");
+
         let history_tx = db.begin().await.expect("history transaction");
         history_tx
             .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
@@ -5446,6 +5558,7 @@ mod tests {
         let target = Uuid::new_v4();
         let excluded = Uuid::new_v4();
         let unrelated = Uuid::new_v4();
+        let transition_at = chrono::DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
         db.execute_unprepared(&format!(
             "CREATE SCHEMA {schema};
              CREATE TABLE {schema}.sessions (
@@ -5488,6 +5601,7 @@ mod tests {
                     tenant,
                     user,
                     Some(excluded),
+                    transition_at,
                 )
                 .await
                 .is_err()
@@ -5519,6 +5633,7 @@ mod tests {
                     tenant,
                     user,
                     Some(excluded),
+                    transition_at,
                 ),
             )
             .await
@@ -5553,6 +5668,7 @@ mod tests {
                 tenant,
                 user,
                 Some(excluded),
+                transition_at,
             )
             .await
             .unwrap(),
@@ -5572,6 +5688,7 @@ mod tests {
                 tenant,
                 user,
                 Some(excluded),
+                transition_at,
             )
             .await
             .unwrap(),
@@ -5589,6 +5706,27 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(row.try_get::<i64>("", "remaining").unwrap(), 2);
+        let persisted = db
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                format!("SELECT revoked_at, updated_at FROM {schema}.sessions WHERE id = $1"),
+                [target.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            persisted
+                .try_get::<chrono::DateTime<Utc>>("", "revoked_at")
+                .unwrap(),
+            transition_at
+        );
+        assert_eq!(
+            persisted
+                .try_get::<chrono::DateTime<Utc>>("", "updated_at")
+                .unwrap(),
+            transition_at
+        );
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();

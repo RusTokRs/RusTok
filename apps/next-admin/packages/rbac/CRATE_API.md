@@ -13,7 +13,7 @@
 
 ### Exported Components & Pages
 
-- `RolesPage` (default export & alias `RolesAdminPage`): Server component loading tenant roles and platform permissions catalog (failing closed with an explicit error state on API error) and rendering the full RBAC view.
+- `RolesPage` (default export & alias `RolesAdminPage`): Client component observing the owner read hint and loading a combined tenant overview through the cookie-backed BFF. It renders no editor until both projections succeed and binds operations to the observed tenant and session.
 - `RbacView`: Client container managing tab switching (Roles, Permissions Table), metrics cards, dialog states, and dynamic permissions fetching.
 - `RolesTable`: Data table displaying roles, system vs custom badges, permission totals, inactive counts, and expansion drawers.
 - `PermissionsTable`: Filterable matrix table displaying all platform permissions, associated modules, and granted roles.
@@ -25,7 +25,7 @@
 
 ### Navigation
 
-- `rbacNavItems: NavItem[]`: Declares `/dashboard/roles` under the `Access Control` navigation group with `['r', 'p']` keyboard shortcut and `{ role: 'admin' }` access policy.
+- `rbacNavItems: NavItem[]`: Declares `/dashboard/roles` under the `Access Control` navigation group with `['r', 'p']` keyboard shortcut and `{ capability: 'rbac.read' }` owner read hint. The host observes `rbacReadAllowed` through the same-origin BFF; direct route entry uses the same observation and actual role/catalog reads remain server-authorized.
 
 ### API & Data Fetching
 
@@ -52,14 +52,14 @@
 
 - **Super Admin Immutability & Protection**: The `super_admin` role cannot be deleted via `deleteRole` or have its permissions revoked via `updateRole`.
 - **Reserved Built-in Slugs**: Custom roles cannot use reserved system slugs (`super_admin`, `admin`, `manager`, `customer`).
-- **Dormant Grant Integrity**: Permissions belonging to disabled tenant modules (`moduleStatus === 'disabled'`) can be removed from a role but cannot be newly granted while the module remains disabled.
+- **Dormant Grant Integrity**: Permissions belonging to disabled tenant modules (`moduleStatus === 'disabled'`) can be removed from a role but cannot be newly granted while the module remains disabled. Select-all adds available keys without dropping existing dormant keys. Protected-role inspection shows actual stored selections. Metadata-only edits omit unchanged permission sets; source regressions are not yet executed.
 - **Fail-Closed Input Validation**: Non-empty role names and slugs (>= 2 characters), as well as RFC 4122 UUID validation on user assignments, are enforced at the API boundary before issuing network requests.
 
 ## 5. Verification & Testing
 
 - **Contract Tests**: `packages/rbac/src/rbac-admin.test.mjs` executed via `npm --prefix apps/next-admin run test:rbac`.
-- **Verified Coverage**:
-  - `rbacNavItems` routing, access control (`role: 'admin'`), and shortcuts (`r, p`).
+- **Existing and authored coverage** (new navigation regressions not executed):
+  - `rbacNavItems` routing, access hint (`capability: 'rbac.read'`), and shortcuts (`r, p`).
   - GraphQL documents (`ROLES_QUERY`, `PLATFORM_PERMISSIONS_QUERY`, mutations).
   - `createRole` input sanitization, length rules, and reserved slug rejection.
   - `deleteRole` protection against deleting `super_admin`.

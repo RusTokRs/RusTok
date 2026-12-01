@@ -217,6 +217,67 @@ fn test_schema(
 }
 
 #[tokio::test]
+async fn rbac_navigation_hint_matches_read_admission_without_role_names() {
+    let db = setup_test_db().await;
+    for (permissions, expected) in [
+        (vec![Permission::USERS_READ], true),
+        (vec![Permission::SETTINGS_MANAGE], true),
+        (vec![Permission::USERS_MANAGE], true),
+        (vec![Permission::POSTS_MANAGE], false),
+        (vec![], false),
+    ] {
+        let schema = test_schema(db.clone(), Uuid::new_v4(), Uuid::new_v4(), permissions);
+        let response = schema.execute("{ rbacReadAllowed }").await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(response.data.into_json().unwrap()["rbacReadAllowed"], expected);
+        let roles = schema.execute("{ roles { slug } }").await;
+        assert_eq!(roles.errors.is_empty(), expected);
+    }
+    let schema = Schema::build(RbacQuery, RbacMutation, EmptySubscription).finish();
+    let response = schema.execute("{ rbacReadAllowed }").await;
+    assert!(response.errors.is_empty());
+    assert_eq!(response.data.into_json().unwrap()["rbacReadAllowed"], false);
+}
+
+#[tokio::test]
+async fn rbac_navigation_hint_denies_delegated_service_and_cross_tenant_principals() {
+    let tenant_id = Uuid::new_v4();
+    for (kind, routed_tenant_id) in [
+        (AuthPrincipalKind::DelegatedUser, tenant_id),
+        (AuthPrincipalKind::Service, tenant_id),
+        (AuthPrincipalKind::DirectUser, Uuid::new_v4()),
+    ] {
+        let auth = AuthContext {
+            user_id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            tenant_id,
+            permissions: vec![Permission::SETTINGS_MANAGE],
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".to_string(),
+        };
+        let tenant = TenantContext {
+            id: routed_tenant_id,
+            name: "Test Tenant".to_string(),
+            slug: "test-tenant".to_string(),
+            domain: None,
+            settings: serde_json::json!({}),
+            default_locale: "en".to_string(),
+            is_active: true,
+        };
+        let schema = Schema::build(RbacQuery, RbacMutation, EmptySubscription)
+            .data(auth)
+            .data(AuthPrincipalContext::new(kind))
+            .data(tenant)
+            .finish();
+        let response = schema.execute("{ rbacReadAllowed }").await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(response.data.into_json().unwrap()["rbacReadAllowed"], false);
+        assert!(!schema.execute("{ roles { slug } }").await.errors.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn test_platform_permissions_query_returns_catalog() {
     let db = setup_test_db().await;
     let tenant_id = Uuid::new_v4();
@@ -252,7 +313,26 @@ async fn test_platform_permissions_query_returns_catalog() {
         "Platform permissions should contain dozens of resources and actions"
     );
 
-    // Verify key platform resources are represented
+    // Empty tenant: the GraphQL projection must match the published
+    // vocabulary exactly, without requiring bootstrap writes.
+    let expected: std::collections::BTreeSet<_> = Permission::CATALOG
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let actual: std::collections::BTreeSet<_> = permissions
+        .iter()
+        .map(|item| {
+            let id = item["id"].as_str().unwrap();
+            let permission: Permission = id.parse().unwrap();
+            assert_eq!(item["resource"], permission.resource.to_string());
+            assert_eq!(item["action"], permission.action.to_string());
+            id.to_string()
+        })
+        .collect();
+    assert_eq!(actual, expected);
+    assert_eq!(permissions.len(), expected.len());
+
+    // Verify key platform resources are represented.
     let ids: Vec<&str> = permissions
         .iter()
         .filter_map(|p| p["id"].as_str())
@@ -1186,7 +1266,7 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
     .unwrap();
     db.execute_raw(Statement::from_sql_and_values(
         sea_orm::DbBackend::Sqlite,
-        "INSERT INTO permissions (id, tenant_id, resource, action) VALUES (?, ?, 'blog_posts', 'create') ON CONFLICT (tenant_id, resource, action) DO NOTHING",
+        "INSERT INTO permissions (id, tenant_id, resource, action) VALUES (?, ?, 'blog_posts', ' create ') ON CONFLICT (tenant_id, resource, action) DO NOTHING",
         vec![dormant_perm_candidate.into(), tenant_id.into()],
     ))
     .await
@@ -1194,7 +1274,7 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
     let dormant_perm_id: Uuid = db
         .query_one_raw(Statement::from_sql_and_values(
             sea_orm::DbBackend::Sqlite,
-            "SELECT id FROM permissions WHERE tenant_id = ? AND resource = 'blog_posts' AND action = 'create'",
+            "SELECT id FROM permissions WHERE tenant_id = ? AND resource = 'blog_posts' AND action = ' create '",
             vec![tenant_id.into()],
         ))
         .await
@@ -1229,6 +1309,42 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
         locked_availability,
         false,
     );
+
+    // Administrative views must agree with the typed runtime before a
+    // grant replacement normalizes the persisted spelling.
+    let before = schema
+        .execute(
+            async_graphql::Request::new(
+                "{ roles { slug permissions inactivePermissions } platformPermissions { id moduleStatus } }",
+            )
+            .data(availability.clone()),
+        )
+        .await;
+    assert!(before.errors.is_empty(), "{:?}", before.errors);
+    let before = before.data.into_json().unwrap();
+    let role = before["roles"].as_array().unwrap().iter()
+        .find(|role| role["slug"] == "content_editor").unwrap();
+    assert_eq!(role["permissions"], serde_json::json!(["blog_posts:create"]));
+    assert_eq!(role["inactivePermissions"], serde_json::json!(["blog_posts:create"]));
+    let catalog = before["platformPermissions"].as_array().unwrap();
+    assert_eq!(catalog.iter().filter(|item| item["id"] == "blog_posts:create").count(), 1);
+    assert!(!catalog.iter().any(|item| item["id"] == "blog_posts: create "));
+    assert_eq!(catalog.iter().find(|item| item["id"] == "blog_posts:create").unwrap()["moduleStatus"], "disabled");
+    assert!(catalog.iter().any(|item| item["id"] == "messages:manage"));
+
+    let metadata = schema
+        .execute(
+            async_graphql::Request::new(
+                r#"mutation { updateRole(input: { slug: "content_editor", name: "Content Editor" }) { role { permissions inactivePermissions } } }"#,
+            )
+            .data(availability.clone())
+            .data(locked_authority.clone()),
+        )
+        .await;
+    assert!(metadata.errors.is_empty(), "{:?}", metadata.errors);
+    let metadata = metadata.data.into_json().unwrap();
+    assert_eq!(metadata["updateRole"]["role"]["permissions"], serde_json::json!(["blog_posts:create"]));
+    assert_eq!(metadata["updateRole"]["role"]["inactivePermissions"], serde_json::json!(["blog_posts:create"]));
 
     // 1. Saving with existing dormant grant + active grant succeeds, AND description can be cleared with null.
     let res = schema

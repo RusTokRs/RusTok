@@ -378,11 +378,12 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         new_email: String,
         current_password: String,
     ) -> Result<(), AuthLifecycleMutationError> {
+        let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::request_email_change_runtime(
             &self.runtime_ctx,
             context.tenant_id,
-            Self::require_direct_user_id(context)?,
-            Self::require_direct_session_id(context)?,
+            user_id,
+            authority,
             &current_password,
             &new_email,
             context.locale.as_str(),
@@ -396,13 +397,10 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         context: &AuthLifecycleContext,
         token: String,
     ) -> Result<String, AuthLifecycleMutationError> {
-        let (user_id, session_id) = match context.principal_kind.as_ref() {
-            Some(&AuthPrincipalKind::DirectUser) => (
-                Some(Self::require_direct_user_id(context)?),
-                Some(Self::require_direct_session_id(context)?),
-            ),
+        let authenticated = match context.principal_kind.as_ref() {
+            Some(&AuthPrincipalKind::DirectUser) => Some(Self::require_direct_authority(context)?),
             Some(_) => return Err(AuthLifecycleMutationError::Unauthorized),
-            None if context.user_id.is_none() && context.session_id.is_none() => (None, None),
+            None if context.user_id.is_none() && context.session_id.is_none() => None,
             None => return Err(AuthLifecycleMutationError::Unauthorized),
         };
 
@@ -410,8 +408,7 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
             &self.runtime_ctx,
             context.tenant_id,
             &token,
-            user_id,
-            session_id,
+            authenticated,
             context.locale.as_str(),
         )
         .await

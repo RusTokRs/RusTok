@@ -13,12 +13,11 @@ use crate::services::build_event_hub::build_event_hub_from_context;
 use crate::services::commerce_provider_runtime::attach_commerce_provider_registries;
 use crate::services::event_bus::{event_bus_from_context, transactional_event_bus_from_context};
 use crate::services::field_definition_cache::field_definition_cache_from_context;
-use crate::services::profile_media_public_image_runtime::attach_profile_media_public_image_provider;
 #[cfg(feature = "mod-seo")]
 use crate::services::seo_redirect_cache_reconciliation::start_seo_redirect_cache_reconciliation;
 use crate::services::server_runtime_context::ServerRuntimeContext;
-use crate::services::server_runtime_context::module_runtime_extensions_from_ctx;
 use crate::services::static_module_registry::static_module_registry_reader_from_context;
+use rustok_core::ModuleRuntimeExtensions;
 #[cfg(feature = "mod-profiles")]
 use rustok_profiles::ProfileSummaryReader;
 
@@ -54,11 +53,14 @@ pub fn init_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>>
             )
         })?;
 
-    // Select the public-image provider before any host snapshot is built. The enriched extension
-    // registry is stored back in ServerRuntimeContext, so GraphQL and later server-function
-    // composition receive the exact same deployment-selected provider wrapper.
-    let runtime_extensions =
-        attach_profile_media_public_image_provider(ctx, module_runtime_extensions_from_ctx(ctx));
+    // The bootstrap owner finalizes this registry before starting workers.
+    // GraphQL consumes the published generation; it must never enrich or
+    // replace it after another consumer has captured its identity.
+    let runtime_extensions = ctx.shared_get::<Arc<ModuleRuntimeExtensions>>().ok_or_else(|| {
+        Error::Message(
+            "ModuleRuntimeExtensions is unavailable; GraphQL schema composition requires boot-owned extensions".to_string(),
+        )
+    })?;
     let event_bus = event_bus_from_context(ctx);
     let transactional_event_bus = transactional_event_bus_from_context(ctx);
     let stop_handle = stop_handle_from_context(ctx);

@@ -2239,13 +2239,30 @@ stored immutable descriptor and durable registration state so it can replay
 the owner request without consulting the registry. A reused
 key with changed context or request evidence fails closed.
 
+Permission registration and serving selection (source only): the installer
+now sends empty declarations to the RBAC admission/projection port as well.
+A successful zero-key registration is `registered`; legacy `not_required`
+remains a no-grants serving baseline and is not a seal witness. Fresh
+activation and direct-predecessor rollback re-read the target's durable
+permission registration under the serving fence and compare the observed
+status in the activation CAS. Pending or contradictory permission-bearing
+targets are rejected. Migration `m20261201_000224_require_sealed_permission_registration` conservatively resets old
+`registered` acknowledgements to `pending`; drain old writers and replay
+the original immutable admission commands to re-register from their stored
+descriptors. Existing active selections, grants, revisions and receipts are
+not rewritten. The status is still an owner-port acknowledgement, not
+independent proof of grant continuity. Actual stable grant carry and rollback
+reconciliation remain unimplemented; no old grant rows are copied by this
+change. Regression execution is pending.
+
 Admitted artifact permissions are represented by immutable localized
 label/description entries. The current installation path sends them through the
 shared `ArtifactPermissionRegistrationPort` after its durable installation
 commit and uses installation ID as idempotency identity. Its admission row
 and result expose `not_required`, `pending`, or `registered` for that
-projection; failure remains `pending` for a registry-free retry instead of
-turning the committed admission into an error. The release-safety
+projection; failure remains `pending` (or `not_required` for an empty
+baseline) for a registry-free retry instead of turning the committed admission
+into an error. The release-safety
 cutover replaces that ambiguous admission/install coupling: release admission
 atomically stores inert definitions keyed by exact
 release/module/definition digest and creates no scope or grant; scoped install

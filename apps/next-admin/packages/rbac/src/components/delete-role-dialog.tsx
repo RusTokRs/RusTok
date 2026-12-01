@@ -22,6 +22,8 @@ interface DeleteRoleDialogProps {
   onDeleted?: (slug: string) => void;
   token?: string | null;
   tenantSlug?: string | null;
+  tenantId?: string | null;
+  expectedSessionId?: string | null;
 }
 
 export function DeleteRoleDialog({
@@ -30,7 +32,9 @@ export function DeleteRoleDialog({
   onOpenChange,
   onDeleted,
   token,
-  tenantSlug
+  tenantSlug,
+  tenantId,
+  expectedSessionId
 }: DeleteRoleDialogProps) {
   const t = useTranslations('rbac');
   const [submitting, setSubmitting] = React.useState(false);
@@ -49,7 +53,7 @@ export function DeleteRoleDialog({
 
     setSubmitting(true);
     try {
-      const result = await deleteRole(role.slug, { token, tenantSlug });
+      const result = await deleteRole(role.slug, { token, tenantSlug, tenantId, expectedSessionId });
       if (result.success) {
         toast.success(t('toast-delete-success'));
         onDeleted?.(role.slug);

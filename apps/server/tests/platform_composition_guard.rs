@@ -99,3 +99,51 @@ fn platform_composition_manifest_hash_uses_canonical_snapshot_contract() {
         "manifest_hash must hash the canonical composition snapshot"
     );
 }
+
+#[test]
+fn application_bootstrap_finalizes_one_provider_generation() {
+    let root = repo_root().join("apps/server/src/services");
+    let runtime = fs::read_to_string(root.join("app_runtime.rs")).expect("read app runtime");
+    let router = fs::read_to_string(root.join("server_bootstrap.rs")).expect("read router bootstrap");
+    let dispatcher = fs::read_to_string(root.join("module_event_dispatcher.rs")).expect("read extension builder");
+    let graphql = fs::read_to_string(root.join("graphql_schema.rs")).expect("read GraphQL composition");
+
+    let standalone = extract_function_block(&runtime, "pub async fn bootstrap_app_runtime(")
+        .expect("standalone bootstrap");
+    let router = extract_function_block(&router, "pub async fn bootstrap_application_router(")
+        .expect("router bootstrap");
+    let inner = extract_function_block(&runtime, "pub(super) async fn bootstrap_app_runtime_inner(")
+        .expect("common runtime operation");
+    assert!(standalone.contains("bootstrap_app_runtime_inner("));
+    assert!(router.contains("bootstrap_app_runtime_inner("));
+
+    let manifest = inner.find("ManifestManager::validate(&manifest)").expect("manifest validation");
+    let build = inner.find("build_shared_runtime_extensions_with_host_providers(")
+        .expect("extension construction");
+    for provider in [
+        "configure_product_catalog_deployment(",
+        "configure_profile_media_public_image_deployment(",
+    ] {
+        assert!(!standalone.contains(provider));
+        assert!(!router.contains(provider));
+        let select = inner.find(provider).expect("common deployment selection");
+        assert!(manifest < select && select < build);
+    }
+
+    let builder = extract_function_block(
+        &dispatcher,
+        "pub fn build_shared_runtime_extensions_with_host_providers(",
+    ).expect("host extension builder");
+    let selected = builder.find("register_profile_media_public_image_provider(")
+        .expect("Profiles port selected during extension construction");
+    assert!(selected < builder.find("Ok(Arc::new(extensions))").expect("extension publication"));
+    if let Some(snapshot) = builder.find("extensions.apply_to_host_runtime(") {
+        assert!(selected < snapshot);
+    }
+
+    let schema = extract_function_block(&graphql, "pub fn init_graphql_schema(")
+        .expect("GraphQL schema composition");
+    assert!(schema.contains("shared_get::<Arc<ModuleRuntimeExtensions>>()"));
+    assert!(!schema.contains("attach_profile_media_public_image_provider("));
+    assert!(!schema.contains("shared_insert(runtime_extensions"));
+}

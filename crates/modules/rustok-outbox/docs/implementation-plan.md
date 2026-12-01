@@ -1032,3 +1032,177 @@ Both deletion paths compare the complete configured policy again before commit,
 so a same-transaction trigger rewrite rolls back the deletion and its cascades.
 SQLite fault-injection regression sources cover synthetic updates and policy
 rewrites during deletion; compilation and runtime/contention checks are unrun.
+
+## Claim and policy relation preflight (2026-12-01; source only)
+
+The relay reserves sys_events ROW EXCLUSIVE (claim/refresh) or ACCESS SHARE
+(startup) and temporal-clock ACCESS SHARE with NOWAIT under execution-policy
+admission, before counting or locking event rows. The new additive migration
+`m20261201_000220_fence_outbox_policy_relation_locks` and standalone schema
+also preflight the event relation on changed execution/retry policy and the
+clock relation on direct owner-receipt DELETE. Unchanged execution-policy
+writes in the raw claim guard retain their MVCC serialization purpose. The
+PostgreSQL retry policy function uses a matched dollar-quoted body; the server
+migrator registers each Outbox migration as an individual boxed entry. Drain
+writers before applying the migration. Contention regressions are authored;
+compilation, PostgreSQL migration and integration tests remain unrun.
+
+## Atomic dispatch attempt settlement (2026-12-01; source only)
+
+Migration `m20261201_000221_fence_outbox_attempt_settlement` and standalone
+schema setup reject existing open attempts on terminal or unclaimed events
+without inventing a delivery outcome. PostgreSQL reserves the attempt relation
+with NOWAIT before the immediate state guard and requires READ COMMITTED for
+claim release/terminal settlement. A deferred constraint trigger checks the
+final event/attempt state at commit: an open attempt may survive only on a
+claimed pending event (including an interrupted older claim). The canonical
+two-statement settlement must run in a single transaction with this constraint
+left deferred. Direct structurally valid but dishonest broker acknowledgements
+remain outside this guarantee. SQLite has no deferred user-defined constraint
+trigger; its raw SQL split-settlement gap remains, while the canonical relay
+checks that no open attempt survives every release, retry, DLQ or dispatch
+settlement before committing on either backend. Drain writers before upgrade;
+reconcile inconsistent legacy rows offline rather than automatically closing
+unconfirmed evidence. Regression sources added; compilation and database
+execution remain pending.
+
+## Broker-only recovery from committed acceptance (2026-12-01; source only)
+
+The standalone Iggy relay uses `OutboxRelay::new_broker_only` with the same
+concrete target implementing `BrokerOnlyRecoveryTransport`. A checkpoint
+alone is not sufficient: generic and server fanout transports may still owe
+local projections, even when the primary wrapper recorded local_required=false.
+For an interrupted open intent, the dedicated broker-only path requires the
+same route, no local obligation, and a committed confirmation between the
+original intent start and the reclaimed claim timestamp. It releases SQL locks,
+revalidates the live broker route under a bounded timeout, then reacquires the
+exact claim and checks its lease, attempt and checkpoint before atomically
+settling the original attempt as confirmed and the event as dispatched. No
+new publication, attempt or retry charge is made; success metrics follow commit.
+Failed route verification leaves the claim and open intent for later recovery.
+Older inherited confirmations and generic targets retain the conservative path.
+Migration `m20261201_000222_allow_outbox_broker_recovery` permits this narrow
+reclaimed-token transition on PostgreSQL and SQLite, preserving ordinary ACK,
+replay and deferred settlement checks. The SQL guard verifies structural
+evidence, not real broker truth or live route identity. This is not exactly-once
+or proof of message retention. Drain old writers before upgrading. SQLite and
+PostgreSQL regression sources are authored; compilation and execution unrun.
+
+## Delivery evidence temporal integrity (2026-12-01; source only)
+
+Migration `m20261201_000223_fence_outbox_delivery_time` and standalone schema
+setup add time guards for dispatch intent creation, outcome closure, topology
+binding and primary confirmation. Admission uses actual SQL time and the
+committed durable clock floor; intent creation and checkpoint writes require
+a live pending claim under the durable execution TTL even if the submitted
+timestamp is backdated. Future and invalid timestamps are rejected. Closing
+old intents intentionally does not require the original lease to remain live.
+PostgreSQL requires READ COMMITTED, reuses the parent row already fenced by
+the structural guard and reserves the clock/policy relations NOWAIT without
+inverting their row locks. SQLite validates parsed time and uses millisecond
+lease comparisons; older structural guards still apply. The migration rejects
+historical timestamps outside event/attempt lifetimes or in the future rather
+than inventing replacement evidence. The relay also checks open attempt time
+and verifies a saved primary timestamp against recorded attempt history before
+skipping publication. These are structural and temporal checks, not proof of
+a remote effect or a privilege boundary. Drain writers before upgrade and
+reconcile invalid history offline. SQLite/PostgreSQL regression sources added;
+compilation, migration execution and tests remain pending.
+
+## Primary checkpoint lifetime through attempt closure (2026-12-01; source only)
+
+Migration `m20261201_000225_fence_outbox_checkpoint_outcome` and standalone
+schema setup preserve a non-cancelled attempt interval containing every
+committed primary confirmation. A closing attempt cannot erase the only
+supporting interval by reporting not_started or backdating its finish before
+confirmation. An older confirmed/uncertain interval may legitimately support
+inherited checkpoint evidence during a later cancellation. PostgreSQL uses
+READ COMMITTED, the already locked parent and a NOWAIT checkpoint relation
+preflight; SQLite uses parsed timestamp comparisons. Existing unsupported
+history blocks the migration rather than fabricating a receipt. The relay
+also excludes not_started history before skipping primary publication and
+rechecks a closed supporting interval before attempt settlement commits.
+Interval coverage is not an exact attempt identifier or proof of broker truth;
+equal timestamps can have overlapping intervals. SQLite raw split settlement
+and exact retry/outcome pairing remain separate boundaries.
+Durable clock observation now skips real row UPDATEs when the sampled floor
+has not advanced, while genuine advances still require exactly one affected
+row and exact readback. A deterministic same-tick regression and paired
+SQLite/PostgreSQL checkpoint closure regression sources were added. Drain
+writers before upgrading; compilation, migrations and tests remain unrun.
+
+## Exact attempt outcome and retry accounting (2026-12-01; source only)
+
+Migration `m20261201_000226_fence_outbox_attempt_accounting` and standalone
+schema setup record the expected outcome for the exact open attempt UUID
+when its pending claimed parent releases the claim. Successful dispatch
+requires confirmed; a charged retry or DLQ requires uncertain (including
+saturated terminal retry counters); an unchanged pending release requires
+not_started. Pre-publication failure without an intent and legacy ACK retain
+their existing paths. A composite deferred foreign key from the immutable
+settlement record to the exact event/attempt/outcome makes incomplete split
+commits invalid on PostgreSQL and on SQLite with foreign keys enabled. The
+attempt guard rejects mismatched outcomes before closure; the relay reads
+back the record before commit. Settlement records cascade with the attempt
+and terminal event, with NOWAIT relation/row preflight in PostgreSQL retention.
+The migration requires SQLite FK enforcement and rejects pre-existing open
+attempts on unclaimed/terminal events. Relay SQLite transactions also verify
+foreign_keys. Closed historical attempts are not backfilled, because their
+original retry delta is not reconstructible. Direct SQLite writers must keep
+foreign keys enabled; arbitrary privileged DDL or disabled constraints remain
+outside the guarantee. The record establishes state/charge pairing, not broker
+truth, policy backoff enforcement, or exact primary receipt attribution.
+Drain writers before upgrade. Regression sources added; compilation,
+migrations and tests remain unrun.
+
+## Durable retry deadline and intent budget (2026-12-01; source only)
+
+Migration `m20261201_000227_fence_outbox_retry_deadline` and standalone
+schema setup enforce the durable retry limit at new intent admission and
+charged pending retry scheduling. Equal-jitter delay must lie within
+[max(1, floor(ceiling/2)), ceiling] milliseconds, where ceiling is the
+capped exponential backoff for the newly charged retry count. PostgreSQL
+uses the millisecond-truncated SQL statement timestamp and SQLite the
+statement's parsed millisecond clock. The relay schedules the deadline in
+the actual UPDATE and validates its returned clock anchor and deadline
+against the chosen jitter and surrounding database-clock observations,
+then verifies the full settlement write set. PostgreSQL preflights the
+policy relation NOWAIT and requires READ COMMITTED for intent admission
+and charged retry scheduling. Both databases reject claiming before a
+persisted retry deadline; SQLite relay candidate selection parses timestamps
+instead of comparing their text encodings. Existing deadlines are not
+rewritten when a drained policy changes. If a reduced budget is exhausted,
+the relay first recovers open evidence, otherwise quarantines without a
+new intent, using the existing terminal failure charge (which can exceed
+the newly reduced limit). Early terminal failures remain legitimate;
+the guard prohibits scheduling or opening another attempt beyond budget,
+not all DLQ transitions below it. Backoff is measured from the scheduling
+statement, not commit; a direct PostgreSQL statement that waited before
+acquiring its event row can have an earlier anchor than execution time.
+Canonical relay acquires the exact row first. This is not a privilege
+boundary against disabling guards. Drain writers before upgrade; paired
+PostgreSQL/SQLite regression sources are authored, compilation, migration
+execution and tests remain unrun.
+
+## Exact primary attempt identity (2026-12-01; source only)
+
+Migration `m20261201_000228_bind_outbox_primary_attempt` and standalone
+schema capture the immutable event/attempt UUID pair in
+`outbox_primary_attempts` during the first primary confirmation. The
+composite foreign key prevents cross-event attribution and follows attempt
+retention. Closing the exact confirming intent as not_started or before its
+confirmation is forbidden even when another interval overlaps. The relay
+validates this identity before skipping primary publication and reads back
+its unchanged value during settlement. Reclaimed-token broker-only success
+requires the exact open attempt's non-inferred UUID, in addition to the
+existing route, topology and temporal checks. PostgreSQL preflights the
+new relation and FK child lock NOWAIT; retention includes the new record.
+Historical confirmations are attributed only if exactly one non-cancelled
+attempt interval covers the timestamp, and are explicitly marked
+legacy_inferred. Such records allow existing checkpoint reuse, but not the
+broker-only fast recovery path; ambiguous or missing candidates block
+migration for offline reconciliation. Reinstallation preserves recorded
+provenance. Downgrade drops that provenance; re-upgrade marks historical
+matches inferred. This is not proof of broker truth or a privilege boundary.
+Drain writers before upgrade. SQLite and PostgreSQL regression sources
+extended; compilation, migration execution and tests remain unrun.
