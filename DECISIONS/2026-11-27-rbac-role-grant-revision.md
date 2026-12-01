@@ -128,3 +128,14 @@ original set. A changed revision, missing subject, missing coverage or read
 failure denies; the scope is not widened. No new schema or transport changes.
 This does not identify a database incarnation, detect every equivalent-content
 restore, or fence subsequent effects. Regression sources are unrun.
+
+## Locked human credential verification continuity (2026-12-01)
+
+The host shared human admin credential fence consumes the same admitted email
+verification requirement as asynchronous request scope validation, checking
+the locked actor before credential and role-dependent effects. Loss denies
+and invalidates the matching request even when verification is optional for
+new admission. Final HTTP/WS credential admission preserves the initially
+observed verification as well. This does not change schema, lock order or
+service OAuth semantics; it does not detect unobserved verification ABA or
+extend a preflight into a universal commit fence. Source regression unrun.

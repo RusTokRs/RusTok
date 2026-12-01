@@ -451,6 +451,11 @@ and consent lineage. Service OAuth checks the admitted grant ceiling against
 current app grants and token scopes without needing a user membership.
 Observation errors invalidate the scope terminally. Async service, root and
 explicit nested read gates reuse this check; no raw bearer is retained.
+Final credential admission and the shared administrative transaction credential
+fence also reject loss of email verification observed at admission, even
+when verification is optional for new requests. The latter checks the already
+locked actor and invalidates the matching scope on loss. Restoring verification
+does not revive that scope. No additional database lock or query is required.
 Continuous module policy, signing-key authority and atomic effect fencing
 remain separate. Source regressions unrun.
 

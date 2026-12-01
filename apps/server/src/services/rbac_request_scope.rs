@@ -327,6 +327,25 @@ pub(crate) fn credential_for_admin(
     }
 }
 
+/// The caller has already matched the command credential and holds the
+/// actor user mutation fence. Do not lose the verification requirement
+/// observed at admission just because this path bypasses async scope reads.
+pub(crate) fn ensure_admin_email_verification(
+    context: &AuthAdminMutationContext,
+    current_verified: bool,
+) -> Result<(), AuthAdminMutationError> {
+    let was_verified = checked_scope_value(&context.tenant_id, &context.actor_id, |scope| {
+        scope.email_verified_at_admission
+    })
+    .map_err(|_| AuthAdminMutationError::Unauthorized)?
+    .ok_or(AuthAdminMutationError::Unauthorized)?;
+    if was_verified && !current_verified {
+        invalidate_current_rbac_request_scope(&context.tenant_id, &context.actor_id);
+        return Err(AuthAdminMutationError::Unauthorized);
+    }
+    Ok(())
+}
+
 pub(crate) fn bind_admin_context(
     tenant_id: Uuid,
     actor_id: Uuid,

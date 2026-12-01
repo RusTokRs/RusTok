@@ -1,5 +1,18 @@
 # Implementation plan for `rustok-rbac`
 
+## Locked credential verification continuity (verification pending; 2026-12-01)
+
+The shared host human administrative credential fence now rejects loss of
+email verification observed at admission, using the locked actor row and
+the exact valid request scope. Loss terminally invalidates the scope. Final
+credential revalidation also preserves verification observed on the initial
+user read when verification is optional. This covers RBAC role/grant
+control-plane transactions, human Auth admin and artifact effect admission
+through the common fence without an extra DB read or lock. Source regression
+covers unchanged recovery and role revisions, denial, restoration and fresh
+admission. It is not a new verification epoch or universal commit fence.
+Compilation and execution remain pending.
+
 ## Coherent human snapshot coverage (verification pending; 2026-12-01)
 
 Final HTTP/WS human admission and async scope checks now require both the

@@ -1040,7 +1040,8 @@ async fn revalidate_admitted_authority(
             .ok_or(changed)?;
         if !current_user.is_active()
             || current_user.recovery_revision != original_user.recovery_revision
-            || (ctx.runtime_ctx().settings().features.email_verification
+            || ((original_user.is_email_verified()
+                || ctx.runtime_ctx().settings().features.email_verification)
                 && !current_user.is_email_verified())
         {
             return Err(changed);

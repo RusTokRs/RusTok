@@ -38,7 +38,8 @@ use crate::services::flex_attached_values::FlexAttachedValuesService;
 use crate::services::rbac_cache_invalidation::publish_user_rbac_invalidation;
 use crate::services::rbac_invalidation_generation::{flush_rbac_static_relation_generation, reserve_rbac_invalidation_generation};
 use crate::services::rbac_request_scope::{
-    OAuthCredentialEvidence, credential_for_admin, permissions_for, role_for,
+    OAuthCredentialEvidence, credential_for_admin, ensure_admin_email_verification,
+    permissions_for, role_for,
 };
 use crate::services::rbac_service::RbacService;
 
@@ -514,6 +515,7 @@ impl ServerAuthAdminMutationProvider {
         {
             return Err(AuthAdminMutationError::Unauthorized);
         }
+        ensure_admin_email_verification(context, actor.is_email_verified())?;
         let mut deadline = evidence.expires_at;
         if evidence.principal_kind == AuthPrincipalKind::DirectUser {
             let session = AuthLifecycleService::find_session_by_id_for_update_in_tx(
@@ -2243,7 +2245,14 @@ mod tests {
             scopes: Vec::new(),
             grant_type: "direct".to_string(),
             access_token_expires_at: chrono::Utc::now() + chrono::Duration::minutes(10),
+            rbac_epoch: crate::services::rbac_runtime::request_authority_epoch(tenant.id, actor.id)
+                .unwrap(),
+            static_authority_revision: Some(std::sync::Arc::new(
+                rustok_rbac::read_static_actor_authority_revision_on(&db, tenant.id, actor.id)
+                    .await.unwrap(),
+            )),
             oauth_credential: None,
+            module_policy_authority: None,
         };
         let authenticated = |deadline| RbacRequestScope::authenticated(&current, deadline);
         let authenticated_context = |deadline| AuthAdminMutationContext {
