@@ -218,7 +218,7 @@ impl OutboxConsumer {
         }
 
         let txn = self.db.begin().await?;
-        Self::acknowledge_on(&txn, consumer_key, outbox_event_id, None, None, None).await?;
+        Self::acknowledge_on(&txn, consumer_key, outbox_event_id, None, None, None, true).await?;
         txn.commit().await?;
         Ok(())
     }
@@ -358,9 +358,59 @@ impl OutboxConsumer {
             Some(event_type),
             Some(tenant_id),
             Some(payload),
+            false,
         )
         .await
         .map(|_| ())
+    }
+
+    /// Backfills a terminal owner receipt for a sealed contract event.
+    ///
+    /// The caller must first prove a durable terminal owner receipt. If the
+    /// source row still exists, tenant and event type are checked before the
+    /// Outbox receipt is inserted. An absent row is accepted only through this
+    /// startup-backfill API and only for the exact registered event type.
+    pub async fn backfill_contract_acknowledgement(
+        &self,
+        consumer_key: &str,
+        outbox_event_id: Uuid,
+        tenant_id: Uuid,
+        event_type: &str,
+    ) -> std::result::Result<bool, sea_orm::DbErr> {
+        validate_consumer_key(consumer_key)
+            .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
+        if outbox_event_id.is_nil()
+            || tenant_id.is_nil()
+            || event_type.contains('\0')
+            || event_type.trim().is_empty()
+            || event_type.trim() != event_type
+            || event_type.len() > 255
+        {
+            return Err(sea_orm::DbErr::Custom(
+                "invalid outbox consumer backfill identity".to_string(),
+            ));
+        }
+        let transaction = self.db.begin().await?;
+        let result = Self::acknowledge_on(
+            &transaction,
+            consumer_key,
+            outbox_event_id,
+            Some(event_type),
+            Some(tenant_id),
+            None,
+            true,
+        )
+        .await;
+        match result {
+            Ok(backfilled) => {
+                transaction.commit().await?;
+                Ok(backfilled)
+            }
+            Err(error) => {
+                transaction.rollback().await?;
+                Err(error)
+            }
+        }
     }
 
     /// Reserve an exact consumer effect in the caller's SQL transaction.
@@ -388,7 +438,7 @@ impl OutboxConsumer {
                 "invalid outbox consumer effect identity".into(),
             ));
         }
-        Self::acknowledge_on(txn, consumer_key, outbox_event_id, Some(event_type), None, None).await
+        Self::acknowledge_on(txn, consumer_key, outbox_event_id, Some(event_type), None, None, false).await
     }
 
     // Only trusted startup backfill of terminal receipts may accept a
@@ -400,6 +450,7 @@ impl OutboxConsumer {
         expected_event_type: Option<&str>,
         expected_tenant_id: Option<Uuid>,
         expected_payload: Option<&serde_json::Value>,
+        allow_missing_source: bool,
     ) -> std::result::Result<bool, sea_orm::DbErr> {
         let backend = txn.get_database_backend();
         match backend {
@@ -427,7 +478,7 @@ impl OutboxConsumer {
         }
 
         let query = sys_event::Entity::find_by_id(outbox_event_id);
-        let event = if backend == DatabaseBackend::Postgres {
+        let mut event = if backend == DatabaseBackend::Postgres {
             // Serialize canonical ACKs for this event without waiting with owner locks.
             query
                 .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
@@ -436,22 +487,33 @@ impl OutboxConsumer {
         } else {
             query.one(txn).await?
         };
+        if event.is_none() && allow_missing_source && backend == DatabaseBackend::Postgres {
+            // Exclude a concurrent source insert before accepting an absent row.
+            // This stronger lock is used only by the trusted startup backfill path.
+            txn.execute_unprepared("LOCK TABLE sys_events IN SHARE MODE NOWAIT")
+                .await?;
+            event = sys_event::Entity::find_by_id(outbox_event_id)
+                .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+                .one(txn)
+                .await?;
+        }
         let Some(event) = event else {
-            if expected_event_type.is_some() {
+            if expected_event_type.is_some() && !allow_missing_source {
                 return Err(sea_orm::DbErr::RecordNotFound(format!(
                     "sys_events row {outbox_event_id}"
                 )));
             }
-            // Only trusted startup backfill of terminal receipts may accept an
-            // absent event, and it still requires an active consumer registration.
-            if subscription::Entity::find()
-                .filter(subscription::Column::ConsumerKey.eq(consumer_key))
-                .one(txn)
-                .await?
-                .is_none()
-            {
+            // Missing source is accepted only for a trusted backfill and only
+            // while the exact consumer/event-type subscription remains active.
+            let mut registered_query = subscription::Entity::find()
+                .filter(subscription::Column::ConsumerKey.eq(consumer_key));
+            if let Some(event_type) = expected_event_type {
+                registered_query =
+                    registered_query.filter(subscription::Column::EventType.eq(event_type));
+            }
+            if registered_query.one(txn).await?.is_none() {
                 return Err(sea_orm::DbErr::Custom(
-                    "outbox consumer is not registered".to_string(),
+                    "outbox consumer is not registered for this event type".to_string(),
                 ));
             }
             return Ok(false);
@@ -666,6 +728,86 @@ mod tests {
             .try_get::<i64>("", "count")
             .expect("count");
         assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn terminal_backfill_checks_exact_identity_and_only_skips_missing_source_for_registered_type() {
+        let db = test_db().await;
+        let key = "social_graph.index";
+        let tenant_id = Uuid::new_v4();
+        let envelope = ContractEventEnvelope::new(
+            tenant_id,
+            None,
+            SocialGraphRelationEvent::RelationStateChanged {
+                relation_id: Uuid::new_v4(),
+                source_user_id: Uuid::new_v4(),
+                target_user_id: Uuid::new_v4(),
+                relation_kind: "follow".to_string(),
+                active: true,
+                revision: 1,
+            },
+        )
+        .expect("sealed relation envelope");
+        let event_type = envelope.event_type().to_string();
+
+        assert!(
+            OutboxConsumer::new(db.clone())
+                .backfill_contract_acknowledgement(
+                    key,
+                    envelope.id(),
+                    tenant_id,
+                    &event_type,
+                )
+                .await
+                .is_err(),
+            "a missing source cannot be backfilled without exact consumer registration"
+        );
+        OutboxConsumer::new(db.clone())
+            .register_required_event_types(key, std::slice::from_ref(&event_type))
+            .await
+            .expect("register exact event type");
+        assert!(
+            !OutboxConsumer::new(db.clone())
+                .backfill_contract_acknowledgement(
+                    key,
+                    envelope.id(),
+                    tenant_id,
+                    &event_type,
+                )
+                .await
+                .expect("registered terminal receipt may have a pruned source"),
+            "an absent source is a no-op, not a synthetic receipt"
+        );
+
+        let txn = db.begin().await.expect("begin source write");
+        OutboxTransport::new(db.clone())
+            .write_contract_to_outbox(&txn, envelope.clone())
+            .await
+            .expect("persist canonical source");
+        txn.commit().await.expect("commit source");
+        assert!(
+            OutboxConsumer::new(db.clone())
+                .backfill_contract_acknowledgement(
+                    key,
+                    envelope.id(),
+                    tenant_id,
+                    &event_type,
+                )
+                .await
+                .expect("backfill exact source"),
+            "a present source row should receive its terminal receipt"
+        );
+        assert!(
+            !OutboxConsumer::new(db.clone())
+                .backfill_contract_acknowledgement(
+                    key,
+                    envelope.id(),
+                    tenant_id,
+                    &event_type,
+                )
+                .await
+                .expect("repeated backfill is idempotent")
+        );
     }
 
     #[tokio::test]
