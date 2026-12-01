@@ -726,7 +726,8 @@ mod tests {
         // Model another initializer winning the vocabulary insert after the
         // repair's missing-key observation. The winning row must be reused
         // without reporting the suppressed outer INSERT as our own creation.
-        let permission = &Rbac::permissions_for_role(&UserRole::SuperAdmin)[0];
+        let permission = Rbac::permissions_for_role(&UserRole::SuperAdmin)
+            .iter().next().expect("SuperAdmin seed must contain grants");
         let winner = Uuid::new_v4();
         db.execute_unprepared(&format!(
             "CREATE TRIGGER competing_permission BEFORE INSERT ON permissions

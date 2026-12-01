@@ -28,15 +28,17 @@ the database generation watchdog is the only cross-process recovery path.
 The parent records observer process identifiers before and after recovery.
 Restarting an observer is not an accepted recovery path.
 
-## Drift fixture
+## Seed-only fixture
 
-Two active users receive the canonical Manager role. The fixture adds one extra
-`settings:manage` permission relation to that built-in role. The canonical cache
-listener completes its synchronous initial durable-generation recovery at
-generation zero before each observer warms an allowed decision.
+Two active users receive the Manager role with an additional tenant-owned
+`settings:manage` grant. Other built-in roles remain missing. The listener
+recovers to the actual post-fixture durable generation before each observer
+warms an allowed decision and a denied moderation-override decision.
 
-The repair must remove the extra relation. The authoritative decision for both
-users then becomes deny.
+Repair seeds only missing roles. It must preserve existing grants and leave both
+users' allow/deny decisions unchanged. The parent calculates the expected delta
+from the missing role inventory and canonical seed grant sets; after repair it
+checks the exact tenant-scoped persisted grant vocabulary.
 
 ## Canonical CLI path
 
@@ -55,9 +57,9 @@ The command result must report:
 
 - exit code zero;
 - applied mode;
-- at least one removed role-permission relation;
-- exactly two affected users;
-- durable generation one;
+- the expected missing roles and seed grant-link count;
+- zero removed role-permission relations and zero affected users;
+- durable generation equal to the baseline plus seed grant links;
 - no runtime restart requirement.
 
 The harness deliberately does not call the owner repair function, generation
@@ -65,19 +67,20 @@ allocator or server committed-repair facade directly.
 
 ## Live replica recovery
 
-The CLI adapter repairs role definitions and reserves the durable invalidation
-generation in the same database transaction. It does not publish a local or
+The CLI adapter seeds missing role definitions and flushes the trigger-owned
+durable invalidation generation in the same database transaction. It does not publish a local or
 Redis invalidation. Therefore each observer must independently detect generation
 advance through the canonical five-second watchdog.
 
 For both live replicas, the packet requires:
 
 - the same process identifier before and after repair;
-- durable and applied generation one;
+- durable and applied generation equal to the expected post-seed watermark;
 - at least one `generation_advanced` recovery;
 - at least one `generation_advanced` full clear;
 - recovery within seven seconds;
-- cached and authoritative final decisions both deny;
+- cached and authoritative final decisions preserve both the custom allow and
+  the ungranted moderation-override deny;
 - Redis remains unconfigured;
 - cache-listener and watchdog tasks remain active.
 
@@ -105,8 +108,9 @@ execution and therefore keeps its `source_ready_unvalidated` status. That status
 is a source-provenance statement, not a claim that later retained execution is
 absent.
 
-The retained execution below closes the focused #2862 runtime packet but does not
-close:
+The retained execution below is historical evidence for the earlier
+drift-removal semantics. The revised seed-only harness is source-ready and
+unvalidated; the earlier execution does not validate it. Neither closes:
 
 - same-revision compile, lint, module validate or module test gates;
 - retained execution of the incident trace packet;
@@ -114,7 +118,7 @@ close:
 - migration clean-apply, N-1, fixture and rollback proofs;
 - the complete `core/rbac` verification item.
 
-## Retained execution
+## Historical retained execution (pre-seed-only semantics)
 
 PR #3590 run `31867710098` executed the permanent `RBAC Runtime Evidence`
 workflow on exact head
@@ -139,7 +143,8 @@ restart after watchdog recovery. Because the harness requires the same process
 identifier before and after repair, generation-one recovery, a
 `generation_advanced` full clear, Redis-unconfigured state, and final cached plus
 authoritative deny on both replicas before returning success, this retained pass
-is the required live propagation evidence rather than a source-only assertion.
+was live propagation evidence for that historical revision rather than a
+source-only assertion. It does not establish a pass for the revised fixture.
 
 Two preceding PR-head attempts failed only in stale documentation/handoff source
 verifier markers and did not reach Rust execution. Those verifier regressions
