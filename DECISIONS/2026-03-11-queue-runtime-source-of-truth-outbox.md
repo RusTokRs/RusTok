@@ -916,3 +916,26 @@ Canonical relay acquires the exact row first. This is not a privilege
 boundary against disabling guards. Drain writers before upgrade; paired
 PostgreSQL/SQLite regression sources are authored, compilation, migration
 execution and tests remain unrun.
+
+## Exact primary attempt identity (2026-12-01; source only)
+
+Migration `m20261201_000228_bind_outbox_primary_attempt` and standalone
+schema capture the immutable event/attempt UUID pair in
+`outbox_primary_attempts` during the first primary confirmation. The
+composite foreign key prevents cross-event attribution and follows attempt
+retention. Closing the exact confirming intent as not_started or before its
+confirmation is forbidden even when another interval overlaps. The relay
+validates this identity before skipping primary publication and reads back
+its unchanged value during settlement. Reclaimed-token broker-only success
+requires the exact open attempt's non-inferred UUID, in addition to the
+existing route, topology and temporal checks. PostgreSQL preflights the
+new relation and FK child lock NOWAIT; retention includes the new record.
+Historical confirmations are attributed only if exactly one non-cancelled
+attempt interval covers the timestamp, and are explicitly marked
+legacy_inferred. Such records allow existing checkpoint reuse, but not the
+broker-only fast recovery path; ambiguous or missing candidates block
+migration for offline reconciliation. Reinstallation preserves recorded
+provenance. Downgrade drops that provenance; re-upgrade marks historical
+matches inferred. This is not proof of broker truth or a privilege boundary.
+Drain writers before upgrade. SQLite and PostgreSQL regression sources
+extended; compilation, migration execution and tests remain unrun.

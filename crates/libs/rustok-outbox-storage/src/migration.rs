@@ -47,10 +47,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_checkpoint_outcome_integrity(manager).await?;
         create_outbox_attempt_accounting_integrity(manager).await?;
         create_outbox_retry_deadline_integrity(manager).await?;
+        create_outbox_primary_attempt_integrity(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_primary_attempt_integrity(manager).await?;
         drop_outbox_retry_deadline_integrity(manager).await?;
         drop_outbox_attempt_accounting_integrity(manager).await?;
         drop_outbox_checkpoint_outcome_integrity(manager).await?;
@@ -237,6 +239,250 @@ pub async fn drop_outbox_relation_lock_fences(manager: &SchemaManager<'_>) -> Re
 
 
 
+
+
+const POSTGRES_PRIMARY_ATTEMPT_GUARDS: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_capture_primary_attempt() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE source_attempt uuid; recorded uuid;
+BEGIN
+    EXECUTE format('LOCK TABLE %I.outbox_primary_attempts IN ROW EXCLUSIVE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT a.id FROM %I.outbox_dispatch_attempts a JOIN %I.sys_events e ON e.id = a.event_id WHERE a.event_id = $1 AND a.state = ''open'' AND a.claim_token = e.claimed_by', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA)
+        INTO source_attempt USING NEW.event_id;
+    IF source_attempt IS NULL THEN
+        RAISE EXCEPTION 'outbox primary confirmation lacks exact current intent' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('INSERT INTO %I.outbox_primary_attempts (event_id, attempt_id, legacy_inferred) VALUES ($1, $2, false)', TG_TABLE_SCHEMA)
+        USING NEW.event_id, source_attempt;
+    EXECUTE format('SELECT attempt_id FROM %I.outbox_primary_attempts WHERE event_id = $1 AND NOT legacy_inferred', TG_TABLE_SCHEMA)
+        INTO recorded USING NEW.event_id;
+    IF recorded IS DISTINCT FROM source_attempt THEN
+        RAISE EXCEPTION 'outbox primary attempt capture mismatch' USING ERRCODE = '23514';
+    END IF;
+    RETURN NULL;
+END $body$;
+
+CREATE OR REPLACE FUNCTION outbox_guard_primary_attempt_record() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE allowed boolean;
+BEGIN
+    IF TG_OP IN ('UPDATE', 'TRUNCATE') THEN
+        RAISE EXCEPTION 'outbox primary attempt identity is immutable' USING ERRCODE = '23514';
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        EXECUTE format('LOCK TABLE %I.sys_events IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+        EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.sys_events WHERE id = $1)', TG_TABLE_SCHEMA)
+            INTO allowed USING OLD.event_id;
+        IF allowed THEN
+            RAISE EXCEPTION 'outbox primary attempt follows event retention' USING ERRCODE = '23514';
+        END IF;
+        RETURN OLD;
+    END IF;
+    IF NEW.legacy_inferred OR current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'invalid outbox primary attempt admission' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('LOCK TABLE %I.sys_events IN ROW SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('LOCK TABLE %I.outbox_dispatch_attempts IN ROW SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('LOCK TABLE %I.outbox_delivery_checkpoints IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT e.id FROM %I.sys_events e WHERE e.id = $1 FOR UPDATE NOWAIT', TG_TABLE_SCHEMA) USING NEW.event_id;
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.sys_events e JOIN %I.outbox_dispatch_attempts a ON a.event_id = e.id JOIN %I.outbox_delivery_checkpoints c ON c.event_id = e.id WHERE e.id = $1 AND e.status = ''pending'' AND e.claimed_at IS NOT NULL AND a.id = $2 AND a.state = ''open'' AND a.claim_token = e.claimed_by AND c.primary_confirmed_at >= a.started_at)', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA, TG_TABLE_SCHEMA)
+        INTO allowed USING NEW.event_id, NEW.attempt_id;
+    IF NOT allowed THEN
+        RAISE EXCEPTION 'outbox primary attempt requires confirmed current intent' USING ERRCODE = '23514';
+    END IF;
+    -- The composite FK will acquire a key-share lock. Reserve that exact
+    -- child row NOWAIT so a direct checkpoint writer cannot wait late.
+    EXECUTE format('SELECT 1 FROM %I.outbox_dispatch_attempts WHERE event_id = $1 AND id = $2 FOR KEY SHARE NOWAIT', TG_TABLE_SCHEMA) USING NEW.event_id, NEW.attempt_id;
+    RETURN NEW;
+END $body$;
+
+CREATE OR REPLACE FUNCTION outbox_guard_exact_primary_outcome() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE invalid boolean;
+BEGIN
+    EXECUTE format('LOCK TABLE %I.outbox_primary_attempts, %I.outbox_delivery_checkpoints IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.outbox_primary_attempts p JOIN %I.outbox_delivery_checkpoints c ON c.event_id = p.event_id WHERE p.event_id = $1 AND p.attempt_id = $2 AND ($3 = ''not_started'' OR c.primary_confirmed_at IS NULL OR c.primary_confirmed_at < $4 OR c.primary_confirmed_at > $5))', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA)
+        INTO invalid USING OLD.event_id, OLD.id, NEW.state, OLD.started_at, NEW.finished_at;
+    IF invalid THEN
+        RAISE EXCEPTION 'outbox attempt closure would invalidate primary confirmation evidence (exact identity)' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+
+CREATE OR REPLACE FUNCTION outbox_guard_exact_primary_recovery() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE invalid boolean;
+BEGIN
+    EXECUTE format('LOCK TABLE %I.outbox_dispatch_attempts, %I.outbox_primary_attempts IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.outbox_dispatch_attempts a WHERE a.event_id = $1 AND a.state = ''open'' AND a.claim_token IS DISTINCT FROM $2 AND NOT EXISTS (SELECT 1 FROM %I.outbox_primary_attempts p WHERE p.event_id = a.event_id AND p.attempt_id = a.id AND NOT p.legacy_inferred))', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA)
+        INTO invalid USING OLD.id, OLD.claimed_by;
+    IF invalid THEN
+        RAISE EXCEPTION 'outbox recovered dispatch requires exact non-inferred primary attempt' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+
+CREATE OR REPLACE FUNCTION outbox_guard_primary_attempt_delete_locks() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+BEGIN
+    EXECUTE format('LOCK TABLE %I.outbox_primary_attempts IN ROW EXCLUSIVE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT 1 FROM %I.outbox_primary_attempts WHERE event_id = $1 FOR UPDATE NOWAIT', TG_TABLE_SCHEMA) USING OLD.id;
+    RETURN OLD;
+END $body$;
+"#;
+
+const SQLITE_PRIMARY_ATTEMPT_GUARDS: &str = r#"
+CREATE TRIGGER outbox_capture_primary_attempt AFTER UPDATE ON outbox_delivery_checkpoints
+WHEN OLD.primary_confirmed_at IS NULL AND NEW.primary_confirmed_at IS NOT NULL
+BEGIN
+    INSERT INTO outbox_primary_attempts (event_id, attempt_id, legacy_inferred)
+    SELECT a.event_id, a.id, 0 FROM outbox_dispatch_attempts a JOIN sys_events e ON e.id = a.event_id
+    WHERE a.event_id = NEW.event_id AND a.state = 'open' AND a.claim_token = e.claimed_by;
+    SELECT CASE WHEN NOT EXISTS (
+        SELECT 1 FROM outbox_primary_attempts p JOIN outbox_dispatch_attempts a ON a.id = p.attempt_id
+        JOIN sys_events e ON e.id = a.event_id
+        WHERE p.event_id = NEW.event_id AND a.event_id = p.event_id AND p.legacy_inferred = 0
+          AND a.state = 'open' AND a.claim_token = e.claimed_by
+    ) THEN RAISE(ABORT, 'outbox primary attempt capture mismatch') END;
+END;
+
+CREATE TRIGGER outbox_primary_attempt_insert_guard BEFORE INSERT ON outbox_primary_attempts
+WHEN NEW.legacy_inferred IS NOT 0
+ OR EXISTS (SELECT 1 FROM outbox_primary_attempts WHERE event_id = NEW.event_id OR attempt_id = NEW.attempt_id)
+ OR NOT EXISTS (SELECT 1 FROM sys_events e JOIN outbox_dispatch_attempts a ON a.event_id = e.id
+    JOIN outbox_delivery_checkpoints c ON c.event_id = e.id
+    WHERE e.id = NEW.event_id AND e.status = 'pending' AND e.claimed_at IS NOT NULL
+      AND a.id = NEW.attempt_id AND a.state = 'open' AND a.claim_token = e.claimed_by
+      AND julianday(c.primary_confirmed_at) >= julianday(a.started_at))
+BEGIN SELECT RAISE(ABORT, 'outbox primary attempt requires confirmed current intent'); END;
+
+CREATE TRIGGER outbox_primary_attempt_update_guard BEFORE UPDATE ON outbox_primary_attempts
+BEGIN SELECT RAISE(ABORT, 'outbox primary attempt identity is immutable'); END;
+
+CREATE TRIGGER outbox_primary_attempt_delete_guard BEFORE DELETE ON outbox_primary_attempts
+WHEN EXISTS (SELECT 1 FROM sys_events WHERE id = OLD.event_id)
+BEGIN SELECT RAISE(ABORT, 'outbox primary attempt follows event retention'); END;
+
+CREATE TRIGGER outbox_exact_primary_outcome_guard BEFORE UPDATE ON outbox_dispatch_attempts
+WHEN OLD.state = 'open' AND NEW.state <> 'open'
+ AND EXISTS (SELECT 1 FROM outbox_primary_attempts p JOIN outbox_delivery_checkpoints c ON c.event_id = p.event_id
+    WHERE p.event_id = OLD.event_id AND p.attempt_id = OLD.id
+      AND (NEW.state = 'not_started' OR julianday(c.primary_confirmed_at) IS NULL
+           OR julianday(NEW.finished_at) IS NULL OR julianday(OLD.started_at) IS NULL
+           OR julianday(c.primary_confirmed_at) < julianday(OLD.started_at)
+           OR julianday(c.primary_confirmed_at) > julianday(NEW.finished_at)))
+BEGIN SELECT RAISE(ABORT, 'outbox attempt closure would invalidate primary confirmation evidence (exact identity)'); END;
+
+CREATE TRIGGER outbox_exact_primary_recovery_guard BEFORE UPDATE ON sys_events
+WHEN OLD.status = 'pending' AND NEW.status = 'dispatched' AND OLD.claimed_by IS NOT NULL
+ AND EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.event_id = OLD.id AND a.state = 'open'
+    AND a.claim_token IS NOT OLD.claimed_by
+    AND NOT EXISTS (SELECT 1 FROM outbox_primary_attempts p WHERE p.event_id = a.event_id
+        AND p.attempt_id = a.id AND p.legacy_inferred = 0))
+BEGIN SELECT RAISE(ABORT, 'outbox recovered dispatch requires exact non-inferred primary attempt'); END;
+"#;
+
+/// New receipts bind their exact current intent at confirmation time.
+/// Historical unique interval matches are marked inferred, never eligible
+/// for broker-only recovery of an interrupted attempt. Ambiguity is not repaired.
+async fn set_outbox_primary_attempt_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let nested = SchemaManager::new(&txn);
+    let backend = txn.get_database_backend();
+    let exists = nested.has_table("outbox_primary_attempts").await?;
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE sys_events, outbox_dispatch_attempts, outbox_delivery_checkpoints IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            if exists { txn.execute_unprepared("LOCK TABLE outbox_primary_attempts IN ACCESS EXCLUSIVE MODE NOWAIT").await?; }
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox primary attempt backend".into())),
+    }
+    if install {
+        txn.execute_unprepared("CREATE UNIQUE INDEX IF NOT EXISTS uq_outbox_primary_attempt_identity ON outbox_dispatch_attempts (event_id, id)").await?;
+        let without_rowid = if backend == DbBackend::Sqlite { " WITHOUT ROWID" } else { "" };
+        txn.execute_unprepared(&format!(
+            "CREATE TABLE IF NOT EXISTS outbox_primary_attempts (
+                event_id UUID NOT NULL PRIMARY KEY,
+                attempt_id UUID NOT NULL UNIQUE,
+                legacy_inferred BOOLEAN NOT NULL CHECK (legacy_inferred IN (false, true)),
+                FOREIGN KEY (event_id, attempt_id) REFERENCES outbox_dispatch_attempts (event_id, id) ON DELETE CASCADE
+            ){without_rowid}"
+        )).await?;
+        let coverage = match backend {
+            DbBackend::Postgres => "a.started_at <= c.primary_confirmed_at AND (a.finished_at IS NULL OR a.finished_at >= c.primary_confirmed_at)",
+            DbBackend::Sqlite => "julianday(a.started_at) <= julianday(c.primary_confirmed_at) AND (a.finished_at IS NULL OR julianday(a.finished_at) >= julianday(c.primary_confirmed_at))",
+            _ => unreachable!(),
+        };
+        let candidates = format!("a.event_id = c.event_id AND a.state IN ('open', 'confirmed', 'uncertain') AND {coverage}");
+        if !exists {
+            let ambiguous = format!("SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints c WHERE c.primary_confirmed_at IS NOT NULL AND (SELECT COUNT(*) FROM outbox_dispatch_attempts a WHERE {candidates}) <> 1");
+            let row = txn.query_one_raw(Statement::from_string(backend, ambiguous)).await?
+                .ok_or_else(|| DbErr::Migration("outbox legacy checkpoint attribution unavailable".into()))?;
+            if row.try_get::<i64>("", "count")? != 0 {
+                return Err(DbErr::Migration("outbox legacy checkpoint has ambiguous or absent attempt identity; offline reconciliation required".into()));
+            }
+            txn.execute_unprepared(&format!("INSERT INTO outbox_primary_attempts (event_id, attempt_id, legacy_inferred) SELECT c.event_id, a.id, true FROM outbox_delivery_checkpoints c JOIN outbox_dispatch_attempts a ON {candidates} WHERE c.primary_confirmed_at IS NOT NULL")).await?;
+        }
+        let invalid = format!("SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints c LEFT JOIN outbox_primary_attempts p ON p.event_id = c.event_id WHERE (c.primary_confirmed_at IS NULL AND p.event_id IS NOT NULL) OR (c.primary_confirmed_at IS NOT NULL AND (p.event_id IS NULL OR NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.id = p.attempt_id AND {candidates})))");
+        let row = txn.query_one_raw(Statement::from_string(backend, invalid)).await?
+            .ok_or_else(|| DbErr::Migration("outbox primary attempt validation unavailable".into()))?;
+        if row.try_get::<i64>("", "count")? != 0 {
+            return Err(DbErr::Migration("outbox primary attempt identity is inconsistent".into()));
+        }
+        if txn.query_one_raw(Statement::from_string(backend,
+            "SELECT 1 FROM outbox_primary_attempts p LEFT JOIN outbox_delivery_checkpoints c ON c.event_id = p.event_id WHERE c.event_id IS NULL LIMIT 1",
+        )).await?.is_some() {
+            return Err(DbErr::Migration("outbox orphaned primary attempt identity".into()));
+        }
+    }
+    match backend {
+        DbBackend::Postgres => {
+            for (trigger, table) in [
+                ("outbox_capture_primary_attempt", "outbox_delivery_checkpoints"),
+                ("outbox_primary_attempt_record_guard", "outbox_primary_attempts"),
+                ("outbox_primary_attempt_no_truncate", "outbox_primary_attempts"),
+                ("outbox_exact_primary_outcome_guard", "outbox_dispatch_attempts"),
+                ("outbox_exact_primary_recovery_guard", "sys_events"),
+                ("outbox_00_primary_attempt_delete_locks", "sys_events"),
+            ] {
+                if nested.has_table(table).await? { txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger} ON {table}")).await?; }
+            }
+            if install {
+                txn.execute_unprepared(POSTGRES_PRIMARY_ATTEMPT_GUARDS).await?;
+                for sql in [
+                    "CREATE TRIGGER outbox_capture_primary_attempt AFTER UPDATE ON outbox_delivery_checkpoints FOR EACH ROW WHEN (OLD.primary_confirmed_at IS NULL AND NEW.primary_confirmed_at IS NOT NULL) EXECUTE FUNCTION outbox_capture_primary_attempt()",
+                    "CREATE TRIGGER outbox_primary_attempt_record_guard BEFORE INSERT OR UPDATE OR DELETE ON outbox_primary_attempts FOR EACH ROW EXECUTE FUNCTION outbox_guard_primary_attempt_record()",
+                    "CREATE TRIGGER outbox_primary_attempt_no_truncate BEFORE TRUNCATE ON outbox_primary_attempts FOR EACH STATEMENT EXECUTE FUNCTION outbox_guard_primary_attempt_record()",
+                    "CREATE TRIGGER outbox_exact_primary_outcome_guard BEFORE UPDATE ON outbox_dispatch_attempts FOR EACH ROW WHEN (OLD.state = 'open' AND NEW.state <> 'open') EXECUTE FUNCTION outbox_guard_exact_primary_outcome()",
+                    "CREATE TRIGGER outbox_exact_primary_recovery_guard BEFORE UPDATE ON sys_events FOR EACH ROW WHEN (OLD.status = 'pending' AND NEW.status = 'dispatched' AND OLD.claimed_by IS NOT NULL) EXECUTE FUNCTION outbox_guard_exact_primary_recovery()",
+                    "CREATE TRIGGER outbox_00_primary_attempt_delete_locks BEFORE DELETE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_primary_attempt_delete_locks()",
+                ] { txn.execute_unprepared(sql).await?; }
+            } else {
+                for function in ["outbox_capture_primary_attempt", "outbox_guard_primary_attempt_record", "outbox_guard_exact_primary_outcome", "outbox_guard_exact_primary_recovery", "outbox_guard_primary_attempt_delete_locks"] {
+                    txn.execute_unprepared(&format!("DROP FUNCTION IF EXISTS {function}()")).await?;
+                }
+            }
+        }
+        DbBackend::Sqlite => {
+            for trigger in ["outbox_capture_primary_attempt", "outbox_primary_attempt_insert_guard", "outbox_primary_attempt_update_guard", "outbox_primary_attempt_delete_guard", "outbox_exact_primary_outcome_guard", "outbox_exact_primary_recovery_guard"] {
+                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}")).await?;
+            }
+            if install { txn.execute_unprepared(SQLITE_PRIMARY_ATTEMPT_GUARDS).await?; }
+        }
+        _ => unreachable!(),
+    }
+    if !install {
+        txn.execute_unprepared("DROP TABLE IF EXISTS outbox_primary_attempts").await?;
+        txn.execute_unprepared("DROP INDEX IF EXISTS uq_outbox_primary_attempt_identity").await?;
+    }
+    txn.commit().await
+}
+
+pub async fn create_outbox_primary_attempt_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_primary_attempt_integrity(manager, true).await
+}
+
+pub async fn drop_outbox_primary_attempt_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_primary_attempt_integrity(manager, false).await
+}
 
 const POSTGRES_RETRY_DEADLINE_GUARDS: &str = r#"
 CREATE OR REPLACE FUNCTION outbox_guard_retry_deadline() RETURNS TRIGGER LANGUAGE plpgsql AS $body$

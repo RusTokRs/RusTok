@@ -931,6 +931,19 @@ async fn assert_checkpoint_outcome_integrity(db: &DatabaseConnection) -> TestRes
         _ => unreachable!(),
     };
     db.execute_unprepared(&format!("UPDATE outbox_delivery_checkpoints SET primary_confirmed_at = {stamp}")).await?;
+    let receipt = db.query_one_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT attempt_id, legacy_inferred FROM outbox_primary_attempts",
+    )).await?.expect("primary attempt identity");
+    assert_eq!(receipt.try_get::<Uuid>("", "attempt_id")?, event.id);
+    assert!(!receipt.try_get::<bool>("", "legacy_inferred")?);
+    for sql in [
+        "UPDATE outbox_primary_attempts SET legacy_inferred = true",
+        "DELETE FROM outbox_primary_attempts",
+        "INSERT INTO outbox_primary_attempts SELECT * FROM outbox_primary_attempts",
+    ] { assert!(db.execute_unprepared(sql).await.is_err(), "{sql}"); }
+    if db.get_database_backend() == DatabaseBackend::Sqlite {
+        assert!(db.execute_unprepared("INSERT OR REPLACE INTO outbox_primary_attempts SELECT * FROM outbox_primary_attempts").await.is_err());
+    }
     let before = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
     let retry_deadline = match db.get_database_backend() {
         DatabaseBackend::Postgres => "date_trunc('milliseconds', statement_timestamp()) + interval '5 milliseconds'",
@@ -971,6 +984,27 @@ async fn assert_checkpoint_outcome_integrity(db: &DatabaseConnection) -> TestRes
     txn.execute_unprepared("UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL").await?;
     txn.execute_unprepared(&format!("UPDATE outbox_dispatch_attempts SET state = 'not_started', finished_at = {stamp} WHERE state = 'open'")).await?;
     txn.commit().await?;
+    let receipt = db.query_one_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT attempt_id, legacy_inferred FROM outbox_primary_attempts",
+    )).await?.expect("inherited primary attempt identity");
+    assert_eq!(receipt.try_get::<Uuid>("", "attempt_id")?, event.id);
+    assert!(!receipt.try_get::<bool>("", "legacy_inferred")?);
+    // Reinstallation is idempotent and must not downgrade exact evidence.
+    rustok_outbox::migration::create_outbox_primary_attempt_integrity(&SchemaManager::new(db)).await?;
+    let receipt = db.query_one_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT attempt_id, legacy_inferred FROM outbox_primary_attempts",
+    )).await?.expect("reinstalled identity");
+    assert_eq!(receipt.try_get::<Uuid>("", "attempt_id")?, event.id);
+    assert!(!receipt.try_get::<bool>("", "legacy_inferred")?);
+    // Simulate an upgrade from the previous schema. Unique historical
+    // attribution is retained, but explicitly flagged as inferred.
+    rustok_outbox::migration::drop_outbox_primary_attempt_integrity(&SchemaManager::new(db)).await?;
+    rustok_outbox::migration::create_outbox_primary_attempt_integrity(&SchemaManager::new(db)).await?;
+    let receipt = db.query_one_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT attempt_id, legacy_inferred FROM outbox_primary_attempts",
+    )).await?.expect("inferred identity");
+    assert_eq!(receipt.try_get::<Uuid>("", "attempt_id")?, event.id);
+    assert!(receipt.try_get::<bool>("", "legacy_inferred")?);
     Ok(())
 }
 

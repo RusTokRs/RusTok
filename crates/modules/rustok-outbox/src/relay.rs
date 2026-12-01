@@ -1002,7 +1002,7 @@ impl OutboxRelay {
             // A direct SQL writer can already own a child row or maintenance
             // fence. Refuse contention instead of waiting with the event locked.
             txn.execute_unprepared(
-                "LOCK TABLE outbox_dispatch_attempts, outbox_delivery_checkpoints, outbox_attempt_settlements IN ROW EXCLUSIVE MODE NOWAIT",
+                "LOCK TABLE outbox_dispatch_attempts, outbox_delivery_checkpoints, outbox_attempt_settlements, outbox_primary_attempts IN ROW EXCLUSIVE MODE NOWAIT",
             ).await?;
             let _ = attempts::Entity::find()
                 .filter(attempts::Column::EventId.eq(model.id))
@@ -1076,6 +1076,46 @@ impl OutboxRelay {
         Ok(now)
     }
 
+
+    async fn primary_attempt_identity(txn: &DatabaseTransaction, event_id: Uuid) -> Result<Option<(Uuid, bool)>> {
+        let backend = txn.get_database_backend();
+        let sql = match backend {
+            DatabaseBackend::Postgres => "SELECT attempt_id, legacy_inferred FROM outbox_primary_attempts WHERE event_id = $1",
+            DatabaseBackend::Sqlite => "SELECT attempt_id, legacy_inferred FROM outbox_primary_attempts WHERE event_id = ?",
+            _ => return Err(Error::Validation("unsupported outbox primary attempt backend".into())),
+        };
+        let row = txn.query_one_raw(Statement::from_sql_and_values(backend, sql, [event_id.into()])).await?;
+        match row {
+            Some(row) => Ok(Some((row.try_get("", "attempt_id")?, row.try_get("", "legacy_inferred")?))),
+            None => Ok(None),
+        }
+    }
+
+    async fn verify_primary_attempt_identity(
+        txn: &DatabaseTransaction, event_id: Uuid, confirmed_at: Option<DateTime<Utc>>,
+        require_closed: bool,
+    ) -> Result<Option<(Uuid, bool)>> {
+        let identity = Self::primary_attempt_identity(txn, event_id).await?;
+        match (confirmed_at, identity) {
+            (None, None) => Ok(None),
+            (Some(at), Some((id, inferred))) => {
+                let attempt = attempts::Entity::find_by_id(id).one(txn).await?
+                    .ok_or_else(|| Error::External("outbox primary attempt identity missing".into()))?;
+                let valid = attempt.event_id == event_id && attempt.started_at <= at
+                    && match attempt.state.as_str() {
+                        attempts::OPEN => !require_closed && attempt.finished_at.is_none(),
+                        attempts::CONFIRMED | attempts::UNCERTAIN => attempt.finished_at.is_some_and(|end| end >= at),
+                        _ => false,
+                    };
+                if !valid {
+                    return Err(Error::External("outbox primary confirmation is outside its exact attempt history".into()));
+                }
+                Ok(Some((id, inferred)))
+            }
+            _ => Err(Error::External("outbox primary confirmation identity mismatch".into())),
+        }
+    }
+
     async fn prepare_primary(&self, scope: &DeliveryScope, local_required: bool, checkpoint_enabled: bool) -> Result<bool> {
         let txn = self.db.begin().await?;
         let now = self.lock_delivery_scope(&txn, scope).await?;
@@ -1097,22 +1137,10 @@ impl OutboxRelay {
         if !checkpoint_enabled && row.primary_confirmed_at.is_some() {
             return Err(Error::Validation("outbox primary checkpoint cannot be disabled after confirmation".into()));
         }
-        // Even immutable persisted evidence must be temporally admissible
-        // before skipping an external effect (legacy data or clock regression).
-        if let Some(confirmed_at) = row.primary_confirmed_at {
-            if confirmed_at < scope.model.created_at || confirmed_at > now
-                || attempts::Entity::find()
-                    .filter(attempts::Column::EventId.eq(scope.model.id))
-                    .filter(attempts::Column::State.is_in([attempts::OPEN, attempts::CONFIRMED, attempts::UNCERTAIN]))
-                    .filter(attempts::Column::StartedAt.lte(confirmed_at))
-                    .filter(Condition::any()
-                        .add(attempts::Column::FinishedAt.is_null())
-                        .add(attempts::Column::FinishedAt.gte(confirmed_at)))
-                    .one(&txn).await?.is_none()
-            {
-                return Err(Error::External("outbox primary confirmation is outside recorded attempt history".into()));
-            }
+        if row.primary_confirmed_at.is_some_and(|at| at < scope.model.created_at || at > now) {
+            return Err(Error::External("outbox primary confirmation is outside event lifetime".into()));
         }
+        Self::verify_primary_attempt_identity(&txn, scope.model.id, row.primary_confirmed_at, false).await?;
         let skip = row.primary_confirmed_at.is_some();
         let mut expected = row;
         expected.local_required = Some(local_required);
@@ -1142,6 +1170,11 @@ impl OutboxRelay {
         let saved = checkpoints::Entity::find_by_id(scope.model.id).one(&txn).await?;
         if saved.as_ref() != Some(&expected) {
             return Err(Error::External("outbox primary confirmation readback mismatch".into()));
+        }
+        if Self::verify_primary_attempt_identity(&txn, scope.model.id, Some(now), false).await?
+            != Some((scope.attempt_id, false))
+        {
+            return Err(Error::External("outbox primary confirmation captured the wrong dispatch attempt".into()));
         }
         Self::verify_event_state(&txn, &scope.model).await?;
         txn.commit().await?;
@@ -1249,19 +1282,9 @@ impl OutboxRelay {
         if recorded.try_get::<String>("", "expected_state")? != state {
             return Err(Error::External(format!("outbox event {event_id} settlement record mismatch")));
         }
-        if let Some(confirmed_at) = checkpoints::Entity::find_by_id(event_id).one(txn).await?
-            .and_then(|checkpoint| checkpoint.primary_confirmed_at)
-        {
-            if attempts::Entity::find()
-                .filter(attempts::Column::EventId.eq(event_id))
-                .filter(attempts::Column::State.is_in([attempts::CONFIRMED, attempts::UNCERTAIN]))
-                .filter(attempts::Column::StartedAt.lte(confirmed_at))
-                .filter(attempts::Column::FinishedAt.gte(confirmed_at))
-                .one(txn).await?.is_none()
-            {
-                return Err(Error::External(format!("outbox event {event_id} settlement would invalidate primary confirmation evidence")));
-            }
-        }
+        let confirmed_at = checkpoints::Entity::find_by_id(event_id).one(txn).await?
+            .and_then(|checkpoint| checkpoint.primary_confirmed_at);
+        Self::verify_primary_attempt_identity(txn, event_id, confirmed_at, true).await?;
         Ok(())
     }
 
@@ -1283,9 +1306,11 @@ impl OutboxRelay {
         }
         if let Some(verifier) = &self.broker_only_recovery {
             let checkpoint = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
+            let identity = Self::verify_primary_attempt_identity(&txn, model.id,
+                checkpoint.as_ref().and_then(|c| c.primary_confirmed_at), false).await?;
             let claimed_at = model.claimed_at.ok_or_else(|| Error::External("missing recovery claim timestamp".into()))?;
             if let Some(checkpoint) = checkpoint.filter(|c| {
-                c.route_key == self.delivery_route && c.local_required == Some(false)
+                identity == Some((open.id, false)) && c.route_key == self.delivery_route && c.local_required == Some(false)
                     && c.primary_confirmed_at.is_some_and(|at| {
                         at >= model.created_at && at >= open.started_at && at <= claimed_at
                     })
@@ -1304,6 +1329,7 @@ impl OutboxRelay {
                 if now < claimed_at || now.signed_duration_since(claimed_at) >= ttl
                     || attempts::Entity::find_by_id(open.id).one(&txn).await?.as_ref() != Some(&open)
                     || checkpoints::Entity::find_by_id(model.id).one(&txn).await?.as_ref() != Some(&checkpoint)
+                    || Self::primary_attempt_identity(&txn, model.id).await? != identity
                 {
                     return Err(Error::External("outbox broker recovery authority changed".into()));
                 }
@@ -1321,6 +1347,8 @@ impl OutboxRelay {
         let txn = self.db.begin().await?;
         self.lock_current_claim(&txn, model).await?;
         let checkpoint_before = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
+        let primary_before = Self::verify_primary_attempt_identity(&txn, model.id,
+            checkpoint_before.as_ref().and_then(|c| c.primary_confirmed_at), false).await?;
         let result = entity::Entity::update_many()
             .filter(entity::Column::Id.eq(model.id))
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
@@ -1345,7 +1373,10 @@ impl OutboxRelay {
         // A pre-call release must preserve the route and any confirmation
         // inherited from an earlier attempt, including checkpoint absence.
         let checkpoint_after = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
-        if checkpoint_after != checkpoint_before {
+        if checkpoint_after != checkpoint_before
+            || Self::verify_primary_attempt_identity(&txn, model.id,
+                checkpoint_after.as_ref().and_then(|c| c.primary_confirmed_at), true).await? != primary_before
+        {
             return Err(Error::External("outbox checkpoint changed during unpublished claim release".into()));
         }
         Self::verify_no_open_attempt(&txn, model.id).await?;
@@ -1365,6 +1396,8 @@ impl OutboxRelay {
         &self, txn: DatabaseTransaction, model: &entity::Model, attempt: Uuid, attempt_token: &str,
     ) -> Result<()> {
         let checkpoint_before = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
+        let primary_before = Self::verify_primary_attempt_identity(&txn, model.id,
+            checkpoint_before.as_ref().and_then(|c| c.primary_confirmed_at), false).await?;
         let now = rustok_outbox_storage::database_now(&txn).await?;
         let result = entity::Entity::update_many()
             .filter(entity::Column::Id.eq(model.id))
@@ -1393,7 +1426,10 @@ impl OutboxRelay {
         expected.next_attempt_at = None;
         Self::verify_event_state(&txn, &expected).await?;
         let checkpoint_after = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
-        if checkpoint_after != checkpoint_before {
+        if checkpoint_after != checkpoint_before
+            || Self::verify_primary_attempt_identity(&txn, model.id,
+                checkpoint_after.as_ref().and_then(|c| c.primary_confirmed_at), true).await? != primary_before
+        {
             return Err(Error::External("outbox checkpoint changed during dispatch settlement".into()));
         }
         Self::verify_no_open_attempt(&txn, model.id).await?;
@@ -1424,6 +1460,8 @@ impl OutboxRelay {
         attempt: Option<(Uuid, &str)>,
     ) -> Result<DispatchOutcome> {
         let checkpoint_before = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
+        let primary_before = Self::verify_primary_attempt_identity(&txn, model.id,
+            checkpoint_before.as_ref().and_then(|c| c.primary_confirmed_at), false).await?;
         let now = rustok_outbox_storage::database_now(&txn).await?;
         let retry_count = model.retry_count.checked_add(1).unwrap_or(i32::MAX);
         let terminal = terminal || model.retry_count == i32::MAX;
@@ -1472,7 +1510,10 @@ impl OutboxRelay {
         // Failure and crash recovery must not change durable primary evidence,
         // including the absence of a checkpoint for legacy attempts.
         let checkpoint_after = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
-        if checkpoint_after != checkpoint_before {
+        if checkpoint_after != checkpoint_before
+            || Self::verify_primary_attempt_identity(&txn, model.id,
+                checkpoint_after.as_ref().and_then(|c| c.primary_confirmed_at), true).await? != primary_before
+        {
             return Err(Error::External("outbox checkpoint changed during attempt failure settlement".into()));
         }
         Self::verify_no_open_attempt(&txn, model.id).await?;
