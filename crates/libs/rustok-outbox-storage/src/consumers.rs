@@ -413,6 +413,75 @@ impl OutboxConsumer {
         }
     }
 
+    /// Backfills a terminal decoded payload receipt. If the source row exists,
+    /// its tenant, event type, and complete canonical payload are verified. An
+    /// absent source is accepted only because the caller has already established
+    /// a durable terminal owner/poison receipt.
+    pub async fn backfill_payload_acknowledgement(
+        &self,
+        consumer_key: &str,
+        outbox_event_id: Uuid,
+        tenant_id: Uuid,
+        event_type: &str,
+        payload: &serde_json::Value,
+    ) -> std::result::Result<bool, sea_orm::DbErr> {
+        validate_consumer_key(consumer_key)
+            .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
+        if outbox_event_id.is_nil()
+            || tenant_id.is_nil()
+            || event_type.contains('\0')
+            || event_type.trim().is_empty()
+            || event_type.trim() != event_type
+            || event_type.len() > 255
+        {
+            return Err(sea_orm::DbErr::Custom(
+                "invalid outbox consumer payload backfill identity".to_string(),
+            ));
+        }
+        let transaction = self.db.begin().await?;
+        let result = Self::acknowledge_on(
+            &transaction,
+            consumer_key,
+            outbox_event_id,
+            Some(event_type),
+            Some(tenant_id),
+            Some(payload),
+            true,
+        )
+        .await;
+        match result {
+            Ok(backfilled) => {
+                transaction.commit().await?;
+                Ok(backfilled)
+            }
+            Err(error) => {
+                transaction.rollback().await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Backfills a terminal decoded contract envelope, preserving its exact payload.
+    pub async fn backfill_contract_envelope_acknowledgement(
+        &self,
+        consumer_key: &str,
+        envelope: &ContractEventEnvelope,
+    ) -> std::result::Result<bool, sea_orm::DbErr> {
+        let payload = serde_json::to_value(envelope).map_err(|error| {
+            sea_orm::DbErr::Custom(format!(
+                "outbox consumer envelope serialization failed: {error}"
+            ))
+        })?;
+        self.backfill_payload_acknowledgement(
+            consumer_key,
+            envelope.id(),
+            envelope.tenant_id(),
+            envelope.event_type(),
+            &payload,
+        )
+        .await
+    }
+
     /// Reserve an exact consumer effect in the caller's SQL transaction.
     /// True admits a new effect; false is an exact prior receipt. The caller
     /// MUST commit the new receipt and owner writes together, and roll back
@@ -807,6 +876,60 @@ mod tests {
                 )
                 .await
                 .expect("repeated backfill is idempotent")
+        );
+    }
+
+    #[tokio::test]
+    async fn terminal_payload_backfill_rejects_mismatched_canonical_payload() {
+        let db = test_db().await;
+        let key = "social_graph.index";
+        let tenant_id = Uuid::new_v4();
+        let envelope = ContractEventEnvelope::new(
+            tenant_id,
+            None,
+            SocialGraphRelationEvent::RelationStateChanged {
+                relation_id: Uuid::new_v4(),
+                source_user_id: Uuid::new_v4(),
+                target_user_id: Uuid::new_v4(),
+                relation_kind: "follow".to_string(),
+                active: true,
+                revision: 1,
+            },
+        )
+        .expect("sealed relation envelope");
+        let event_type = envelope.event_type().to_string();
+        OutboxConsumer::new(db.clone())
+            .register_required_event_types(key, std::slice::from_ref(&event_type))
+            .await
+            .expect("register exact event type");
+        let txn = db.begin().await.expect("begin source write");
+        OutboxTransport::new(db.clone())
+            .write_contract_to_outbox(&txn, envelope.clone())
+            .await
+            .expect("persist canonical source");
+        txn.commit().await.expect("commit source");
+
+        let mut wrong_payload = serde_json::to_value(&envelope).unwrap();
+        wrong_payload["payload"]["active"] = serde_json::json!(false);
+        assert!(
+            OutboxConsumer::new(db.clone())
+                .backfill_payload_acknowledgement(
+                    key,
+                    envelope.id(),
+                    tenant_id,
+                    &event_type,
+                    &wrong_payload,
+                )
+                .await
+                .is_err(),
+            "a terminal receipt cannot backfill against a different canonical payload"
+        );
+        assert!(
+            OutboxConsumer::new(db.clone())
+                .backfill_contract_envelope_acknowledgement(key, &envelope)
+                .await
+                .expect("backfill exact payload"),
+            "the exact payload should create its receipt"
         );
     }
 
