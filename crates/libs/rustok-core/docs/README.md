@@ -31,6 +31,15 @@ and other invariants that the remaining RusToK modules rely on.
 - `rustok-auth` owns the canonical auth lifecycle; `rustok-core` does not duplicate auth-specific services, repositories or migrations;
 - any new cross-module primitives should go here only if they are truly shared and do not belong to a single bounded context.
 
+## Basic email syntax
+
+`utils::is_valid_email` validates the supported unquoted mailbox syntax,
+including nonempty dot-separated local atoms and domain labels, domain label
+hyphen placement, 63-byte ASCII label bounds, and the existing address and
+local-part byte limits. This is not a DNS lookup, mailbox verification or
+complete internationalized-domain validation. Auth owns identity normalization
+and delegates basic syntax to this shared helper.
+
 ## Verification
 
 - `cargo test -p rustok-core`

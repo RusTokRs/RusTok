@@ -20,9 +20,9 @@
 
 use crate::error::{AuthError, Result};
 
-/// Maximum email length in characters (RFC 5321 path limit). The persisted
-/// column is `varchar(255)`, so longer values must be rejected here instead
-/// of surfacing as database errors on PostgreSQL.
+/// Maximum email length in characters for the persisted identity column.
+/// The shared syntax validator additionally enforces the 254-byte address
+/// limit and the 64-byte local-part limit.
 pub const MAX_EMAIL_LENGTH_CHARS: usize = 254;
 
 /// Maximum display-name length in characters (matches `users.name`
@@ -106,6 +106,15 @@ mod tests {
             "user@exam ple.com",
             "@example.com",
             "user@",
+            ".user@example.com",
+            "user.@example.com",
+            "user..name@example.com",
+            "user@.",
+            "user@.example.com",
+            "user@example.com.",
+            "user@example..com",
+            "user@-example.com",
+            "user@example-.com",
         ] {
             assert!(
                 matches!(normalize_email(invalid), Err(AuthError::Validation(_))),
@@ -120,6 +129,10 @@ mod tests {
         assert!(normalize_email(&long_local).is_err());
         let long_address = format!("a@{}.com", "b".repeat(300));
         assert!(normalize_email(&long_address).is_err());
+        let long_label = format!("user@{}.com", "a".repeat(64));
+        assert!(normalize_email(&long_label).is_err());
+        let max_label = format!("user@{}.com", "a".repeat(63));
+        assert_eq!(normalize_email(&max_label).unwrap(), max_label);
     }
 
     #[test]

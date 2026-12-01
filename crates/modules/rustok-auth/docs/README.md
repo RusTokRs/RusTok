@@ -18,6 +18,17 @@ invite/reset, email verification, profile/password, sessions, user list/detail, 
 authorize/consent, browser-session and revocation flows live in `rustok-auth::rest`; the server
 controller modules re-export or import those owner DTOs only for OpenAPI/route compatibility.
 
+## Identity email admission
+
+New or changed identity email addresses use `normalize_email`, which trims
+surrounding whitespace, lowercases the address and delegates basic syntax to
+`rustok_core::utils::is_valid_email`. Empty dot-separated mailbox atoms or
+DNS labels, leading/trailing label hyphens and overlong ASCII DNS labels
+are rejected before persistence. The existing address and local-part byte
+limits still apply. Syntax admission does not prove mailbox ownership;
+email verification remains a separate lifecycle operation. Existing stored
+identities are not rewritten by this validation change.
+
 ## Argon2 verification resource admission
 
 Stored PHC parameters are inputs to Argon2 verification, not trusted
