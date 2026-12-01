@@ -43,10 +43,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_policy_relation_lock_fences(manager).await?;
         create_outbox_attempt_settlement_integrity(manager).await?;
         create_outbox_broker_recovery_integrity(manager).await?;
+        create_outbox_delivery_time_integrity(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_delivery_time_integrity(manager).await?;
         drop_outbox_attempt_settlement_integrity(manager).await?;
         drop_outbox_policy_relation_lock_fences(manager).await?;
         drop_outbox_relation_lock_fences(manager).await?;
@@ -225,6 +227,203 @@ pub async fn drop_outbox_relation_lock_fences(manager: &SchemaManager<'_>) -> Re
     set_outbox_relation_lock_fences(manager, false).await
 }
 
+
+
+const POSTGRES_DELIVERY_TIME_GUARD: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_delivery_time() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    now_at timestamptz;
+    floor_ms bigint;
+    ttl_ms bigint;
+    claim_at timestamptz;
+    event_created_at timestamptz;
+    requires_live boolean;
+    stamp timestamptz;
+BEGIN
+    -- Named after the structural guards: those guards have already acquired
+    -- the exact parent row NOWAIT. Do not acquire a policy/clock row lock
+    -- in the reverse order; their committed facts suffice under READ COMMITTED.
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox delivery time requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    IF TG_TABLE_NAME = 'outbox_dispatch_attempts' THEN
+        requires_live := TG_OP = 'INSERT';
+        IF requires_live THEN
+            stamp := NEW.started_at;
+        ELSE
+            stamp := NEW.finished_at;
+        END IF;
+    ELSIF TG_TABLE_NAME = 'outbox_delivery_checkpoints' THEN
+        requires_live := true;
+        stamp := NEW.primary_confirmed_at;
+    ELSE
+        RAISE EXCEPTION 'unsupported outbox delivery time guard' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('LOCK TABLE %I.outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT high_water_ms FROM %I.outbox_temporal_clock WHERE id = 1', TG_TABLE_SCHEMA)
+        INTO floor_ms;
+    IF requires_live THEN
+        EXECUTE format('LOCK TABLE %I.outbox_execution_policy IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+        EXECUTE format('SELECT claim_ttl_ms FROM %I.outbox_execution_policy WHERE id = 1', TG_TABLE_SCHEMA)
+            INTO ttl_ms;
+        EXECUTE format('SELECT claimed_at, created_at FROM %I.sys_events WHERE id = $1 AND status = ''pending'' AND claimed_by IS NOT NULL', TG_TABLE_SCHEMA)
+            INTO claim_at, event_created_at USING NEW.event_id;
+    END IF;
+    now_at := clock_timestamp();
+    IF floor_ms IS NULL OR floor(extract(epoch FROM now_at) * 1000) < floor_ms
+       OR (stamp IS NOT NULL AND (NOT isfinite(stamp) OR stamp > now_at)) THEN
+        RAISE EXCEPTION 'outbox delivery timestamp exceeds temporal authority' USING ERRCODE = '23514';
+    END IF;
+    IF requires_live AND (ttl_ms IS NULL OR claim_at IS NULL OR event_created_at IS NULL
+        OR claim_at > now_at OR now_at - claim_at >= ttl_ms * interval '1 millisecond'
+        OR (stamp IS NOT NULL AND (stamp < claim_at OR stamp < event_created_at))) THEN
+        RAISE EXCEPTION 'outbox delivery evidence requires a live claim' USING ERRCODE = '23514';
+    END IF;
+    -- Closing an interrupted attempt intentionally does not require the old
+    -- claim to be live. The structural guard checks the parent transition.
+    IF TG_TABLE_NAME = 'outbox_dispatch_attempts' AND TG_OP = 'UPDATE' THEN
+        IF NEW.finished_at IS NULL OR NEW.finished_at < OLD.started_at THEN
+            RAISE EXCEPTION 'invalid outbox attempt completion timestamp' USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    RETURN NEW;
+END $body$;
+"#;
+
+// SQLite uses actual parsed time, not lexical timestamp comparison. Rounded
+// milliseconds are used for persisted instants and lease comparisons; the
+// floor check uses exactly the clock authority's own observation expression.
+const SQLITE_DELIVERY_TIME_GUARDS: &str = r#"
+CREATE TRIGGER outbox_attempt_time_insert_guard BEFORE INSERT ON outbox_dispatch_attempts
+WHEN typeof(NEW.started_at) <> 'text' OR julianday(NEW.started_at) IS NULL
+ OR julianday(NEW.started_at) > julianday('now')
+ OR NOT EXISTS (SELECT 1 FROM outbox_temporal_clock WHERE id = 1
+     AND high_water_ms <= CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+ OR NOT EXISTS (SELECT 1 FROM sys_events e CROSS JOIN outbox_execution_policy p
+     WHERE e.id = NEW.event_id AND e.status = 'pending' AND e.claimed_by = NEW.claim_token
+       AND p.id = 1 AND p.claim_ttl_ms IS NOT NULL
+       AND julianday(e.claimed_at) <= julianday('now')
+       AND CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)
+         - CAST(ROUND((julianday(e.claimed_at) - 2440587.5) * 86400000) AS INTEGER) < p.claim_ttl_ms
+       AND julianday(NEW.started_at) >= julianday(e.claimed_at)
+       AND julianday(NEW.started_at) >= julianday(e.created_at))
+BEGIN SELECT RAISE(ABORT, 'outbox attempt timestamp requires a live claim and temporal authority'); END;
+
+CREATE TRIGGER outbox_attempt_time_update_guard BEFORE UPDATE ON outbox_dispatch_attempts
+WHEN typeof(NEW.finished_at) <> 'text' OR julianday(NEW.finished_at) IS NULL
+ OR julianday(NEW.finished_at) < julianday(OLD.started_at)
+ OR julianday(OLD.started_at) IS NULL OR julianday(NEW.finished_at) > julianday('now')
+ OR NOT EXISTS (SELECT 1 FROM outbox_temporal_clock WHERE id = 1
+     AND high_water_ms <= CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+BEGIN SELECT RAISE(ABORT, 'outbox attempt completion exceeds temporal authority'); END;
+
+CREATE TRIGGER outbox_checkpoint_time_update_guard BEFORE UPDATE ON outbox_delivery_checkpoints
+WHEN (OLD.local_required IS NULL AND NEW.local_required IS NOT NULL)
+   OR (OLD.primary_confirmed_at IS NULL AND NEW.primary_confirmed_at IS NOT NULL)
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM outbox_temporal_clock WHERE id = 1
+        AND high_water_ms <= CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+        OR NOT EXISTS (SELECT 1 FROM sys_events e JOIN outbox_dispatch_attempts a ON a.event_id = e.id
+            CROSS JOIN outbox_execution_policy p
+            WHERE e.id = NEW.event_id AND e.status = 'pending' AND a.state = 'open'
+              AND a.claim_token = e.claimed_by AND p.id = 1 AND p.claim_ttl_ms IS NOT NULL
+              AND julianday(e.claimed_at) <= julianday('now')
+              AND CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)
+                - CAST(ROUND((julianday(e.claimed_at) - 2440587.5) * 86400000) AS INTEGER) < p.claim_ttl_ms
+              AND (NEW.primary_confirmed_at IS NULL OR
+                  (typeof(NEW.primary_confirmed_at) = 'text'
+                   AND julianday(NEW.primary_confirmed_at) >= julianday(e.created_at)
+                   AND julianday(NEW.primary_confirmed_at) >= julianday(e.claimed_at)
+                   AND julianday(NEW.primary_confirmed_at) >= julianday(a.started_at)
+                   AND julianday(NEW.primary_confirmed_at) <= julianday('now'))))
+        THEN RAISE(ABORT, 'outbox checkpoint timestamp requires a live claim and temporal authority') END;
+END;
+"#;
+
+async fn set_outbox_delivery_time_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let backend = txn.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE sys_events, outbox_dispatch_attempts, outbox_delivery_checkpoints IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox delivery time backend".into())),
+    }
+    if install {
+        // Do not repair historical evidence by guessing acceptance times.
+        // Confirmations must belong to at least one recorded attempt interval.
+        let invalid = match backend {
+            DbBackend::Postgres => r#"
+SELECT COUNT(*) AS count FROM (
+    SELECT a.event_id FROM outbox_dispatch_attempts a JOIN sys_events e ON e.id = a.event_id
+    WHERE NOT isfinite(a.started_at) OR a.started_at < e.created_at OR a.started_at > clock_timestamp()
+       OR (a.finished_at IS NOT NULL AND (NOT isfinite(a.finished_at) OR a.finished_at < a.started_at OR a.finished_at > clock_timestamp()))
+    UNION ALL
+    SELECT c.event_id FROM outbox_delivery_checkpoints c JOIN sys_events e ON e.id = c.event_id
+    WHERE c.primary_confirmed_at IS NOT NULL AND
+       (NOT isfinite(c.primary_confirmed_at) OR c.primary_confirmed_at < e.created_at OR c.primary_confirmed_at > clock_timestamp()
+        OR NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.event_id = c.event_id
+             AND a.started_at <= c.primary_confirmed_at AND (a.finished_at IS NULL OR a.finished_at >= c.primary_confirmed_at)))
+) invalid
+"#,
+            DbBackend::Sqlite => r#"
+SELECT COUNT(*) AS count FROM (
+    SELECT a.event_id FROM outbox_dispatch_attempts a JOIN sys_events e ON e.id = a.event_id
+    WHERE typeof(a.started_at) <> 'text' OR julianday(a.started_at) IS NULL OR julianday(e.created_at) IS NULL
+       OR julianday(a.started_at) < julianday(e.created_at) OR julianday(a.started_at) > julianday('now')
+       OR (a.finished_at IS NOT NULL AND (typeof(a.finished_at) <> 'text' OR julianday(a.finished_at) IS NULL
+            OR julianday(a.finished_at) < julianday(a.started_at) OR julianday(a.finished_at) > julianday('now')))
+    UNION ALL
+    SELECT c.event_id FROM outbox_delivery_checkpoints c JOIN sys_events e ON e.id = c.event_id
+    WHERE c.primary_confirmed_at IS NOT NULL AND
+       (typeof(c.primary_confirmed_at) <> 'text' OR julianday(c.primary_confirmed_at) IS NULL OR julianday(e.created_at) IS NULL
+        OR julianday(c.primary_confirmed_at) < julianday(e.created_at) OR julianday(c.primary_confirmed_at) > julianday('now')
+        OR NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.event_id = c.event_id
+             AND julianday(a.started_at) <= julianday(c.primary_confirmed_at)
+             AND (a.finished_at IS NULL OR julianday(a.finished_at) >= julianday(c.primary_confirmed_at))))
+) invalid
+"#,
+            _ => unreachable!(),
+        };
+        let row = txn.query_one_raw(Statement::from_string(backend, invalid)).await?
+            .ok_or_else(|| DbErr::Migration("outbox delivery time validation unavailable".into()))?;
+        if row.try_get::<i64>("", "count")? != 0 {
+            return Err(DbErr::Migration("invalid outbox delivery timestamps; offline reconciliation required".into()));
+        }
+    }
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_time_guard ON outbox_dispatch_attempts").await?;
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_time_guard ON outbox_delivery_checkpoints").await?;
+            if install {
+                txn.execute_unprepared(POSTGRES_DELIVERY_TIME_GUARD).await?;
+                txn.execute_unprepared("CREATE TRIGGER outbox_time_guard BEFORE INSERT OR UPDATE ON outbox_dispatch_attempts FOR EACH ROW EXECUTE FUNCTION outbox_guard_delivery_time()").await?;
+                txn.execute_unprepared("CREATE TRIGGER outbox_time_guard BEFORE UPDATE ON outbox_delivery_checkpoints FOR EACH ROW WHEN ((OLD.local_required IS NULL AND NEW.local_required IS NOT NULL) OR (OLD.primary_confirmed_at IS NULL AND NEW.primary_confirmed_at IS NOT NULL)) EXECUTE FUNCTION outbox_guard_delivery_time()").await?;
+            } else {
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_delivery_time()").await?;
+            }
+        }
+        DbBackend::Sqlite => {
+            for trigger in ["outbox_attempt_time_insert_guard", "outbox_attempt_time_update_guard", "outbox_checkpoint_time_update_guard"] {
+                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}")).await?;
+            }
+            if install { txn.execute_unprepared(SQLITE_DELIVERY_TIME_GUARDS).await?; }
+        }
+        _ => unreachable!(),
+    }
+    txn.commit().await
+}
+
+pub async fn create_outbox_delivery_time_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_delivery_time_integrity(manager, true).await
+}
+
+pub async fn drop_outbox_delivery_time_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_delivery_time_integrity(manager, false).await
+}
 
 const POSTGRES_ATTEMPT_SETTLEMENT_GUARDS: &str = r#"
 CREATE OR REPLACE FUNCTION outbox_preflight_attempt_settlement() RETURNS TRIGGER LANGUAGE plpgsql AS $body$

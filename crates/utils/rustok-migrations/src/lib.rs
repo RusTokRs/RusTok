@@ -96,6 +96,7 @@ mod composition {
     mod m20261201_000220_fence_outbox_policy_relation_locks;
     mod m20261201_000221_fence_outbox_attempt_settlement;
     mod m20261201_000222_allow_outbox_broker_recovery;
+    mod m20261201_000223_fence_outbox_delivery_time;
 
     #[cfg(test)]
     mod contract_tests;
@@ -577,6 +578,7 @@ mod composition {
         all.push(Box::new(m20261201_000220_fence_outbox_policy_relation_locks::Migration));
         all.push(Box::new(m20261201_000221_fence_outbox_attempt_settlement::Migration));
         all.push(Box::new(m20261201_000222_allow_outbox_broker_recovery::Migration));
+        all.push(Box::new(m20261201_000223_fence_outbox_delivery_time::Migration));
         all
     }
 

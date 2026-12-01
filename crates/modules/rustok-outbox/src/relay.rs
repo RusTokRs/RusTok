@@ -1048,15 +1048,16 @@ impl OutboxRelay {
             .filter(attempts::Column::ClaimToken.eq(scope.model.claimed_by.clone().ok_or_else(|| Error::External("missing claim token".into()))?))
             .filter(attempts::Column::State.eq(attempts::OPEN))
             .one(txn).await?;
-        if open.is_none() {
-            return Err(Error::External("outbox fanout dispatch intent is no longer open".into()));
+        let open = open.ok_or_else(|| Error::External("outbox fanout dispatch intent is no longer open".into()))?;
+        if open.started_at < claimed_at || open.started_at > now || open.finished_at.is_some() {
+            return Err(Error::External("outbox dispatch intent timestamp is inconsistent with live claim".into()));
         }
         Ok(now)
     }
 
     async fn prepare_primary(&self, scope: &DeliveryScope, local_required: bool, checkpoint_enabled: bool) -> Result<bool> {
         let txn = self.db.begin().await?;
-        self.lock_delivery_scope(&txn, scope).await?;
+        let now = self.lock_delivery_scope(&txn, scope).await?;
         let row = checkpoints::Entity::find_by_id(scope.model.id).one(&txn).await?
             .ok_or_else(|| Error::External("missing outbox delivery checkpoint".into()))?;
         if row.route_key != self.delivery_route || row.local_required.is_some_and(|old| old != local_required) {
@@ -1074,6 +1075,21 @@ impl OutboxRelay {
         // must not bypass that evidence by disabling checkpointing on retry.
         if !checkpoint_enabled && row.primary_confirmed_at.is_some() {
             return Err(Error::Validation("outbox primary checkpoint cannot be disabled after confirmation".into()));
+        }
+        // Even immutable persisted evidence must be temporally admissible
+        // before skipping an external effect (legacy data or clock regression).
+        if let Some(confirmed_at) = row.primary_confirmed_at {
+            if confirmed_at < scope.model.created_at || confirmed_at > now
+                || attempts::Entity::find()
+                    .filter(attempts::Column::EventId.eq(scope.model.id))
+                    .filter(attempts::Column::StartedAt.lte(confirmed_at))
+                    .filter(Condition::any()
+                        .add(attempts::Column::FinishedAt.is_null())
+                        .add(attempts::Column::FinishedAt.gte(confirmed_at)))
+                    .one(&txn).await?.is_none()
+            {
+                return Err(Error::External("outbox primary confirmation is outside recorded attempt history".into()));
+            }
         }
         let skip = row.primary_confirmed_at.is_some();
         let mut expected = row;

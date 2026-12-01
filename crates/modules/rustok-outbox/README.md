@@ -1142,3 +1142,24 @@ replay and deferred settlement checks. The SQL guard verifies structural
 evidence, not real broker truth or live route identity. This is not exactly-once
 or proof of message retention. Drain old writers before upgrading. SQLite and
 PostgreSQL regression sources are authored; compilation and execution unrun.
+
+## Delivery evidence temporal integrity (2026-12-01; source only)
+
+Migration `m20261201_000223_fence_outbox_delivery_time` and standalone schema
+setup add time guards for dispatch intent creation, outcome closure, topology
+binding and primary confirmation. Admission uses actual SQL time and the
+committed durable clock floor; intent creation and checkpoint writes require
+a live pending claim under the durable execution TTL even if the submitted
+timestamp is backdated. Future and invalid timestamps are rejected. Closing
+old intents intentionally does not require the original lease to remain live.
+PostgreSQL requires READ COMMITTED, reuses the parent row already fenced by
+the structural guard and reserves the clock/policy relations NOWAIT without
+inverting their row locks. SQLite validates parsed time and uses millisecond
+lease comparisons; older structural guards still apply. The migration rejects
+historical timestamps outside event/attempt lifetimes or in the future rather
+than inventing replacement evidence. The relay also checks open attempt time
+and verifies a saved primary timestamp against recorded attempt history before
+skipping publication. These are structural and temporal checks, not proof of
+a remote effect or a privilege boundary. Drain writers before upgrade and
+reconcile invalid history offline. SQLite/PostgreSQL regression sources added;
+compilation, migration execution and tests remain pending.

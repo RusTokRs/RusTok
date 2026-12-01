@@ -762,6 +762,72 @@ async fn postgres_attempt_settlement_requires_atomic_event_and_attempt_update() 
 }
 
 
+
+async fn assert_delivery_time_integrity(db: &DatabaseConnection) -> TestResult<()> {
+    let config = RelayConfig {
+        claim_ttl: std::time::Duration::from_secs(2),
+        publish_timeout: std::time::Duration::from_millis(200),
+        ..Default::default()
+    };
+    config.verify_execution_admission(db).await?;
+    let event = seed_event(db).await?;
+    let now = rustok_outbox_storage::database_now(db).await?;
+    entity::Entity::update_many()
+        .filter(entity::Column::Id.eq(event.id))
+        .set(entity::ActiveModel {
+            claimed_by: Set(Some("time-worker".into())),
+            claimed_at: Set(Some(now)),
+            ..Default::default()
+        }).exec(db).await?;
+    db.execute_unprepared("INSERT INTO outbox_delivery_checkpoints (event_id, route_key) SELECT id, 'time-route' FROM sys_events").await?;
+    for stamp in ["'2099-01-01 00:00:00+00:00'", "'invalid-time'"] {
+        let sql = format!("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT id, id, claimed_by, {stamp}, 'open' FROM sys_events");
+        assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
+    }
+    assert_eq!(db.execute_unprepared("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT id, id, claimed_by, claimed_at, 'open' FROM sys_events").await?.rows_affected(), 1);
+    db.execute_unprepared("UPDATE outbox_delivery_checkpoints SET local_required = false").await?;
+    for stamp in ["'2099-01-01 00:00:00+00:00'", "'invalid-time'"] {
+        let sql = format!("UPDATE outbox_delivery_checkpoints SET primary_confirmed_at = {stamp}");
+        assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
+    }
+    // A caller cannot backdate acceptance to the intent start after expiry.
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    assert!(db.execute_unprepared("UPDATE outbox_delivery_checkpoints SET primary_confirmed_at = (SELECT started_at FROM outbox_dispatch_attempts)").await.is_err());
+    let row = db.query_one_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints WHERE primary_confirmed_at IS NOT NULL",
+    )).await?.expect("checkpoint count");
+    assert_eq!(row.try_get::<i64>("", "count")?, 0);
+    // Expiration must not prevent atomic closure of the old attempt.
+    let txn = db.begin().await?;
+    txn.execute_unprepared("UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL").await?;
+    assert!(txn.execute_unprepared("UPDATE outbox_dispatch_attempts SET state = 'not_started', finished_at = '2099-01-01 00:00:00+00:00'").await.is_err());
+    txn.rollback().await?;
+    let txn = db.begin().await?;
+    txn.execute_unprepared("UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL").await?;
+    let finish = match db.get_database_backend() {
+        DatabaseBackend::Postgres => "clock_timestamp()",
+        DatabaseBackend::Sqlite => "strftime('%Y-%m-%d %H:%M:%f+00:00','now')",
+        _ => unreachable!(),
+    };
+    assert_eq!(txn.execute_unprepared(&format!("UPDATE outbox_dispatch_attempts SET state = 'not_started', finished_at = {finish}")).await?.rows_affected(), 1);
+    txn.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_delivery_time_rejects_future_and_expired_evidence() -> TestResult<()> {
+    let db = setup_sqlite_db().await?;
+    assert_delivery_time_integrity(&db).await
+}
+
+#[tokio::test]
+async fn postgres_delivery_time_rejects_future_and_expired_evidence() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else { return Ok(()) };
+    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    assert_delivery_time_integrity(&db).await
+}
+
 #[tokio::test]
 async fn postgres_reclaimed_attempt_requires_broker_only_checkpoint() -> TestResult<()> {
     let _guard = test_lock().lock().await;
