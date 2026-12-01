@@ -43,6 +43,7 @@ impl OutboxTransport {
     where
         C: ConnectionTrait,
     {
+        reserve_publication_relations(txn).await?;
         let active = Self::model_from_envelope(envelope, crate::database_now(txn).await?)?;
         insert_exact_event(txn, active).await
     }
@@ -55,6 +56,7 @@ impl OutboxTransport {
     where
         C: ConnectionTrait,
     {
+        reserve_publication_relations(txn).await?;
         let active = Self::model_from_contract_envelope(envelope, crate::database_now(txn).await?)?;
         insert_exact_event(txn, active).await
     }
@@ -81,6 +83,9 @@ impl OutboxTransport {
             ));
         }
         let event_type = envelope.event_type().to_string();
+        reserve_publication_relations(txn)
+            .await
+            .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
         let now = crate::database_now(txn)
             .await
             .map_err(|error| write_once_unavailable(envelope_id, event_type.as_str(), error))?;
@@ -267,6 +272,28 @@ impl OutboxTransport {
     }
 }
 
+// Owner locks may already be held. Reserve every relation mode needed by
+// insertion, the identity trigger and readback without waiting on DDL.
+// SQLite reserves the writer before observing time without firing row triggers.
+async fn reserve_publication_relations(txn: &impl ConnectionTrait) -> Result<()> {
+    match txn.get_database_backend() {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE sys_events IN ROW EXCLUSIVE MODE NOWAIT")
+                .await?;
+            txn.execute_unprepared("LOCK TABLE outbox_event_identities IN ROW EXCLUSIVE MODE NOWAIT")
+                .await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
+        }
+        _ => return Err(Error::Validation("unsupported outbox publication backend".into())),
+    }
+    Ok(())
+}
+
 // Unconditional publication is not write-once replay. A suppressed/zero-row insert
 // cannot acknowledge an owner mutation whose required event was never persisted.
 fn require_inserted_event(affected: u64) -> Result<()> {
@@ -391,12 +418,13 @@ impl EventTransport for OutboxTransport {
             ))
         })?;
         let payload_envelope = envelope.clone();
-        let active_model =
-            Self::model_from_envelope(envelope, crate::database_now(&self.db).await?)?;
-        let expected = active_model.clone().try_into_model()?;
-        // Keep insertion and readback in one transaction; otherwise an
-        // altered insert can commit before its integrity is checked.
+        // Keep time sampling, insertion and readback inside the same
+        // transaction and reserve the eventual writer before sampling.
         let txn = self.db.begin().await?;
+        reserve_publication_relations(&txn).await?;
+        let active_model =
+            Self::model_from_envelope(envelope, crate::database_now(&txn).await?)?;
+        let expected = active_model.clone().try_into_model()?;
 
         let affected = entity::Entity::insert(active_model)
             .on_conflict(
@@ -650,6 +678,31 @@ mod tests {
 
         stored.trace_id = Some("valid-trace".to_string());
         assert!(same_root_publication(&stored, &expected));
+    }
+
+    #[tokio::test]
+    async fn publication_writer_reservation_does_not_update_existing_events() {
+        use rustok_core::events::EventTransport;
+        use sea_orm::{ConnectionTrait, Database, EntityTrait, TransactionTrait};
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        crate::SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        let transport = OutboxTransport::new(db.clone());
+        let existing = envelope();
+        transport.publish(existing.clone()).await.unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER reject_publication_synthetic_update BEFORE UPDATE ON sys_events
+             BEGIN SELECT RAISE(ABORT, 'unexpected publication update'); END",
+        ).await.unwrap();
+        transport.publish(existing).await.unwrap();
+        let fresh = envelope();
+        let txn = db.begin().await.unwrap();
+        transport.write_to_outbox(&txn, fresh.clone()).await.unwrap();
+        txn.rollback().await.unwrap();
+        assert!(crate::entity::Entity::find_by_id(fresh.id)
+            .one(&db).await.unwrap().is_none());
+        transport.publish(fresh).await.unwrap();
     }
 
     #[tokio::test]
