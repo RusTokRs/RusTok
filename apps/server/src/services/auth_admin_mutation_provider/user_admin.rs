@@ -1339,6 +1339,43 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             } else {
                 Utc::now()
             };
+            // Build expected credential authority from the locked predecessor,
+            // not from UPDATE RETURNING (SQLite AFTER triggers run later).
+            // A compound identity update advances the revision once.
+            let expected_authority = if password_changed || status_changed || email_changed {
+                let mut expected = locked_user.clone();
+                if email_changed {
+                    expected.email = normalized_email.clone().ok_or_else(|| {
+                        AuthAdminMutationError::Internal("Missing normalized email".into())
+                    })?;
+                    expected.email_verified_at = None;
+                }
+                if status_changed {
+                    expected.status = requested_status.clone().ok_or_else(|| {
+                        AuthAdminMutationError::Internal("Missing requested account status".into())
+                    })?;
+                }
+                if let Some(password_hash) = new_password_hash.as_ref() {
+                    expected.password_hash = password_hash.clone();
+                    expected.password_changed_at = Some(
+                        crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, transition_at)
+                            .map_err(map_lifecycle_error)?,
+                    );
+                    expected.failed_login_count = 0;
+                    expected.locked_until = None;
+                }
+                if expected.email != locked_user.email
+                    || expected.password_hash != locked_user.password_hash
+                    || expected.status != locked_user.status
+                    || (locked_user.email_verified_at.is_some() && expected.email_verified_at.is_none())
+                {
+                    expected.recovery_revision = expected.recovery_revision.checked_add(1)
+                        .ok_or_else(|| AuthAdminMutationError::Internal("Recovery revision exhausted".into()))?;
+                }
+                Some(expected)
+            } else {
+                None
+            };
             let mut active: users::ActiveModel = locked_user.clone().into();
             if user_row_update_requested {
                 active.updated_at = Set(transition_at.into());
@@ -1544,6 +1581,13 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 ));
             }
 
+            // Only re-read the already locked target; do not acquire a new
+            // earlier-ranked identity after the durable generation reservation.
+            if let Some(expected) = expected_authority.as_ref() {
+                crate::services::auth_lifecycle::verify_recovery_user_settlement(&tx, expected)
+                    .await
+                    .map_err(map_lifecycle_error)?;
+            }
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             let settlement =

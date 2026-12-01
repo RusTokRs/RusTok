@@ -1127,8 +1127,13 @@ email-change challenge reinsertion are authored, unrun. Invite acceptance verifi
 before linking and after outbox writes, retains the original issuance
 ledger, and checks the new account against validated input and exactly one
 tenant-scoped target role. Administrative account creation shares the
-account/role settlement check. A lost-membership rollback regression is
-authored, unrun. Administrative replacement remains a separate path.
+account/role settlement check. Administrative password/email/status
+replacement verifies the expected credential authority after outbox writes,
+using the locked predecessor and one revision advance per compound write.
+The final check re-reads only the already locked target after any durable
+generation reservation. Lost-membership rollback and missing/changed receipt
+regressions are authored, unrun. Administrative role replacement and
+deactivation settlement beyond these account fields remain separate paths.
 
 
 Before dispatching a recovery email, the tracked host task independently

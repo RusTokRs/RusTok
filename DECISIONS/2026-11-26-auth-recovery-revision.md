@@ -85,8 +85,12 @@ ledger and checks the new account against validated input and exactly one
 tenant-scoped target role membership, without acquiring new row fences.
 Administrative account creation uses the same final account/role check.
 A missing or rewritten receipt or membership aborts the owner transaction.
-Source fault-injection regression for lost administrative membership is
-authored, unrun.
+Administrative password/email/status replacement also verifies expected
+account authority after outbox writes, comparing the original locked
+predecessor with the final row and expecting one revision advance for a
+compound identity update. No new identity lock is taken after reserving
+the durable RBAC generation. Source regressions for lost administrative
+membership and missing/changed invitation receipt are authored, unrun.
 
 Invitation issuance also stores the locked issuer's account recovery revision
 in its issuance ledger. Acceptance requires the same active tenant/user and

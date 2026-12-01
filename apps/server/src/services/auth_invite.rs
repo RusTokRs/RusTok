@@ -1364,6 +1364,50 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn invite_receipt_settlement_detects_changed_link_and_missing_row() {
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Tenant", "invite-receipt-settlement")
+            .insert(&db).await.unwrap();
+        let user = users::ActiveModel::new(tenant.id, "receipt@example.test", "hash")
+            .insert(&db).await.unwrap();
+        let now = Utc::now();
+        let tx = db.begin().await.unwrap();
+        let mut expected = auth_invite_consumptions::Model {
+            id: uuid::Uuid::new_v4(),
+            tenant_id: tenant.id,
+            token_hash: "a".repeat(64),
+            email: user.email.clone(),
+            role: "customer".into(),
+            user_id: None,
+            expires_at: (now + Duration::hours(1)).into(),
+            consumed_at: now.into(),
+        };
+        let row: auth_invite_consumptions::ActiveModel = expected.clone().into();
+        row.insert(&tx).await.unwrap();
+        verify_invite_receipt(&tx, &expected).await.unwrap();
+        expected.user_id = Some(user.id);
+        assert!(matches!(
+            verify_invite_receipt(&tx, &expected).await,
+            Err(InviteAcceptanceError::Internal(_))
+        ));
+        auth_invite_consumptions::ActiveModel {
+            id: Set(expected.id),
+            user_id: Set(Some(user.id)),
+            ..Default::default()
+        }.update(&tx).await.unwrap();
+        verify_invite_receipt(&tx, &expected).await.unwrap();
+        auth_invite_consumptions::Entity::delete_by_id(expected.id).exec(&tx).await.unwrap();
+        assert!(matches!(
+            verify_invite_receipt(&tx, &expected).await,
+            Err(InviteAcceptanceError::Internal(_))
+        ));
+        tx.rollback().await.unwrap();
+    }
+
     #[test]
     fn invite_digest_is_stable_and_does_not_store_plaintext() {
         let token = "signed.invite.token";
