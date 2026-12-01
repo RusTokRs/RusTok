@@ -18,7 +18,8 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
 - Own the auth lifecycle and OAuth GraphQL query, mutation, input, and output surfaces behind the
   `graphql` feature. Its credential rate-limit extension uses shared `http` header types without a
   direct Axum dependency. It charges distinct credential mutation response keys in the selected
-  operation and traverses root fragments without recursion or repeated expansion.
+  operation and traverses root fragments without recursion or repeated expansion. Single-session
+  and all-other-session revocation share the same Auth budget as logout.
 - Enforce tenant-composite integrity for OAuth apps, tokens, authorization codes,
   consents, and their user subjects at both database and query boundaries.
 - Self-service email changes require current-password reauthentication, a short-lived
