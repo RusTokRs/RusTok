@@ -61,7 +61,9 @@ When both records share a database, the owner writes the Outbox acknowledgement 
 the same transaction. Prefer the exact-envelope or exact-payload variants: they
 verify source UUID, tenant, event type, and canonical payload against the sys_events
 row. The simpler ID/type API remains for owner contracts that already bind those
-facts elsewhere. Retryable failures do not acknowledge.
+facts elsewhere. A live consumer ACK requires the source row to exist; only trusted
+startup backfill of an already-durable terminal receipt may accept an absent event.
+Retryable failures do not acknowledge.
 Registration persists across worker shutdown and feature-flag disablement so an
 outage cannot silently release retained events. A consumer must be drained before
 its registration is explicitly retired. `OutboxConsumer::retire_if_drained` refuses
