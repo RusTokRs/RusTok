@@ -1029,9 +1029,12 @@ mod tests {
         copy_scaffold_inputs(&root);
         let mut request = options();
         request.skip_server_wire = true;
-        let mut targets = super::registration::registration_target_paths(&root, &options());
-        for host in targets.split_off(5) {
-            fs::remove_file(host).unwrap();
+        for relative in [
+            super::registration_toml::SERVER,
+            super::registration_toml::DISTRIBUTION,
+            super::registration_rust::DISTRIBUTION_SOURCE,
+        ] {
+            fs::remove_file(root.join(relative)).unwrap();
         }
         fs::write(
             root.join("Cargo.toml"),
@@ -1044,13 +1047,31 @@ mod tests {
         )
         .unwrap();
         let module = root.join("crates/modules/rustok-example");
-        let plan = build_scaffold_plan(&root, &module, &request, "Example").unwrap();
-        let updates: Vec<_> = plan
-            .iter()
-            .filter(|file| file.original.is_some())
-            .map(|file| &file.path)
-            .collect();
-        assert_eq!(updates, targets.iter().collect::<Vec<_>>());
+        for ui in [
+            ScaffoldUi::None,
+            ScaffoldUi::Admin,
+            ScaffoldUi::Storefront,
+            ScaffoldUi::Dual,
+        ] {
+            request.ui = ui;
+            let plan = build_scaffold_plan(&root, &module, &request, "Example").unwrap();
+            let updates: Vec<_> = plan
+                .iter()
+                .filter(|file| file.original.is_some())
+                .map(|file| file.path.clone())
+                .collect();
+            assert_eq!(
+                updates,
+                super::registration::registration_target_paths(&root, &request)
+            );
+            for (package, requested) in [
+                ("admin", ui.has_admin()),
+                ("storefront", ui.has_storefront()),
+            ] {
+                let manifest = module.join(package).join("Cargo.toml");
+                assert_eq!(plan.iter().any(|file| file.path == manifest), requested);
+            }
+        }
         assert!(!module.exists());
         fs::remove_dir_all(root).unwrap();
     }
@@ -1194,13 +1215,30 @@ mod tests {
     }
 
     #[test]
-    fn default_composition_requires_both_distribution_files() {
+    fn mounted_admin_plan_requires_every_registration_input_even_when_validation_is_skipped() {
         let root = temp_root();
-        copy_scaffold_inputs(&root);
-        fs::remove_file(root.join("crates/modules/rustok-distribution/Cargo.toml")).unwrap();
+        copy_record_admin_inputs(&root);
         let module_dir = root.join("crates/modules/rustok-example");
-        assert!(build_scaffold_plan(&root, &module_dir, &options(), "Example").is_err());
-        assert!(!module_dir.exists());
+        let request = record_admin_options(ScaffoldUi::Admin);
+        let mut inputs = super::registration::registration_target_paths(&root, &request);
+        inputs.extend(
+            [
+                super::next_admin::HOST_CONFIG,
+                super::next_admin::HOST_REGISTRY,
+            ]
+            .into_iter()
+            .chain(super::next_admin::CATALOGS)
+            .map(|relative| root.join(relative)),
+        );
+        let saved = root.join("saved-registration-input");
+        for path in &inputs {
+            fs::rename(path, &saved).unwrap();
+            let outcome = build_scaffold_plan(&root, &module_dir, &request, "Example");
+            fs::rename(&saved, path).unwrap();
+            let error = format!("{:#}", outcome.unwrap_err());
+            assert!(error.contains(&path.display().to_string()), "{error}");
+            assert!(!module_dir.exists());
+        }
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1291,7 +1329,10 @@ mod tests {
             let request = record_admin_options(ScaffoldUi::Admin);
             let error = build_scaffold_plan(&root, &module, &request, "Example").unwrap_err();
             let message = format!("{error:#}");
-            assert!(message.contains("Cannot inspect scaffold parent directory"), "{message}");
+            assert!(
+                message.contains("Cannot inspect scaffold parent directory"),
+                "{message}"
+            );
             assert!(message.contains(&parent.display().to_string()), "{message}");
             assert!(!parent.exists());
             assert!(!module.exists());

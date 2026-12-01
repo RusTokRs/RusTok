@@ -90,19 +90,22 @@ fn present(path: &Path) -> Result<bool> {
 }
 
 pub(super) fn require_vacant_directory(path: &Path) -> Result<()> {
-    ensure!(
-        !present(path)?,
-        "Scaffold directory already exists: {}",
-        path.display()
-    );
     let parent = path.parent().context("Scaffold directory has no parent")?;
     let metadata = fs::symlink_metadata(parent).with_context(|| {
-        format!("Cannot inspect scaffold parent directory: {}", parent.display())
+        format!(
+            "Cannot inspect scaffold parent directory: {}",
+            parent.display()
+        )
     })?;
     ensure!(
         metadata.is_dir(),
         "Scaffold parent is not a directory: {}",
         parent.display()
+    );
+    ensure!(
+        !present(path)?,
+        "Scaffold directory already exists: {}",
+        path.display()
     );
     Ok(())
 }

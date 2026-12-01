@@ -240,8 +240,17 @@ Owner: platform tooling with server/distribution composition owners.
   still allows an existing dashboard route because it generates no route files
   there. The transaction rechecks directory prerequisites and claims directories
   exclusively to protect changes made after planning.
-- [ ] Extend negative tests to every registration surface, name/path collision,
-  malformed input, requested UI mode and `--skip-server-wire` behavior.
+- Linux evidence. `cargo test -p xtask --locked --offline` passed 257 tests
+  with four ignored. The mounted admin fixture rejects each missing
+  registration input even with `--skip-validate`, and applies and rolls back
+  the full generated plan with byte-for-byte recovery of host files.
+  The `--skip-server-wire` fixture verifies all four UI selections without
+  server or distribution registration inputs. Repeated CLI previews were
+  byte-identical and passed `git apply --check` for all four UI selections and
+  the mounted record admin profile. `xtask validate-manifest` passed for all 65
+  module manifests.
+- [ ] Finish negative coverage for conflicting identities and malformed content
+  across the registration files.
 
 Exit: either every requested registration is present exactly once and matches
 the owner identity, or planning fails without modifying repository files.
