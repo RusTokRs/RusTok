@@ -906,6 +906,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn duplicate_terminal_index_receipt_allows_missing_source_backfill() {
+        let (_db, projector, tenant_id) = projector_fixture(true).await;
+        let envelope = relation_event(tenant_id, Uuid::from_u128(889), true, 1);
+        let delivery = social_graph_index_delivery_from_envelope(&envelope)
+            .unwrap()
+            .expect("Social Graph event delivery");
+        assert!(matches!(
+            projector
+                .store
+                .apply(&projector.registry, &delivery)
+                .await
+                .unwrap(),
+            MutationApplyOutcome::Applied { .. }
+        ));
+
+        let outcome = projector.apply_envelope(&envelope).await.unwrap();
+        assert!(matches!(
+            outcome,
+            SocialGraphIndexProcessOutcome::Projected(MutationApplyOutcome::Duplicate { .. })
+        ));
+        assert!(
+            projector.has_terminal_receipt(&envelope).await.unwrap(),
+            "the exact terminal Index inbox receipt authorizes a missing-source ACK backfill"
+        );
+    }
+
+    #[tokio::test]
     async fn startup_backfill_reconciles_terminal_index_inbox_receipts_before_retention() {
         let (db, projector, tenant_id) = projector_fixture(true).await;
         let first = relation_event(tenant_id, Uuid::from_u128(890), true, 1);
