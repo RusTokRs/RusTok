@@ -1595,8 +1595,17 @@ impl AuthLifecycleService {
         Self::ensure_refresh_recovery_within_grace(recovery_rotation, now)?;
 
         let session_id = session.id;
-        let expires_at = if recovery_rotation.is_some() {
-            session.effective_expires_at()
+        let (expected_session, expected_history) = if let Some(rotated_at) = recovery_rotation {
+            // Recovery is read-only. Retain the exact already-admitted
+            // predecessor evidence instead of constructing a new rotation.
+            let previous = session.previous_token_hash.clone()
+                .ok_or(AuthLifecycleError::RefreshAlreadyRotated)?;
+            let history = session_refresh_history::Model {
+                token_hash: previous,
+                session_id,
+                rotated_at: Some(rotated_at),
+            };
+            (session, history)
         } else {
             Self::reserve_refresh_history_relation(&txn, true).await?;
             // Relation admission must precede the fresh mutation timestamp.
@@ -1606,29 +1615,42 @@ impl AuthLifecycleService {
             }
             let expires_at =
                 Self::session_expiration(now, config.refresh_expiration)?.min(absolute_deadline);
+            let rotated_at = recovery_persisted_timestamp(&txn, now)?;
+            let persisted_expiry = recovery_persisted_timestamp(&txn, expires_at)?;
             let replaced_token_hash = session.token_hash.clone();
-            // The session UPDATE owns outgoing history creation through
-            // the Auth migration's atomic rotation-effect trigger.
+            let mut expected = session.clone();
+            expected.token_hash = new_token_hash.clone();
+            expected.previous_token_hash = Some(replaced_token_hash.clone());
+            expected.previous_token_revoked_at = Some(rotated_at);
+            expected.expires_at = persisted_expiry;
+            expected.last_used_at = Some(rotated_at);
+            expected.updated_at = rotated_at;
+            // A legacy NULL deadline is materialized once. Existing explicit
+            // caps remain unchanged and effective_expires_at clamps them.
             let materialize_absolute_deadline = session.absolute_expires_at.is_none();
             let mut session_model: sessions::ActiveModel = session.into();
             session_model.token_hash = Set(new_token_hash);
-            session_model.previous_token_hash = Set(Some(replaced_token_hash));
-            session_model.previous_token_revoked_at = Set(Some(now.into()));
-            // A legacy NULL deadline is materialized once. Existing
-            // explicit caps need no rewrite: absolute_deadline() already
-            // clamps them to the original creation-time bound.
+            session_model.previous_token_hash = Set(Some(replaced_token_hash.clone()));
+            session_model.previous_token_revoked_at = Set(Some(rotated_at));
             if materialize_absolute_deadline {
-                session_model.absolute_expires_at = Set(Some(absolute_deadline.into()));
+                let cap = recovery_persisted_timestamp(&txn, absolute_deadline)?;
+                expected.absolute_expires_at = Some(cap);
+                session_model.absolute_expires_at = Set(Some(cap));
             }
-            session_model.expires_at = Set(expires_at.into());
-            session_model.last_used_at = Set(Some(now.into()));
-            session_model.updated_at = Set(now.into());
-            let persisted = session_model
-                .update(&txn)
-                .await
-                .map_err(AuthLifecycleError::from)?;
-            persisted.effective_expires_at()
+            session_model.expires_at = Set(persisted_expiry);
+            session_model.last_used_at = Set(Some(rotated_at));
+            session_model.updated_at = Set(rotated_at);
+            // The UPDATE owns outgoing history creation through the Auth
+            // rotation-effect trigger. RETURNING is not the final row.
+            session_model.update(&txn).await?;
+            let history = session_refresh_history::Model {
+                token_hash: replaced_token_hash,
+                session_id,
+                rotated_at: Some(rotated_at),
+            };
+            (expected, history)
         };
+        let expires_at = expected_session.effective_expires_at();
 
         // A recovered refresh credential is idempotent session state, not a
         // replay of stale access claims. Always sign using current authority
@@ -1648,6 +1670,9 @@ impl AuthLifecycleService {
             session_id,
             Some(expires_at),
         )?;
+        // Compare independent persisted state after rotation, RBAC resolution
+        // and signing; an UPDATE RETURNING row can predate AFTER triggers.
+        Self::verify_refresh_settlement(&txn, &expected_session, &expected_history).await?;
         // Do not disclose a recovered credential after the exclusive window
         // closes during RBAC or signing. This operation was admitted during
         // grace; only a new historical presentation outside grace revokes.
@@ -1673,6 +1698,32 @@ impl AuthLifecycleService {
         tokens.recovery_rotation = recovery_rotation;
         tokens.revalidate_for_publication(config)?;
         Ok((user, tokens))
+    }
+
+    async fn verify_refresh_settlement(
+        tx: &DatabaseTransaction,
+        expected: &sessions::Model,
+        history: &session_refresh_history::Model,
+    ) -> Result<(), AuthLifecycleError> {
+        let persisted = sessions::Entity::find_by_id(expected.id)
+            .filter(sessions::Column::TenantId.eq(expected.tenant_id))
+            .filter(sessions::Column::UserId.eq(expected.user_id))
+            .one(tx)
+            .await?;
+        let persisted_history = session_refresh_history::Entity::find_by_id(history.token_hash.clone())
+            .filter(session_refresh_history::Column::SessionId.eq(expected.id))
+            .one(tx)
+            .await?;
+        if persisted.as_ref() != Some(expected)
+            || persisted_history.as_ref() != Some(history)
+            || expected.previous_token_hash.as_deref() != Some(history.token_hash.as_str())
+            || expected.previous_token_revoked_at != history.rotated_at
+        {
+            return Err(AuthLifecycleError::Internal(Error::Message(
+                "refresh session or history did not settle".into(),
+            )));
+        }
+        Ok(())
     }
 
     fn ensure_refresh_recovery_within_grace(
@@ -5927,6 +5978,67 @@ mod tests {
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .expect("cleanup");
+    }
+
+    #[tokio::test]
+    async fn refresh_rotation_rejects_changed_row_and_rolls_back_history() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Rotation settlement", "rotation-settlement")
+            .insert(&db).await.unwrap();
+        let user = users::ActiveModel::new(tenant.id, "rotation-settlement@example.com", "hash")
+            .insert(&db).await.unwrap();
+        let raw_token = "rotation-settlement-token";
+        let digest = hash_refresh_token(raw_token);
+        let original = sessions::ActiveModel::new(
+            tenant.id, user.id, digest.clone(),
+            Utc::now() + Duration::hours(1), None, None,
+        ).insert(&db).await.unwrap();
+        let config = test_auth_config("rotation-settlement-secret", 600, 3600);
+        let key = "a3".repeat(32);
+        let proof = rustok_auth::AuthRefreshRetryKey::from_header_values(
+            [key.as_bytes()].into_iter(),
+        ).unwrap().unwrap();
+
+        // The trigger leaves a structurally valid but unexpected row.
+        // Checking only UPDATE RETURNING or the response deadline misses it.
+        db.execute_unprepared(
+            "CREATE TRIGGER rotation_settlement_fault AFTER UPDATE ON sessions
+             WHEN NEW.token_hash IS NOT OLD.token_hash
+             BEGIN UPDATE sessions SET user_agent = 'unexpected mutation'
+                   WHERE id = NEW.id; END;",
+        ).await.unwrap();
+        let failed = AuthLifecycleService::refresh_with_config_db(
+            &db, &config, tenant.id, raw_token, false, Some(&proof), Some(original.id),
+        ).await;
+        assert!(matches!(failed, Err(AuthLifecycleError::Internal(_))));
+        db.execute_unprepared("DROP TRIGGER rotation_settlement_fault").await.unwrap();
+        assert_eq!(
+            sessions::Entity::find_by_id(original.id).one(&db).await.unwrap(),
+            Some(original.clone()),
+        );
+        assert!(session_refresh_history::Entity::find_by_id(digest.clone())
+            .one(&db).await.unwrap().is_none());
+
+        // Reusing the same proof after a rollback must not collide with
+        // a digest witness or history row left by the failed transaction.
+        let (_, tokens) = AuthLifecycleService::refresh_with_config_db(
+            &db, &config, tenant.id, raw_token, false, Some(&proof), Some(original.id),
+        ).await.expect("rotate after rollback");
+        let persisted = sessions::Entity::find_by_id(original.id).one(&db).await.unwrap().unwrap();
+        let history = session_refresh_history::Entity::find_by_id(digest)
+            .one(&db).await.unwrap().unwrap();
+        assert_eq!(persisted.token_hash, hash_refresh_token(&tokens.refresh_token));
+        assert_eq!(persisted.previous_token_revoked_at, history.rotated_at);
+        assert_eq!(persisted.absolute_expires_at, original.absolute_expires_at);
+        assert_eq!(persisted.user_agent, original.user_agent);
+        let (_, recovered) = AuthLifecycleService::refresh_with_config_db(
+            &db, &config, tenant.id, raw_token, false, Some(&proof), Some(original.id),
+        ).await.expect("recover committed successor");
+        assert_eq!(recovered.refresh_token, tokens.refresh_token);
+        assert_eq!(
+            sessions::Entity::find_by_id(original.id).one(&db).await.unwrap(),
+            Some(persisted),
+        );
     }
 
     #[tokio::test]

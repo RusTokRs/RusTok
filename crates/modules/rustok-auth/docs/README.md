@@ -1261,6 +1261,17 @@ refresh. Proof reuse cannot resurrect a historical digest. Unrecoverable
 duplicates return REST 409 / GraphQL CONFLICT. No proof or plaintext token is
 stored, and the key must not be logged.
 
+Rotation constructs the expected full session from the locked predecessor
+and the exact intended digest, timestamps and deadlines at database precision.
+After RBAC resolution and signing, re-read that exact tenant/user/session and
+its outgoing history row before the final clock and commit checks. Recovery
+uses the unchanged locked session and admitted predecessor evidence, including
+the matching rotation projection. A mismatch is an internal failure and
+rolls back the rotation and digest/history effects. This is a pre-commit
+postcondition, not verification of arbitrary deferred triggers or all
+historical witnesses. SQLite AFTER-trigger rollback and same-proof retry
+regression source is unrun.
+
 Clients must generate and retain an independent secret before the request,
 reuse its proof only for that attempt, and discard it on resolution. A BFF
 may retain an independent CSPRNG login seed in an HttpOnly envelope and
