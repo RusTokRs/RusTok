@@ -466,6 +466,59 @@ async fn role_mutation_write_mode_rejects_late_table_upgrade() {
         }
         holder.rollback().await?;
 
+        // The ordered role union also reads user_roles. Neither this read
+        // nor the read-only actor/invite role query may wait on conflicting
+        // relation locks after the caller has acquired earlier user fences.
+        for relation in ["roles", "user_roles"] {
+            let holder = db_a.begin().await?;
+            holder
+                .execute_unprepared(&format!("LOCK TABLE {relation} IN ACCESS EXCLUSIVE MODE"))
+                .await?;
+            for entrypoint in 0..4 {
+                let tx = db_b.begin().await?;
+                tx.execute_unprepared("SET LOCAL lock_timeout = '8s'").await?;
+                tx.execute_unprepared(&format!(
+                    "SELECT id FROM users WHERE id IN ('{first}', '{second}') ORDER BY id FOR UPDATE"
+                )).await?;
+                let result = tokio::time::timeout(Duration::from_secs(2), async {
+                    match entrypoint {
+                        0 => rustok_rbac::lock_actor_role_grants_on(&tx, tenant, first).await,
+                        1 => rustok_rbac::lock_invite_role_grant_binding_on(
+                            &tx, tenant, first, "super_admin",
+                        ).await.map(|_| ()),
+                        2 => rustok_rbac::lock_role_definition_authority_on(
+                            &tx, tenant, first, Some(role.id),
+                        ).await.map(|_| ()),
+                        _ => rustok_rbac::lock_user_admin_role_grants_on(
+                            &tx, tenant, first, Some(second), Some("super_admin"),
+                        ).await.map(|_| ()),
+                    }
+                }).await;
+                tx.rollback().await?;
+                let error = result.map_err(|_| "role union waited for a relation lock")?
+                    .expect_err("conflicting relation mode must reject admission");
+                assert!(error.to_string().contains("could not obtain lock on relation"), "{error}");
+            }
+            holder.rollback().await?;
+        }
+
+        // All four entrypoints remain usable once contention is gone.
+        let tx = db_b.begin().await?;
+        tx.execute_unprepared(&format!(
+            "SELECT id FROM users WHERE id IN ('{first}', '{second}') ORDER BY id FOR UPDATE"
+        )).await?;
+        rustok_rbac::lock_actor_role_grants_on(&tx, tenant, first).await?;
+        assert!(rustok_rbac::lock_invite_role_grant_binding_on(
+            &tx, tenant, first, "super_admin",
+        ).await?.is_some());
+        assert!(rustok_rbac::lock_role_definition_authority_on(
+            &tx, tenant, first, Some(role.id),
+        ).await?);
+        assert!(rustok_rbac::lock_user_admin_role_grants_on(
+            &tx, tenant, first, Some(second), Some("super_admin"),
+        ).await?);
+        tx.rollback().await?;
+
         // Even a direct continuity caller that already owns the role row
         // must reject an incompatible relation lock without waiting.
         let tx = db_b.begin().await?;

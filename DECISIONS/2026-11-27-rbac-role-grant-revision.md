@@ -113,8 +113,13 @@ the roles table ROW EXCLUSIVE mode with NOWAIT before locking role rows.
 The standalone continuity counter repeats that reservation defensively before
 its no-op UPDATE; an existing ROW SHARE/row lock does not authorize waiting
 on an incompatible table-mode upgrade. Contention returns the typed database
-error (55P03), requiring a whole-transaction rollback. Read-only actor grant
-fences keep their existing lock mode. SQLite retains its existing writer fence. Persisted role planners and the
+error (55P03), requiring a whole-transaction rollback. All ordered role-union
+entrypoints (including actor and invite reads) reserve roles ROW SHARE and
+user_roles ACCESS SHARE with NOWAIT before the role query. Mutation entrypoints
+retain the stronger roles ROW EXCLUSIVE reservation. This prevents a late
+relation-lock wait after acquiring earlier user fences; UUID-ordered row
+locking retains its existing semantics. SQLite retains its existing writer
+fence. Persisted role planners and the
 standalone status/removal continuity boundary reserve the existing target
 membership, destination and continuity roles in canonical UUID order before
 reading hierarchy or membership facts. Missing custom destination fails
