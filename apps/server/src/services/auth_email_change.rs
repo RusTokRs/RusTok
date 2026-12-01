@@ -122,13 +122,8 @@ impl AuthLifecycleService {
         }
 
         let token_hash = hash_refresh_token(token);
-        let confirmed = Self::confirm_email_change_db(
-            ctx,
-            tenant_id,
-            &token_hash,
-            authenticated,
-        )
-        .await?;
+        let confirmed =
+            Self::confirm_email_change_db(ctx, tenant_id, &token_hash, authenticated).await?;
 
         // The identity transition is already committed. Notification failure
         // must not roll it back or make a consumed token appear reusable.
@@ -163,7 +158,8 @@ impl AuthLifecycleService {
         new_email: &str,
         token_hash: &str,
     ) -> Result<chrono::DateTime<Utc>, AuthLifecycleError> {
-        let (session_id, access_deadline, recovery_revision) = direct_email_change_authority(&authority)?;
+        let (session_id, access_deadline, recovery_revision) =
+            direct_email_change_authority(&authority)?;
         if observed_user.recovery_revision != recovery_revision {
             return Err(AuthLifecycleError::InvalidCredentials);
         }
@@ -195,8 +191,14 @@ impl AuthLifecycleService {
         }
 
         let (session, _) = Self::lock_admitted_direct_session_in_tx(
-            &tx, tenant_id, user_id, session_id, access_deadline, ProvingSessionUse::ReadOnly,
-        ).await?;
+            &tx,
+            tenant_id,
+            user_id,
+            session_id,
+            access_deadline,
+            ProvingSessionUse::ReadOnly,
+        )
+        .await?;
 
         if locked_user.email == new_email {
             return Err(AuthLifecycleError::Validation(
@@ -266,7 +268,12 @@ impl AuthLifecycleService {
         if final_now >= expires_at {
             return Err(AuthLifecycleError::InvalidEmailChangeToken);
         }
-        crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_email_change_request_db").await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(
+            tx,
+            "create_email_change_request_db",
+        )
+        .await
+        .map_err(AuthLifecycleError::from)?;
         Ok(expires_at)
     }
 
@@ -280,11 +287,15 @@ impl AuthLifecycleService {
         let observed_at = rustok_auth::application_clock::admit_now(db).await?;
         let authenticated = authenticated
             .map(|(user_id, authority)| {
-                direct_email_change_authority(&authority)
-                    .map(|(session_id, deadline, revision)| (user_id, session_id, deadline, revision))
+                direct_email_change_authority(&authority).map(|(session_id, deadline, revision)| {
+                    (user_id, session_id, deadline, revision)
+                })
             })
             .transpose()?;
-        if authenticated.as_ref().is_some_and(|(_, _, deadline, _)| observed_at >= *deadline) {
+        if authenticated
+            .as_ref()
+            .is_some_and(|(_, _, deadline, _)| observed_at >= *deadline)
+        {
             return Err(AuthLifecycleError::SessionExpired);
         }
 
@@ -301,7 +312,10 @@ impl AuthLifecycleService {
             .map_err(AuthLifecycleError::from)?
             .ok_or(AuthLifecycleError::InvalidEmailChangeToken)?;
 
-        if authenticated.as_ref().is_some_and(|(user_id, _, _, _)| *user_id != observed_request.user_id) {
+        if authenticated
+            .as_ref()
+            .is_some_and(|(user_id, _, _, _)| *user_id != observed_request.user_id)
+        {
             return Err(AuthLifecycleError::InvalidEmailChangeToken);
         }
 
@@ -317,8 +331,14 @@ impl AuthLifecycleService {
                 return Err(AuthLifecycleError::InvalidCredentials);
             }
             let (session, _) = Self::lock_admitted_direct_session_in_tx(
-                &tx, tenant_id, user.id, session_id, deadline, ProvingSessionUse::RevokeSessions,
-            ).await?;
+                &tx,
+                tenant_id,
+                user.id,
+                session_id,
+                deadline,
+                ProvingSessionUse::RevokeSessions,
+            )
+            .await?;
             Some((session, deadline))
         } else {
             None
@@ -341,8 +361,13 @@ impl AuthLifecycleService {
 
         if !email_change_request_matches_user(&request, &user) {
             delete_email_change_request(&tx, request.id, token_hash).await?;
-            ensure_optional_email_change_proof(&proving_session, rustok_auth::application_clock::verified_now(&tx).await?)?;
-            crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_email_change_db").await.map_err(AuthLifecycleError::from)?;
+            ensure_optional_email_change_proof(
+                &proving_session,
+                rustok_auth::application_clock::verified_now(&tx).await?,
+            )?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_email_change_db")
+                .await
+                .map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::InvalidEmailChangeToken);
         }
 
@@ -356,8 +381,13 @@ impl AuthLifecycleService {
         }
         if request.expires_at.with_timezone(&Utc) <= transition_at {
             delete_email_change_request(&tx, request.id, token_hash).await?;
-            ensure_optional_email_change_proof(&proving_session, rustok_auth::application_clock::verified_now(&tx).await?)?;
-            crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_email_change_db").await.map_err(AuthLifecycleError::from)?;
+            ensure_optional_email_change_proof(
+                &proving_session,
+                rustok_auth::application_clock::verified_now(&tx).await?,
+            )?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_email_change_db")
+                .await
+                .map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::InvalidEmailChangeToken);
         }
 
@@ -400,7 +430,12 @@ impl AuthLifecycleService {
                 delete_email_change_request(&tx, request.id, token_hash).await?;
                 let final_now = rustok_auth::application_clock::verified_now(&tx).await?;
                 ensure_optional_email_change_proof(&proving_session, final_now)?;
-                crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_email_change_db").await.map_err(AuthLifecycleError::from)?;
+                crate::services::auth_lifecycle::commit_auth_transaction(
+                    tx,
+                    "confirm_email_change_db",
+                )
+                .await
+                .map_err(AuthLifecycleError::from)?;
                 return Err(if request.expires_at.with_timezone(&Utc) <= final_now {
                     AuthLifecycleError::InvalidEmailChangeToken
                 } else {
@@ -455,7 +490,9 @@ impl AuthLifecycleService {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(error);
         }
-        crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_email_change_db").await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_email_change_db")
+            .await
+            .map_err(AuthLifecycleError::from)?;
         Ok(ConfirmedEmailChange {
             old_email,
             new_email,
@@ -467,9 +504,11 @@ fn direct_email_change_authority(
     authority: &CredentialAuthority,
 ) -> Result<(Uuid, DateTime<Utc>, i64), AuthLifecycleError> {
     match authority {
-        CredentialAuthority::DirectSession { session_id, expires_at, recovery_revision }
-            if !session_id.is_nil() && *recovery_revision >= 0 =>
-        {
+        CredentialAuthority::DirectSession {
+            session_id,
+            expires_at,
+            recovery_revision,
+        } if !session_id.is_nil() && *recovery_revision >= 0 => {
             Ok((*session_id, *expires_at, *recovery_revision))
         }
         _ => Err(AuthLifecycleError::InvalidCredentials),
@@ -565,8 +604,10 @@ async fn reclaim_stale_mailbox_reservation(
         .filter(auth_email_change_requests::Column::NewEmail.eq(new_email))
         .filter(auth_email_change_requests::Column::TokenHash.eq(&observed.token_hash));
     let exact_request = if tx.get_database_backend() == DatabaseBackend::Postgres {
-        exact.lock_with_behavior(LockType::Update, LockBehavior::Nowait)
-            .one(&tx).await?
+        exact
+            .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+            .one(&tx)
+            .await?
     } else {
         exact.one(&tx).await?
     };
@@ -590,7 +631,12 @@ async fn reclaim_stale_mailbox_reservation(
                 .map_err(AuthLifecycleError::from)?;
         }
     }
-    crate::services::auth_lifecycle::commit_auth_transaction(tx, "reclaim_stale_mailbox_reservation").await.map_err(AuthLifecycleError::from)?;
+    crate::services::auth_lifecycle::commit_auth_transaction(
+        tx,
+        "reclaim_stale_mailbox_reservation",
+    )
+    .await
+    .map_err(AuthLifecycleError::from)?;
     Ok(())
 }
 
@@ -604,7 +650,8 @@ fn is_canonical_email_change_token(token: &str) -> bool {
 // The setting rejects policy-filtered reads/writes; it never bypasses RLS.
 async fn require_email_change_visibility(tx: &DatabaseTransaction) -> Result<(), sea_orm::DbErr> {
     if tx.get_database_backend() == DatabaseBackend::Postgres {
-        tx.execute_unprepared("SET LOCAL row_security = off").await?;
+        tx.execute_unprepared("SET LOCAL row_security = off")
+            .await?;
     }
     Ok(())
 }
@@ -614,11 +661,16 @@ async fn reserve_email_change_writes(tx: &DatabaseTransaction) -> Result<(), sea
         DatabaseBackend::Postgres => {
             require_email_change_visibility(tx).await?;
             tx.execute_unprepared(
-                "LOCK TABLE auth_email_change_requests IN ROW EXCLUSIVE MODE NOWAIT"
-            ).await?;
+                "LOCK TABLE auth_email_change_requests IN ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
         }
         DatabaseBackend::Sqlite => {}
-        _ => return Err(sea_orm::DbErr::Custom("unsupported email-change database".into())),
+        _ => {
+            return Err(sea_orm::DbErr::Custom(
+                "unsupported email-change database".into(),
+            ));
+        }
     }
     Ok(())
 }
@@ -637,12 +689,15 @@ pub(crate) async fn delete_user_email_change_requests_in_tx(
             "SELECT id FROM auth_email_change_requests
              WHERE tenant_id = $1 AND user_id = $2 ORDER BY id FOR UPDATE NOWAIT",
             [tenant_id.into(), user_id.into()],
-        )).await?;
+        ))
+        .await?;
     }
     Ok(AuthEmailChangeRequests::delete_many()
         .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
         .filter(auth_email_change_requests::Column::UserId.eq(user_id))
-        .exec(tx).await?.rows_affected)
+        .exec(tx)
+        .await?
+        .rows_affected)
 }
 
 async fn lock_email_change_request(
@@ -794,9 +849,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_email_change_invalidation_fences_exact_scope() {
-        let db = sea_orm::Database::connect(
-            std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()
-        ).await.unwrap();
+        let db =
+            sea_orm::Database::connect(std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap())
+                .await
+                .unwrap();
         assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
         let schema = format!("email_change_fence_{}", Uuid::new_v4().simple());
         let tenant = Uuid::new_v4();
@@ -814,21 +870,33 @@ mod tests {
                  ('{target}', '{tenant}', '{user}'),
                  ('{unrelated}', '{tenant}', '{other_user}'),
                  ('{foreign}', '{other_tenant}', '{user}')"
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         for lock in [
             format!("LOCK TABLE {schema}.auth_email_change_requests IN SHARE MODE"),
-            format!("SELECT id FROM {schema}.auth_email_change_requests WHERE id = '{target}' FOR UPDATE"),
+            format!(
+                "SELECT id FROM {schema}.auth_email_change_requests WHERE id = '{target}' FOR UPDATE"
+            ),
         ] {
             let holder = db.begin().await.unwrap();
             holder.execute_unprepared(&lock).await.unwrap();
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-            let error = tokio::time::timeout(std::time::Duration::from_secs(3),
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
+            let error = tokio::time::timeout(
+                std::time::Duration::from_secs(3),
                 delete_user_email_change_requests_in_tx(&tx, tenant, user),
-            ).await.expect("late challenge lock must not wait").unwrap_err();
+            )
+            .await
+            .expect("late challenge lock must not wait")
+            .unwrap_err();
             assert_eq!(
                 rustok_core::resilience::retry::PostgresTransactionConflict::classify(
-                    DatabaseBackend::Postgres, &error),
+                    DatabaseBackend::Postgres,
+                    &error
+                ),
                 Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable)
             );
             tx.rollback().await.unwrap();
@@ -836,27 +904,55 @@ mod tests {
         }
 
         let holder = db.begin().await.unwrap();
-        holder.execute_unprepared(&format!(
-            "SELECT id FROM {schema}.auth_email_change_requests
+        holder
+            .execute_unprepared(&format!(
+                "SELECT id FROM {schema}.auth_email_change_requests
              WHERE id IN ('{unrelated}', '{foreign}') FOR UPDATE"
-        )).await.unwrap();
+            ))
+            .await
+            .unwrap();
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-        assert_eq!(delete_user_email_change_requests_in_tx(&tx, tenant, user).await.unwrap(), 1);
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            delete_user_email_change_requests_in_tx(&tx, tenant, user)
+                .await
+                .unwrap(),
+            1
+        );
         tx.rollback().await.unwrap();
 
         let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-        assert_eq!(delete_user_email_change_requests_in_tx(&tx, tenant, user).await.unwrap(), 1);
-        assert_eq!(delete_user_email_change_requests_in_tx(&tx, tenant, user).await.unwrap(), 0);
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            delete_user_email_change_requests_in_tx(&tx, tenant, user)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            delete_user_email_change_requests_in_tx(&tx, tenant, user)
+                .await
+                .unwrap(),
+            0
+        );
         tx.commit().await.unwrap();
         holder.rollback().await.unwrap();
-        let row = db.query_one_raw(Statement::from_string(
-            DatabaseBackend::Postgres,
-            format!("SELECT COUNT(*) AS remaining FROM {schema}.auth_email_change_requests"),
-        )).await.unwrap().unwrap();
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!("SELECT COUNT(*) AS remaining FROM {schema}.auth_email_change_requests"),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "remaining").unwrap(), 2);
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -1131,9 +1227,11 @@ mod tests {
         .await
         .unwrap();
         let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
-        assert!(matches!(AuthLifecycleService::confirm_email_change_db(
-            &ctx, tenant.id, &token_hash, None,
-        ).await, Err(AuthLifecycleError::InvalidEmailChangeToken)));
+        assert!(matches!(
+            AuthLifecycleService::confirm_email_change_db(&ctx, tenant.id, &token_hash, None,)
+                .await,
+            Err(AuthLifecycleError::InvalidEmailChangeToken)
+        ));
         let stored = Users::find_by_id(user.id).one(&db).await.unwrap().unwrap();
         assert_eq!(stored.email, user.email);
         assert_eq!(stored.recovery_revision, user.recovery_revision);
@@ -1252,14 +1350,19 @@ mod tests {
         for (authenticated, invalid_token) in [
             ((user.id, CredentialAuthority::TrustedInternal), false),
             ((user.id, direct_authority(&user, Uuid::nil())), false),
-            ((Uuid::new_v4(), direct_authority(&user, Uuid::new_v4())), true),
+            (
+                (Uuid::new_v4(), direct_authority(&user, Uuid::new_v4())),
+                true,
+            ),
         ] {
             let error = AuthLifecycleService::confirm_email_change_db(
                 &ServerRuntimeContext::new(db.clone(), Default::default()),
                 tenant.id,
                 &token_hash,
                 Some(authenticated),
-            ).await.unwrap_err();
+            )
+            .await
+            .unwrap_err();
             if invalid_token {
                 assert!(matches!(error, AuthLifecycleError::InvalidEmailChangeToken));
             } else {
@@ -1322,7 +1425,11 @@ mod tests {
         let now = Utc::now();
         for (deadline, revision, stale) in [
             (now - Duration::seconds(1), user.recovery_revision, false),
-            (now + Duration::minutes(10), user.recovery_revision + 1, true),
+            (
+                now + Duration::minutes(10),
+                user.recovery_revision + 1,
+                true,
+            ),
             (now + Duration::hours(2), user.recovery_revision, false),
         ] {
             let authority = CredentialAuthority::DirectSession {
@@ -1331,26 +1438,61 @@ mod tests {
                 recovery_revision: revision,
             };
             let issued = AuthLifecycleService::create_email_change_request_db(
-                &db, tenant.id, user.id, authority.clone(), &user,
-                "replacement@example.com", &"f".repeat(64),
-            ).await;
+                &db,
+                tenant.id,
+                user.id,
+                authority.clone(),
+                &user,
+                "replacement@example.com",
+                &"f".repeat(64),
+            )
+            .await;
             let confirmed = AuthLifecycleService::confirm_email_change_db(
-                &ctx, tenant.id, &token_hash, Some((user.id, authority)),
-            ).await;
+                &ctx,
+                tenant.id,
+                &token_hash,
+                Some((user.id, authority)),
+            )
+            .await;
             if stale {
-                assert!(matches!(issued, Err(AuthLifecycleError::InvalidCredentials)));
-                assert!(matches!(confirmed, Err(AuthLifecycleError::InvalidCredentials)));
+                assert!(matches!(
+                    issued,
+                    Err(AuthLifecycleError::InvalidCredentials)
+                ));
+                assert!(matches!(
+                    confirmed,
+                    Err(AuthLifecycleError::InvalidCredentials)
+                ));
             } else {
                 assert!(matches!(issued, Err(AuthLifecycleError::SessionExpired)));
                 assert!(matches!(confirmed, Err(AuthLifecycleError::SessionExpired)));
             }
             let pending = AuthEmailChangeRequests::find()
                 .filter(auth_email_change_requests::Column::UserId.eq(user.id))
-                .one(&db).await.unwrap().unwrap();
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(pending.token_hash, token_hash);
-            assert_eq!(Users::find_by_id(user.id).one(&db).await.unwrap().unwrap().email, user.email);
+            assert_eq!(
+                Users::find_by_id(user.id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .email,
+                user.email
+            );
             for session_id in [current.id, other.id] {
-                assert!(sessions::Entity::find_by_id(session_id).one(&db).await.unwrap().unwrap().revoked_at.is_none());
+                assert!(
+                    sessions::Entity::find_by_id(session_id)
+                        .one(&db)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .revoked_at
+                        .is_none()
+                );
             }
         }
 

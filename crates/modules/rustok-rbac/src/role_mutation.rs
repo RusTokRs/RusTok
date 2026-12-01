@@ -1189,7 +1189,8 @@ pub async fn replace_persisted_user_role_by_slug_on(
     if final_memberships.len() != 1 || final_memberships[0].0 != role_id {
         return Err(crate::RbacRoleAssignmentError::MissingPersistedRecord(
             "exact tenant role assignment",
-        ).into());
+        )
+        .into());
     }
     Ok(true)
 }
@@ -1218,21 +1219,42 @@ mod tests {
         let grant = Uuid::new_v4();
         let tx = db.begin().await.unwrap();
         for (sql, values) in [
-            ("INSERT INTO users VALUES (?, ?)", vec![user.into(), tenant.into()]),
-            ("INSERT INTO roles (id, tenant_id, slug, is_system) VALUES (?, ?, 'manager', TRUE)", vec![role.into(), tenant.into()]),
-            ("INSERT INTO user_roles VALUES (?, ?, ?)", vec![Uuid::new_v4().into(), user.into(), role.into()]),
-            ("INSERT INTO permissions VALUES (?, ?, 'ai:providers', '*')", vec![grant.into(), tenant.into()]),
-            ("INSERT INTO role_permissions VALUES (?, ?, ?)", vec![Uuid::new_v4().into(), role.into(), grant.into()]),
+            (
+                "INSERT INTO users VALUES (?, ?)",
+                vec![user.into(), tenant.into()],
+            ),
+            (
+                "INSERT INTO roles (id, tenant_id, slug, is_system) VALUES (?, ?, 'manager', TRUE)",
+                vec![role.into(), tenant.into()],
+            ),
+            (
+                "INSERT INTO user_roles VALUES (?, ?, ?)",
+                vec![Uuid::new_v4().into(), user.into(), role.into()],
+            ),
+            (
+                "INSERT INTO permissions VALUES (?, ?, 'ai:providers', '*')",
+                vec![grant.into(), tenant.into()],
+            ),
+            (
+                "INSERT INTO role_permissions VALUES (?, ?, ?)",
+                vec![Uuid::new_v4().into(), role.into(), grant.into()],
+            ),
         ] {
-            tx.execute_raw(role_statement(&tx, sql, values).unwrap()).await.unwrap();
+            tx.execute_raw(role_statement(&tx, sql, values).unwrap())
+                .await
+                .unwrap();
         }
         let admitted = [Permission::AI_PROVIDERS_MANAGE];
         assert_eq!(
-            crate::resolve_persisted_permissions_on(&tx, &tenant, &user).await.unwrap(),
+            crate::resolve_persisted_permissions_on(&tx, &tenant, &user)
+                .await
+                .unwrap(),
             admitted.to_vec()
         );
         assert_eq!(
-            validate_persisted_role_grant_on(&tx, tenant, &admitted, "manager").await.unwrap(),
+            validate_persisted_role_grant_on(&tx, tenant, &admitted, "manager")
+                .await
+                .unwrap(),
             "manager"
         );
         tx.commit().await.unwrap();
@@ -1242,12 +1264,21 @@ mod tests {
 
         let tx = db.begin().await.unwrap();
         // This pair becomes a valid wire string if the column boundary is lost.
-        tx.execute_raw(role_statement(
-            &tx,
-            "UPDATE permissions SET resource = 'ai', action = 'providers:manage' WHERE id = ?",
-            vec![grant.into()],
-        ).unwrap()).await.unwrap();
-        assert!(crate::resolve_persisted_permissions_on(&tx, &tenant, &user).await.is_err());
+        tx.execute_raw(
+            role_statement(
+                &tx,
+                "UPDATE permissions SET resource = 'ai', action = 'providers:manage' WHERE id = ?",
+                vec![grant.into()],
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            crate::resolve_persisted_permissions_on(&tx, &tenant, &user)
+                .await
+                .is_err()
+        );
         assert!(matches!(
             validate_persisted_role_grant_on(&tx, tenant, &admitted, "manager").await,
             Err(RbacRolePersistenceError::InconsistentAuthority)
@@ -2107,11 +2138,16 @@ mod tests {
             )).await.unwrap();
 
             let tx = db.begin().await.unwrap();
+            let expected = if operation == "INSERT" {
+                "user role assignment"
+            } else {
+                "exact tenant role assignment"
+            };
             assert!(matches!(
                 replace_persisted_user_role_on(&tx, tenant, target, UserRole::Manager).await,
                 Err(RbacRolePersistenceError::Assignment(
-                    crate::RbacRoleAssignmentError::MissingPersistedRecord("exact tenant role assignment")
-                ))
+                    crate::RbacRoleAssignmentError::MissingPersistedRecord(record)
+                )) if record == expected
             ));
             tx.rollback().await.unwrap();
 
@@ -2119,13 +2155,19 @@ mod tests {
             assert!(matches!(
                 replace_persisted_user_role_by_slug_on(&tx, tenant, target, "manager").await,
                 Err(RbacRolePersistenceError::Assignment(
-                    crate::RbacRoleAssignmentError::MissingPersistedRecord("exact tenant role assignment")
+                    crate::RbacRoleAssignmentError::MissingPersistedRecord(
+                        "exact tenant role assignment"
+                    )
                 ))
             ));
             tx.rollback().await.unwrap();
-            db.execute_unprepared("DROP TRIGGER suppress_membership").await.unwrap();
+            db.execute_unprepared("DROP TRIGGER suppress_membership")
+                .await
+                .unwrap();
             assert_eq!(
-                load_tenant_role_memberships_on(&db, tenant, target).await.unwrap(),
+                load_tenant_role_memberships_on(&db, tenant, target)
+                    .await
+                    .unwrap(),
                 vec![(role_id, "content_editor".to_string())],
             );
         }

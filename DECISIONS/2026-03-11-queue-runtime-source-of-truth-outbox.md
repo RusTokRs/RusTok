@@ -963,3 +963,44 @@ the entire transition; do not adopt a rewritten child as the expected state.
 No schema or wire change. SQLite fault-injection regression sources isolate
 runtime readback from structural guards across topology, confirmation,
 success, failure and unpublished release. Compilation and execution pending.
+
+### Fresh execution capacity, fixed eligibility (2026-12-01; source only)
+
+A relay pass retains its initial SQL-clock horizon for due and reclaim
+eligibility and keeps its stable cursor. Each claim transaction independently
+samples current SQL time under the execution-policy fence for counting live
+reservations. An expired reservation releases capacity even if its own row
+is not reclaimable at the initial horizon. SQLite counts and selects claims
+using parsed millisecond timestamps (the same epoch conversion as the SQL
+capacity guard), not lexical timestamp comparison. Recheck clock monotonicity
+at the claim write. No change to cluster/local caps, retry semantics or wire
+format; no strict FIFO/fair-share guarantee across independent processes.
+SQLite source regression covers an offset-bearing live claim, capacity
+release during an old pass and unchanged reclaim eligibility. Runtime
+execution remains pending.
+
+### Cooperative admission pacing (2026-12-01; source only)
+
+A saturated relay could repeatedly refill its sliding window without giving
+another polling process an opportunity to acquire the policy fence. Standalone
+and library background loops also retried successful passes without delay.
+The relay now pauses 1–8 ms before subsequent admissions in a pass, outside
+SQL ownership, while existing dispatch tasks remain independent. All three
+background drivers (embedded, standalone and library) use one owner delay:
+the existing minimum interval plus independent 1..clamp(interval_ms/10,8,100)
+milliseconds of jitter. Initial one-shot admission remains immediate. This
+adds bounded scheduling latency and reduces synchronized polling and hot-worker
+bias; it does not guarantee FIFO, starvation freedom or a per-worker share.
+No changes to SQL capacity, claim ownership, retry eligibility or shutdown
+cancellation. Deterministic delay-bound regression source added; unrun.
+
+Strict distributed fairness is a separate proposed contract: use a schema-local
+waiter queue keyed by unique process incarnation, monotonic ticket order,
+bounded renewable waiter expiry, and one admission quantum per turn. Register,
+expire and consume tickets under the existing policy-before-event lock order;
+do not reserve event capacity until a claim succeeds. A waiter without eligible
+work must withdraw; abandoned waiters must expire without blocking indefinitely.
+Require a coordinated migration and drain of old writers, explicit raw SQL
+admission policy, bounded queue cleanup and PostgreSQL/SQLite multi-process
+regressions before enabling this contract. The queue is not implemented by
+the pacing change.

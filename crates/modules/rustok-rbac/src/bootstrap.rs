@@ -329,7 +329,18 @@ where
             expected_permission_ids.insert(permission_id);
         }
         self.remove_stale_role_permissions(role_id, &expected_permission_ids)
-            .await
+            .await?;
+        // Conflict-do-nothing is legitimate for an existing link, but a
+        // suppressed insert/delete must not acknowledge an incomplete seed.
+        let persisted = self.load_role_permission_ids(role_id).await?;
+        if persisted.len() != expected_permission_ids.len()
+            || persisted.into_iter().collect::<HashSet<_>>() != expected_permission_ids
+        {
+            return Err(RbacRoleAssignmentError::MissingPersistedRecord(
+                "exact role permission set",
+            ));
+        }
+        Ok(())
     }
 
     async fn ensure_user_tenant(
@@ -506,7 +517,19 @@ where
             "INSERT INTO user_roles (id, user_id, role_id) VALUES ({id}, {user}, {role}) ON CONFLICT (user_id, role_id) DO NOTHING",
             vec![rustok_core::generate_id().into(), user_id.into(), role_id.into()],
         )
-        .await
+        .await?;
+        // Accept an existing membership but never an ignored insert that
+        // left the subject without the requested role.
+        let sql = match self.db.get_database_backend() {
+            DbBackend::Sqlite => "SELECT id FROM user_roles WHERE user_id = ?1 AND role_id = ?2",
+            _ => "SELECT id FROM user_roles WHERE user_id = $1 AND role_id = $2",
+        };
+        self.query_id(sql, vec![user_id.into(), role_id.into()])
+            .await?
+            .ok_or(RbacRoleAssignmentError::MissingPersistedRecord(
+                "user role assignment",
+            ))?;
+        Ok(())
     }
 
     async fn ensure_role_permission(
@@ -823,6 +846,76 @@ mod tests {
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn bootstrap_rejects_suppressed_membership_and_grant_effects() {
+        use super::*;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "CREATE TABLE users (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL);
+             CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, name TEXT, slug TEXT, description TEXT, is_system BOOLEAN, UNIQUE (tenant_id, slug));
+             CREATE TABLE permissions (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, resource TEXT, action TEXT, description TEXT, UNIQUE (tenant_id, resource, action));
+             CREATE TABLE user_roles (id BLOB PRIMARY KEY, user_id BLOB NOT NULL, role_id BLOB NOT NULL, UNIQUE (user_id, role_id));
+             CREATE TABLE role_permissions (id BLOB PRIMARY KEY, role_id BLOB NOT NULL, permission_id BLOB NOT NULL, UNIQUE (role_id, permission_id));
+             INSERT INTO users VALUES (X'{user}', X'{tenant}');",
+            user = user.simple(), tenant = tenant.simple(),
+        )).await.unwrap();
+        for (table, missing) in [
+            ("user_roles", "user role assignment"),
+            ("role_permissions", "exact role permission set"),
+        ] {
+            let tx = db.begin().await.unwrap();
+            tx.execute_unprepared(&format!(
+                "CREATE TRIGGER suppress_insert BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END;"
+            )).await.unwrap();
+            assert!(matches!(
+                RbacRoleAssignmentDbWriter::assign_role_on(&tx, tenant, user, UserRole::Manager).await,
+                Err(RbacRoleAssignmentError::MissingPersistedRecord(record)) if record == missing
+            ));
+            tx.rollback().await.unwrap();
+            assert!(
+                ConnectionRoleAssignmentWriter { db: &db }
+                    .find_role(tenant, "manager")
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+
+        let tx = db.begin().await.unwrap();
+        for _ in 0..2 {
+            RbacRoleAssignmentDbWriter::assign_role_on(&tx, tenant, user, UserRole::Manager)
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let tx = db.begin().await.unwrap();
+        let stale_id = Uuid::new_v4();
+        let link_id = Uuid::new_v4();
+        tx.execute_unprepared(&format!(
+            "INSERT INTO permissions VALUES (X'{stale}', X'{tenant}', 'unknown', 'manage', NULL);
+             INSERT INTO role_permissions SELECT X'{link}', id, X'{stale}' FROM roles WHERE slug = 'manager';
+             CREATE TRIGGER suppress_delete BEFORE DELETE ON role_permissions BEGIN SELECT RAISE(IGNORE); END;",
+            stale = stale_id.simple(), tenant = tenant.simple(), link = link_id.simple(),
+        )).await.unwrap();
+        assert!(matches!(
+            RbacRoleAssignmentDbWriter::assign_role_permissions_on(
+                &tx,
+                tenant,
+                user,
+                UserRole::Manager
+            )
+            .await,
+            Err(RbacRoleAssignmentError::MissingPersistedRecord(
+                "exact role permission set"
+            ))
+        ));
+        tx.rollback().await.unwrap();
     }
 
     #[tokio::test]

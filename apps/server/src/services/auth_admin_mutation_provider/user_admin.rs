@@ -24,10 +24,7 @@ use std::str::FromStr;
 use uuid::Uuid;
 
 use crate::auth::{AuthConfig, hash_password_async};
-use crate::models::{
-    auth_invite_consumptions, auth_invites, oauth_apps, oauth_tokens,
-    users,
-};
+use crate::models::{auth_invite_consumptions, auth_invites, oauth_apps, oauth_tokens, users};
 use crate::services::auth_invite::{
     InviteLookup, invite_token_hash, issuer_may_issue_invite, lock_active_auth_tenant,
     lock_invite_for_mutation, validate_invite_role_grant_on,
@@ -594,7 +591,8 @@ impl ServerAuthAdminMutationProvider {
         deadline: Option<DateTime<Utc>>,
     ) -> Result<(), AuthAdminMutationError> {
         credential_for_admin(context)?;
-        self.ensure_user_admin_credential_deadline(tx, deadline).await?;
+        self.ensure_user_admin_credential_deadline(tx, deadline)
+            .await?;
         // The clock/signer observation itself awaited the database. Check
         // the exact admitted credential again after that last await.
         credential_for_admin(context)?;
@@ -807,9 +805,11 @@ async fn revoke_active_sessions(
     user_id: Uuid,
     now: DateTime<Utc>,
 ) -> Result<(), AuthAdminMutationError> {
-    AuthLifecycleService::revoke_user_sessions_db_with_connection(db, tenant_id, user_id, None, now)
-        .await
-        .map_err(map_lifecycle_error)?;
+    AuthLifecycleService::revoke_user_sessions_db_with_connection(
+        db, tenant_id, user_id, None, now,
+    )
+    .await
+    .map_err(map_lifecycle_error)?;
     let _revoked_oauth_tokens =
         crate::services::oauth_token_service::revoke_user_delegated_tokens_in_tx(
             db, tenant_id, user_id, now,
@@ -1063,7 +1063,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .await?;
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
-            crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user").await.map_err(super::internal_admin_error)?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user")
+                .await
+                .map_err(super::internal_admin_error)?;
             return Ok(ServerAuthAdminMutationProvider::user_record(
                 user,
                 final_role,
@@ -1413,8 +1415,12 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             if password_changed || status_disables_user || email_changed {
                 revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
                 crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
-                    &tx, context.tenant_id, user.id,
-                ).await.map_err(super::internal_admin_error)?;
+                    &tx,
+                    context.tenant_id,
+                    user.id,
+                )
+                .await
+                .map_err(super::internal_admin_error)?;
             }
             if let (Some(locale), Some(values)) = (
                 prepared.locale.as_deref(),
@@ -1525,7 +1531,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
 
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
-            crate::services::auth_lifecycle::commit_auth_transaction(tx, "update_user").await.map_err(super::internal_admin_error)?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "update_user")
+                .await
+                .map_err(super::internal_admin_error)?;
             if let Some(durable_generation) = durable_generation {
                 publish_committed_user_invalidation(
                     &self.cache_service,
@@ -1601,8 +1609,12 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 .map_err(super::internal_admin_error)?;
             revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
             crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
-                &tx, context.tenant_id, user.id,
-            ).await.map_err(super::internal_admin_error)?;
+                &tx,
+                context.tenant_id,
+                user.id,
+            )
+            .await
+            .map_err(super::internal_admin_error)?;
             let durable_generation = match reserve_rbac_invalidation_generation(&tx).await {
                 Ok(generation) => generation,
                 Err(crate::error::Error::Database(error)) => {
@@ -1648,7 +1660,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             // Commit errors are never retried, including a lost commit response.
-            crate::services::auth_lifecycle::commit_auth_transaction(tx, "delete_user").await.map_err(super::internal_admin_error)?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "delete_user")
+                .await
+                .map_err(super::internal_admin_error)?;
             publish_committed_user_invalidation(
                 &self.cache_service,
                 context.tenant_id,
@@ -1853,7 +1867,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             invite_expiration_from_token(&self.auth_config, &token)?;
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
-            crate::services::auth_lifecycle::commit_auth_transaction(tx, "issue_user_invite").await.map_err(super::internal_admin_error)?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "issue_user_invite")
+                .await
+                .map_err(super::internal_admin_error)?;
 
             return Ok(IssuedUserInviteResult {
                 invite: invite_record(invite),
@@ -1983,7 +1999,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             if invite.revoked_at.is_some() {
                 self.ensure_admin_settlement(&tx, context, credential_deadline)
                     .await?;
-                crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_invite").await.map_err(super::internal_admin_error)?;
+                crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_invite")
+                    .await
+                    .map_err(super::internal_admin_error)?;
                 return Ok(invite_record(invite));
             }
 
@@ -2039,7 +2057,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .await?;
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
-            crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_invite").await.map_err(super::internal_admin_error)?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_invite")
+                .await
+                .map_err(super::internal_admin_error)?;
 
             return Ok(invite_record(updated));
         }
@@ -2705,7 +2725,11 @@ mod tests {
         .await
         .expect("invite");
         let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
-        let failing = Arc::new(FailingTransport(AtomicUsize::new(0), AtomicBool::new(true), AtomicBool::new(false)));
+        let failing = Arc::new(FailingTransport(
+            AtomicUsize::new(0),
+            AtomicBool::new(true),
+            AtomicBool::new(false),
+        ));
         runtime.shared_insert(failing.clone() as Arc<dyn EventTransport>);
         let provider = super::ServerAuthAdminMutationProvider::new(
             &runtime,
@@ -2770,11 +2794,18 @@ mod tests {
         failing.2.store(true, Ordering::SeqCst);
         let invalidated = with_rbac_request_scope(Some(scope()), async {
             provider.revoke_user_invite(&context, invite_id).await
-        }).await;
-        assert!(matches!(invalidated, Err(AuthAdminMutationError::Unauthorized)));
+        })
+        .await;
+        assert!(matches!(
+            invalidated,
+            Err(AuthAdminMutationError::Unauthorized)
+        ));
         assert_eq!(failing.0.load(Ordering::SeqCst), 2);
         let persisted = auth_invites::Entity::find_by_id(invite_id)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(persisted.revoked_at.is_none());
 
         // A fresh admitted retry emits one event; idempotent retries do not.

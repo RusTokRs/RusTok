@@ -905,7 +905,8 @@ impl OAuthAppService {
                 "OAuth authorization code expired before commit".to_string(),
             ));
         }
-        crate::services::auth_lifecycle::commit_auth_transaction(tx, "generate_authorization_code").await?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "generate_authorization_code")
+            .await?;
         // A committed code cannot be rolled back after acknowledgement.
         // Refuse publication if the clock fence closed or the code expired.
         rustok_auth::application_clock::check_local()?;
@@ -1041,7 +1042,8 @@ impl OAuthAppService {
             .await?;
         }
 
-        crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_token_by_hash_inner").await?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_token_by_hash_inner")
+            .await?;
         // Per RFC 7009: always succeed even if token not found.
         Ok(())
     }

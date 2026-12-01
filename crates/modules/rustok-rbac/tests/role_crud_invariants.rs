@@ -229,7 +229,10 @@ async fn rbac_navigation_hint_matches_read_admission_without_role_names() {
         let schema = test_schema(db.clone(), Uuid::new_v4(), Uuid::new_v4(), permissions);
         let response = schema.execute("{ rbacReadAllowed }").await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
-        assert_eq!(response.data.into_json().unwrap()["rbacReadAllowed"], expected);
+        assert_eq!(
+            response.data.into_json().unwrap()["rbacReadAllowed"],
+            expected
+        );
         let roles = schema.execute("{ roles { slug } }").await;
         assert_eq!(roles.errors.is_empty(), expected);
     }
@@ -1322,14 +1325,40 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
         .await;
     assert!(before.errors.is_empty(), "{:?}", before.errors);
     let before = before.data.into_json().unwrap();
-    let role = before["roles"].as_array().unwrap().iter()
-        .find(|role| role["slug"] == "content_editor").unwrap();
-    assert_eq!(role["permissions"], serde_json::json!(["blog_posts:create"]));
-    assert_eq!(role["inactivePermissions"], serde_json::json!(["blog_posts:create"]));
+    let role = before["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|role| role["slug"] == "content_editor")
+        .unwrap();
+    assert_eq!(
+        role["permissions"],
+        serde_json::json!(["blog_posts:create"])
+    );
+    assert_eq!(
+        role["inactivePermissions"],
+        serde_json::json!(["blog_posts:create"])
+    );
     let catalog = before["platformPermissions"].as_array().unwrap();
-    assert_eq!(catalog.iter().filter(|item| item["id"] == "blog_posts:create").count(), 1);
-    assert!(!catalog.iter().any(|item| item["id"] == "blog_posts: create "));
-    assert_eq!(catalog.iter().find(|item| item["id"] == "blog_posts:create").unwrap()["moduleStatus"], "disabled");
+    assert_eq!(
+        catalog
+            .iter()
+            .filter(|item| item["id"] == "blog_posts:create")
+            .count(),
+        1
+    );
+    assert!(
+        !catalog
+            .iter()
+            .any(|item| item["id"] == "blog_posts: create ")
+    );
+    assert_eq!(
+        catalog
+            .iter()
+            .find(|item| item["id"] == "blog_posts:create")
+            .unwrap()["moduleStatus"],
+        "disabled"
+    );
     assert!(catalog.iter().any(|item| item["id"] == "messages:manage"));
 
     let metadata = schema
@@ -1343,8 +1372,14 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
         .await;
     assert!(metadata.errors.is_empty(), "{:?}", metadata.errors);
     let metadata = metadata.data.into_json().unwrap();
-    assert_eq!(metadata["updateRole"]["role"]["permissions"], serde_json::json!(["blog_posts:create"]));
-    assert_eq!(metadata["updateRole"]["role"]["inactivePermissions"], serde_json::json!(["blog_posts:create"]));
+    assert_eq!(
+        metadata["updateRole"]["role"]["permissions"],
+        serde_json::json!(["blog_posts:create"])
+    );
+    assert_eq!(
+        metadata["updateRole"]["role"]["inactivePermissions"],
+        serde_json::json!(["blog_posts:create"])
+    );
 
     // 1. Saving with existing dormant grant + active grant succeeds, AND description can be cleared with null.
     let res = schema

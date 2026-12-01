@@ -224,7 +224,8 @@ async fn test_authorization_fingerprint_invariance_under_display_text_edits() {
 async fn test_permission_continuity_evaluates_approval_and_diff() {
     let db = setup_database().await;
     let expected_rbac_epoch = rustok_rbac::read_permission_invalidation_generation(&db)
-        .await.unwrap();
+        .await
+        .unwrap();
     let catalog = RbacArtifactPermissionCatalog::new(db);
 
     let pred = sample_permissions("mod");

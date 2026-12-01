@@ -251,9 +251,7 @@ impl ServerRuntimeContext {
         // credentials: do not log values or serialization diagnostics.
         let encode = |settings: &RustokSettings| {
             serde_json::to_value(settings).map_err(|_| {
-                crate::error::Error::Message(
-                    "Unable to compare runtime bootstrap settings".into(),
-                )
+                crate::error::Error::Message("Unable to compare runtime bootstrap settings".into())
             })
         };
         if encode(self.settings())? != encode(supplied)? {
@@ -268,9 +266,8 @@ impl ServerRuntimeContext {
         &self,
         supplied: serde_json::Value,
     ) -> crate::error::Result<Arc<serde_json::Value>> {
-        let snapshot = self.shared_get_or_insert_with(|| {
-            RouterSettingsSnapshot(Arc::new(supplied.clone()))
-        });
+        let snapshot =
+            self.shared_get_or_insert_with(|| RouterSettingsSnapshot(Arc::new(supplied.clone())));
         if snapshot.0.as_ref() != &supplied {
             return Err(crate::error::Error::BadRequest(
                 "Router settings snapshot does not match the runtime context".into(),
@@ -661,19 +658,30 @@ mod tests {
 
     #[test]
     fn runtime_settings_identity_and_snapshot_are_stable_across_clones() {
-        let ctx = ServerRuntimeContext::new(DatabaseConnection::default(), RustokSettings::default());
+        let ctx =
+            ServerRuntimeContext::new(DatabaseConnection::default(), RustokSettings::default());
         let clone = ctx.clone();
-        let other = ServerRuntimeContext::new(DatabaseConnection::default(), RustokSettings::default());
+        let other =
+            ServerRuntimeContext::new(DatabaseConnection::default(), RustokSettings::default());
         assert!(ctx.same_runtime(&clone));
         assert!(!ctx.same_runtime(&other));
-        assert!(std::sync::Arc::ptr_eq(&ctx.settings_arc(), &clone.settings_arc()));
+        assert!(std::sync::Arc::ptr_eq(
+            &ctx.settings_arc(),
+            &clone.settings_arc()
+        ));
 
-        let raw = serde_json::json!({"rustok": {"cors": {"allowed_origins": ["https://first.example"]}}});
+        let raw =
+            serde_json::json!({"rustok": {"cors": {"allowed_origins": ["https://first.example"]}}});
         let first = ctx.bind_router_settings_snapshot(raw.clone()).unwrap();
         let repeated = clone.bind_router_settings_snapshot(raw).unwrap();
         assert!(std::sync::Arc::ptr_eq(&first, &repeated));
-        let changed = serde_json::json!({"rustok": {"cors": {"allowed_origins": ["https://other.example"]}}});
-        assert!(clone.bind_router_settings_snapshot(changed.clone()).is_err());
+        let changed =
+            serde_json::json!({"rustok": {"cors": {"allowed_origins": ["https://other.example"]}}});
+        assert!(
+            clone
+                .bind_router_settings_snapshot(changed.clone())
+                .is_err()
+        );
         assert!(other.bind_router_settings_snapshot(changed).is_ok());
     }
 
@@ -687,7 +695,10 @@ mod tests {
         assert!(ctx.require_matching_settings(&changed).is_err());
         let mut changed = settings;
         changed.email.smtp.password = "sensitive-bootstrap-test-secret".into();
-        let error = ctx.require_matching_settings(&changed).unwrap_err().to_string();
+        let error = ctx
+            .require_matching_settings(&changed)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("do not match"));
         assert!(!error.contains("sensitive-bootstrap-test-secret"));
     }

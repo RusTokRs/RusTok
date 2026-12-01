@@ -479,13 +479,19 @@ mod tests {
                 let mut later = tokio::net::TcpStream::connect(addr)
                     .await
                     .expect("connect after shutdown signal");
-                later.write_all(request.as_bytes()).await.expect("late upgrade");
+                later
+                    .write_all(request.as_bytes())
+                    .await
+                    .expect("late upgrade");
                 let mut response = Vec::new();
                 while !response.ends_with(b"\r\n\r\n") {
                     response.push(later.read_u8().await.expect("late response"));
                     assert!(response.len() < 16 * 1024);
                 }
-                assert!(response.starts_with(b"HTTP/1.1 503"), "late upgrade must fail");
+                assert!(
+                    response.starts_with(b"HTTP/1.1 503"),
+                    "late upgrade must fail"
+                );
             }
         })
         .await

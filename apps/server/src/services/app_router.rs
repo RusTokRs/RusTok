@@ -458,13 +458,15 @@ pub fn compose_application_router(
     }
     let settings = middleware_runtime_ctx.settings_arc();
     if runtime.rate_limit_state.request_trust != settings.runtime.request_trust
-        || runtime.rate_limit_state.trusted_auth_dimensions != settings.rate_limit.trusted_auth_dimensions
+        || runtime.rate_limit_state.trusted_auth_dimensions
+            != settings.rate_limit.trusted_auth_dimensions
     {
         return Err(Error::BadRequest(
             "Router rate-limit policy does not match the runtime context".into(),
         ));
     }
-    let settings_snapshot = middleware_runtime_ctx.bind_router_settings_snapshot(settings_snapshot)?;
+    let settings_snapshot =
+        middleware_runtime_ctx.bind_router_settings_snapshot(settings_snapshot)?;
 
     // Observability and global registry boundaries are not tied to a particular
     // deployment profile. Install them before profile-specific middleware
@@ -862,12 +864,10 @@ mod tests {
         use std::sync::Arc;
 
         let settings = RustokSettings::default();
-        let ctx = ServerRuntimeContext::new(
-            sea_orm::DatabaseConnection::default(), settings.clone(),
-        );
-        let other = ServerRuntimeContext::new(
-            sea_orm::DatabaseConnection::default(), settings.clone(),
-        );
+        let ctx =
+            ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings.clone());
+        let other =
+            ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings.clone());
         let runtime = |trust_matches: bool| AppRuntimeBootstrap {
             deployment_surfaces: DeploymentSurfaceContract {
                 profile: rustok_build::DeploymentProfile::HeadlessApi,
@@ -875,9 +875,14 @@ mod tests {
                 embed_storefront: false,
             },
             registry: rustok_core::ModuleRegistry::new(),
-            graphql_schema: Arc::new(async_graphql::Schema::build(
-                Query::default(), Mutation::default(), Subscription::default(),
-            ).finish()),
+            graphql_schema: Arc::new(
+                async_graphql::Schema::build(
+                    Query::default(),
+                    Mutation::default(),
+                    Subscription::default(),
+                )
+                .finish(),
+            ),
             rate_limit_state: PathRateLimitMiddlewareState {
                 policies: Arc::new(Vec::new()),
                 auth_config: None,
@@ -891,17 +896,25 @@ mod tests {
         };
 
         let error = super::compose_application_router(
-            AxumRouter::new(), ctx.clone(),
+            AxumRouter::new(),
+            ctx.clone(),
             ServerAuthRuntime::without_auth(other),
-            serde_json::json!({}), runtime(true), &settings,
-        ).expect_err("foreign auth context must be rejected");
+            serde_json::json!({}),
+            runtime(true),
+            &settings,
+        )
+        .expect_err("foreign auth context must be rejected");
         assert!(error.to_string().contains("different runtime"));
 
         let error = super::compose_application_router(
-            AxumRouter::new(), ctx.clone(),
+            AxumRouter::new(),
+            ctx.clone(),
             ServerAuthRuntime::without_auth(ctx.clone()),
-            serde_json::json!({}), runtime(false), &settings,
-        ).expect_err("mismatched rate-limit policy must be rejected");
+            serde_json::json!({}),
+            runtime(false),
+            &settings,
+        )
+        .expect_err("mismatched rate-limit policy must be rejected");
         assert!(error.to_string().contains("rate-limit policy"));
         assert!(!ctx.shared_contains::<rustok_core::ModuleRegistry>());
     }

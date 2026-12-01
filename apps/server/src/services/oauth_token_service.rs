@@ -3911,23 +3911,41 @@ mod tests {
         db.execute_unprepared(
             "CREATE TRIGGER reject_code_invalidation BEFORE UPDATE OF used_at
              ON oauth_authorization_codes
-             BEGIN SELECT RAISE(ABORT, 'injected code invalidation failure'); END;"
-        ).await.expect("install failure trigger");
+             BEGIN SELECT RAISE(ABORT, 'injected code invalidation failure'); END;",
+        )
+        .await
+        .expect("install failure trigger");
         let tx = db.begin().await.expect("begin failing revocation");
-        assert!(super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
-            .await.is_err());
+        assert!(
+            super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
+                .await
+                .is_err()
+        );
         let staged = oauth_tokens::Entity::find_by_id(token_id)
-            .one(&tx).await.unwrap().unwrap();
-        assert!(staged.revoked_at.is_some(), "token update preceded the failed code update");
+            .one(&tx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            staged.revoked_at.is_some(),
+            "token update preceded the failed code update"
+        );
         tx.rollback().await.expect("rollback failed revocation");
         let token = oauth_tokens::Entity::find_by_id(token_id)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let code = oauth_codes::Entity::find_by_id(code_id)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(token.revoked_at.is_none());
         assert!(code.used_at.is_none());
         db.execute_unprepared("DROP TRIGGER reject_code_invalidation")
-            .await.expect("remove failure trigger");
+            .await
+            .expect("remove failure trigger");
 
         let tx = db.begin().await.expect("begin revocation");
         let revoked = super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)

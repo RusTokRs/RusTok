@@ -350,7 +350,10 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].permission, "catalog:read");
         assert_eq!(rows[0].roles, vec!["Admin".to_string()]);
-        let dormant = rows.iter().find(|row| row.permission == "users:create").unwrap();
+        let dormant = rows
+            .iter()
+            .find(|row| row.permission == "users:create")
+            .unwrap();
         assert!(dormant.inactive);
         assert_eq!(dormant.roles, vec!["Admin".to_string()]);
 

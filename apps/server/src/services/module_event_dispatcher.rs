@@ -1074,7 +1074,10 @@ mod tests {
             let selected = runtime_ctx
                 .shared_get::<rustok_profiles::ProfileMediaPublicImageProvider>()
                 .expect("the same provider must be published for host consumers");
-            assert!(std::sync::Arc::ptr_eq(&from_extensions.port(), &selected.port()));
+            assert!(std::sync::Arc::ptr_eq(
+                &from_extensions.port(),
+                &selected.port()
+            ));
         }
 
         assert!(extensions.contains::<rustok_auth::AuthLifecycleRuntime>());

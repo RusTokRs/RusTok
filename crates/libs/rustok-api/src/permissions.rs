@@ -683,7 +683,10 @@ mod tests {
         assert_eq!(unique.len(), Permission::CATALOG.len());
         assert!(!unique.is_empty());
         for permission in Permission::CATALOG {
-            assert_eq!(permission.to_string().parse::<Permission>().unwrap(), *permission);
+            assert_eq!(
+                permission.to_string().parse::<Permission>().unwrap(),
+                *permission
+            );
         }
         assert!(unique.contains(&Permission::MESSAGES_MANAGE));
         assert!(unique.contains(&Permission::AI_TASKS_TEXT_MANAGE));

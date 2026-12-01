@@ -2338,8 +2338,13 @@ impl SeaOrmArtifactInstallationStore {
         })?;
         acquire_artifact_serving_locks(&transaction, &request.scope, &slug).await?;
         let candidate_permission_registration = require_activation_permission_registration(
-            &transaction, backend, request.installation_id, &request.scope, &candidate_descriptor,
-        ).await?;
+            &transaction,
+            backend,
+            request.installation_id,
+            &request.scope,
+            &candidate_descriptor,
+        )
+        .await?;
         // A governed activation retains the epoch from before the first
         // serving-domain write through the selection/checkpoint commit.
         let governed_security_registry = if governed.is_some() {
@@ -3941,8 +3946,13 @@ impl SeaOrmArtifactInstallationStore {
             )
         })?;
         let target_permission_registration = require_activation_permission_registration(
-            &transaction, backend, target_installation_id, &request.scope, &target_descriptor,
-        ).await?;
+            &transaction,
+            backend,
+            target_installation_id,
+            &request.scope,
+            &target_descriptor,
+        )
+        .await?;
         assert_artifact_ui_contributions_available(
             &transaction,
             &request.scope,
@@ -5712,13 +5722,16 @@ async fn require_activation_permission_registration(
 ) -> Result<ArtifactPermissionRegistrationStatus, ModuleInstallationError> {
     let facts = stored_admission_permission_facts(transaction, backend, installation_id, scope)
         .await?
-        .ok_or_else(|| ModuleInstallationError::AdmissionRevisionConflict(
-            "permission registration evidence is absent for the serving target".into(),
-        ))?;
+        .ok_or_else(|| {
+            ModuleInstallationError::AdmissionRevisionConflict(
+                "permission registration evidence is absent for the serving target".into(),
+            )
+        })?;
     if &facts.descriptor != descriptor
         || !(facts.permission_registration == ArtifactPermissionRegistrationStatus::Registered
             || (descriptor.permissions.is_empty()
-                && facts.permission_registration == ArtifactPermissionRegistrationStatus::NotRequired))
+                && facts.permission_registration
+                    == ArtifactPermissionRegistrationStatus::NotRequired))
     {
         return Err(ModuleInstallationError::AdmissionRevisionConflict(
             "serving target requires completed artifact permission registration".into(),
@@ -5846,7 +5859,8 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
             ArtifactPermissionRegistrationStatus::Registered => {}
             ArtifactPermissionRegistrationStatus::Pending
             | ArtifactPermissionRegistrationStatus::NotRequired => {
-                if facts.permission_registration == ArtifactPermissionRegistrationStatus::NotRequired
+                if facts.permission_registration
+                    == ArtifactPermissionRegistrationStatus::NotRequired
                     && !facts.descriptor.permissions.is_empty()
                 {
                     return Err(ModuleInstallationError::Store(
@@ -5879,17 +5893,23 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
                     // A concurrent exact replay may have committed the same
                     // acknowledgement. Accept only the same scoped descriptor.
                     let current = stored_admission_permission_facts(
-                        &transaction, backend, installation_id, scope,
-                    ).await?;
+                        &transaction,
+                        backend,
+                        installation_id,
+                        scope,
+                    )
+                    .await?;
                     if !current.is_some_and(|current| {
-                        current.permission_registration == ArtifactPermissionRegistrationStatus::Registered
+                        current.permission_registration
+                            == ArtifactPermissionRegistrationStatus::Registered
                             && current.descriptor == facts.descriptor
                             && current.registry == facts.registry
                             && current.repository == facts.repository
                             && current.manifest_digest == facts.manifest_digest
                     }) {
                         return Err(ModuleInstallationError::Store(
-                            "artifact permission registration state changed before completion".into(),
+                            "artifact permission registration state changed before completion"
+                                .into(),
                         ));
                     }
                 }
@@ -10436,10 +10456,17 @@ mod tests {
             trust_policy(),
             registrar.clone(),
         );
-        let result = installer.admit(admission_command(
-            reference, ModuleInstallationScope::Platform,
-        )).await.unwrap();
-        assert_eq!(result.permission_registration, ArtifactPermissionRegistrationStatus::Registered);
+        let result = installer
+            .admit(admission_command(
+                reference,
+                ModuleInstallationScope::Platform,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            result.permission_registration,
+            ArtifactPermissionRegistrationStatus::Registered
+        );
         let admissions = registrar.admissions.lock().unwrap();
         assert_eq!(admissions.len(), 1);
         assert!(admissions[0].permissions.is_empty());
@@ -10687,7 +10714,10 @@ mod tests {
             1
         );
 
-        store.activate_artifact(activation).await.expect("registered artifact activates");
+        store
+            .activate_artifact(activation)
+            .await
+            .expect("registered artifact activates");
         let replayed_again = ModuleInstaller::new(
             UnavailableRegistry,
             store,
@@ -12339,8 +12369,13 @@ mod tests {
             Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
                 if reason == "serving target requires completed artifact permission registration"
         ));
-        store.mark_permission_registration_complete(predecessor.installation_id, &ModuleInstallationScope::Platform)
-            .await.unwrap();
+        store
+            .mark_permission_registration_complete(
+                predecessor.installation_id,
+                &ModuleInstallationScope::Platform,
+            )
+            .await
+            .unwrap();
 
         let result = store
             .rollback_artifact(request.clone())

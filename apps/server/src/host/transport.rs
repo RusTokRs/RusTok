@@ -141,12 +141,16 @@ impl StreamTasks {
     async fn next_finished(&self) -> std::result::Result<(), JoinError> {
         loop {
             let result = poll_fn(|cx| {
-                let mut guard = self.tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut guard = self
+                    .tasks
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 match guard.as_mut() {
                     Some(tasks) => tasks.poll_join_next(cx),
                     None => Poll::Ready(None),
                 }
-            }).await;
+            })
+            .await;
             if let Some(result) = result {
                 return result;
             }
@@ -156,8 +160,11 @@ impl StreamTasks {
     }
 
     fn close_and_take(&self) -> JoinSet<()> {
-        self.tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take().unwrap_or_default()
+        self.tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .unwrap_or_default()
     }
 }
 
@@ -282,12 +289,16 @@ async fn drain_transport(
     grace: Duration,
 ) {
     let deadline = Instant::now() + grace;
-    let connection_timeout = tokio::time::timeout_at(
-        deadline,
-        drain_connections(connections, registry, failures),
-    ).await.is_err();
+    let connection_timeout =
+        tokio::time::timeout_at(deadline, drain_connections(connections, registry, failures))
+            .await
+            .is_err();
     if connection_timeout {
-        tracing::error!(failure_code = "http_connection_drain_timeout", pending = connections.len(), "HTTP connection drain expired; aborting remaining tasks");
+        tracing::error!(
+            failure_code = "http_connection_drain_timeout",
+            pending = connections.len(),
+            "HTTP connection drain expired; aborting remaining tasks"
+        );
         failures.record("HTTP connection drain deadline expired");
         connections.abort_all();
     }
@@ -300,10 +311,17 @@ async fn drain_transport(
         if tokio::time::timeout_at(
             deadline,
             join_tasks(connections, &mut streams, failures, false),
-        ).await.is_ok() {
+        )
+        .await
+        .is_ok()
+        {
             return;
         }
-        tracing::error!(failure_code = "http_stream_drain_timeout", pending = streams.len(), "HTTP executor task drain expired; aborting remaining tasks");
+        tracing::error!(
+            failure_code = "http_stream_drain_timeout",
+            pending = streams.len(),
+            "HTTP executor task drain expired; aborting remaining tasks"
+        );
         failures.record("HTTP stream drain deadline expired");
     }
 
@@ -314,8 +332,14 @@ async fn drain_transport(
     if tokio::time::timeout(
         ABORT_JOIN_GRACE,
         join_tasks(connections, &mut streams, failures, true),
-    ).await.is_err() {
-        tracing::error!(failure_code = "http_transport_abort_join_timeout", "HTTP tasks did not finish within abort-join grace");
+    )
+    .await
+    .is_err()
+    {
+        tracing::error!(
+            failure_code = "http_transport_abort_join_timeout",
+            "HTTP tasks did not finish within abort-join grace"
+        );
         failures.record("HTTP transport abort-join deadline expired");
     }
 }
@@ -449,7 +473,13 @@ pub(super) async fn serve(
     // existing connections before draining them.
     drop(listener);
     shutdown.begin().await;
-    drain_transport(&mut connections, &registry, &mut failures, policy.shutdown_grace).await;
+    drain_transport(
+        &mut connections,
+        &registry,
+        &mut failures,
+        policy.shutdown_grace,
+    )
+    .await;
     failures.result()
 }
 
@@ -482,13 +512,26 @@ mod tests {
         let registry = Arc::new(StreamTasks::new());
         let executor = ScopedExecutor(Arc::downgrade(&registry));
         let mut completion = Box::pin(registry.next_finished());
-        assert!(tokio::time::timeout(Duration::from_millis(10), completion.as_mut()).await.is_err());
-        executor.execute(async { panic!("test executor task failure"); });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), completion.as_mut())
+                .await
+                .is_err()
+        );
+        executor.execute(async {
+            panic!("test executor task failure");
+        });
         let result = tokio::time::timeout(Duration::from_secs(1), completion)
-            .await.expect("executor completion wakes the owner");
+            .await
+            .expect("executor completion wakes the owner");
         let mut failures = TransportFailures::default();
         failures.observe_task(STREAM_TASK_FAILURE, result, false);
-        assert!(failures.result().unwrap_err().to_string().contains(STREAM_TASK_FAILURE));
+        assert!(
+            failures
+                .result()
+                .unwrap_err()
+                .to_string()
+                .contains(STREAM_TASK_FAILURE)
+        );
         assert!(registry.close_and_take().is_empty());
     }
 
@@ -513,8 +556,14 @@ mod tests {
             &mut failures,
             Duration::from_secs(2),
         ));
-        assert!(tokio::time::timeout(Duration::from_millis(10), drain.as_mut()).await.is_err());
-        release_tx.send(()).expect("executor work must still be owned");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), drain.as_mut())
+                .await
+                .is_err()
+        );
+        release_tx
+            .send(())
+            .expect("executor work must still be owned");
         drain.await;
         finished_rx.await.expect("executor work completed normally");
         failures.result().expect("residual work drained cleanly");
@@ -527,8 +576,20 @@ mod tests {
         executor.execute(std::future::pending::<()>());
         let mut connections = JoinSet::new();
         let mut failures = TransportFailures::default();
-        drain_transport(&mut connections, &registry, &mut failures, Duration::from_millis(10)).await;
-        assert!(failures.result().unwrap_err().to_string().contains("stream drain deadline"));
+        drain_transport(
+            &mut connections,
+            &registry,
+            &mut failures,
+            Duration::from_millis(10),
+        )
+        .await;
+        assert!(
+            failures
+                .result()
+                .unwrap_err()
+                .to_string()
+                .contains("stream drain deadline")
+        );
     }
 
     #[tokio::test]
@@ -539,8 +600,20 @@ mod tests {
         let mut connections = JoinSet::new();
         let mut failures = TransportFailures::default();
         failures.record(CONNECTION_TASK_FAILURE);
-        drain_transport(&mut connections, &registry, &mut failures, Duration::from_millis(10)).await;
-        assert!(failures.result().unwrap_err().to_string().contains(CONNECTION_TASK_FAILURE));
+        drain_transport(
+            &mut connections,
+            &registry,
+            &mut failures,
+            Duration::from_millis(10),
+        )
+        .await;
+        assert!(
+            failures
+                .result()
+                .unwrap_err()
+                .to_string()
+                .contains(CONNECTION_TASK_FAILURE)
+        );
     }
 
     async fn panic_handler() -> &'static str {
@@ -563,10 +636,15 @@ mod tests {
             },
         ));
         let mut client = TcpStream::connect(address).await.unwrap();
-        client.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
         let error = tokio::time::timeout(Duration::from_secs(5), task)
-            .await.expect("transport stops without an OS signal")
-            .expect("transport owner joins").unwrap_err();
+            .await
+            .expect("transport stops without an OS signal")
+            .expect("transport owner joins")
+            .unwrap_err();
         assert!(error.to_string().contains(CONNECTION_TASK_FAILURE));
         assert!(stop.is_stopping());
     }
@@ -590,15 +668,20 @@ mod tests {
         let (mut sender, connection) = hyper::client::conn::http2::handshake(
             hyper_util::rt::TokioExecutor::new(),
             TokioIo::new(client),
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let driver = tokio::spawn(connection);
         let request = hyper::Request::builder()
             .uri("http://localhost/")
-            .body(Body::empty()).unwrap();
+            .body(Body::empty())
+            .unwrap();
         let request_task = tokio::spawn(async move { sender.send_request(request).await });
         let error = tokio::time::timeout(Duration::from_secs(5), task)
-            .await.expect("executor failure stops transport without another stream")
-            .expect("transport owner joins").unwrap_err();
+            .await
+            .expect("executor failure stops transport without another stream")
+            .expect("transport owner joins")
+            .unwrap_err();
         assert!(error.to_string().contains(STREAM_TASK_FAILURE));
         assert!(stop.is_stopping());
         request_task.abort();

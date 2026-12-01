@@ -4,7 +4,10 @@ use anyhow::{Context, Result, anyhow, bail};
 use rustok_core::events::{EventTransport, ReliabilityLevel};
 use rustok_events::{ContractEventEnvelope, EventEnvelope};
 use rustok_iggy::{IggyConfig, IggyMode, IggyTransport};
-use rustok_outbox::{BrokerOnlyRecoveryTransport, OutboxRelay, RelayConfig, SysEvents, entity, publish_primary_with_checkpoint};
+use rustok_outbox::{
+    BrokerOnlyRecoveryTransport, OutboxRelay, RelayConfig, SysEvents, entity,
+    publish_primary_with_checkpoint,
+};
 use rustok_telemetry::{LogFormat, TelemetryConfig};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection, EntityTrait, QuerySelect};
 use url::Url;
@@ -51,8 +54,15 @@ impl EventTransport for StandaloneIggyDelivery {
 #[async_trait::async_trait]
 impl BrokerOnlyRecoveryTransport for StandaloneIggyDelivery {
     async fn verify_recovery_route(&self, route: &str) -> rustok_core::Result<()> {
-        if route != format!("standalone-iggy:{}", self.broker.admitted_route_fingerprint()) {
-            return Err(rustok_core::Error::Validation("outbox broker recovery route mismatch".into()));
+        if route
+            != format!(
+                "standalone-iggy:{}",
+                self.broker.admitted_route_fingerprint()
+            )
+        {
+            return Err(rustok_core::Error::Validation(
+                "outbox broker recovery route mismatch".into(),
+            ));
         }
         self.broker.verify_admitted_route().await?;
         Ok(())
@@ -219,7 +229,7 @@ async fn run_until_shutdown(relay: &OutboxRelay) -> Result<()> {
             _ = tokio::time::sleep(delay) => {}
         }
         // Complete the current bounded batch before accepting shutdown.
-        delay = match relay.process_pending_once(None).await {
+        let minimum = match relay.process_pending_once(None).await {
             Ok(0) => Duration::from_millis(100),
             Ok(_) => Duration::ZERO,
             Err(error) => {
@@ -227,6 +237,7 @@ async fn run_until_shutdown(relay: &OutboxRelay) -> Result<()> {
                 Duration::from_secs(1)
             }
         };
+        delay = OutboxRelay::next_poll_delay(minimum);
     }
 }
 

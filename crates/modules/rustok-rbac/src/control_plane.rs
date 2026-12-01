@@ -49,7 +49,10 @@ pub fn require_direct_control_plane_user(
 
 /// Shared read gate; callers separately admit a direct tenant-matching principal.
 pub fn has_control_plane_read_permission(permissions: &[Permission]) -> bool {
-    has_any_effective_permission(permissions, &[Permission::SETTINGS_READ, Permission::USERS_READ])
+    has_any_effective_permission(
+        permissions,
+        &[Permission::SETTINGS_READ, Permission::USERS_READ],
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,7 +114,9 @@ pub async fn load_tenant_permission_catalog_on<C: ConnectionTrait>(
     availability: Option<&PermissionAvailability>,
 ) -> Result<Vec<TenantPermissionCatalogRecord>, sea_orm::DbErr> {
     if tenant_id.is_nil() {
-        return Err(sea_orm::DbErr::Custom("tenant_id must not be nil when loading RBAC permission catalog".to_string()));
+        return Err(sea_orm::DbErr::Custom(
+            "tenant_id must not be nil when loading RBAC permission catalog".to_string(),
+        ));
     }
     let availability_fields = |perm_id: &str| -> (Option<String>, String) {
         match availability {
@@ -162,17 +167,14 @@ pub async fn load_tenant_permission_catalog_on<C: ConnectionTrait>(
             let resource = permission.resource.to_string();
             let action = permission.action.to_string();
             let permission_id = permission.to_string();
-            let stored_resource: String = row
-                .try_get("", "resource")?;
-            let stored_action: String = row
-                .try_get("", "action")?;
+            let stored_resource: String = row.try_get("", "resource")?;
+            let stored_action: String = row.try_get("", "action")?;
             // Prefer canonical metadata when stored spellings collide.
             let first = overlaid.insert(permission_id.clone());
             if !first && (stored_resource != resource || stored_action != action) {
                 continue;
             }
-            let description: Option<String> = row
-                .try_get("", "description")?;
+            let description: Option<String> = row.try_get("", "description")?;
             let (module_slug, module_status) = availability_fields(&permission_id);
             permissions_map.insert(
                 permission_id.clone(),
@@ -273,7 +275,9 @@ pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
             }
         };
         if row.try_get::<Option<Uuid>>("", "permission_id")?.is_some() {
-            record.permissions.push(decode_permission(&row)?.to_string());
+            record
+                .permissions
+                .push(decode_permission(&row)?.to_string());
         }
     }
 
@@ -314,11 +318,18 @@ mod tests {
 
     #[test]
     fn read_admission_accepts_either_read_or_its_manage_grant() {
-        for permission in [Permission::SETTINGS_READ, Permission::USERS_READ, Permission::SETTINGS_MANAGE, Permission::USERS_MANAGE] {
+        for permission in [
+            Permission::SETTINGS_READ,
+            Permission::USERS_READ,
+            Permission::SETTINGS_MANAGE,
+            Permission::USERS_MANAGE,
+        ] {
             assert!(has_control_plane_read_permission(&[permission]));
         }
         assert!(!has_control_plane_read_permission(&[]));
-        assert!(!has_control_plane_read_permission(&[Permission::POSTS_MANAGE]));
+        assert!(!has_control_plane_read_permission(&[
+            Permission::POSTS_MANAGE
+        ]));
     }
 
     #[test]

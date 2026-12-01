@@ -92,10 +92,22 @@ mod tests {
             .collect();
         assert_eq!(published, expected);
         for role in catalog.roles(tenant_id) {
-            assert!(role.permission_slugs.iter().all(|slug| published.contains(slug)));
+            assert!(
+                role.permission_slugs
+                    .iter()
+                    .all(|slug| published.contains(slug))
+            );
         }
-        assert!(catalog.validate_assignment(tenant_id, &[], &["users:create".to_string()]).is_ok());
-        assert!(catalog.validate_assignment(tenant_id, &[], &["messages:run".to_string()]).is_err());
+        assert!(
+            catalog
+                .validate_assignment(tenant_id, &[], &["users:create".to_string()])
+                .is_ok()
+        );
+        assert!(
+            catalog
+                .validate_assignment(tenant_id, &[], &["messages:run".to_string()])
+                .is_err()
+        );
     }
 
     #[test]

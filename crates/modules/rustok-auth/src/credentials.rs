@@ -68,7 +68,9 @@ impl CredentialWorkBudget {
         if let Ok(permit) = self.try_reserve() {
             return Ok(permit);
         }
-        let _waiting = self.waiting.try_acquire()
+        let _waiting = self
+            .waiting
+            .try_acquire()
             .map_err(|_| AuthError::CredentialWorkUnavailable)?;
         tokio::time::timeout(self.wait_timeout, Arc::clone(&self.running).acquire_owned())
             .await
@@ -157,7 +159,9 @@ pub async fn hash_password_async(password: String) -> Result<String> {
     if password.is_empty() || password.len() > MAX_PASSWORD_LENGTH_BYTES {
         return Err(AuthError::PasswordHashFailed);
     }
-    CREDENTIAL_WORK.run(move || hash_password_admitted(&password)).await
+    CREDENTIAL_WORK
+        .run(move || hash_password_admitted(&password))
+        .await
 }
 
 fn hash_password_admitted(password: &str) -> Result<String> {
@@ -175,8 +179,10 @@ fn parse_bounded_password_hash(password_hash: &str) -> Option<(PasswordHash, Par
         return None;
     }
     let parsed = PasswordHash::new(password_hash).ok()?;
-    if !matches!(parsed.algorithm.as_str(), "argon2id" | "argon2i" | "argon2d")
-        || !matches!(parsed.version, None | Some(0x10 | 0x13))
+    if !matches!(
+        parsed.algorithm.as_str(),
+        "argon2id" | "argon2i" | "argon2d"
+    ) || !matches!(parsed.version, None | Some(0x10 | 0x13))
         || parsed.salt.is_none()
         || parsed.hash.is_none()
     {
@@ -211,14 +217,16 @@ pub async fn verify_password_async(password: String, password_hash: String) -> R
     {
         return Ok(false);
     }
-    CREDENTIAL_WORK.run(move || {
-        // The owned PHC is unchanged since admission; reparse inside the
-        // closure rather than carrying a borrowed representation across it.
-        let Some((parsed, _)) = parse_bounded_password_hash(&password_hash) else {
-            return Ok(false);
-        };
-        Ok(verify_password_admitted(&password, &parsed))
-    }).await
+    CREDENTIAL_WORK
+        .run(move || {
+            // The owned PHC is unchanged since admission; reparse inside the
+            // closure rather than carrying a borrowed representation across it.
+            let Some((parsed, _)) = parse_bounded_password_hash(&password_hash) else {
+                return Ok(false);
+            };
+            Ok(verify_password_admitted(&password, &parsed))
+        })
+        .await
 }
 
 fn verify_password_admitted(password: &str, parsed: &PasswordHash) -> bool {
@@ -278,7 +286,10 @@ mod tests {
     async fn credential_admission_bounds_waiters_and_releases_cancelled_or_expired_waits() {
         let budget = CredentialWorkBudget::new(1, 1, Duration::from_secs(2));
         let running = budget.try_reserve().unwrap();
-        assert!(matches!(budget.try_reserve(), Err(AuthError::CredentialWorkUnavailable)));
+        assert!(matches!(
+            budget.try_reserve(),
+            Err(AuthError::CredentialWorkUnavailable)
+        ));
 
         let mut queued = Box::pin(budget.reserve());
         tokio::select! {
@@ -287,11 +298,17 @@ mod tests {
             _ = tokio::task::yield_now() => {}
         }
         assert_eq!(budget.waiting.available_permits(), 0);
-        assert!(matches!(budget.reserve().await, Err(AuthError::CredentialWorkUnavailable)));
+        assert!(matches!(
+            budget.reserve().await,
+            Err(AuthError::CredentialWorkUnavailable)
+        ));
         drop(queued);
         assert_eq!(budget.waiting.available_permits(), 1);
 
-        assert!(matches!(budget.reserve().await, Err(AuthError::CredentialWorkUnavailable)));
+        assert!(matches!(
+            budget.reserve().await,
+            Err(AuthError::CredentialWorkUnavailable)
+        ));
         assert_eq!(budget.waiting.available_permits(), 1);
         drop(running);
         assert!(budget.reserve().await.is_ok());
@@ -304,16 +321,23 @@ mod tests {
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let worker_budget = Arc::clone(&budget);
         let request = tokio::spawn(async move {
-            worker_budget.run(move || {
-                started_tx.send(()).expect("request must observe worker start");
-                release_rx.recv().expect("release blocking worker");
-                Ok(())
-            }).await
+            worker_budget
+                .run(move || {
+                    started_tx
+                        .send(())
+                        .expect("request must observe worker start");
+                    release_rx.recv().expect("release blocking worker");
+                    Ok(())
+                })
+                .await
         });
         started_rx.await.expect("blocking worker started");
         request.abort();
         assert!(request.await.unwrap_err().is_cancelled());
-        assert!(matches!(budget.try_reserve(), Err(AuthError::CredentialWorkUnavailable)));
+        assert!(matches!(
+            budget.try_reserve(),
+            Err(AuthError::CredentialWorkUnavailable)
+        ));
         release_tx.send(()).unwrap();
         let released = budget.reserve().await.expect("worker released its slot");
         assert_eq!(budget.running.available_permits(), 0);
@@ -324,7 +348,9 @@ mod tests {
     #[tokio::test]
     async fn credential_worker_failure_releases_admission() {
         let budget = CredentialWorkBudget::new(1, 1, Duration::from_secs(2));
-        let failure = budget.run(|| -> Result<()> { panic!("fixture worker panic") }).await;
+        let failure = budget
+            .run(|| -> Result<()> { panic!("fixture worker panic") })
+            .await;
         assert!(matches!(failure, Err(AuthError::Internal(_))));
         assert!(budget.try_reserve().is_ok());
     }
@@ -475,7 +501,11 @@ mod tests {
         for (m, t, p) in [
             (64 * 1024, 4, 4),
             (32 * 1024, 6, 1),
-            (Params::DEFAULT_M_COST, Params::DEFAULT_T_COST, Params::DEFAULT_P_COST),
+            (
+                Params::DEFAULT_M_COST,
+                Params::DEFAULT_T_COST,
+                Params::DEFAULT_P_COST,
+            ),
         ] {
             assert!(parse_bounded_password_hash(&cost_fixture(m, t, p)).is_some());
         }
@@ -489,7 +519,10 @@ mod tests {
             (8, u32::MAX, 1),
         ] {
             let hash = cost_fixture(m, t, p);
-            assert!(PasswordHash::new(&hash).is_ok(), "fixture must be valid PHC");
+            assert!(
+                PasswordHash::new(&hash).is_ok(),
+                "fixture must be valid PHC"
+            );
             assert!(parse_bounded_password_hash(&hash).is_none());
             assert!(password_hash_needs_rehash(&hash));
         }
@@ -506,7 +539,12 @@ mod tests {
         let unsupported_algorithm = cost_fixture(8, 1, 1).replace("argon2id", "other");
         let oversized = "x".repeat(MAX_PASSWORD_HASH_LENGTH_BYTES + 1);
 
-        for hash in [missing_digest, &unsupported_version, &unsupported_algorithm, &oversized] {
+        for hash in [
+            missing_digest,
+            &unsupported_version,
+            &unsupported_algorithm,
+            &oversized,
+        ] {
             assert!(parse_bounded_password_hash(hash).is_none());
             assert!(!verify_password("candidate", hash).unwrap());
             assert!(password_hash_needs_rehash(hash));

@@ -301,7 +301,9 @@ pub fn hash_password(password: &str) -> Result<String> {
 }
 
 pub async fn hash_password_async(password: String) -> Result<String> {
-    rustok_auth::hash_password_async(password).await.map_err(auth_err)
+    rustok_auth::hash_password_async(password)
+        .await
+        .map_err(auth_err)
 }
 
 pub fn verify_password(password: &str, password_hash: &str) -> Result<bool> {
@@ -309,7 +311,9 @@ pub fn verify_password(password: &str, password_hash: &str) -> Result<bool> {
 }
 
 pub async fn verify_password_async(password: String, password_hash: String) -> Result<bool> {
-    rustok_auth::verify_password_async(password, password_hash).await.map_err(auth_err)
+    rustok_auth::verify_password_async(password, password_hash)
+        .await
+        .map_err(auth_err)
 }
 
 pub fn generate_refresh_token() -> Result<String> {
@@ -381,7 +385,9 @@ pub fn auth_err(err: AuthError) -> Error {
         AuthError::CredentialWorkUnavailable => rustok_web::HttpError::service_unavailable(
             CREDENTIAL_WORK_UNAVAILABLE_CODE,
             "Credential processing is temporarily unavailable",
-        ).with_retry_after(1).into(),
+        )
+        .with_retry_after(1)
+        .into(),
         AuthError::TokenEncodingFailed
         | AuthError::PasswordHashFailed
         | AuthError::RefreshTokenGenerationFailed => Error::Message(format!("auth error: {err}")),
@@ -405,7 +411,9 @@ mod tests {
     fn credential_overload_is_not_an_authentication_failure() {
         let error = auth_err(AuthError::CredentialWorkUnavailable);
         assert!(is_credential_work_unavailable(&error));
-        assert!(!is_credential_work_unavailable(&auth_err(AuthError::InvalidCredentials)));
+        assert!(!is_credential_work_unavailable(&auth_err(
+            AuthError::InvalidCredentials
+        )));
     }
 
     fn mac_root() -> String {

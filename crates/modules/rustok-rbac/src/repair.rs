@@ -226,38 +226,35 @@ where
         }
     }
 
-    let mut role_changed = !stale_permission_ids.is_empty() || role_id.is_none();
-    report.role_permission_links_removed = report
-        .role_permission_links_removed
-        .saturating_add(stale_permission_ids.len() as u64);
-
+    let mut role_changed = role_id.is_none();
     if apply && let Some(role_id) = role_id {
         for permission_id in stale_permission_ids {
-            delete_role_permission(db, role_id, permission_id).await?;
+            let removed = delete_role_permission(db, role_id, permission_id).await?;
+            role_changed |= removed != 0;
+            report.role_permission_links_removed =
+                report.role_permission_links_removed.saturating_add(removed);
         }
+    } else {
+        report.role_permission_links_removed = report
+            .role_permission_links_removed
+            .saturating_add(stale_permission_ids.len() as u64);
     }
 
     let mut tenant_permissions = load_tenant_permissions(db, tenant_id).await?;
-    for (resource, action) in expected_permissions {
+    for (resource, action) in expected_permissions.iter().cloned() {
         if existing_by_key.contains_key(&(resource.clone(), action.clone())) {
             continue;
         }
-        role_changed = true;
         let existing_permission_id = tenant_permissions
             .get(&(resource.clone(), action.clone()))
             .copied();
-        if existing_permission_id.is_none()
-            && planned_permissions.insert((tenant_id, resource.clone(), action.clone()))
-        {
-            report.permissions_created = report.permissions_created.saturating_add(1);
-        }
-        report.role_permission_links_added = report.role_permission_links_added.saturating_add(1);
 
         if apply {
             let permission_id = match existing_permission_id {
                 Some(permission_id) => permission_id,
                 None => {
-                    create_permission(db, tenant_id, &resource, &action).await?;
+                    let created = create_permission(db, tenant_id, &resource, &action).await?;
+                    report.permissions_created = report.permissions_created.saturating_add(created);
                     let permission_id = find_permission(db, tenant_id, &resource, &action)
                         .await?
                         .ok_or_else(|| {
@@ -275,7 +272,39 @@ where
                     "system role repair has no persisted role id".to_string(),
                 )
             })?;
-            create_role_permission(db, role_id, permission_id).await?;
+            let added = create_role_permission(db, role_id, permission_id).await?;
+            report.role_permission_links_added =
+                report.role_permission_links_added.saturating_add(added);
+            role_changed |= added != 0;
+        } else {
+            // Dry run predicts missing rows; only apply counts actual DML.
+            if existing_permission_id.is_none()
+                && planned_permissions.insert((tenant_id, resource.clone(), action.clone()))
+            {
+                report.permissions_created = report.permissions_created.saturating_add(1);
+            }
+            report.role_permission_links_added =
+                report.role_permission_links_added.saturating_add(1);
+        }
+    }
+
+    if apply && let Some(role_id) = role_id {
+        // Repair only seeds roles created by this transaction. Verify the
+        // complete persisted vocabulary before returning a successful report.
+        let links = load_role_permission_links(db, role_id).await?;
+        let actual: BTreeSet<_> = links
+            .iter()
+            .filter_map(|link| {
+                if link.tenant_id != Some(tenant_id) {
+                    return None;
+                }
+                Some((link.resource.clone()?, link.action.clone()?))
+            })
+            .collect();
+        if links.len() != expected_permissions.len() || actual != expected_permissions {
+            return Err(database_error(
+                "system role repair did not persist the exact grant set",
+            ));
         }
     }
 
@@ -456,7 +485,7 @@ async fn create_permission<C>(
     tenant_id: Uuid,
     resource: &str,
     action: &str,
-) -> Result<(), RbacSystemRoleRepairError>
+) -> Result<u64, RbacSystemRoleRepairError>
 where
     C: ConnectionTrait,
 {
@@ -522,7 +551,7 @@ async fn create_role_permission<C>(
     db: &C,
     role_id: Uuid,
     permission_id: Uuid,
-) -> Result<(), RbacSystemRoleRepairError>
+) -> Result<u64, RbacSystemRoleRepairError>
 where
     C: ConnectionTrait,
 {
@@ -551,7 +580,7 @@ async fn delete_role_permission<C>(
     db: &C,
     role_id: Uuid,
     permission_id: Uuid,
-) -> Result<(), RbacSystemRoleRepairError>
+) -> Result<u64, RbacSystemRoleRepairError>
 where
     C: ConnectionTrait,
 {
@@ -594,18 +623,22 @@ async fn execute<C>(
     db: &C,
     sql: &str,
     values: Vec<sea_orm::Value>,
-) -> Result<(), RbacSystemRoleRepairError>
+) -> Result<u64, RbacSystemRoleRepairError>
 where
     C: ConnectionTrait,
 {
-    db.execute_raw(Statement::from_sql_and_values(
-        db.get_database_backend(),
-        sql,
-        values,
-    ))
-    .await
-    .map_err(database_error)?;
-    Ok(())
+    let result = db
+        .execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            sql,
+            values,
+        ))
+        .await
+        .map_err(database_error)?;
+    match result.rows_affected() {
+        count @ 0..=1 => Ok(count),
+        _ => Err(database_error("unexpected system role repair row count")),
+    }
 }
 
 fn ensure_supported_backend(backend: DbBackend) -> Result<(), RbacSystemRoleRepairError> {
@@ -676,6 +709,110 @@ mod tests {
             Some((winner, true))
         );
         tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn suppressed_seed_grants_abort_repair_instead_of_reporting_success() {
+        use super::*;
+        use sea_orm::Database;
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "CREATE TABLE tenants (id BLOB PRIMARY KEY);
+             CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, name TEXT, slug TEXT, description TEXT, is_system BOOLEAN, UNIQUE (tenant_id, slug));
+             CREATE TABLE permissions (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, resource TEXT, action TEXT, description TEXT, UNIQUE (tenant_id, resource, action));
+             CREATE TABLE role_permissions (id BLOB PRIMARY KEY, role_id BLOB NOT NULL, permission_id BLOB NOT NULL, UNIQUE (role_id, permission_id));
+             CREATE TABLE user_roles (id BLOB PRIMARY KEY, user_id BLOB NOT NULL, role_id BLOB NOT NULL);
+             INSERT INTO tenants VALUES (X'{tenant}');
+             CREATE TRIGGER suppress_grant BEFORE INSERT ON role_permissions BEGIN SELECT RAISE(IGNORE); END;",
+            tenant = tenant.simple(),
+        )).await.unwrap();
+        let options = RbacSystemRoleRepairOptions {
+            tenant_id: Some(tenant),
+            apply: true,
+        };
+        assert!(matches!(
+            repair_system_roles(&db, options).await,
+            Err(RbacSystemRoleRepairError::Database(message))
+                if message.contains("exact grant set")
+        ));
+        for role in built_in_roles() {
+            assert!(
+                find_role(&db, tenant, &role.to_string())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(
+            load_tenant_permissions(&db, tenant)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        db.execute_unprepared("DROP TRIGGER suppress_grant")
+            .await
+            .unwrap();
+
+        let plan = repair_system_roles(
+            &db,
+            RbacSystemRoleRepairOptions {
+                apply: false,
+                ..options
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!plan.applied);
+        assert!(plan.permissions_created > 0);
+        // Model another initializer winning the vocabulary insert after the
+        // repair's missing-key observation. The winning row must be reused
+        // without reporting the suppressed outer INSERT as our own creation.
+        let permission = Rbac::permissions_for_role(&UserRole::SuperAdmin)
+            .iter()
+            .next()
+            .unwrap();
+        let winner = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER competing_permission BEFORE INSERT ON permissions
+             WHEN NEW.resource = '{resource}' AND NEW.action = '{action}' AND NEW.id <> X'{winner}'
+             BEGIN
+               INSERT INTO permissions VALUES (X'{winner}', NEW.tenant_id, NEW.resource, NEW.action, 'Winner');
+               SELECT RAISE(IGNORE);
+             END;",
+            resource = permission.resource, action = permission.action, winner = winner.simple(),
+        )).await.unwrap();
+        let report = repair_system_roles(&db, options).await.unwrap();
+        assert!(report.applied);
+        assert_eq!(report.roles_created, plan.roles_created);
+        assert_eq!(report.permissions_created, plan.permissions_created - 1);
+        assert_eq!(
+            report.role_permission_links_added,
+            plan.role_permission_links_added
+        );
+        assert_eq!(
+            find_permission(
+                &db,
+                tenant,
+                &permission.resource.to_string(),
+                &permission.action.to_string(),
+            )
+            .await
+            .unwrap(),
+            Some(winner)
+        );
+        assert_eq!(
+            load_tenant_permissions(&db, tenant).await.unwrap().len() as u64,
+            plan.permissions_created
+        );
+        assert_eq!(
+            repair_system_roles(&db, options)
+                .await
+                .unwrap()
+                .changes_total(),
+            0
+        );
     }
 
     #[test]

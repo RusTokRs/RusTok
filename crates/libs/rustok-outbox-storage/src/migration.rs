@@ -266,12 +266,6 @@ pub async fn drop_outbox_relation_lock_fences(manager: &SchemaManager<'_>) -> Re
     set_outbox_relation_lock_fences(manager, false).await
 }
 
-
-
-
-
-
-
 const POSTGRES_PRIMARY_ATTEMPT_GUARDS: &str = r#"
 CREATE OR REPLACE FUNCTION outbox_capture_primary_attempt() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
 DECLARE source_attempt uuid; recorded uuid;
@@ -411,7 +405,10 @@ BEGIN SELECT RAISE(ABORT, 'outbox recovered dispatch requires exact non-inferred
 /// New receipts bind their exact current intent at confirmation time.
 /// Historical unique interval matches are marked inferred, never eligible
 /// for broker-only recovery of an interrupted attempt. Ambiguity is not repaired.
-async fn set_outbox_primary_attempt_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+async fn set_outbox_primary_attempt_integrity(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let nested = SchemaManager::new(&txn);
     let backend = txn.get_database_backend();
@@ -419,16 +416,30 @@ async fn set_outbox_primary_attempt_integrity(manager: &SchemaManager<'_>, insta
     match backend {
         DbBackend::Postgres => {
             txn.execute_unprepared("LOCK TABLE sys_events, outbox_dispatch_attempts, outbox_delivery_checkpoints IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
-            if exists { txn.execute_unprepared("LOCK TABLE outbox_primary_attempts IN ACCESS EXCLUSIVE MODE NOWAIT").await?; }
+            if exists {
+                txn.execute_unprepared(
+                    "LOCK TABLE outbox_primary_attempts IN ACCESS EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
+            }
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox primary attempt backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox primary attempt backend".into(),
+            ));
+        }
     }
     if install {
         txn.execute_unprepared("CREATE UNIQUE INDEX IF NOT EXISTS uq_outbox_primary_attempt_identity ON outbox_dispatch_attempts (event_id, id)").await?;
-        let without_rowid = if backend == DbBackend::Sqlite { " WITHOUT ROWID" } else { "" };
+        let without_rowid = if backend == DbBackend::Sqlite {
+            " WITHOUT ROWID"
+        } else {
+            ""
+        };
         txn.execute_unprepared(&format!(
             "CREATE TABLE IF NOT EXISTS outbox_primary_attempts (
                 event_id UUID NOT NULL PRIMARY KEY,
@@ -438,25 +449,45 @@ async fn set_outbox_primary_attempt_integrity(manager: &SchemaManager<'_>, insta
             ){without_rowid}"
         )).await?;
         let coverage = match backend {
-            DbBackend::Postgres => "a.started_at <= c.primary_confirmed_at AND (a.finished_at IS NULL OR a.finished_at >= c.primary_confirmed_at)",
-            DbBackend::Sqlite => "julianday(a.started_at) <= julianday(c.primary_confirmed_at) AND (a.finished_at IS NULL OR julianday(a.finished_at) >= julianday(c.primary_confirmed_at))",
+            DbBackend::Postgres => {
+                "a.started_at <= c.primary_confirmed_at AND (a.finished_at IS NULL OR a.finished_at >= c.primary_confirmed_at)"
+            }
+            DbBackend::Sqlite => {
+                "julianday(a.started_at) <= julianday(c.primary_confirmed_at) AND (a.finished_at IS NULL OR julianday(a.finished_at) >= julianday(c.primary_confirmed_at))"
+            }
             _ => unreachable!(),
         };
-        let candidates = format!("a.event_id = c.event_id AND a.state IN ('open', 'confirmed', 'uncertain') AND {coverage}");
+        let candidates = format!(
+            "a.event_id = c.event_id AND a.state IN ('open', 'confirmed', 'uncertain') AND {coverage}"
+        );
         if !exists {
-            let ambiguous = format!("SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints c WHERE c.primary_confirmed_at IS NOT NULL AND (SELECT COUNT(*) FROM outbox_dispatch_attempts a WHERE {candidates}) <> 1");
-            let row = txn.query_one_raw(Statement::from_string(backend, ambiguous)).await?
-                .ok_or_else(|| DbErr::Migration("outbox legacy checkpoint attribution unavailable".into()))?;
+            let ambiguous = format!(
+                "SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints c WHERE c.primary_confirmed_at IS NOT NULL AND (SELECT COUNT(*) FROM outbox_dispatch_attempts a WHERE {candidates}) <> 1"
+            );
+            let row = txn
+                .query_one_raw(Statement::from_string(backend, ambiguous))
+                .await?
+                .ok_or_else(|| {
+                    DbErr::Migration("outbox legacy checkpoint attribution unavailable".into())
+                })?;
             if row.try_get::<i64>("", "count")? != 0 {
                 return Err(DbErr::Migration("outbox legacy checkpoint has ambiguous or absent attempt identity; offline reconciliation required".into()));
             }
             txn.execute_unprepared(&format!("INSERT INTO outbox_primary_attempts (event_id, attempt_id, legacy_inferred) SELECT c.event_id, a.id, true FROM outbox_delivery_checkpoints c JOIN outbox_dispatch_attempts a ON {candidates} WHERE c.primary_confirmed_at IS NOT NULL")).await?;
         }
-        let invalid = format!("SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints c LEFT JOIN outbox_primary_attempts p ON p.event_id = c.event_id WHERE (c.primary_confirmed_at IS NULL AND p.event_id IS NOT NULL) OR (c.primary_confirmed_at IS NOT NULL AND (p.event_id IS NULL OR NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.id = p.attempt_id AND {candidates})))");
-        let row = txn.query_one_raw(Statement::from_string(backend, invalid)).await?
-            .ok_or_else(|| DbErr::Migration("outbox primary attempt validation unavailable".into()))?;
+        let invalid = format!(
+            "SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints c LEFT JOIN outbox_primary_attempts p ON p.event_id = c.event_id WHERE (c.primary_confirmed_at IS NULL AND p.event_id IS NOT NULL) OR (c.primary_confirmed_at IS NOT NULL AND (p.event_id IS NULL OR NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.id = p.attempt_id AND {candidates})))"
+        );
+        let row = txn
+            .query_one_raw(Statement::from_string(backend, invalid))
+            .await?
+            .ok_or_else(|| {
+                DbErr::Migration("outbox primary attempt validation unavailable".into())
+            })?;
         if row.try_get::<i64>("", "count")? != 0 {
-            return Err(DbErr::Migration("outbox primary attempt identity is inconsistent".into()));
+            return Err(DbErr::Migration(
+                "outbox primary attempt identity is inconsistent".into(),
+            ));
         }
         if txn.query_one_raw(Statement::from_string(backend,
             "SELECT 1 FROM outbox_primary_attempts p LEFT JOIN outbox_delivery_checkpoints c ON c.event_id = p.event_id WHERE c.event_id IS NULL LIMIT 1",
@@ -467,17 +498,33 @@ async fn set_outbox_primary_attempt_integrity(manager: &SchemaManager<'_>, insta
     match backend {
         DbBackend::Postgres => {
             for (trigger, table) in [
-                ("outbox_capture_primary_attempt", "outbox_delivery_checkpoints"),
-                ("outbox_primary_attempt_record_guard", "outbox_primary_attempts"),
-                ("outbox_primary_attempt_no_truncate", "outbox_primary_attempts"),
-                ("outbox_exact_primary_outcome_guard", "outbox_dispatch_attempts"),
+                (
+                    "outbox_capture_primary_attempt",
+                    "outbox_delivery_checkpoints",
+                ),
+                (
+                    "outbox_primary_attempt_record_guard",
+                    "outbox_primary_attempts",
+                ),
+                (
+                    "outbox_primary_attempt_no_truncate",
+                    "outbox_primary_attempts",
+                ),
+                (
+                    "outbox_exact_primary_outcome_guard",
+                    "outbox_dispatch_attempts",
+                ),
                 ("outbox_exact_primary_recovery_guard", "sys_events"),
                 ("outbox_00_primary_attempt_delete_locks", "sys_events"),
             ] {
-                if nested.has_table(table).await? { txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger} ON {table}")).await?; }
+                if nested.has_table(table).await? {
+                    txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger} ON {table}"))
+                        .await?;
+                }
             }
             if install {
-                txn.execute_unprepared(POSTGRES_PRIMARY_ATTEMPT_GUARDS).await?;
+                txn.execute_unprepared(POSTGRES_PRIMARY_ATTEMPT_GUARDS)
+                    .await?;
                 for sql in [
                     "CREATE TRIGGER outbox_capture_primary_attempt AFTER UPDATE ON outbox_delivery_checkpoints FOR EACH ROW WHEN (OLD.primary_confirmed_at IS NULL AND NEW.primary_confirmed_at IS NOT NULL) EXECUTE FUNCTION outbox_capture_primary_attempt()",
                     "CREATE TRIGGER outbox_primary_attempt_record_guard BEFORE INSERT OR UPDATE OR DELETE ON outbox_primary_attempts FOR EACH ROW EXECUTE FUNCTION outbox_guard_primary_attempt_record()",
@@ -485,33 +532,59 @@ async fn set_outbox_primary_attempt_integrity(manager: &SchemaManager<'_>, insta
                     "CREATE TRIGGER outbox_exact_primary_outcome_guard BEFORE UPDATE ON outbox_dispatch_attempts FOR EACH ROW WHEN (OLD.state = 'open' AND NEW.state <> 'open') EXECUTE FUNCTION outbox_guard_exact_primary_outcome()",
                     "CREATE TRIGGER outbox_exact_primary_recovery_guard BEFORE UPDATE ON sys_events FOR EACH ROW WHEN (OLD.status = 'pending' AND NEW.status = 'dispatched' AND OLD.claimed_by IS NOT NULL) EXECUTE FUNCTION outbox_guard_exact_primary_recovery()",
                     "CREATE TRIGGER outbox_00_primary_attempt_delete_locks BEFORE DELETE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_primary_attempt_delete_locks()",
-                ] { txn.execute_unprepared(sql).await?; }
+                ] {
+                    txn.execute_unprepared(sql).await?;
+                }
             } else {
-                for function in ["outbox_capture_primary_attempt", "outbox_guard_primary_attempt_record", "outbox_guard_exact_primary_outcome", "outbox_guard_exact_primary_recovery", "outbox_guard_primary_attempt_delete_locks"] {
-                    txn.execute_unprepared(&format!("DROP FUNCTION IF EXISTS {function}()")).await?;
+                for function in [
+                    "outbox_capture_primary_attempt",
+                    "outbox_guard_primary_attempt_record",
+                    "outbox_guard_exact_primary_outcome",
+                    "outbox_guard_exact_primary_recovery",
+                    "outbox_guard_primary_attempt_delete_locks",
+                ] {
+                    txn.execute_unprepared(&format!("DROP FUNCTION IF EXISTS {function}()"))
+                        .await?;
                 }
             }
         }
         DbBackend::Sqlite => {
-            for trigger in ["outbox_capture_primary_attempt", "outbox_primary_attempt_insert_guard", "outbox_primary_attempt_update_guard", "outbox_primary_attempt_delete_guard", "outbox_exact_primary_outcome_guard", "outbox_exact_primary_recovery_guard"] {
-                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}")).await?;
+            for trigger in [
+                "outbox_capture_primary_attempt",
+                "outbox_primary_attempt_insert_guard",
+                "outbox_primary_attempt_update_guard",
+                "outbox_primary_attempt_delete_guard",
+                "outbox_exact_primary_outcome_guard",
+                "outbox_exact_primary_recovery_guard",
+            ] {
+                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}"))
+                    .await?;
             }
-            if install { txn.execute_unprepared(SQLITE_PRIMARY_ATTEMPT_GUARDS).await?; }
+            if install {
+                txn.execute_unprepared(SQLITE_PRIMARY_ATTEMPT_GUARDS)
+                    .await?;
+            }
         }
         _ => unreachable!(),
     }
     if !install {
-        txn.execute_unprepared("DROP TABLE IF EXISTS outbox_primary_attempts").await?;
-        txn.execute_unprepared("DROP INDEX IF EXISTS uq_outbox_primary_attempt_identity").await?;
+        txn.execute_unprepared("DROP TABLE IF EXISTS outbox_primary_attempts")
+            .await?;
+        txn.execute_unprepared("DROP INDEX IF EXISTS uq_outbox_primary_attempt_identity")
+            .await?;
     }
     txn.commit().await
 }
 
-pub async fn create_outbox_primary_attempt_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_primary_attempt_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_primary_attempt_integrity(manager, true).await
 }
 
-pub async fn drop_outbox_primary_attempt_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn drop_outbox_primary_attempt_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_primary_attempt_integrity(manager, false).await
 }
 
@@ -638,39 +711,69 @@ BEGIN SELECT RAISE(ABORT, 'outbox dispatch intent retry budget exhausted or unbo
 /// Apply the durable equal-jitter bounds at the SQL retry scheduling boundary.
 /// Existing deadlines survive policy reconfiguration; no new intent can spend
 /// an exhausted budget, but existing open intents remain recoverable.
-async fn set_outbox_retry_deadline_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+async fn set_outbox_retry_deadline_integrity(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     match txn.get_database_backend() {
         DbBackend::Postgres => {
-            txn.execute_unprepared("LOCK TABLE sys_events, outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
-            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_retry_deadline_guard ON sys_events").await?;
+            txn.execute_unprepared(
+                "LOCK TABLE sys_events, outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
+            txn.execute_unprepared(
+                "DROP TRIGGER IF EXISTS outbox_retry_deadline_guard ON sys_events",
+            )
+            .await?;
             txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_retry_intent_budget_guard ON outbox_dispatch_attempts").await?;
             if install {
-                txn.execute_unprepared(POSTGRES_RETRY_DEADLINE_GUARDS).await?;
+                txn.execute_unprepared(POSTGRES_RETRY_DEADLINE_GUARDS)
+                    .await?;
                 txn.execute_unprepared("CREATE TRIGGER outbox_retry_deadline_guard BEFORE UPDATE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_retry_deadline()").await?;
                 txn.execute_unprepared("CREATE TRIGGER outbox_retry_intent_budget_guard BEFORE INSERT ON outbox_dispatch_attempts FOR EACH ROW EXECUTE FUNCTION outbox_guard_retry_intent_budget()").await?;
             } else {
-                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_retry_deadline()").await?;
-                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_retry_intent_budget()").await?;
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_retry_deadline()")
+                    .await?;
+                txn.execute_unprepared(
+                    "DROP FUNCTION IF EXISTS outbox_guard_retry_intent_budget()",
+                )
+                .await?;
             }
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
-            for trigger in ["outbox_retry_claim_deadline_guard", "outbox_retry_deadline_guard", "outbox_retry_intent_budget_guard"] {
-                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}")).await?;
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
+            for trigger in [
+                "outbox_retry_claim_deadline_guard",
+                "outbox_retry_deadline_guard",
+                "outbox_retry_intent_budget_guard",
+            ] {
+                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}"))
+                    .await?;
             }
-            if install { txn.execute_unprepared(SQLITE_RETRY_DEADLINE_GUARDS).await?; }
+            if install {
+                txn.execute_unprepared(SQLITE_RETRY_DEADLINE_GUARDS).await?;
+            }
         }
-        _ => return Err(DbErr::Migration("unsupported outbox retry deadline backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox retry deadline backend".into(),
+            ));
+        }
     }
     txn.commit().await
 }
 
-pub async fn create_outbox_retry_deadline_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_retry_deadline_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_retry_deadline_integrity(manager, true).await
 }
 
-pub async fn drop_outbox_retry_deadline_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn drop_outbox_retry_deadline_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_retry_deadline_integrity(manager, false).await
 }
 
@@ -787,38 +890,66 @@ BEGIN SELECT RAISE(ABORT, 'outbox attempt outcome does not match parent retry ac
 /// attempt. The deferred composite FK rejects a split commit, including on
 /// SQLite when FK enforcement is enabled. Historical closed attempts are
 /// intentionally not backfilled: their original retry delta is unknowable.
-async fn set_outbox_attempt_accounting_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+async fn set_outbox_attempt_accounting_integrity(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let nested = SchemaManager::new(&txn);
     let backend = txn.get_database_backend();
     match backend {
         DbBackend::Postgres => {
-            txn.execute_unprepared("LOCK TABLE sys_events, outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared(
+                "LOCK TABLE sys_events, outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
             if nested.has_table("outbox_attempt_settlements").await? {
-                txn.execute_unprepared("LOCK TABLE outbox_attempt_settlements IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+                txn.execute_unprepared(
+                    "LOCK TABLE outbox_attempt_settlements IN ACCESS EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
             }
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
             if install {
-                let fk = txn.query_one_raw(Statement::from_string(backend, "PRAGMA foreign_keys")).await?
-                    .ok_or_else(|| DbErr::Migration("outbox attempt accounting requires SQLite foreign keys".into()))?;
+                let fk = txn
+                    .query_one_raw(Statement::from_string(backend, "PRAGMA foreign_keys"))
+                    .await?
+                    .ok_or_else(|| {
+                        DbErr::Migration(
+                            "outbox attempt accounting requires SQLite foreign keys".into(),
+                        )
+                    })?;
                 if fk.try_get::<i64>("", "foreign_keys")? != 1 {
-                    return Err(DbErr::Migration("outbox attempt accounting requires SQLite foreign keys".into()));
+                    return Err(DbErr::Migration(
+                        "outbox attempt accounting requires SQLite foreign keys".into(),
+                    ));
                 }
             }
         }
-        _ => return Err(DbErr::Migration("unsupported outbox attempt accounting backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox attempt accounting backend".into(),
+            ));
+        }
     }
     if install {
         let row = txn.query_one_raw(Statement::from_string(backend,
             "SELECT COUNT(*) AS count FROM outbox_dispatch_attempts a JOIN sys_events e ON e.id = a.event_id WHERE a.state = 'open' AND (e.status <> 'pending' OR e.claimed_by IS NULL OR e.claimed_at IS NULL)",
         )).await?.ok_or_else(|| DbErr::Migration("outbox attempt accounting validation unavailable".into()))?;
         if row.try_get::<i64>("", "count")? != 0 {
-            return Err(DbErr::Migration("outbox unresolved settlement requires offline reconciliation".into()));
+            return Err(DbErr::Migration(
+                "outbox unresolved settlement requires offline reconciliation".into(),
+            ));
         }
         txn.execute_unprepared("CREATE UNIQUE INDEX IF NOT EXISTS uq_outbox_attempt_outcome_identity ON outbox_dispatch_attempts (event_id, id, state)").await?;
-        let without_rowid = if backend == DbBackend::Sqlite { " WITHOUT ROWID" } else { "" };
+        let without_rowid = if backend == DbBackend::Sqlite {
+            " WITHOUT ROWID"
+        } else {
+            ""
+        };
         txn.execute_unprepared(&format!(
             "CREATE TABLE IF NOT EXISTS outbox_attempt_settlements (
                 attempt_id UUID NOT NULL PRIMARY KEY,
@@ -834,7 +965,9 @@ async fn set_outbox_attempt_accounting_integrity(manager: &SchemaManager<'_>, in
             "SELECT COUNT(*) AS count FROM outbox_attempt_settlements s LEFT JOIN outbox_dispatch_attempts a ON a.id = s.attempt_id AND a.event_id = s.event_id AND a.state = s.expected_state WHERE a.id IS NULL",
         )).await?.ok_or_else(|| DbErr::Migration("outbox attempt settlement record validation unavailable".into()))?;
         if row.try_get::<i64>("", "count")? != 0 {
-            return Err(DbErr::Migration("invalid outbox attempt settlement record".into()));
+            return Err(DbErr::Migration(
+                "invalid outbox attempt settlement record".into(),
+            ));
         }
     }
     match backend {
@@ -842,49 +975,84 @@ async fn set_outbox_attempt_accounting_integrity(manager: &SchemaManager<'_>, in
             for (trigger, table) in [
                 ("outbox_capture_attempt_outcome", "sys_events"),
                 ("outbox_00_settlement_delete_locks", "sys_events"),
-                ("outbox_attempt_accounting_guard", "outbox_dispatch_attempts"),
-                ("outbox_settlement_record_guard", "outbox_attempt_settlements"),
-                ("outbox_settlement_record_no_truncate", "outbox_attempt_settlements"),
+                (
+                    "outbox_attempt_accounting_guard",
+                    "outbox_dispatch_attempts",
+                ),
+                (
+                    "outbox_settlement_record_guard",
+                    "outbox_attempt_settlements",
+                ),
+                (
+                    "outbox_settlement_record_no_truncate",
+                    "outbox_attempt_settlements",
+                ),
             ] {
                 if nested.has_table(table).await? {
-                    txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger} ON {table}")).await?;
+                    txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger} ON {table}"))
+                        .await?;
                 }
             }
             if install {
-                txn.execute_unprepared(POSTGRES_ATTEMPT_ACCOUNTING_GUARDS).await?;
+                txn.execute_unprepared(POSTGRES_ATTEMPT_ACCOUNTING_GUARDS)
+                    .await?;
                 for sql in [
                     "CREATE TRIGGER outbox_capture_attempt_outcome AFTER UPDATE ON sys_events FOR EACH ROW WHEN (OLD.status = 'pending' AND OLD.claimed_by IS NOT NULL AND OLD.claimed_at IS NOT NULL AND NEW.claimed_by IS NULL AND NEW.claimed_at IS NULL) EXECUTE FUNCTION outbox_capture_attempt_outcome()",
                     "CREATE TRIGGER outbox_00_settlement_delete_locks BEFORE DELETE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_settlement_delete_locks()",
                     "CREATE TRIGGER outbox_attempt_accounting_guard BEFORE UPDATE ON outbox_dispatch_attempts FOR EACH ROW WHEN (OLD.state = 'open' AND NEW.state <> 'open') EXECUTE FUNCTION outbox_guard_attempt_accounting()",
                     "CREATE TRIGGER outbox_settlement_record_guard BEFORE INSERT OR UPDATE OR DELETE ON outbox_attempt_settlements FOR EACH ROW EXECUTE FUNCTION outbox_guard_attempt_settlement_record()",
                     "CREATE TRIGGER outbox_settlement_record_no_truncate BEFORE TRUNCATE ON outbox_attempt_settlements FOR EACH STATEMENT EXECUTE FUNCTION outbox_guard_attempt_settlement_record()",
-                ] { txn.execute_unprepared(sql).await?; }
+                ] {
+                    txn.execute_unprepared(sql).await?;
+                }
             } else {
-                for function in ["outbox_capture_attempt_outcome", "outbox_guard_settlement_delete_locks", "outbox_guard_attempt_accounting", "outbox_guard_attempt_settlement_record"] {
-                    txn.execute_unprepared(&format!("DROP FUNCTION IF EXISTS {function}()")).await?;
+                for function in [
+                    "outbox_capture_attempt_outcome",
+                    "outbox_guard_settlement_delete_locks",
+                    "outbox_guard_attempt_accounting",
+                    "outbox_guard_attempt_settlement_record",
+                ] {
+                    txn.execute_unprepared(&format!("DROP FUNCTION IF EXISTS {function}()"))
+                        .await?;
                 }
             }
         }
         DbBackend::Sqlite => {
-            for trigger in ["outbox_capture_attempt_outcome", "outbox_attempt_accounting_guard", "outbox_settlement_record_insert_guard", "outbox_settlement_record_update_guard", "outbox_settlement_record_delete_guard"] {
-                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}")).await?;
+            for trigger in [
+                "outbox_capture_attempt_outcome",
+                "outbox_attempt_accounting_guard",
+                "outbox_settlement_record_insert_guard",
+                "outbox_settlement_record_update_guard",
+                "outbox_settlement_record_delete_guard",
+            ] {
+                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}"))
+                    .await?;
             }
-            if install { txn.execute_unprepared(SQLITE_ATTEMPT_ACCOUNTING_GUARDS).await?; }
+            if install {
+                txn.execute_unprepared(SQLITE_ATTEMPT_ACCOUNTING_GUARDS)
+                    .await?;
+            }
         }
         _ => unreachable!(),
     }
     if !install {
-        txn.execute_unprepared("DROP TABLE IF EXISTS outbox_attempt_settlements").await?;
-        txn.execute_unprepared("DROP INDEX IF EXISTS uq_outbox_attempt_outcome_identity").await?;
+        txn.execute_unprepared("DROP TABLE IF EXISTS outbox_attempt_settlements")
+            .await?;
+        txn.execute_unprepared("DROP INDEX IF EXISTS uq_outbox_attempt_outcome_identity")
+            .await?;
     }
     txn.commit().await
 }
 
-pub async fn create_outbox_attempt_accounting_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_attempt_accounting_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_attempt_accounting_integrity(manager, true).await
 }
 
-pub async fn drop_outbox_attempt_accounting_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn drop_outbox_attempt_accounting_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_attempt_accounting_integrity(manager, false).await
 }
 
@@ -930,7 +1098,10 @@ BEGIN SELECT RAISE(ABORT, 'outbox attempt closure would invalidate primary confi
 /// Confirmed primary evidence must retain a non-cancelled attempt interval
 /// throughout settlement. Inherited evidence can remain attached to an older
 /// closed interval; a later pre-publication cancellation must not erase it.
-async fn set_outbox_checkpoint_outcome_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+async fn set_outbox_checkpoint_outcome_integrity(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let backend = txn.get_database_backend();
     match backend {
@@ -938,18 +1109,31 @@ async fn set_outbox_checkpoint_outcome_integrity(manager: &SchemaManager<'_>, in
             txn.execute_unprepared("LOCK TABLE sys_events, outbox_dispatch_attempts, outbox_delivery_checkpoints IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox checkpoint outcome backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox checkpoint outcome backend".into(),
+            ));
+        }
     }
     if install {
         let invalid = match backend {
-            DbBackend::Postgres => "SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints c WHERE c.primary_confirmed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.event_id = c.event_id AND a.state IN ('open', 'confirmed', 'uncertain') AND a.started_at <= c.primary_confirmed_at AND (a.finished_at IS NULL OR a.finished_at >= c.primary_confirmed_at))",
-            DbBackend::Sqlite => "SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints c WHERE c.primary_confirmed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.event_id = c.event_id AND a.state IN ('open', 'confirmed', 'uncertain') AND julianday(a.started_at) <= julianday(c.primary_confirmed_at) AND (a.finished_at IS NULL OR julianday(a.finished_at) >= julianday(c.primary_confirmed_at)))",
+            DbBackend::Postgres => {
+                "SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints c WHERE c.primary_confirmed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.event_id = c.event_id AND a.state IN ('open', 'confirmed', 'uncertain') AND a.started_at <= c.primary_confirmed_at AND (a.finished_at IS NULL OR a.finished_at >= c.primary_confirmed_at))"
+            }
+            DbBackend::Sqlite => {
+                "SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints c WHERE c.primary_confirmed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.event_id = c.event_id AND a.state IN ('open', 'confirmed', 'uncertain') AND julianday(a.started_at) <= julianday(c.primary_confirmed_at) AND (a.finished_at IS NULL OR julianday(a.finished_at) >= julianday(c.primary_confirmed_at)))"
+            }
             _ => unreachable!(),
         };
-        let row = txn.query_one_raw(Statement::from_string(backend, invalid)).await?
-            .ok_or_else(|| DbErr::Migration("outbox checkpoint outcome validation unavailable".into()))?;
+        let row = txn
+            .query_one_raw(Statement::from_string(backend, invalid))
+            .await?
+            .ok_or_else(|| {
+                DbErr::Migration("outbox checkpoint outcome validation unavailable".into())
+            })?;
         if row.try_get::<i64>("", "count")? != 0 {
             return Err(DbErr::Migration("outbox confirmation has no non-cancelled attempt interval; offline reconciliation required".into()));
         }
@@ -958,26 +1142,36 @@ async fn set_outbox_checkpoint_outcome_integrity(manager: &SchemaManager<'_>, in
         DbBackend::Postgres => {
             txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_checkpoint_outcome_guard ON outbox_dispatch_attempts").await?;
             if install {
-                txn.execute_unprepared(POSTGRES_CHECKPOINT_OUTCOME_GUARD).await?;
+                txn.execute_unprepared(POSTGRES_CHECKPOINT_OUTCOME_GUARD)
+                    .await?;
                 txn.execute_unprepared("CREATE TRIGGER outbox_checkpoint_outcome_guard BEFORE UPDATE ON outbox_dispatch_attempts FOR EACH ROW WHEN (OLD.state = 'open' AND NEW.state IN ('confirmed', 'uncertain', 'not_started')) EXECUTE FUNCTION outbox_guard_checkpoint_outcome()").await?;
             } else {
-                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_checkpoint_outcome()").await?;
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_checkpoint_outcome()")
+                    .await?;
             }
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_checkpoint_outcome_guard").await?;
-            if install { txn.execute_unprepared(SQLITE_CHECKPOINT_OUTCOME_GUARD).await?; }
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_checkpoint_outcome_guard")
+                .await?;
+            if install {
+                txn.execute_unprepared(SQLITE_CHECKPOINT_OUTCOME_GUARD)
+                    .await?;
+            }
         }
         _ => unreachable!(),
     }
     txn.commit().await
 }
 
-pub async fn create_outbox_checkpoint_outcome_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_checkpoint_outcome_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_checkpoint_outcome_integrity(manager, true).await
 }
 
-pub async fn drop_outbox_checkpoint_outcome_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn drop_outbox_checkpoint_outcome_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_checkpoint_outcome_integrity(manager, false).await
 }
 
@@ -1092,7 +1286,10 @@ BEGIN
 END;
 "#;
 
-async fn set_outbox_delivery_time_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+async fn set_outbox_delivery_time_integrity(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let backend = txn.get_database_backend();
     match backend {
@@ -1100,15 +1297,21 @@ async fn set_outbox_delivery_time_integrity(manager: &SchemaManager<'_>, install
             txn.execute_unprepared("LOCK TABLE sys_events, outbox_dispatch_attempts, outbox_delivery_checkpoints IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox delivery time backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox delivery time backend".into(),
+            ));
+        }
     }
     if install {
         // Do not repair historical evidence by guessing acceptance times.
         // Confirmations must belong to at least one recorded attempt interval.
         let invalid = match backend {
-            DbBackend::Postgres => r#"
+            DbBackend::Postgres => {
+                r#"
 SELECT COUNT(*) AS count FROM (
     SELECT a.event_id FROM outbox_dispatch_attempts a JOIN sys_events e ON e.id = a.event_id
     WHERE NOT isfinite(a.started_at) OR a.started_at < e.created_at OR a.started_at > clock_timestamp()
@@ -1120,8 +1323,10 @@ SELECT COUNT(*) AS count FROM (
         OR NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.event_id = c.event_id
              AND a.started_at <= c.primary_confirmed_at AND (a.finished_at IS NULL OR a.finished_at >= c.primary_confirmed_at)))
 ) invalid
-"#,
-            DbBackend::Sqlite => r#"
+"#
+            }
+            DbBackend::Sqlite => {
+                r#"
 SELECT COUNT(*) AS count FROM (
     SELECT a.event_id FROM outbox_dispatch_attempts a JOIN sys_events e ON e.id = a.event_id
     WHERE typeof(a.started_at) <> 'text' OR julianday(a.started_at) IS NULL OR julianday(e.created_at) IS NULL
@@ -1137,39 +1342,62 @@ SELECT COUNT(*) AS count FROM (
              AND julianday(a.started_at) <= julianday(c.primary_confirmed_at)
              AND (a.finished_at IS NULL OR julianday(a.finished_at) >= julianday(c.primary_confirmed_at))))
 ) invalid
-"#,
+"#
+            }
             _ => unreachable!(),
         };
-        let row = txn.query_one_raw(Statement::from_string(backend, invalid)).await?
-            .ok_or_else(|| DbErr::Migration("outbox delivery time validation unavailable".into()))?;
+        let row = txn
+            .query_one_raw(Statement::from_string(backend, invalid))
+            .await?
+            .ok_or_else(|| {
+                DbErr::Migration("outbox delivery time validation unavailable".into())
+            })?;
         if row.try_get::<i64>("", "count")? != 0 {
-            return Err(DbErr::Migration("invalid outbox delivery timestamps; offline reconciliation required".into()));
+            return Err(DbErr::Migration(
+                "invalid outbox delivery timestamps; offline reconciliation required".into(),
+            ));
         }
     }
     match backend {
         DbBackend::Postgres => {
-            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_time_guard ON outbox_dispatch_attempts").await?;
-            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_time_guard ON outbox_delivery_checkpoints").await?;
+            txn.execute_unprepared(
+                "DROP TRIGGER IF EXISTS outbox_time_guard ON outbox_dispatch_attempts",
+            )
+            .await?;
+            txn.execute_unprepared(
+                "DROP TRIGGER IF EXISTS outbox_time_guard ON outbox_delivery_checkpoints",
+            )
+            .await?;
             if install {
                 txn.execute_unprepared(POSTGRES_DELIVERY_TIME_GUARD).await?;
                 txn.execute_unprepared("CREATE TRIGGER outbox_time_guard BEFORE INSERT OR UPDATE ON outbox_dispatch_attempts FOR EACH ROW EXECUTE FUNCTION outbox_guard_delivery_time()").await?;
                 txn.execute_unprepared("CREATE TRIGGER outbox_time_guard BEFORE UPDATE ON outbox_delivery_checkpoints FOR EACH ROW WHEN ((OLD.local_required IS NULL AND NEW.local_required IS NOT NULL) OR (OLD.primary_confirmed_at IS NULL AND NEW.primary_confirmed_at IS NOT NULL)) EXECUTE FUNCTION outbox_guard_delivery_time()").await?;
             } else {
-                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_delivery_time()").await?;
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_delivery_time()")
+                    .await?;
             }
         }
         DbBackend::Sqlite => {
-            for trigger in ["outbox_attempt_time_insert_guard", "outbox_attempt_time_update_guard", "outbox_checkpoint_time_update_guard"] {
-                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}")).await?;
+            for trigger in [
+                "outbox_attempt_time_insert_guard",
+                "outbox_attempt_time_update_guard",
+                "outbox_checkpoint_time_update_guard",
+            ] {
+                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}"))
+                    .await?;
             }
-            if install { txn.execute_unprepared(SQLITE_DELIVERY_TIME_GUARDS).await?; }
+            if install {
+                txn.execute_unprepared(SQLITE_DELIVERY_TIME_GUARDS).await?;
+            }
         }
         _ => unreachable!(),
     }
     txn.commit().await
 }
 
-pub async fn create_outbox_delivery_time_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_delivery_time_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_delivery_time_integrity(manager, true).await
 }
 
@@ -1218,18 +1446,31 @@ END $body$;
 /// Require complete event/attempt settlement at the PostgreSQL commit
 /// boundary. SQLite has no deferred user-defined constraint triggers;
 /// canonical runtime settlement checks its write set on both backends.
-async fn set_outbox_attempt_settlement_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+async fn set_outbox_attempt_settlement_integrity(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let backend = txn.get_database_backend();
     match backend {
         DbBackend::Postgres => {
-            txn.execute_unprepared("LOCK TABLE sys_events, outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared(
+                "LOCK TABLE sys_events, outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
         }
         DbBackend::Sqlite => {
-            if !install { return Ok(()); }
-            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            if !install {
+                return Ok(());
+            }
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox attempt settlement backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox attempt settlement backend".into(),
+            ));
+        }
     }
     if install {
         let row = txn.query_one_raw(Statement::from_string(backend,
@@ -1240,25 +1481,38 @@ async fn set_outbox_attempt_settlement_integrity(manager: &SchemaManager<'_>, in
         }
     }
     if backend == DbBackend::Postgres {
-        txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_attempt_settlement_constraint ON sys_events").await?;
-        txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_00_attempt_settlement_preflight ON sys_events").await?;
+        txn.execute_unprepared(
+            "DROP TRIGGER IF EXISTS outbox_attempt_settlement_constraint ON sys_events",
+        )
+        .await?;
+        txn.execute_unprepared(
+            "DROP TRIGGER IF EXISTS outbox_00_attempt_settlement_preflight ON sys_events",
+        )
+        .await?;
         if install {
-            txn.execute_unprepared(POSTGRES_ATTEMPT_SETTLEMENT_GUARDS).await?;
+            txn.execute_unprepared(POSTGRES_ATTEMPT_SETTLEMENT_GUARDS)
+                .await?;
             txn.execute_unprepared("CREATE TRIGGER outbox_00_attempt_settlement_preflight BEFORE UPDATE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_preflight_attempt_settlement()").await?;
             txn.execute_unprepared("CREATE CONSTRAINT TRIGGER outbox_attempt_settlement_constraint AFTER UPDATE ON sys_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN ((NEW.status <> 'pending' OR NEW.claimed_by IS NULL OR NEW.claimed_at IS NULL) AND (OLD.status IS DISTINCT FROM NEW.status OR OLD.claimed_by IS DISTINCT FROM NEW.claimed_by OR OLD.claimed_at IS DISTINCT FROM NEW.claimed_at)) EXECUTE FUNCTION outbox_check_attempt_settlement()").await?;
         } else {
-            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_check_attempt_settlement()").await?;
-            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_preflight_attempt_settlement()").await?;
+            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_check_attempt_settlement()")
+                .await?;
+            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_preflight_attempt_settlement()")
+                .await?;
         }
     }
     txn.commit().await
 }
 
-pub async fn create_outbox_attempt_settlement_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_attempt_settlement_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_attempt_settlement_integrity(manager, true).await
 }
 
-pub async fn drop_outbox_attempt_settlement_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn drop_outbox_attempt_settlement_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_attempt_settlement_integrity(manager, false).await
 }
 
@@ -1286,7 +1540,10 @@ BEGIN
 END $body$;
 "#;
 
-async fn set_outbox_policy_relation_lock_fences(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+async fn set_outbox_policy_relation_lock_fences(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
     let db = manager.get_connection();
     match db.get_database_backend() {
         DbBackend::Postgres => {
@@ -1295,13 +1552,17 @@ async fn set_outbox_policy_relation_lock_fences(manager: &SchemaManager<'_>, ins
                 "LOCK TABLE outbox_execution_policy, owner_operation_receipts IN ACCESS EXCLUSIVE MODE NOWAIT",
             ).await?;
             if install {
-                txn.execute_unprepared(POSTGRES_POLICY_RELATION_LOCK_FENCES).await?;
+                txn.execute_unprepared(POSTGRES_POLICY_RELATION_LOCK_FENCES)
+                    .await?;
             }
             for (table, timing) in [
                 ("outbox_execution_policy", "BEFORE UPDATE"),
                 ("owner_operation_receipts", "BEFORE DELETE"),
             ] {
-                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS outbox_00_policy_relation_lock_fence ON {table}")).await?;
+                txn.execute_unprepared(&format!(
+                    "DROP TRIGGER IF EXISTS outbox_00_policy_relation_lock_fence ON {table}"
+                ))
+                .await?;
                 if install {
                     txn.execute_unprepared(&format!(
                         "CREATE TRIGGER outbox_00_policy_relation_lock_fence {timing} ON {table} FOR EACH ROW EXECUTE FUNCTION outbox_guard_policy_relation_locks()"
@@ -1309,24 +1570,32 @@ async fn set_outbox_policy_relation_lock_fences(manager: &SchemaManager<'_>, ins
                 }
             }
             if !install {
-                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_policy_relation_locks()").await?;
+                txn.execute_unprepared(
+                    "DROP FUNCTION IF EXISTS outbox_guard_policy_relation_locks()",
+                )
+                .await?;
             }
             txn.commit().await
         }
         DbBackend::Sqlite => Ok(()),
-        _ => Err(DbErr::Migration("unsupported outbox policy relation lock backend".into())),
+        _ => Err(DbErr::Migration(
+            "unsupported outbox policy relation lock backend".into(),
+        )),
     }
 }
 
 /// Extend relation preflight to policy changes and direct receipt deletion.
-pub async fn create_outbox_policy_relation_lock_fences(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_policy_relation_lock_fences(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_policy_relation_lock_fences(manager, true).await
 }
 
-pub async fn drop_outbox_policy_relation_lock_fences(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn drop_outbox_policy_relation_lock_fences(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_policy_relation_lock_fences(manager, false).await
 }
-
 
 #[derive(DeriveMigrationName)]
 pub struct OutboxRelationLockFencesMigration;
@@ -3322,11 +3591,15 @@ pub async fn create_outbox_event_state_integrity(manager: &SchemaManager<'_>) ->
 
 /// Allow a reclaimed broker-only attempt to settle from durable primary
 /// acceptance predating the new claim. Route admission remains runtime-owned.
-pub async fn create_outbox_broker_recovery_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_broker_recovery_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     install_outbox_event_state_integrity(manager, true).await
 }
 
-pub async fn drop_outbox_broker_recovery_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn drop_outbox_broker_recovery_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     install_outbox_event_state_integrity(manager, false).await
 }
 
@@ -3353,7 +3626,10 @@ const SQLITE_BROKER_RECOVERY_PREDICATE: &str = r#"
         AND julianday(c.primary_confirmed_at) <= julianday(NEW.dispatched_at))
 "#;
 
-async fn install_outbox_event_state_integrity(manager: &SchemaManager<'_>, broker_recovery: bool) -> Result<(), DbErr> {
+async fn install_outbox_event_state_integrity(
+    manager: &SchemaManager<'_>,
+    broker_recovery: bool,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let nested = SchemaManager::new(&txn);
     let manager = &nested;
@@ -3365,8 +3641,14 @@ async fn install_outbox_event_state_integrity(manager: &SchemaManager<'_>, broke
             db.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT")
                 .await?;
             drop_outbox_event_state_integrity(manager).await?;
-            let sql = POSTGRES_EVENT_STATE_GUARD.replace("/* BROKER_RECOVERY_PREFLIGHT */",
-                if broker_recovery { POSTGRES_BROKER_RECOVERY_PREFLIGHT } else { "" });
+            let sql = POSTGRES_EVENT_STATE_GUARD.replace(
+                "/* BROKER_RECOVERY_PREFLIGHT */",
+                if broker_recovery {
+                    POSTGRES_BROKER_RECOVERY_PREFLIGHT
+                } else {
+                    ""
+                },
+            );
             db.execute_unprepared(&sql).await?;
             db.execute_unprepared("CREATE TRIGGER outbox_event_state_guard BEFORE INSERT OR UPDATE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_event_state()").await?;
         }
@@ -3374,8 +3656,14 @@ async fn install_outbox_event_state_integrity(manager: &SchemaManager<'_>, broke
             db.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
                 .await?;
             drop_outbox_event_state_integrity(manager).await?;
-            let sql = SQLITE_EVENT_STATE_GUARDS.replace("/* BROKER_RECOVERY_PREDICATE */",
-                if broker_recovery { SQLITE_BROKER_RECOVERY_PREDICATE } else { "" });
+            let sql = SQLITE_EVENT_STATE_GUARDS.replace(
+                "/* BROKER_RECOVERY_PREDICATE */",
+                if broker_recovery {
+                    SQLITE_BROKER_RECOVERY_PREDICATE
+                } else {
+                    ""
+                },
+            );
             db.execute_unprepared(&sql).await?;
         }
         _ => {

@@ -109,11 +109,18 @@ pub async fn observe_database_clock(db: &DatabaseConnection) -> Result<DateTime<
 
 // The caller owns the singleton writer reservation. Same-tick observations
 // need no real row mutation; a genuine advance must affect exactly one row.
-async fn persist_observed_floor(txn: &sea_orm::DatabaseTransaction, now: DateTime<Utc>) -> Result<(), DbErr> {
+async fn persist_observed_floor(
+    txn: &sea_orm::DatabaseTransaction,
+    now: DateTime<Utc>,
+) -> Result<(), DbErr> {
     let backend = txn.get_database_backend();
-    let before = txn.query_one_raw(Statement::from_string(backend,
-        "SELECT high_water_ms FROM outbox_temporal_clock WHERE id = 1",
-    )).await?.ok_or_else(|| unavailable("missing clock floor"))?;
+    let before = txn
+        .query_one_raw(Statement::from_string(
+            backend,
+            "SELECT high_water_ms FROM outbox_temporal_clock WHERE id = 1",
+        ))
+        .await?
+        .ok_or_else(|| unavailable("missing clock floor"))?;
     let before: i64 = before.try_get("", "high_water_ms")?;
     if before < 0 || before > now.timestamp_millis() {
         return Err(unavailable("database clock is behind its durable floor"));

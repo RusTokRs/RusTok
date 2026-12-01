@@ -1,12 +1,10 @@
-use async_graphql::{Context, FieldError, Object, Result};
-use rustok_api::{
-    AuthContext, AuthPrincipalContext, TenantContext, graphql::GraphQLError,
-};
-use rustok_core::i18n::Locale;
-use sea_orm::DatabaseConnection;
 use super::control_plane::{availability_snapshot, require_direct_control_plane_user};
 use super::types::{PlatformPermissionItem, RoleInfo};
 use crate::{has_control_plane_read_permission, load_tenant_permission_catalog_on};
+use async_graphql::{Context, FieldError, Object, Result};
+use rustok_api::{AuthContext, AuthPrincipalContext, TenantContext, graphql::GraphQLError};
+use rustok_core::i18n::Locale;
+use sea_orm::DatabaseConnection;
 
 /// Map a storage failure to a generic internal error. Raw database errors
 /// are logged server-side and never returned to GraphQL clients, and a failed
@@ -49,8 +47,7 @@ impl RbacQuery {
 
         require_direct_control_plane_user(auth, *principal_context, tenant.id)?;
 
-        if !has_control_plane_read_permission(&auth.permissions)
-        {
+        if !has_control_plane_read_permission(&auth.permissions) {
             return Err(<FieldError as GraphQLError>::permission_denied(
                 "settings:read or users:read required to list roles",
             ));
@@ -95,8 +92,7 @@ impl RbacQuery {
 
         require_direct_control_plane_user(auth, *principal_context, tenant.id)?;
 
-        if !has_control_plane_read_permission(&auth.permissions)
-        {
+        if !has_control_plane_read_permission(&auth.permissions) {
             return Err(<FieldError as GraphQLError>::permission_denied(
                 "settings:read or users:read required to inspect platform permissions",
             ));
@@ -107,13 +103,16 @@ impl RbacQuery {
         let catalog = load_tenant_permission_catalog_on(db, tenant.id, availability.as_ref())
             .await
             .map_err(|error| internal_db_error("list tenant permissions", error))?;
-        Ok(catalog.into_iter().map(|item| PlatformPermissionItem {
-            id: item.id,
-            resource: item.resource,
-            action: item.action,
-            description: item.description,
-            module_slug: item.module_slug,
-            module_status: item.module_status,
-        }).collect())
+        Ok(catalog
+            .into_iter()
+            .map(|item| PlatformPermissionItem {
+                id: item.id,
+                resource: item.resource,
+                action: item.action,
+                description: item.description,
+                module_slug: item.module_slug,
+                module_status: item.module_status,
+            })
+            .collect())
     }
 }

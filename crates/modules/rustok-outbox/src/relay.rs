@@ -147,7 +147,11 @@ impl RelayConfig {
 
     // Lock order: execution policy -> sys_events. No broker I/O under
     // this lock. READ COMMITTED sees all preceding committed admissions.
-    async fn lock_execution_policy(&self, txn: &DatabaseTransaction, claiming: bool) -> Result<u64> {
+    async fn lock_execution_policy(
+        &self,
+        txn: &DatabaseTransaction,
+        claiming: bool,
+    ) -> Result<u64> {
         let backend = txn.get_database_backend();
         match backend {
             DatabaseBackend::Postgres => {
@@ -175,7 +179,10 @@ impl RelayConfig {
                     "LOCK TABLE sys_events IN ACCESS SHARE MODE NOWAIT"
                 };
                 txn.execute_unprepared(event_lock).await?;
-                txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT").await?;
+                txn.execute_unprepared(
+                    "LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT",
+                )
+                .await?;
             }
             DatabaseBackend::Sqlite => {
                 txn.execute_unprepared(
@@ -506,7 +513,8 @@ impl OutboxRelay {
 
     /// The same concrete broker-only target verifies recovery and publishes.
     pub fn new_broker_only<T: BrokerOnlyRecoveryTransport + 'static>(
-        db: DatabaseConnection, target: Arc<T>,
+        db: DatabaseConnection,
+        target: Arc<T>,
     ) -> Self {
         let mut relay = Self::new(db, target.clone());
         relay.broker_only_recovery = Some(target);
@@ -529,20 +537,33 @@ impl OutboxRelay {
         self.metrics.snapshot()
     }
 
+    // A positive bounded pause gives competing processes a chance to
+    // reserve released capacity and avoids synchronized polling. This is
+    // deliberately not a distributed fairness guarantee.
+    fn admission_delay(minimum: Duration, sample: u128) -> Duration {
+        let span_ms = (minimum.as_millis() / 10).clamp(8, 100);
+        minimum.saturating_add(Duration::from_millis(1 + (sample % span_ms) as u64))
+    }
+
+    /// Delay between background passes. Preserve the caller's minimum
+    /// polling interval and apply bounded independent jitter even on success.
+    /// Call outside any transaction; one-shot operator calls need no delay.
+    pub fn next_poll_delay(minimum: Duration) -> Duration {
+        Self::admission_delay(minimum, Uuid::new_v4().as_u128())
+    }
+
     pub async fn run(&self) -> Result<()> {
         self.validate_config()?;
         loop {
-            match self.process_pending_once(None).await {
-                Ok(count) => {
-                    if count == 0 {
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    }
-                }
+            let minimum = match self.process_pending_once(None).await {
+                Ok(0) => Duration::from_millis(100),
+                Ok(_) => Duration::ZERO,
                 Err(e) => {
                     tracing::error!("Relay processing error: {}", e);
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    Duration::from_secs(1)
                 }
-            }
+            };
+            tokio::time::sleep(Self::next_poll_delay(minimum)).await;
         }
     }
 
@@ -583,6 +604,7 @@ impl OutboxRelay {
 
         let mut tasks = tokio::task::JoinSet::new();
         let mut first_error = None;
+        let mut attempted_admission = false;
         loop {
             if first_error.is_none()
                 && report.claimed_count < batch_size
@@ -590,6 +612,13 @@ impl OutboxRelay {
             {
                 let limit = (batch_size - report.claimed_count)
                     .min(self.config.max_concurrency - tasks.len());
+                // A hot sliding window must not immediately reacquire
+                // every newly released slot. The pause is outside SQL
+                // ownership; existing dispatch tasks continue independently.
+                if attempted_admission {
+                    tokio::time::sleep(Self::next_poll_delay(Duration::ZERO)).await;
+                }
+                attempted_admission = true;
                 // A claim error must not abort already running publications.
                 match self.claim_batch(limit as u64, eligible_at, cursor).await {
                     Ok(claimed) => {
@@ -677,6 +706,31 @@ impl OutboxRelay {
         }
     }
 
+    // SQLite accepts offset-bearing and differently formatted timestamps.
+    // Use the same parsed millisecond epoch as the SQL capacity guard.
+    fn claim_live_after(backend: DatabaseBackend, cutoff: DateTime<Utc>) -> Condition {
+        if backend == DatabaseBackend::Sqlite {
+            Condition::all().add(sea_orm::sea_query::Expr::cust_with_values(
+                "CAST(ROUND((julianday(claimed_at) - 2440587.5) * 86400000) AS INTEGER) > ?",
+                [sea_orm::Value::from(cutoff.timestamp_millis())],
+            ))
+        } else {
+            Condition::all().add(entity::Column::ClaimedAt.gt(cutoff))
+        }
+    }
+
+    fn claim_reclaimable_at(backend: DatabaseBackend, cutoff: DateTime<Utc>) -> Condition {
+        let condition = Condition::any().add(entity::Column::ClaimedAt.is_null());
+        if backend == DatabaseBackend::Sqlite {
+            condition.add(sea_orm::sea_query::Expr::cust_with_values(
+                "CAST(ROUND((julianday(claimed_at) - 2440587.5) * 86400000) AS INTEGER) <= ?",
+                [sea_orm::Value::from(cutoff.timestamp_millis())],
+            ))
+        } else {
+            condition.add(entity::Column::ClaimedAt.lte(cutoff))
+        }
+    }
+
     async fn claim_batch(
         &self,
         batch_size: u64,
@@ -691,11 +745,21 @@ impl OutboxRelay {
         let stale_before = eligible_at.checked_sub_signed(claim_ttl).ok_or_else(|| {
             Error::Validation("outbox relay lease cutoff is out of range".to_string())
         })?;
-        // Count live reservations using the same conservative horizon
-        // as the reclaim query, under the shared policy writer lock.
+        // The pass horizon fixes due/reclaim eligibility, not capacity.
+        // An unrelated reservation expiring during a long pass must free
+        // a slot without making its own row reclaimable in that pass.
+        let admission_now = rustok_outbox_storage::database_now(&txn).await?;
+        if admission_now < eligible_at {
+            return Err(Error::External(
+                "outbox clock regressed within relay pass".to_string(),
+            ));
+        }
+        let live_cutoff = admission_now.checked_sub_signed(claim_ttl).ok_or_else(|| {
+            Error::Validation("outbox relay capacity cutoff is out of range".to_string())
+        })?;
         let active = entity::Entity::find()
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
-            .filter(entity::Column::ClaimedAt.gt(stale_before))
+            .filter(Self::claim_live_after(backend, live_cutoff))
             .count(&txn)
             .await?;
         let batch_size = batch_size.min(cap.saturating_sub(active));
@@ -712,11 +776,7 @@ impl OutboxRelay {
         let mut candidates_query = entity::Entity::find()
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
             .filter(Self::retry_due_at(backend, eligible_at))
-            .filter(
-                Condition::any()
-                    .add(entity::Column::ClaimedAt.is_null())
-                    .add(entity::Column::ClaimedAt.lte(stale_before)),
-            )
+            .filter(Self::claim_reclaimable_at(backend, stale_before))
             .order_by_asc(entity::Column::CreatedAt)
             .order_by_asc(entity::Column::Id)
             .limit(batch_size);
@@ -747,20 +807,16 @@ impl OutboxRelay {
         }
 
         let now = rustok_outbox_storage::database_now(&txn).await?;
-        if now < eligible_at {
+        if now < admission_now {
             return Err(Error::External(
-                "outbox clock regressed within relay pass".to_string(),
+                "outbox clock regressed during claim admission".to_string(),
             ));
         }
         let claimed_count = entity::Entity::update_many()
             .filter(entity::Column::Id.is_in(candidate_ids.clone()))
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
             .filter(Self::retry_due_at(backend, eligible_at))
-            .filter(
-                Condition::any()
-                    .add(entity::Column::ClaimedAt.is_null())
-                    .add(entity::Column::ClaimedAt.lte(stale_before)),
-            )
+            .filter(Self::claim_reclaimable_at(backend, stale_before))
             .set(entity::ActiveModel {
                 claimed_by: Set(Some(worker_id.clone())),
                 claimed_at: Set(Some(now)),
@@ -908,7 +964,11 @@ impl OutboxRelay {
                     None,
                 )
                 .await?;
-            self.record_processed(&model.event_type, started.elapsed().as_millis() as u64, false);
+            self.record_processed(
+                &model.event_type,
+                started.elapsed().as_millis() as u64,
+                false,
+            );
             return Ok(outcome);
         }
         let envelope = match Self::decode_envelope(model) {
@@ -1174,7 +1234,9 @@ impl OutboxRelay {
                     ))
                     .await?
                     .ok_or_else(|| {
-                        Error::External("outbox attempt accounting requires SQLite foreign keys".into())
+                        Error::External(
+                            "outbox attempt accounting requires SQLite foreign keys".into(),
+                        )
                     })?;
                 if fk.try_get::<i64>("", "foreign_keys")? != 1 {
                     return Err(Error::External(
@@ -1452,7 +1514,13 @@ impl OutboxRelay {
                 "outbox fanout topology changed; reconcile event before retry".into(),
             ));
         }
-        let primary_before = Self::verify_primary_attempt_identity(&txn, scope.model.id, row.primary_confirmed_at, false).await?;
+        let primary_before = Self::verify_primary_attempt_identity(
+            &txn,
+            scope.model.id,
+            row.primary_confirmed_at,
+            false,
+        )
+        .await?;
         if row.local_required.is_none() {
             let result = checkpoints::Entity::update_many()
                 .filter(checkpoints::Column::EventId.eq(scope.model.id))
@@ -1472,11 +1540,26 @@ impl OutboxRelay {
                 "outbox primary checkpoint cannot be disabled after confirmation".into(),
             ));
         }
-        if row.primary_confirmed_at.is_some_and(|at| at < scope.model.created_at || at > now) {
-            return Err(Error::External("outbox primary confirmation is outside event lifetime".into()));
+        if row
+            .primary_confirmed_at
+            .is_some_and(|at| at < scope.model.created_at || at > now)
+        {
+            return Err(Error::External(
+                "outbox primary confirmation is outside event lifetime".into(),
+            ));
         }
-        if Self::verify_primary_attempt_identity(&txn, scope.model.id, row.primary_confirmed_at, false).await? != primary_before {
-            return Err(Error::External("outbox primary attribution changed during topology admission".into()));
+        if Self::verify_primary_attempt_identity(
+            &txn,
+            scope.model.id,
+            row.primary_confirmed_at,
+            false,
+        )
+        .await?
+            != primary_before
+        {
+            return Err(Error::External(
+                "outbox primary attribution changed during topology admission".into(),
+            ));
         }
         let skip = row.primary_confirmed_at.is_some();
         let mut expected = row;
@@ -1502,7 +1585,13 @@ impl OutboxRelay {
             .one(&txn)
             .await?
             .ok_or_else(|| Error::External("missing outbox delivery checkpoint".into()))?;
-        Self::verify_primary_attempt_identity(&txn, scope.model.id, expected.primary_confirmed_at, false).await?;
+        Self::verify_primary_attempt_identity(
+            &txn,
+            scope.model.id,
+            expected.primary_confirmed_at,
+            false,
+        )
+        .await?;
         let result = checkpoints::Entity::update_many()
             .filter(checkpoints::Column::EventId.eq(scope.model.id))
             .filter(checkpoints::Column::RouteKey.eq(self.delivery_route.clone()))
@@ -1527,7 +1616,9 @@ impl OutboxRelay {
         if Self::verify_primary_attempt_identity(&txn, scope.model.id, Some(now), false).await?
             != Some((scope.attempt_id, false))
         {
-            return Err(Error::External("outbox primary confirmation captured the wrong dispatch attempt".into()));
+            return Err(Error::External(
+                "outbox primary confirmation captured the wrong dispatch attempt".into(),
+            ));
         }
         Self::verify_event_state(&txn, &scope.model).await?;
         Self::verify_attempt_snapshot(&txn, &open_before).await?;
@@ -1555,8 +1646,13 @@ impl OutboxRelay {
         }
         Self::capture_settlement_attempt(&txn, model.id, None).await?;
         let before = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
-        let primary_before = Self::verify_primary_attempt_identity(&txn, model.id,
-            before.as_ref().and_then(|c| c.primary_confirmed_at), true).await?;
+        let primary_before = Self::verify_primary_attempt_identity(
+            &txn,
+            model.id,
+            before.as_ref().and_then(|c| c.primary_confirmed_at),
+            true,
+        )
+        .await?;
         if !self.bind_delivery_route(&txn, model).await? {
             txn.rollback().await?;
             return Ok(AttemptAdmission::RouteConflict);
@@ -1627,9 +1723,13 @@ impl OutboxRelay {
         if attempts::Entity::find()
             .filter(attempts::Column::EventId.eq(event_id))
             .filter(attempts::Column::State.eq(attempts::OPEN))
-            .one(txn).await?.is_some()
+            .one(txn)
+            .await?
+            .is_some()
         {
-            return Err(Error::External(format!("outbox event {event_id} settlement left an open dispatch attempt")));
+            return Err(Error::External(format!(
+                "outbox event {event_id} settlement left an open dispatch attempt"
+            )));
         }
         Ok(())
     }
@@ -1675,16 +1775,36 @@ impl OutboxRelay {
         }
         let backend = txn.get_database_backend();
         let sql = match backend {
-            DatabaseBackend::Postgres => "SELECT expected_state FROM outbox_attempt_settlements WHERE attempt_id = $1 AND event_id = $2",
-            DatabaseBackend::Sqlite => "SELECT expected_state FROM outbox_attempt_settlements WHERE attempt_id = ? AND event_id = ?",
-            _ => return Err(Error::Validation("unsupported outbox attempt accounting backend".into())),
+            DatabaseBackend::Postgres => {
+                "SELECT expected_state FROM outbox_attempt_settlements WHERE attempt_id = $1 AND event_id = $2"
+            }
+            DatabaseBackend::Sqlite => {
+                "SELECT expected_state FROM outbox_attempt_settlements WHERE attempt_id = ? AND event_id = ?"
+            }
+            _ => {
+                return Err(Error::Validation(
+                    "unsupported outbox attempt accounting backend".into(),
+                ));
+            }
         };
-        let recorded = txn.query_one_raw(Statement::from_sql_and_values(backend, sql, [attempt_id.into(), event_id.into()]))
-            .await?.ok_or_else(|| Error::External(format!("outbox event {event_id} settlement record missing")))?;
+        let recorded = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                backend,
+                sql,
+                [attempt_id.into(), event_id.into()],
+            ))
+            .await?
+            .ok_or_else(|| {
+                Error::External(format!("outbox event {event_id} settlement record missing"))
+            })?;
         if recorded.try_get::<String>("", "expected_state")? != state {
-            return Err(Error::External(format!("outbox event {event_id} settlement record mismatch")));
+            return Err(Error::External(format!(
+                "outbox event {event_id} settlement record mismatch"
+            )));
         }
-        let confirmed_at = checkpoints::Entity::find_by_id(event_id).one(txn).await?
+        let confirmed_at = checkpoints::Entity::find_by_id(event_id)
+            .one(txn)
+            .await?
             .and_then(|checkpoint| checkpoint.primary_confirmed_at);
         Self::verify_primary_attempt_identity(txn, event_id, confirmed_at, true).await?;
         Ok(())
@@ -1738,46 +1858,85 @@ impl OutboxRelay {
         }
         if let Some(verifier) = &self.broker_only_recovery {
             let checkpoint = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
-            let identity = Self::verify_primary_attempt_identity(&txn, model.id,
-                checkpoint.as_ref().and_then(|c| c.primary_confirmed_at), false).await?;
-            let claimed_at = model.claimed_at.ok_or_else(|| Error::External("missing recovery claim timestamp".into()))?;
+            let identity = Self::verify_primary_attempt_identity(
+                &txn,
+                model.id,
+                checkpoint.as_ref().and_then(|c| c.primary_confirmed_at),
+                false,
+            )
+            .await?;
+            let claimed_at = model
+                .claimed_at
+                .ok_or_else(|| Error::External("missing recovery claim timestamp".into()))?;
             let observed_at = rustok_outbox_storage::database_now(&txn).await?;
             // An old intent must have confirmed before reclaim. A current
             // failed publication may have confirmed after this claim began.
-            let evidence_upper = if current_failure.is_some() { observed_at } else { claimed_at };
+            let evidence_upper = if current_failure.is_some() {
+                observed_at
+            } else {
+                claimed_at
+            };
             if let Some(checkpoint) = checkpoint.filter(|c| {
-                identity == Some((open.id, false)) && c.route_key == self.delivery_route && c.local_required == Some(false)
+                identity == Some((open.id, false))
+                    && c.route_key == self.delivery_route
+                    && c.local_required == Some(false)
                     && c.primary_confirmed_at.is_some_and(|at| {
-                        at >= model.created_at && at >= open.started_at && at <= evidence_upper
+                        at >= model.created_at
+                            && at >= open.started_at
+                            && at <= evidence_upper
                             && (current_failure.is_none() || open.started_at >= claimed_at)
                     })
             }) {
-                let ttl = chrono::Duration::from_std(self.config.claim_ttl)
-                    .map_err(|_| Error::Validation("outbox recovery lease duration out of range".into()))?;
-                if observed_at < claimed_at || observed_at.signed_duration_since(claimed_at) >= ttl {
-                    return Err(Error::External("outbox broker recovery claim expired".into()));
+                let ttl = chrono::Duration::from_std(self.config.claim_ttl).map_err(|_| {
+                    Error::Validation("outbox recovery lease duration out of range".into())
+                })?;
+                if observed_at < claimed_at || observed_at.signed_duration_since(claimed_at) >= ttl
+                {
+                    return Err(Error::External(
+                        "outbox broker recovery claim expired".into(),
+                    ));
                 }
-                let remaining = (ttl - observed_at.signed_duration_since(claimed_at)).to_std()
-                    .map_err(|_| Error::External("outbox broker recovery lease budget exhausted".into()))?;
+                let remaining = (ttl - observed_at.signed_duration_since(claimed_at))
+                    .to_std()
+                    .map_err(|_| {
+                        Error::External("outbox broker recovery lease budget exhausted".into())
+                    })?;
                 let deadline = Instant::now() + remaining.min(self.config.publish_timeout);
                 // Route verification may perform network I/O. Release all
                 // SQL locks, then reacquire and compare the entire evidence.
                 // A refusal or timeout leaves the open intent recoverable.
                 txn.commit().await?;
-                tokio::time::timeout_at(tokio::time::Instant::from_std(deadline),
-                    verifier.verify_recovery_route(&self.delivery_route))
-                    .await.map_err(|_| Error::External("outbox broker recovery route verification timed out".into()))??;
+                tokio::time::timeout_at(
+                    tokio::time::Instant::from_std(deadline),
+                    verifier.verify_recovery_route(&self.delivery_route),
+                )
+                .await
+                .map_err(|_| {
+                    Error::External("outbox broker recovery route verification timed out".into())
+                })??;
                 let txn = self.db.begin().await?;
                 self.lock_current_claim(&txn, model).await?;
                 let now = rustok_outbox_storage::database_now(&txn).await?;
-                if now < claimed_at || now.signed_duration_since(claimed_at) >= ttl
-                    || attempts::Entity::find_by_id(open.id).one(&txn).await?.as_ref() != Some(&open)
-                    || checkpoints::Entity::find_by_id(model.id).one(&txn).await?.as_ref() != Some(&checkpoint)
+                if now < claimed_at
+                    || now.signed_duration_since(claimed_at) >= ttl
+                    || attempts::Entity::find_by_id(open.id)
+                        .one(&txn)
+                        .await?
+                        .as_ref()
+                        != Some(&open)
+                    || checkpoints::Entity::find_by_id(model.id)
+                        .one(&txn)
+                        .await?
+                        .as_ref()
+                        != Some(&checkpoint)
                     || Self::primary_attempt_identity(&txn, model.id).await? != identity
                 {
-                    return Err(Error::External("outbox broker recovery authority changed".into()));
+                    return Err(Error::External(
+                        "outbox broker recovery authority changed".into(),
+                    ));
                 }
-                self.mark_dispatched_locked(txn, model, open.id, &open.claim_token).await?;
+                self.mark_dispatched_locked(txn, model, open.id, &open.claim_token)
+                    .await?;
                 return Ok(Some(DispatchOutcome::Succeeded));
             }
         }
@@ -1814,8 +1973,15 @@ impl OutboxRelay {
         };
         let open_before = Self::capture_settlement_attempt(&txn, model.id, authority).await?;
         let checkpoint_before = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
-        let primary_before = Self::verify_primary_attempt_identity(&txn, model.id,
-            checkpoint_before.as_ref().and_then(|c| c.primary_confirmed_at), false).await?;
+        let primary_before = Self::verify_primary_attempt_identity(
+            &txn,
+            model.id,
+            checkpoint_before
+                .as_ref()
+                .and_then(|c| c.primary_confirmed_at),
+            false,
+        )
+        .await?;
         let result = entity::Entity::update_many()
             .filter(entity::Column::Id.eq(model.id))
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
@@ -1865,19 +2031,35 @@ impl OutboxRelay {
     async fn mark_dispatched(&self, model: &entity::Model, attempt: Uuid) -> Result<()> {
         let txn = self.db.begin().await?;
         self.lock_current_claim(&txn, model).await?;
-        self.mark_dispatched_locked(txn, model, attempt, Self::claim_token(model)?).await
+        self.mark_dispatched_locked(txn, model, attempt, Self::claim_token(model)?)
+            .await
     }
 
     // Only the normal current attempt or a revalidated broker-only recovery
     // may use this settlement. The abandoned intent retains its own token.
     async fn mark_dispatched_locked(
-        &self, txn: DatabaseTransaction, model: &entity::Model, attempt: Uuid, attempt_token: &str,
+        &self,
+        txn: DatabaseTransaction,
+        model: &entity::Model,
+        attempt: Uuid,
+        attempt_token: &str,
     ) -> Result<()> {
-        let open_before = Self::capture_settlement_attempt(&txn, model.id, Some((attempt, attempt_token))).await?
-            .ok_or_else(|| Error::External("outbox dispatch settlement requires an open intent".into()))?;
+        let open_before =
+            Self::capture_settlement_attempt(&txn, model.id, Some((attempt, attempt_token)))
+                .await?
+                .ok_or_else(|| {
+                    Error::External("outbox dispatch settlement requires an open intent".into())
+                })?;
         let checkpoint_before = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
-        let primary_before = Self::verify_primary_attempt_identity(&txn, model.id,
-            checkpoint_before.as_ref().and_then(|c| c.primary_confirmed_at), false).await?;
+        let primary_before = Self::verify_primary_attempt_identity(
+            &txn,
+            model.id,
+            checkpoint_before
+                .as_ref()
+                .and_then(|c| c.primary_confirmed_at),
+            false,
+        )
+        .await?;
         let now = rustok_outbox_storage::database_now(&txn).await?;
         let result = entity::Entity::update_many()
             .filter(entity::Column::Id.eq(model.id))
@@ -1953,8 +2135,15 @@ impl OutboxRelay {
     ) -> Result<DispatchOutcome> {
         let open_before = Self::capture_settlement_attempt(&txn, model.id, attempt).await?;
         let checkpoint_before = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
-        let primary_before = Self::verify_primary_attempt_identity(&txn, model.id,
-            checkpoint_before.as_ref().and_then(|c| c.primary_confirmed_at), false).await?;
+        let primary_before = Self::verify_primary_attempt_identity(
+            &txn,
+            model.id,
+            checkpoint_before
+                .as_ref()
+                .and_then(|c| c.primary_confirmed_at),
+            false,
+        )
+        .await?;
         let now = rustok_outbox_storage::database_now(&txn).await?;
         let retry_count = model.retry_count.checked_add(1).unwrap_or(i32::MAX);
         let terminal = terminal || model.retry_count == i32::MAX;
@@ -1986,12 +2175,17 @@ impl OutboxRelay {
                     status: Set(status.clone()),
                     next_attempt_at: Set(None),
                     ..Default::default()
-                }).exec(&txn).await?;
+                })
+                .exec(&txn)
+                .await?;
             self.ensure_claim_owned(model.id, result.rows_affected)?;
             None
         } else {
             let delay = self.jittered_backoff(retry_count, Uuid::new_v4().as_u128())?;
-            Some(self.schedule_retry_locked(&txn, model, retry_count, &last_error, now, delay).await?)
+            Some(
+                self.schedule_retry_locked(&txn, model, retry_count, &last_error, now, delay)
+                    .await?,
+            )
         };
         if let Some(open) = open_before {
             self.finish_dispatch_attempt(&txn, open, attempts::UNCERTAIN, now)
@@ -2053,24 +2247,52 @@ impl OutboxRelay {
         }
     }
 
-
     // SQL chooses the scheduling instant in the exact UPDATE statement.
     // RETURNING provides the independently sampled anchor and written
     // deadline; the caller subsequently verifies the complete parent row.
     async fn schedule_retry_locked(
-        &self, txn: &DatabaseTransaction, model: &entity::Model, retry_count: i32,
-        last_error: &str, before: DateTime<Utc>, delay: chrono::Duration,
+        &self,
+        txn: &DatabaseTransaction,
+        model: &entity::Model,
+        retry_count: i32,
+        last_error: &str,
+        before: DateTime<Utc>,
+        delay: chrono::Duration,
     ) -> Result<DateTime<Utc>> {
         let backend = txn.get_database_backend();
         let sql = match backend {
-            DatabaseBackend::Postgres => "UPDATE sys_events SET retry_count = $1, last_error = $2, next_attempt_at = date_trunc('milliseconds', statement_timestamp()) + $3::bigint * interval '1 millisecond', claimed_by = NULL, claimed_at = NULL WHERE id = $4 AND status = 'pending' AND claimed_by = $5 AND claimed_at = $6 RETURNING next_attempt_at, CAST(FLOOR(EXTRACT(EPOCH FROM statement_timestamp()) * 1000) AS BIGINT) AS anchor_ms",
-            DatabaseBackend::Sqlite => "UPDATE sys_events SET retry_count = ?1, last_error = ?2, next_attempt_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', printf('+%.3f seconds', ?3 / 1000.0)), claimed_by = NULL, claimed_at = NULL WHERE id = ?4 AND status = 'pending' AND claimed_by = ?5 AND claimed_at = ?6 RETURNING next_attempt_at, CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER) AS anchor_ms",
-            _ => return Err(Error::Validation("unsupported outbox retry scheduling backend".into())),
+            DatabaseBackend::Postgres => {
+                "UPDATE sys_events SET retry_count = $1, last_error = $2, next_attempt_at = date_trunc('milliseconds', statement_timestamp()) + $3::bigint * interval '1 millisecond', claimed_by = NULL, claimed_at = NULL WHERE id = $4 AND status = 'pending' AND claimed_by = $5 AND claimed_at = $6 RETURNING next_attempt_at, CAST(FLOOR(EXTRACT(EPOCH FROM statement_timestamp()) * 1000) AS BIGINT) AS anchor_ms"
+            }
+            DatabaseBackend::Sqlite => {
+                "UPDATE sys_events SET retry_count = ?1, last_error = ?2, next_attempt_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', printf('+%.3f seconds', ?3 / 1000.0)), claimed_by = NULL, claimed_at = NULL WHERE id = ?4 AND status = 'pending' AND claimed_by = ?5 AND claimed_at = ?6 RETURNING next_attempt_at, CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER) AS anchor_ms"
+            }
+            _ => {
+                return Err(Error::Validation(
+                    "unsupported outbox retry scheduling backend".into(),
+                ));
+            }
         };
-        let row = txn.query_one_raw(Statement::from_sql_and_values(backend, sql, [
-            retry_count.into(), last_error.to_owned().into(), delay.num_milliseconds().into(),
-            model.id.into(), model.claimed_by.clone().into(), model.claimed_at.into(),
-        ])).await?.ok_or_else(|| Error::External(format!("outbox event {} retry schedule was not written", model.id)))?;
+        let row = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                backend,
+                sql,
+                [
+                    retry_count.into(),
+                    last_error.to_owned().into(),
+                    delay.num_milliseconds().into(),
+                    model.id.into(),
+                    model.claimed_by.clone().into(),
+                    model.claimed_at.into(),
+                ],
+            ))
+            .await?
+            .ok_or_else(|| {
+                Error::External(format!(
+                    "outbox event {} retry schedule was not written",
+                    model.id
+                ))
+            })?;
         let anchor_ms: i64 = row.try_get("", "anchor_ms")?;
         let anchor = DateTime::from_timestamp_millis(anchor_ms)
             .ok_or_else(|| Error::External("outbox retry scheduling anchor out of range".into()))?;
@@ -2078,9 +2300,21 @@ impl OutboxRelay {
         let after = rustok_outbox_storage::database_now(txn).await?;
         // SQLite rounds the statement clock to its millisecond precision;
         // the general clock observer floors the floating-point epoch.
-        let upper = after.timestamp_millis().saturating_add(if backend == DatabaseBackend::Sqlite { 1 } else { 0 });
-        if anchor < before || anchor_ms > upper || anchor.checked_add_signed(delay) != Some(deadline) {
-            return Err(Error::External("outbox retry schedule readback mismatch".into()));
+        let upper =
+            after
+                .timestamp_millis()
+                .saturating_add(if backend == DatabaseBackend::Sqlite {
+                    1
+                } else {
+                    0
+                });
+        if anchor < before
+            || anchor_ms > upper
+            || anchor.checked_add_signed(delay) != Some(deadline)
+        {
+            return Err(Error::External(
+                "outbox retry schedule readback mismatch".into(),
+            ));
         }
         Ok(deadline)
     }
@@ -2419,6 +2653,121 @@ mod tests {
             .await
             .unwrap();
         config.verify_execution_admission(&db).await.unwrap();
+    }
+
+    #[test]
+    fn admission_jitter_is_positive_bounded_and_preserves_poll_minimum() {
+        for (minimum, span) in [(0, 8), (5, 8), (100, 10), (1000, 100), (60000, 100)] {
+            let minimum = Duration::from_millis(minimum);
+            assert_eq!(
+                OutboxRelay::admission_delay(minimum, 0),
+                minimum + Duration::from_millis(1)
+            );
+            assert_eq!(
+                OutboxRelay::admission_delay(minimum, span - 1),
+                minimum + Duration::from_millis(span as u64)
+            );
+            assert_eq!(
+                OutboxRelay::admission_delay(minimum, span),
+                minimum + Duration::from_millis(1)
+            );
+            let sampled = OutboxRelay::next_poll_delay(minimum);
+            assert!(sampled > minimum && sampled <= minimum + Duration::from_millis(span as u64));
+        }
+        assert_eq!(
+            OutboxRelay::admission_delay(Duration::MAX, 0),
+            Duration::MAX
+        );
+    }
+
+    #[tokio::test]
+    async fn live_capacity_uses_fresh_clock_without_advancing_pass_eligibility() {
+        let db = database().await;
+        db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 1 WHERE id = 1")
+            .await
+            .unwrap();
+        let config = RelayConfig {
+            claim_ttl: Duration::from_secs(2),
+            publish_timeout: Duration::from_millis(200),
+            ..Default::default()
+        };
+        let first = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
+            .with_config(config.clone());
+        let second =
+            OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish)).with_config(config);
+        first.config.verify_execution_admission(&db).await.unwrap();
+        let transport = crate::OutboxTransport::new(db.clone());
+        let envelope = EventEnvelope::new(
+            Uuid::new_v4(),
+            None,
+            rustok_events::DomainEvent::UserLoggedIn {
+                user_id: Uuid::new_v4(),
+            },
+        );
+        let reserved = envelope.id;
+        transport.publish(envelope).await.unwrap();
+        // Same instant, but a lexical timestamp twelve hours behind UTC.
+        db.execute_raw(Statement::from_sql_and_values(DatabaseBackend::Sqlite,
+            "UPDATE sys_events SET claimed_by = 'other-worker:live', claimed_at = strftime('%Y-%m-%dT%H:%M:%f', 'now', '-12 hours') || '-12:00' WHERE id = ?",
+            [reserved.into()])).await.unwrap();
+        let original = entity::Entity::find_by_id(reserved)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let envelope = EventEnvelope::new(
+            Uuid::new_v4(),
+            None,
+            rustok_events::DomainEvent::UserLoggedIn {
+                user_id: Uuid::new_v4(),
+            },
+        );
+        let available = envelope.id;
+        transport.publish(envelope).await.unwrap();
+
+        let horizon = rustok_outbox_storage::observe_database_clock(&db)
+            .await
+            .unwrap();
+        assert!(
+            second
+                .claim_batch(1, horizon, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            entity::Entity::find_by_id(reserved).one(&db).await.unwrap(),
+            Some(original.clone())
+        );
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        // The old reservation is expired now but was live at the pass horizon.
+        let claimed = second.claim_batch(1, horizon, None).await.unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].id, available);
+        assert_eq!(
+            entity::Entity::find_by_id(reserved).one(&db).await.unwrap(),
+            Some(original)
+        );
+        let fresh = rustok_outbox_storage::observe_database_clock(&db)
+            .await
+            .unwrap();
+        assert!(first.claim_batch(1, fresh, None).await.unwrap().is_empty());
+        second
+            .release_unpublished_claim(&claimed[0], None)
+            .await
+            .unwrap();
+        let txn = db.begin().await.unwrap();
+        let cutoff = fresh - chrono::Duration::seconds(2);
+        let expired = entity::Entity::find_by_id(reserved)
+            .filter(OutboxRelay::claim_reclaimable_at(
+                DatabaseBackend::Sqlite,
+                cutoff,
+            ))
+            .one(&txn)
+            .await
+            .unwrap();
+        assert!(expired.is_some());
+        txn.commit().await.unwrap();
     }
 
     #[tokio::test]
@@ -3076,7 +3425,6 @@ mod tests {
             .unwrap();
     }
 
-
     #[tokio::test]
     async fn broker_only_recovery_settles_without_spending_last_retry() {
         struct RecoveryTarget {
@@ -3093,7 +3441,9 @@ mod tests {
             fn reliability_level(&self) -> rustok_core::events::ReliabilityLevel {
                 rustok_core::events::ReliabilityLevel::Streaming
             }
-            fn as_any(&self) -> &dyn std::any::Any { self }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
         }
         #[async_trait::async_trait]
         impl BrokerOnlyRecoveryTransport for RecoveryTarget {
@@ -3106,10 +3456,18 @@ mod tests {
             }
         }
         let db = database().await;
-        let envelope = EventEnvelope::new(Uuid::new_v4(), None,
-            rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() });
+        let envelope = EventEnvelope::new(
+            Uuid::new_v4(),
+            None,
+            rustok_events::DomainEvent::UserLoggedIn {
+                user_id: Uuid::new_v4(),
+            },
+        );
         let id = envelope.id;
-        crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
+        crate::OutboxTransport::new(db.clone())
+            .publish(envelope)
+            .await
+            .unwrap();
         let config = RelayConfig {
             max_attempts: 1,
             claim_ttl: Duration::from_secs(2),
@@ -3117,30 +3475,68 @@ mod tests {
             ..Default::default()
         };
         let original = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
-            .with_config(config.clone()).with_delivery_route("broker-only-test");
-        let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
-        let claimed = original.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
+            .with_config(config.clone())
+            .with_delivery_route("broker-only-test");
+        let horizon = rustok_outbox_storage::observe_database_clock(&db)
+            .await
+            .unwrap();
+        let claimed = original
+            .claim_batch(1, horizon, None)
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
         let renewed = original.refresh_claim(&claimed).await.unwrap();
-        let AttemptAdmission::Ready(attempt_id) = original.begin_dispatch_attempt(&renewed).await.unwrap() else { panic!("intent"); };
-        let scope = DeliveryScope { relay: original.clone(), model: renewed, attempt_id,
-            deadline: Instant::now() + Duration::from_millis(200) };
-        DELIVERY_SCOPE.scope(scope, async {
-            publish_primary_with_checkpoint(id, false, true, async { Ok(()) }).await.unwrap();
-        }).await;
-        let checkpoint = checkpoints::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        let AttemptAdmission::Ready(attempt_id) =
+            original.begin_dispatch_attempt(&renewed).await.unwrap()
+        else {
+            panic!("intent");
+        };
+        let scope = DeliveryScope {
+            relay: original.clone(),
+            model: renewed,
+            attempt_id,
+            deadline: Instant::now() + Duration::from_millis(200),
+        };
+        DELIVERY_SCOPE
+            .scope(scope, async {
+                publish_primary_with_checkpoint(id, false, true, async { Ok(()) })
+                    .await
+                    .unwrap();
+            })
+            .await;
+        let checkpoint = checkpoints::Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         drop(original);
         tokio::time::sleep(Duration::from_millis(2100)).await;
         let target = Arc::new(RecoveryTarget {
-            checks: AtomicU64::new(0), sends: AtomicU64::new(0),
+            checks: AtomicU64::new(0),
+            sends: AtomicU64::new(0),
             reject_route: std::sync::atomic::AtomicBool::new(true),
         });
         let restarted = OutboxRelay::new_broker_only(db.clone(), target.clone())
-            .with_config(config).with_delivery_route("broker-only-test");
+            .with_config(config)
+            .with_delivery_route("broker-only-test");
         assert!(restarted.process_pending_once(None).await.is_err());
-        let pending = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        let pending = entity::Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(pending.retry_count, 0);
         assert_eq!(pending.status, SysEventStatus::Pending);
-        assert_eq!(attempts::Entity::find_by_id(attempt_id).one(&db).await.unwrap().unwrap().state, attempts::OPEN);
+        assert_eq!(
+            attempts::Entity::find_by_id(attempt_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            attempts::OPEN
+        );
         target.reject_route.store(false, Ordering::Relaxed);
         tokio::time::sleep(Duration::from_millis(2100)).await;
         let report = restarted.process_pending_once_report(None).await.unwrap();
@@ -3150,16 +3546,26 @@ mod tests {
         assert_eq!(restarted.metrics().success_total, 1);
         assert_eq!(target.checks.load(Ordering::Relaxed), 2);
         assert_eq!(target.sends.load(Ordering::Relaxed), 0);
-        let row = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        let row = entity::Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.status, SysEventStatus::Dispatched);
         assert_eq!(row.retry_count, 0);
-        assert_eq!(checkpoints::Entity::find_by_id(id).one(&db).await.unwrap(), Some(checkpoint));
-        let history = attempts::Entity::find().filter(attempts::Column::EventId.eq(id)).all(&db).await.unwrap();
+        assert_eq!(
+            checkpoints::Entity::find_by_id(id).one(&db).await.unwrap(),
+            Some(checkpoint)
+        );
+        let history = attempts::Entity::find()
+            .filter(attempts::Column::EventId.eq(id))
+            .all(&db)
+            .await
+            .unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].id, attempt_id);
         assert_eq!(history[0].state, attempts::CONFIRMED);
     }
-
 
     // Exercise the real relay error/timeout branch, not merely a manually
     // seeded checkpoint. The same target without the dedicated recovery
@@ -3179,17 +3585,22 @@ mod tests {
             async fn publish(&self, envelope: EventEnvelope) -> Result<()> {
                 self.sends.fetch_add(1, Ordering::Relaxed);
                 if self.confirm {
-                    publish_primary_with_checkpoint(envelope.id, false, true, async { Ok(()) }).await?;
+                    publish_primary_with_checkpoint(envelope.id, false, true, async { Ok(()) })
+                        .await?;
                 }
                 if self.timeout_after_confirmation {
                     std::future::pending::<()>().await;
                 }
-                Err(Error::External("simulated failure after target entry".into()))
+                Err(Error::External(
+                    "simulated failure after target entry".into(),
+                ))
             }
             fn reliability_level(&self) -> rustok_core::events::ReliabilityLevel {
                 rustok_core::events::ReliabilityLevel::Streaming
             }
-            fn as_any(&self) -> &dyn std::any::Any { self }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
         }
         #[async_trait::async_trait]
         impl BrokerOnlyRecoveryTransport for Target {
@@ -3211,19 +3622,32 @@ mod tests {
             (false, true, false, false),
         ] {
             let db = database().await;
-            let envelope = EventEnvelope::new(Uuid::new_v4(), None,
-                rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() });
+            let envelope = EventEnvelope::new(
+                Uuid::new_v4(),
+                None,
+                rustok_events::DomainEvent::UserLoggedIn {
+                    user_id: Uuid::new_v4(),
+                },
+            );
             let id = envelope.id;
-            crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
+            crate::OutboxTransport::new(db.clone())
+                .publish(envelope)
+                .await
+                .unwrap();
             let target = Arc::new(Target {
-                sends: AtomicU64::new(0), checks: AtomicU64::new(0),
-                timeout_after_confirmation: timeout, reject_route, confirm,
+                sends: AtomicU64::new(0),
+                checks: AtomicU64::new(0),
+                timeout_after_confirmation: timeout,
+                reject_route,
+                confirm,
             });
             let relay = if broker_only {
                 OutboxRelay::new_broker_only(db.clone(), target.clone())
             } else {
                 OutboxRelay::new(db.clone(), target.clone())
-            }.with_delivery_route("current-broker-test").with_config(RelayConfig {
+            }
+            .with_delivery_route("current-broker-test")
+            .with_config(RelayConfig {
                 max_attempts: 1,
                 claim_ttl: Duration::from_secs(5),
                 publish_timeout: Duration::from_millis(500),
@@ -3231,11 +3655,22 @@ mod tests {
             });
 
             let report = relay.process_pending_once_report(None).await;
-            let row = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
-            let history = attempts::Entity::find().filter(attempts::Column::EventId.eq(id)).all(&db).await.unwrap();
+            let row = entity::Entity::find_by_id(id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            let history = attempts::Entity::find()
+                .filter(attempts::Column::EventId.eq(id))
+                .all(&db)
+                .await
+                .unwrap();
             assert_eq!(history.len(), 1);
             assert_eq!(target.sends.load(Ordering::Relaxed), 1);
-            assert_eq!(target.checks.load(Ordering::Relaxed), u64::from(broker_only && confirm));
+            assert_eq!(
+                target.checks.load(Ordering::Relaxed),
+                u64::from(broker_only && confirm)
+            );
             if broker_only && confirm {
                 assert_eq!(row.retry_count, 0);
                 if reject_route {
@@ -3261,8 +3696,16 @@ mod tests {
                 assert_eq!(history[0].state, attempts::UNCERTAIN);
             }
             let read = db.begin().await.unwrap();
-            assert_eq!(OutboxRelay::primary_attempt_identity(&read, id).await.unwrap(),
-                if confirm { Some((history[0].id, false)) } else { None });
+            assert_eq!(
+                OutboxRelay::primary_attempt_identity(&read, id)
+                    .await
+                    .unwrap(),
+                if confirm {
+                    Some((history[0].id, false))
+                } else {
+                    None
+                }
+            );
             read.commit().await.unwrap();
         }
     }
@@ -3623,31 +4066,61 @@ mod tests {
         assert_eq!(relay.process_pending_once(None).await.unwrap(), 0);
     }
 
-
     #[tokio::test]
     async fn checkpoint_and_settlement_reject_cross_trigger_attempt_rewrites() {
         for phase in ["prepare", "confirm", "success", "failure", "release"] {
             let db = database().await;
-            let envelope = EventEnvelope::new(Uuid::new_v4(), None,
-                rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() });
+            let envelope = EventEnvelope::new(
+                Uuid::new_v4(),
+                None,
+                rustok_events::DomainEvent::UserLoggedIn {
+                    user_id: Uuid::new_v4(),
+                },
+            );
             let id = envelope.id;
-            crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
+            crate::OutboxTransport::new(db.clone())
+                .publish(envelope)
+                .await
+                .unwrap();
             let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish));
-            let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
-            let claimed = relay.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
+            let horizon = rustok_outbox_storage::observe_database_clock(&db)
+                .await
+                .unwrap();
+            let claimed = relay
+                .claim_batch(1, horizon, None)
+                .await
+                .unwrap()
+                .pop()
+                .unwrap();
             let renewed = relay.refresh_claim(&claimed).await.unwrap();
-            let AttemptAdmission::Ready(attempt_id) = relay.begin_dispatch_attempt(&renewed).await.unwrap() else { panic!("intent"); };
-            let scope = DeliveryScope { relay: relay.clone(), model: renewed.clone(), attempt_id,
-                deadline: Instant::now() + Duration::from_secs(30) };
+            let AttemptAdmission::Ready(attempt_id) =
+                relay.begin_dispatch_attempt(&renewed).await.unwrap()
+            else {
+                panic!("intent");
+            };
+            let scope = DeliveryScope {
+                relay: relay.clone(),
+                model: renewed.clone(),
+                attempt_id,
+                deadline: Instant::now() + Duration::from_secs(30),
+            };
             if phase == "confirm" {
                 assert!(!relay.prepare_primary(&scope, false, true).await.unwrap());
             }
-            let before = attempts::Entity::find_by_id(attempt_id).one(&db).await.unwrap().unwrap();
+            let before = attempts::Entity::find_by_id(attempt_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
             let checkpoint = checkpoints::Entity::find_by_id(id).one(&db).await.unwrap();
             // Isolate independent runtime readback from SQL immutability and
             // time guards. The injected change leaves the intent open.
-            db.execute_unprepared("DROP TRIGGER outbox_attempt_update_guard").await.unwrap();
-            db.execute_unprepared("DROP TRIGGER outbox_attempt_time_update_guard").await.unwrap();
+            db.execute_unprepared("DROP TRIGGER outbox_attempt_update_guard")
+                .await
+                .unwrap();
+            db.execute_unprepared("DROP TRIGGER outbox_attempt_time_update_guard")
+                .await
+                .unwrap();
             let source = match phase {
                 "prepare" => "AFTER UPDATE OF local_required ON outbox_delivery_checkpoints",
                 "confirm" => "AFTER INSERT ON outbox_primary_attempts",
@@ -3657,24 +4130,63 @@ mod tests {
                 "CREATE TRIGGER rewrite_intent {source} BEGIN
                  UPDATE outbox_dispatch_attempts SET started_at = '2000-01-01T00:00:00+00:00'
                  WHERE event_id = NEW.event_id AND state = 'open'; END"
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
             let rejected = match phase {
                 "prepare" => relay.prepare_primary(&scope, false, true).await.is_err(),
                 "confirm" => relay.confirm_primary(&scope).await.is_err(),
                 "success" => relay.mark_dispatched(&renewed, attempt_id).await.is_err(),
-                "failure" => relay.mark_failed_attempt(&renewed, Error::External("target failed".into()), true,
-                    Some((attempt_id, OutboxRelay::claim_token(&renewed).unwrap()))).await.is_err(),
-                _ => relay.release_unpublished_claim(&renewed, Some(attempt_id)).await.is_err(),
+                "failure" => relay
+                    .mark_failed_attempt(
+                        &renewed,
+                        Error::External("target failed".into()),
+                        true,
+                        Some((attempt_id, OutboxRelay::claim_token(&renewed).unwrap())),
+                    )
+                    .await
+                    .is_err(),
+                _ => relay
+                    .release_unpublished_claim(&renewed, Some(attempt_id))
+                    .await
+                    .is_err(),
             };
             assert!(rejected, "{phase}");
-            assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), Some(renewed), "{phase}");
-            assert_eq!(attempts::Entity::find_by_id(attempt_id).one(&db).await.unwrap(), Some(before), "{phase}");
-            assert_eq!(checkpoints::Entity::find_by_id(id).one(&db).await.unwrap(), checkpoint, "{phase}");
+            assert_eq!(
+                entity::Entity::find_by_id(id).one(&db).await.unwrap(),
+                Some(renewed),
+                "{phase}"
+            );
+            assert_eq!(
+                attempts::Entity::find_by_id(attempt_id)
+                    .one(&db)
+                    .await
+                    .unwrap(),
+                Some(before),
+                "{phase}"
+            );
+            assert_eq!(
+                checkpoints::Entity::find_by_id(id).one(&db).await.unwrap(),
+                checkpoint,
+                "{phase}"
+            );
             let txn = db.begin().await.unwrap();
-            assert!(OutboxRelay::primary_attempt_identity(&txn, id).await.unwrap().is_none());
-            assert!(txn.query_one_raw(Statement::from_sql_and_values(DatabaseBackend::Sqlite,
-                "SELECT expected_state FROM outbox_attempt_settlements WHERE attempt_id = ?",
-                [attempt_id.into()])).await.unwrap().is_none());
+            assert!(
+                OutboxRelay::primary_attempt_identity(&txn, id)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                txn.query_one_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Sqlite,
+                    "SELECT expected_state FROM outbox_attempt_settlements WHERE attempt_id = ?",
+                    [attempt_id.into()]
+                ))
+                .await
+                .unwrap()
+                .is_none()
+            );
             txn.commit().await.unwrap();
         }
     }
@@ -3827,7 +4339,12 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(relay.release_unpublished_claim(&renewed, None).await.is_err());
+        assert!(
+            relay
+                .release_unpublished_claim(&renewed, None)
+                .await
+                .is_err()
+        );
         assert!(
             relay
                 .mark_failed_attempt(&renewed, Error::Validation("invalid".into()), true, None)

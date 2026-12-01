@@ -144,53 +144,82 @@ BEGIN SELECT RAISE(ABORT, 'RBAC release permission vocabulary is sealed'); END;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         match manager.get_database_backend() {
-            DatabaseBackend::Postgres => { db.execute_unprepared(POSTGRES).await?; }
-            DatabaseBackend::Sqlite => { db.execute_unprepared(SQLITE).await?; }
-            _ => return Err(DbErr::Migration("unsupported release permission admission backend".into())),
+            DatabaseBackend::Postgres => {
+                db.execute_unprepared(POSTGRES).await?;
+            }
+            DatabaseBackend::Sqlite => {
+                db.execute_unprepared(SQLITE).await?;
+            }
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported release permission admission backend".into(),
+                ));
+            }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("release permission admission seals cannot be discarded safely".into()))
+        Err(DbErr::Migration(
+            "release permission admission seals cannot be discarded safely".into(),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm_migration::sea_orm::{Database, DatabaseConnection, DatabaseTransaction, TransactionTrait};
+    use sea_orm_migration::sea_orm::{
+        Database, DatabaseConnection, DatabaseTransaction, TransactionTrait,
+    };
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_release_seal_fences_competing_writers_and_raw_dml() {
         async fn tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
             let tx = db.begin().await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
             tx
         }
-        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         let schema = format!("rbac_release_seal_{}", uuid::Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = tx(&db, &schema).await;
-        setup.execute_unprepared(
-            "CREATE TABLE rbac_artifact_release_permission_definitions (
+        setup
+            .execute_unprepared(
+                "CREATE TABLE rbac_artifact_release_permission_definitions (
                 id UUID PRIMARY KEY, release_digest TEXT NOT NULL, module_slug TEXT NOT NULL,
-                permission_key TEXT NOT NULL, UNIQUE(release_digest, permission_key))"
-        ).await.unwrap();
+                permission_key TEXT NOT NULL, UNIQUE(release_digest, permission_key))",
+            )
+            .await
+            .unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         setup.commit().await.unwrap();
 
         let first = tx(&db, &schema).await;
-        first.execute_unprepared("SELECT rbac_try_release_permission_admission('one')").await.unwrap();
-        first.execute_unprepared(
-            "INSERT INTO rbac_artifact_release_permission_admissions VALUES ('one','mod','[]')"
-        ).await.unwrap();
+        first
+            .execute_unprepared("SELECT rbac_try_release_permission_admission('one')")
+            .await
+            .unwrap();
+        first
+            .execute_unprepared(
+                "INSERT INTO rbac_artifact_release_permission_admissions VALUES ('one','mod','[]')",
+            )
+            .await
+            .unwrap();
         let second = tx(&db, &schema).await;
         let error = tokio::time::timeout(std::time::Duration::from_secs(3),
             second.execute_unprepared(
@@ -200,9 +229,12 @@ mod tests {
         assert!(error.to_string().contains("RBAC release admission busy"));
         second.rollback().await.unwrap();
         let independent = tx(&db, &schema).await;
-        independent.execute_unprepared(
-            "INSERT INTO rbac_artifact_release_permission_admissions VALUES ('two','mod','[]')"
-        ).await.unwrap();
+        independent
+            .execute_unprepared(
+                "INSERT INTO rbac_artifact_release_permission_admissions VALUES ('two','mod','[]')",
+            )
+            .await
+            .unwrap();
         independent.commit().await.unwrap();
         first.commit().await.unwrap();
 
@@ -217,6 +249,8 @@ mod tests {
             assert!(transaction.execute_unprepared(sql).await.is_err(), "{sql}");
             transaction.rollback().await.unwrap();
         }
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

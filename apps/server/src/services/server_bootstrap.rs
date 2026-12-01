@@ -655,7 +655,11 @@ mod tests {
             super::RustokSettings::default(),
         );
         let mut supplied = ctx.settings().clone();
-        supplied.runtime.request_trust.trusted_proxy_cidrs.push("127.0.0.1/32".into());
+        supplied
+            .runtime
+            .request_trust
+            .trusted_proxy_cidrs
+            .push("127.0.0.1/32".into());
         let error = super::bootstrap_application_router(
             axum::Router::new(),
             ctx.clone(),

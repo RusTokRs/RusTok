@@ -324,7 +324,10 @@ pub async fn run() -> Result<()> {
                 runtime_ctx.settings().runtime.host_mode,
                 runtime_ctx.settings(),
             )
-            .with_state(ServerAuthRuntime::new(runtime_ctx.clone(), auth_config.clone()));
+            .with_state(ServerAuthRuntime::new(
+                runtime_ctx.clone(),
+                auth_config.clone(),
+            ));
             let router = bootstrap_application_router(
                 router,
                 runtime_ctx.clone(),
@@ -1242,12 +1245,10 @@ async fn wait_for_shutdown_signal() -> Result<()> {
 
         // Register both handlers before startup advances. A failed
         // registration or closed stream is not a successful OS shutdown.
-        let mut terminate = signal(SignalKind::terminate()).map_err(|_| {
-            Error::Message("Failed to register SIGTERM shutdown handler".into())
-        })?;
-        let mut interrupt = signal(SignalKind::interrupt()).map_err(|_| {
-            Error::Message("Failed to register SIGINT shutdown handler".into())
-        })?;
+        let mut terminate = signal(SignalKind::terminate())
+            .map_err(|_| Error::Message("Failed to register SIGTERM shutdown handler".into()))?;
+        let mut interrupt = signal(SignalKind::interrupt())
+            .map_err(|_| Error::Message("Failed to register SIGINT shutdown handler".into()))?;
         tokio::select! {
             received = interrupt.recv() => {
                 received.ok_or_else(|| Error::Message("SIGINT shutdown signal stream closed".into()))?;
@@ -1262,9 +1263,9 @@ async fn wait_for_shutdown_signal() -> Result<()> {
 
     #[cfg(not(unix))]
     {
-        tokio::signal::ctrl_c().await.map_err(|_| {
-            Error::Message("Failed to receive Ctrl-C shutdown signal".into())
-        })?;
+        tokio::signal::ctrl_c()
+            .await
+            .map_err(|_| Error::Message("Failed to receive Ctrl-C shutdown signal".into()))?;
         tracing::info!("RusTok Axum host received Ctrl-C");
     }
 
@@ -1410,9 +1411,15 @@ mod tests {
                     signal.wait().await;
                     started_tx.send(()).expect("HTTP drain started");
                     release_rx.await.expect("release drain");
-                    Err(crate::error::Error::Message("secondary HTTP failure".into()))
+                    Err(crate::error::Error::Message(
+                        "secondary HTTP failure".into(),
+                    ))
                 },
-                async { Err(crate::error::Error::Message("shutdown signal failed".into())) },
+                async {
+                    Err(crate::error::Error::Message(
+                        "shutdown signal failed".into(),
+                    ))
+                },
                 std::future::pending(),
             )
             .await

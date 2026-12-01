@@ -1550,7 +1550,10 @@ mod tests {
         let published_settings = runtime_ctx
             .shared_get::<super::SharedRustokSettings>()
             .expect("typed settings published during bootstrap");
-        assert!(std::sync::Arc::ptr_eq(&published_settings.0, &runtime_ctx.settings_arc()));
+        assert!(std::sync::Arc::ptr_eq(
+            &published_settings.0,
+            &runtime_ctx.settings_arc()
+        ));
         let error = super::bootstrap_app_runtime(runtime_ctx.clone(), auth_config)
             .await
             .err()

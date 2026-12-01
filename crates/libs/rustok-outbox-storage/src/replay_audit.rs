@@ -286,7 +286,6 @@ impl ReplayHistorySnapshot {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,21 +308,31 @@ mod tests {
         }
         let event_id = Uuid::new_v4();
         let attempt_id = Uuid::new_v4();
-        let absent = ReplayHistorySnapshot::capture(&txn, event_id).await.unwrap();
+        let absent = ReplayHistorySnapshot::capture(&txn, event_id)
+            .await
+            .unwrap();
         txn.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "INSERT INTO outbox_attempt_settlements VALUES (?1, ?2, 'uncertain')",
             [attempt_id.into(), event_id.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         assert!(absent.verify(&txn, event_id).await.is_err());
-        let settlement_only = ReplayHistorySnapshot::capture(&txn, event_id).await.unwrap();
+        let settlement_only = ReplayHistorySnapshot::capture(&txn, event_id)
+            .await
+            .unwrap();
         txn.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "INSERT INTO outbox_primary_attempts VALUES (?1, ?2, false)",
             [event_id.into(), attempt_id.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         assert!(settlement_only.verify(&txn, event_id).await.is_err());
-        let history = ReplayHistorySnapshot::capture(&txn, event_id).await.unwrap();
+        let history = ReplayHistorySnapshot::capture(&txn, event_id)
+            .await
+            .unwrap();
         for sql in [
             "UPDATE outbox_attempt_settlements SET expected_state = 'confirmed'",
             "UPDATE outbox_primary_attempts SET legacy_inferred = true",
@@ -342,12 +351,16 @@ mod tests {
             DbBackend::Sqlite,
             "INSERT INTO outbox_attempt_settlements VALUES (?1, ?2, 'confirmed')",
             [Uuid::new_v4().into(), other_event.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         txn.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "INSERT INTO outbox_primary_attempts VALUES (?1, ?2, true)",
             [other_event.into(), Uuid::new_v4().into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         history.verify(&txn, event_id).await.unwrap();
         txn.rollback().await.unwrap();
     }

@@ -121,7 +121,12 @@ impl AuthLifecycleService {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::InvalidVerificationToken);
         }
-        crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_email_verification_runtime").await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(
+            tx,
+            "confirm_email_verification_runtime",
+        )
+        .await
+        .map_err(AuthLifecycleError::from)?;
         Ok(())
     }
 }

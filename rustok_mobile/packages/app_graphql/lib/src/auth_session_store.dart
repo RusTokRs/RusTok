@@ -12,31 +12,88 @@ class AuthSession {
   bool get isExpired => isExpiredAt(DateTime.now());
 
   bool isExpiredAt(DateTime now) {
-    return expiresAt != null && now.isAfter(expiresAt!);
+    return expiresAt != null && !now.isBefore(expiresAt!);
   }
 }
+
+/// A store-local revision identifies one publication, not just token bytes.
+class AuthSessionSnapshot {
+  const AuthSessionSnapshot({required this.revision, required this.session});
+
+  final int revision;
+  final AuthSession? session;
+}
+
+enum RefreshClaim { acquired, superseded, alreadyAttempted }
 
 abstract class AuthSessionStore {
   Future<AuthSession?> read();
 
+  /// Atomically read the session and its non-reused store-local revision.
+  Future<AuthSessionSnapshot> readSnapshot();
+
+  /// Login or explicit replacement. Always advance the revision.
   Future<void> write(AuthSession session);
 
+  /// Local logout. Always advance the revision, even if already empty.
   Future<void> clear();
+
+  /// Atomically admit at most one refresh for the supplied revision.
+  /// An unconfirmed attempt keeps this claim until explicit replacement.
+  Future<RefreshClaim> claimRefresh(int revision);
+
+  /// Atomically replace or clear only the claimed, still-current revision.
+  /// A false result must not modify the store. A read followed by a write
+  /// is NOT a valid implementation of this contract.
+  Future<bool> settleRefresh(int revision, AuthSession? replacement);
 }
 
 class InMemoryAuthSessionStore implements AuthSessionStore {
   AuthSession? _session;
+  int _revision = 0;
+  bool _refreshClaimed = false;
+
+  void _replace(AuthSession? replacement) {
+    _session = replacement;
+    _revision++;
+    _refreshClaimed = false;
+  }
 
   @override
   Future<void> clear() async {
-    _session = null;
+    _replace(null);
   }
 
   @override
   Future<AuthSession?> read() async => _session;
 
   @override
+  Future<AuthSessionSnapshot> readSnapshot() async =>
+      AuthSessionSnapshot(revision: _revision, session: _session);
+
+  @override
   Future<void> write(AuthSession session) async {
-    _session = session;
+    _replace(session);
+  }
+
+  @override
+  Future<RefreshClaim> claimRefresh(int revision) async {
+    if (revision != _revision || _session == null) {
+      return RefreshClaim.superseded;
+    }
+    if (_refreshClaimed) {
+      return RefreshClaim.alreadyAttempted;
+    }
+    _refreshClaimed = true;
+    return RefreshClaim.acquired;
+  }
+
+  @override
+  Future<bool> settleRefresh(int revision, AuthSession? replacement) async {
+    if (revision != _revision || !_refreshClaimed) {
+      return false;
+    }
+    _replace(replacement);
+    return true;
   }
 }

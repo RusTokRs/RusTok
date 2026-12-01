@@ -417,8 +417,7 @@ impl ServerAuthAdminMutationProvider {
                 ));
             }
         }
-        self.ensure_admin_settlement(tx, context, deadline)
-            .await?;
+        self.ensure_admin_settlement(tx, context, deadline).await?;
         Ok(LockedOAuthAdminAuthority {
             target,
             actor,

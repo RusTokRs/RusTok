@@ -36,7 +36,8 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
         use rustok_modules::{ModuleControlPlane, SharedModuleEffectivePolicyReader};
         use rustok_rbac::{
             PermissionAvailability, RbacControlPlanePrincipal, has_control_plane_read_permission,
-            load_tenant_permission_catalog_on, load_tenant_roles_overview_on, require_direct_control_plane_user,
+            load_tenant_permission_catalog_on, load_tenant_roles_overview_on,
+            require_direct_control_plane_user,
         };
 
         let registry = expect_context::<ModuleRegistry>();
@@ -96,13 +97,19 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let catalog = ModuleControlPlane::new(runtime_ctx.db().clone())
             .catalog(&registry)
-            .map_err(|error| rbac_admin_context_error(
-                error, "module_catalog", "RBAC module catalog is temporarily unavailable",
-            ))?;
+            .map_err(|error| {
+                rbac_admin_context_error(
+                    error,
+                    "module_catalog",
+                    "RBAC module catalog is temporarily unavailable",
+                )
+            })?;
         let mut ownership = BTreeMap::new();
         for definition in catalog.definitions() {
             for permission in &definition.permissions {
-                ownership.entry(permission.key.clone()).or_insert_with(|| definition.slug.clone());
+                ownership
+                    .entry(permission.key.clone())
+                    .or_insert_with(|| definition.slug.clone());
             }
         }
 
@@ -111,24 +118,37 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
             .ok_or_else(|| ServerFnError::new("RBAC module policy is temporarily unavailable"))?;
         let policy = policy_reader.0.resolve(tenant.id).await.map_err(|error| {
             rbac_admin_context_error(
-                error, "module_policy", "RBAC module policy is temporarily unavailable",
+                error,
+                "module_policy",
+                "RBAC module policy is temporarily unavailable",
             )
         })?;
-        let enabled_modules = policy.enabled_module_slugs().into_iter().collect::<BTreeSet<String>>();
+        let enabled_modules = policy
+            .enabled_module_slugs()
+            .into_iter()
+            .collect::<BTreeSet<String>>();
         let availability = PermissionAvailability::new(ownership, enabled_modules);
-        let catalog = load_tenant_permission_catalog_on(runtime_ctx.db(), tenant.id, Some(&availability))
-            .await
-            .map_err(|error| rbac_admin_context_error(
-                error, "permissions", "RBAC permission catalog is temporarily unavailable",
-            ))?;
+        let catalog =
+            load_tenant_permission_catalog_on(runtime_ctx.db(), tenant.id, Some(&availability))
+                .await
+                .map_err(|error| {
+                    rbac_admin_context_error(
+                        error,
+                        "permissions",
+                        "RBAC permission catalog is temporarily unavailable",
+                    )
+                })?;
         let mut groups = BTreeMap::<String, RbacModulePermissionGroup>::new();
         for item in catalog {
             let module_slug = item.module_slug.unwrap_or(item.resource);
-            let group = groups.entry(module_slug.clone()).or_insert_with(|| RbacModulePermissionGroup {
-                module_slug,
-                permissions: Vec::new(),
-                inactive_permissions: Vec::new(),
-            });
+            let group =
+                groups
+                    .entry(module_slug.clone())
+                    .or_insert_with(|| RbacModulePermissionGroup {
+                        module_slug,
+                        permissions: Vec::new(),
+                        inactive_permissions: Vec::new(),
+                    });
             if item.module_status == "disabled" {
                 group.inactive_permissions.push(item.id.clone());
             }

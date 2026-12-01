@@ -141,7 +141,8 @@ impl AuthLifecycleService {
         }
 
         let revoked_sessions =
-            Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user.id, None, now).await?;
+            Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user.id, None, now)
+                .await?;
 
         let _revoked_oauth_tokens =
             crate::services::oauth_token_service::revoke_user_delegated_tokens_in_tx(
@@ -151,7 +152,8 @@ impl AuthLifecycleService {
             .map_err(AuthLifecycleError::from)?;
         crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
             &tx, tenant_id, user.id,
-        ).await?;
+        )
+        .await?;
 
         // A successful reset proves mailbox control: clear any brute-force
         // lockout so the legitimate owner is not kept out afterwards.
@@ -183,7 +185,12 @@ impl AuthLifecycleService {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::InvalidResetToken);
         }
-        crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_bound_password_reset_runtime").await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(
+            tx,
+            "confirm_bound_password_reset_runtime",
+        )
+        .await
+        .map_err(AuthLifecycleError::from)?;
         Self::record_password_reset_sessions_revoked(revoked_sessions);
         Ok(())
     }

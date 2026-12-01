@@ -60,7 +60,8 @@ impl RbacArtifactPermissionCatalog {
         // before taking the late generation fence.
         verify_continuity_vocabulary(transaction, request, &pred_keys, &cand_keys).await?;
         let epoch = lock_permission_invalidation_generation_for_commit(transaction)
-            .await.map_err(storage_error)?;
+            .await
+            .map_err(storage_error)?;
         let current = build_continuity_receipt(request, &pred_keys, &cand_keys, epoch);
         if !current.approved || &current != receipt {
             return Err(continuity_receipt_conflict());
@@ -79,14 +80,20 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
         let keys = continuity_keys(&request.permissions)?;
         let backend = self.db.get_database_backend();
         let transaction = match backend {
-            DbBackend::Postgres => self.db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await,
+            DbBackend::Postgres => {
+                self.db
+                    .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                    .await
+            }
             DbBackend::Sqlite => self.db.begin().await,
             _ => return Err(unsupported_backend(backend)),
-        }.map_err(storage_error)?;
+        }
+        .map_err(storage_error)?;
         lock_release_admission(&transaction, &request.release_digest).await?;
 
         let existing = load_release_admission(&transaction, &request.release_digest).await?;
-        let definitions = read_release_keys(&transaction, &request.release_digest, &request.module_slug).await?;
+        let definitions =
+            read_release_keys(&transaction, &request.release_digest, &request.module_slug).await?;
         if let Some((module, admitted_keys)) = &existing {
             if module != &request.module_slug || admitted_keys != &keys || definitions != keys {
                 return Err(admission_conflict());
@@ -189,19 +196,33 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
         if existing.is_none() {
             // Seal only after every definition and translation was persisted.
             let sql = match backend {
-                DbBackend::Postgres => "INSERT INTO rbac_artifact_release_permission_admissions (release_digest, module_slug, permission_keys) VALUES ($1, $2, $3)",
-                DbBackend::Sqlite => "INSERT INTO rbac_artifact_release_permission_admissions (release_digest, module_slug, permission_keys) VALUES (?1, ?2, ?3)",
+                DbBackend::Postgres => {
+                    "INSERT INTO rbac_artifact_release_permission_admissions (release_digest, module_slug, permission_keys) VALUES ($1, $2, $3)"
+                }
+                DbBackend::Sqlite => {
+                    "INSERT INTO rbac_artifact_release_permission_admissions (release_digest, module_slug, permission_keys) VALUES (?1, ?2, ?3)"
+                }
                 _ => return Err(unsupported_backend(backend)),
             };
             let encoded = serde_json::to_string(&keys).map_err(storage_error)?;
-            let inserted = transaction.execute_raw(Statement::from_sql_and_values(
-                backend, sql, vec![request.release_digest.clone().into(), request.module_slug.clone().into(), encoded.into()],
-            )).await.map_err(storage_error)?;
+            let inserted = transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    backend,
+                    sql,
+                    vec![
+                        request.release_digest.clone().into(),
+                        request.module_slug.clone().into(),
+                        encoded.into(),
+                    ],
+                ))
+                .await
+                .map_err(storage_error)?;
             if inserted.rows_affected() != 1 {
                 return Err(admission_conflict());
             }
         }
-        let (module, persisted) = require_sealed_release(&transaction, &request.release_digest).await?;
+        let (module, persisted) =
+            require_sealed_release(&transaction, &request.release_digest).await?;
         if module != request.module_slug || persisted != keys {
             return Err(admission_conflict());
         }
@@ -246,8 +267,12 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
             .await
             .map_err(storage_error)?;
 
-        let projected_keys = release_definitions.iter()
-            .map(|row| row.try_get::<String>("", "permission_key").map_err(storage_error))
+        let projected_keys = release_definitions
+            .iter()
+            .map(|row| {
+                row.try_get::<String>("", "permission_key")
+                    .map_err(storage_error)
+            })
             .collect::<Result<BTreeSet<_>, _>>()?;
         if projected_keys != keys {
             return Err(admission_conflict());
@@ -294,9 +319,15 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
                 })?;
 
             let persisted_scoped_id: Uuid = definition.try_get("", "id").map_err(storage_error)?;
-            let persisted_module: String = definition.try_get("", "module_slug").map_err(storage_error)?;
-            let persisted_release: String = definition.try_get("", "release_digest").map_err(storage_error)?;
-            if persisted_module != request.module_slug || persisted_release != request.release_digest {
+            let persisted_module: String = definition
+                .try_get("", "module_slug")
+                .map_err(storage_error)?;
+            let persisted_release: String = definition
+                .try_get("", "release_digest")
+                .map_err(storage_error)?;
+            if persisted_module != request.module_slug
+                || persisted_release != request.release_digest
+            {
                 return Err(admission_conflict());
             }
 
@@ -373,7 +404,12 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
         verify_continuity_vocabulary(&transaction, &request, &pred_keys, &cand_keys).await?;
         transaction.commit().await.map_err(storage_error)?;
 
-        Ok(build_continuity_receipt(&request, &pred_keys, &cand_keys, current_epoch))
+        Ok(build_continuity_receipt(
+            &request,
+            &pred_keys,
+            &cand_keys,
+            current_epoch,
+        ))
     }
 }
 
@@ -502,11 +538,14 @@ async fn lock_release_admission(
 ) -> Result<(), PortError> {
     match transaction.get_database_backend() {
         DbBackend::Postgres => {
-            let row = transaction.query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT rbac_try_release_permission_admission($1) AS locked",
-                vec![release_digest.into()],
-            )).await.map_err(storage_error)?
+            let row = transaction
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT rbac_try_release_permission_admission($1) AS locked",
+                    vec![release_digest.into()],
+                ))
+                .await
+                .map_err(storage_error)?
                 .ok_or_else(admission_conflict)?;
             if !row.try_get::<bool>("", "locked").map_err(storage_error)? {
                 return Err(admission_conflict());
@@ -532,7 +571,10 @@ async fn ensure_release_visibility(transaction: &DatabaseTransaction) -> Result<
             DbBackend::Postgres,
             "SELECT row_security_active('rbac_artifact_release_permission_admissions'::regclass) OR row_security_active('rbac_artifact_release_permission_definitions'::regclass) AS restricted",
         )).await.map_err(storage_error)?.ok_or_else(admission_conflict)?;
-        if row.try_get::<bool>("", "restricted").map_err(storage_error)? {
+        if row
+            .try_get::<bool>("", "restricted")
+            .map_err(storage_error)?
+        {
             return Err(PortError::unavailable(
                 "rbac.artifact_permission_catalog",
                 "release permission admission visibility is incomplete",
@@ -549,13 +591,23 @@ async fn load_release_admission(
     ensure_release_visibility(transaction).await?;
     let backend = transaction.get_database_backend();
     let sql = match backend {
-        DbBackend::Postgres => "SELECT module_slug, permission_keys FROM rbac_artifact_release_permission_admissions WHERE release_digest = $1",
-        DbBackend::Sqlite => "SELECT module_slug, permission_keys FROM rbac_artifact_release_permission_admissions WHERE release_digest = ?1",
+        DbBackend::Postgres => {
+            "SELECT module_slug, permission_keys FROM rbac_artifact_release_permission_admissions WHERE release_digest = $1"
+        }
+        DbBackend::Sqlite => {
+            "SELECT module_slug, permission_keys FROM rbac_artifact_release_permission_admissions WHERE release_digest = ?1"
+        }
         _ => return Err(unsupported_backend(backend)),
     };
-    let Some(row) = transaction.query_one_raw(Statement::from_sql_and_values(
-        backend, sql, vec![release_digest.into()],
-    )).await.map_err(storage_error)? else {
+    let Some(row) = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            vec![release_digest.into()],
+        ))
+        .await
+        .map_err(storage_error)?
+    else {
         return Ok(None);
     };
     let module: String = row.try_get("", "module_slug").map_err(storage_error)?;
@@ -578,14 +630,24 @@ async fn read_release_keys(
 ) -> Result<BTreeSet<String>, PortError> {
     let backend = transaction.get_database_backend();
     let sql = match backend {
-        DbBackend::Postgres => "SELECT module_slug, permission_key FROM rbac_artifact_release_permission_definitions WHERE release_digest = $1",
-        DbBackend::Sqlite => "SELECT module_slug, permission_key FROM rbac_artifact_release_permission_definitions WHERE release_digest = ?1",
+        DbBackend::Postgres => {
+            "SELECT module_slug, permission_key FROM rbac_artifact_release_permission_definitions WHERE release_digest = $1"
+        }
+        DbBackend::Sqlite => {
+            "SELECT module_slug, permission_key FROM rbac_artifact_release_permission_definitions WHERE release_digest = ?1"
+        }
         _ => return Err(unsupported_backend(backend)),
     };
     let mut keys = BTreeSet::new();
-    for row in transaction.query_all_raw(Statement::from_sql_and_values(
-        backend, sql, vec![release_digest.into()],
-    )).await.map_err(storage_error)? {
+    for row in transaction
+        .query_all_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            vec![release_digest.into()],
+        ))
+        .await
+        .map_err(storage_error)?
+    {
         let module: String = row.try_get("", "module_slug").map_err(storage_error)?;
         let key: String = row.try_get("", "permission_key").map_err(storage_error)?;
         if module != module_slug || !valid_module_key(module_slug, &key) || !keys.insert(key) {
@@ -625,26 +687,42 @@ async fn verify_legacy_projections(
             backend,
             "SELECT row_security_active('rbac_artifact_permission_installations'::regclass) OR row_security_active('rbac_artifact_permission_definitions'::regclass) AS restricted",
         )).await.map_err(storage_error)?.ok_or_else(admission_conflict)?;
-        if row.try_get::<bool>("", "restricted").map_err(storage_error)? {
+        if row
+            .try_get::<bool>("", "restricted")
+            .map_err(storage_error)?
+        {
             return Err(admission_conflict());
         }
     }
     let sql = match backend {
-        DbBackend::Postgres => "SELECT i.installation_id, i.module_slug, d.permission_key FROM rbac_artifact_permission_installations i LEFT JOIN rbac_artifact_permission_definitions d ON d.installation_id = i.installation_id WHERE i.release_digest = $1",
-        DbBackend::Sqlite => "SELECT i.installation_id, i.module_slug, d.permission_key FROM rbac_artifact_permission_installations i LEFT JOIN rbac_artifact_permission_definitions d ON d.installation_id = i.installation_id WHERE i.release_digest = ?1",
+        DbBackend::Postgres => {
+            "SELECT i.installation_id, i.module_slug, d.permission_key FROM rbac_artifact_permission_installations i LEFT JOIN rbac_artifact_permission_definitions d ON d.installation_id = i.installation_id WHERE i.release_digest = $1"
+        }
+        DbBackend::Sqlite => {
+            "SELECT i.installation_id, i.module_slug, d.permission_key FROM rbac_artifact_permission_installations i LEFT JOIN rbac_artifact_permission_definitions d ON d.installation_id = i.installation_id WHERE i.release_digest = ?1"
+        }
         _ => return Err(unsupported_backend(backend)),
     };
     let mut projections: BTreeMap<Uuid, BTreeSet<String>> = BTreeMap::new();
-    for row in transaction.query_all_raw(Statement::from_sql_and_values(
-        backend, sql, vec![request.release_digest.clone().into()],
-    )).await.map_err(storage_error)? {
+    for row in transaction
+        .query_all_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            vec![request.release_digest.clone().into()],
+        ))
+        .await
+        .map_err(storage_error)?
+    {
         let installation: Uuid = row.try_get("", "installation_id").map_err(storage_error)?;
         let module: String = row.try_get("", "module_slug").map_err(storage_error)?;
         if module != request.module_slug {
             return Err(admission_conflict());
         }
         let keys = projections.entry(installation).or_default();
-        if let Some(key) = row.try_get::<Option<String>>("", "permission_key").map_err(storage_error)? {
+        if let Some(key) = row
+            .try_get::<Option<String>>("", "permission_key")
+            .map_err(storage_error)?
+        {
             if !keys.insert(key) {
                 return Err(admission_conflict());
             }
@@ -668,25 +746,40 @@ async fn verify_scoped_projection(
             backend,
             "SELECT row_security_active('rbac_artifact_permission_definitions'::regclass) AS restricted",
         )).await.map_err(storage_error)?.ok_or_else(admission_conflict)?;
-        if row.try_get::<bool>("", "restricted").map_err(storage_error)? {
+        if row
+            .try_get::<bool>("", "restricted")
+            .map_err(storage_error)?
+        {
             return Err(admission_conflict());
         }
     }
     let sql = match backend {
-        DbBackend::Postgres => "SELECT scope_key, module_slug, release_digest, permission_key FROM rbac_artifact_permission_definitions WHERE installation_id = $1",
-        DbBackend::Sqlite => "SELECT scope_key, module_slug, release_digest, permission_key FROM rbac_artifact_permission_definitions WHERE installation_id = ?1",
+        DbBackend::Postgres => {
+            "SELECT scope_key, module_slug, release_digest, permission_key FROM rbac_artifact_permission_definitions WHERE installation_id = $1"
+        }
+        DbBackend::Sqlite => {
+            "SELECT scope_key, module_slug, release_digest, permission_key FROM rbac_artifact_permission_definitions WHERE installation_id = ?1"
+        }
         _ => return Err(unsupported_backend(backend)),
     };
     let mut keys = BTreeSet::new();
-    for row in transaction.query_all_raw(Statement::from_sql_and_values(
-        backend, sql, vec![request.installation_id.into()],
-    )).await.map_err(storage_error)? {
+    for row in transaction
+        .query_all_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            vec![request.installation_id.into()],
+        ))
+        .await
+        .map_err(storage_error)?
+    {
         let stored_scope: String = row.try_get("", "scope_key").map_err(storage_error)?;
         let module: String = row.try_get("", "module_slug").map_err(storage_error)?;
         let release: String = row.try_get("", "release_digest").map_err(storage_error)?;
         let key: String = row.try_get("", "permission_key").map_err(storage_error)?;
-        if stored_scope != scope || module != request.module_slug
-            || release != request.release_digest || !keys.insert(key)
+        if stored_scope != scope
+            || module != request.module_slug
+            || release != request.release_digest
+            || !keys.insert(key)
         {
             return Err(admission_conflict());
         }
@@ -1510,8 +1603,14 @@ mod tests {
             release_digest: release.clone(),
             permissions: sample_permissions(),
         };
-        catalog.admit_release_permissions(request.clone()).await.unwrap();
-        catalog.admit_release_permissions(request.clone()).await.unwrap();
+        catalog
+            .admit_release_permissions(request.clone())
+            .await
+            .unwrap();
+        catalog
+            .admit_release_permissions(request.clone())
+            .await
+            .unwrap();
 
         let mut expanded = request.clone();
         let mut extra = sample_permissions().remove(0);
@@ -1526,7 +1625,10 @@ mod tests {
         rebound.permissions.clear();
         assert!(catalog.admit_release_permissions(rebound).await.is_err());
 
-        database.execute_unprepared("PRAGMA recursive_triggers = OFF").await.unwrap();
+        database
+            .execute_unprepared("PRAGMA recursive_triggers = OFF")
+            .await
+            .unwrap();
         for sql in [
             "INSERT INTO rbac_artifact_release_permission_definitions (id, release_digest, module_slug, permission_key) SELECT 'new', release_digest, module_slug, 'sample_module.extra' FROM rbac_artifact_release_permission_admissions",
             "DELETE FROM rbac_artifact_release_permission_definitions",
@@ -1552,20 +1654,36 @@ mod tests {
             release_digest: empty_release.clone(),
         };
         assert_eq!(
-            catalog.project_scoped_permissions(projection.clone()).await.unwrap_err().code,
+            catalog
+                .project_scoped_permissions(projection.clone())
+                .await
+                .unwrap_err()
+                .code,
             "rbac.artifact_permission_release_unsealed",
         );
-        catalog.admit_release_permissions(empty(empty_release.clone())).await.unwrap();
-        catalog.admit_release_permissions(empty(empty_candidate.clone())).await.unwrap();
-        catalog.project_scoped_permissions(projection).await.unwrap();
-        let receipt = catalog.evaluate_permission_continuity(PermissionContinuityEvaluationRequest {
-            scope: ArtifactPermissionScope::Platform,
-            predecessor_release_digest: empty_release.clone(),
-            candidate_release_digest: empty_candidate,
-            predecessor_permissions: Vec::new(),
-            candidate_permissions: Vec::new(),
-            expected_rbac_epoch: 0,
-        }).await.unwrap();
+        catalog
+            .admit_release_permissions(empty(empty_release.clone()))
+            .await
+            .unwrap();
+        catalog
+            .admit_release_permissions(empty(empty_candidate.clone()))
+            .await
+            .unwrap();
+        catalog
+            .project_scoped_permissions(projection)
+            .await
+            .unwrap();
+        let receipt = catalog
+            .evaluate_permission_continuity(PermissionContinuityEvaluationRequest {
+                scope: ArtifactPermissionScope::Platform,
+                predecessor_release_digest: empty_release.clone(),
+                candidate_release_digest: empty_candidate,
+                predecessor_permissions: Vec::new(),
+                candidate_permissions: Vec::new(),
+                expected_rbac_epoch: 0,
+            })
+            .await
+            .unwrap();
         assert!(receipt.approved);
         let mut expansion = empty(empty_release);
         expansion.permissions = sample_permissions();
@@ -1585,14 +1703,32 @@ mod tests {
             release_digest: format!("sha256:{}", "e".repeat(64)),
             permissions: sample_permissions(),
         };
-        assert!(catalog.admit_release_permissions(request.clone()).await.is_err());
-        for table in ["rbac_artifact_release_permission_admissions", "rbac_artifact_release_permission_definitions"] {
-            let count = database.query_one_raw(Statement::from_string(
-                DbBackend::Sqlite, format!("SELECT count(*) AS count FROM {table}")
-            )).await.unwrap().unwrap().try_get::<i64>("", "count").unwrap();
+        assert!(
+            catalog
+                .admit_release_permissions(request.clone())
+                .await
+                .is_err()
+        );
+        for table in [
+            "rbac_artifact_release_permission_admissions",
+            "rbac_artifact_release_permission_definitions",
+        ] {
+            let count = database
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Sqlite,
+                    format!("SELECT count(*) AS count FROM {table}"),
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get::<i64>("", "count")
+                .unwrap();
             assert_eq!(count, 0);
         }
-        database.execute_unprepared("DROP TRIGGER suppress_release_copy").await.unwrap();
+        database
+            .execute_unprepared("DROP TRIGGER suppress_release_copy")
+            .await
+            .unwrap();
         catalog.admit_release_permissions(request).await.unwrap();
     }
 
@@ -1624,31 +1760,52 @@ mod tests {
         migrate_catalog(&database).await;
         let catalog = RbacArtifactPermissionCatalog::new(database.clone());
         let request = PermissionContinuityEvaluationRequest {
-            scope: ArtifactPermissionScope::Tenant { tenant_id: Uuid::new_v4() },
+            scope: ArtifactPermissionScope::Tenant {
+                tenant_id: Uuid::new_v4(),
+            },
             predecessor_release_digest: format!("sha256:{}", "1".repeat(64)),
             candidate_release_digest: format!("sha256:{}", "2".repeat(64)),
             predecessor_permissions: sample_permissions(),
             candidate_permissions: sample_permissions(),
             expected_rbac_epoch: 0,
         };
-        for release_digest in [&request.predecessor_release_digest, &request.candidate_release_digest] {
-            catalog.admit_release_permissions(ReleasePermissionAdmissionRequest {
-                module_slug: "sample_module".into(),
-                release_digest: release_digest.clone(),
-                permissions: sample_permissions(),
-            }).await.unwrap();
+        for release_digest in [
+            &request.predecessor_release_digest,
+            &request.candidate_release_digest,
+        ] {
+            catalog
+                .admit_release_permissions(ReleasePermissionAdmissionRequest {
+                    module_slug: "sample_module".into(),
+                    release_digest: release_digest.clone(),
+                    permissions: sample_permissions(),
+                })
+                .await
+                .unwrap();
         }
-        let receipt = catalog.evaluate_permission_continuity(request.clone()).await.unwrap();
+        let receipt = catalog
+            .evaluate_permission_continuity(request.clone())
+            .await
+            .unwrap();
         assert!(receipt.approved);
         let tx = database.begin().await.unwrap();
         RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on(
             &tx, &request, &receipt,
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(read_permission_invalidation_generation(&database).await.unwrap(), 0);
+        assert_eq!(
+            read_permission_invalidation_generation(&database)
+                .await
+                .unwrap(),
+            0
+        );
 
         let mut forged = receipt.clone();
-        forged.diff.modified_keys.push("sample_module.events.handle".into());
+        forged
+            .diff
+            .modified_keys
+            .push("sample_module.events.handle".into());
         let mut wrong_scope = receipt.clone();
         wrong_scope.scope = ArtifactPermissionScope::Platform;
         let mut wrong_digest = receipt.clone();
@@ -1657,23 +1814,41 @@ mod tests {
         denied.approved = false;
         for invalid in [forged, wrong_scope, wrong_digest, denied] {
             let tx = database.begin().await.unwrap();
-            let error = RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on(
-                &tx, &request, &invalid,
-            ).await.unwrap_err();
-            assert_eq!(error.code, "rbac.artifact_permission_continuity_receipt_conflict");
+            let error =
+                RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on(
+                    &tx, &request, &invalid,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.code,
+                "rbac.artifact_permission_continuity_receipt_conflict"
+            );
             tx.rollback().await.unwrap();
         }
 
         let tx = database.begin().await.unwrap();
-        crate::reserve_permission_invalidation_generation(&tx).await.unwrap();
+        crate::reserve_permission_invalidation_generation(&tx)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         let tx = database.begin().await.unwrap();
         let error = RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on(
             &tx, &request, &receipt,
-        ).await.unwrap_err();
-        assert_eq!(error.code, "rbac.artifact_permission_continuity_receipt_conflict");
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.code,
+            "rbac.artifact_permission_continuity_receipt_conflict"
+        );
         tx.rollback().await.unwrap();
-        assert_eq!(read_permission_invalidation_generation(&database).await.unwrap(), 1);
+        assert_eq!(
+            read_permission_invalidation_generation(&database)
+                .await
+                .unwrap(),
+            1
+        );
     }
 
     #[tokio::test]
