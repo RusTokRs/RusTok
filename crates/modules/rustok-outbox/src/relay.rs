@@ -140,6 +140,17 @@ impl RelayConfig {
         self.validate()?;
         let txn = db.begin().await?;
         self.lock_execution_policy(&txn, false).await?;
+        if txn.get_database_backend() == DatabaseBackend::Postgres {
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_admission_waiters IN ACCESS SHARE MODE NOWAIT",
+            )
+            .await?;
+        }
+        txn.query_all_raw(Statement::from_string(
+            txn.get_database_backend(),
+            "SELECT ticket, incarnation, expires_at_ms FROM outbox_admission_waiters LIMIT 0",
+        ))
+        .await?;
         rustok_outbox_storage::database_now(&txn).await?;
         txn.commit().await?;
         Ok(())
@@ -398,6 +409,7 @@ pub struct OutboxRelay {
     config: RelayConfig,
     metrics: Arc<RelayMetrics>,
     pass_lock: Arc<tokio::sync::Mutex<()>>,
+    admission_incarnation: Uuid,
     delivery_route: String,
     broker_only_recovery: Option<Arc<dyn BrokerOnlyRecoveryTransport>>,
 }
@@ -506,6 +518,7 @@ impl OutboxRelay {
             config: RelayConfig::default(),
             metrics: Arc::new(RelayMetrics::default()),
             pass_lock: Arc::new(tokio::sync::Mutex::new(())),
+            admission_incarnation: Uuid::new_v4(),
             delivery_route: "unclassified".into(),
             broker_only_recovery: None,
         }
@@ -740,6 +753,7 @@ impl OutboxRelay {
         let txn = self.db.begin().await?;
         let backend = txn.get_database_backend();
         let cap = self.config.lock_execution_policy(&txn, true).await?;
+        crate::admission::reserve(&txn).await?;
         let claim_ttl = chrono::Duration::from_std(self.config.claim_ttl)
             .map_err(|_| Error::Validation("outbox relay claim_ttl is out of range".to_string()))?;
         let stale_before = eligible_at.checked_sub_signed(claim_ttl).ok_or_else(|| {
@@ -762,11 +776,7 @@ impl OutboxRelay {
             .filter(Self::claim_live_after(backend, live_cutoff))
             .count(&txn)
             .await?;
-        let batch_size = batch_size.min(cap.saturating_sub(active));
-        if batch_size == 0 {
-            txn.commit().await?;
-            return Ok(Vec::new());
-        }
+        let capacity = batch_size.min(cap.saturating_sub(active));
         // Fencing owner for this claim pass: unique per pass, so two relay
         // processes configured with the same worker_id (and two passes of
         // the same process) can never complete each other's claims. The
@@ -779,7 +789,9 @@ impl OutboxRelay {
             .filter(Self::claim_reclaimable_at(backend, stale_before))
             .order_by_asc(entity::Column::CreatedAt)
             .order_by_asc(entity::Column::Id)
-            .limit(batch_size);
+            // Even when full, probe one eligible row before registering a
+            // waiter. A worker with no work must not hold up the queue.
+            .limit(capacity.max(1));
         if let Some((created_at, id)) = cursor {
             candidates_query = candidates_query.filter(
                 Condition::any()
@@ -791,7 +803,7 @@ impl OutboxRelay {
                     ),
             );
         }
-        let candidates = if backend == DatabaseBackend::Postgres {
+        let mut candidates = if backend == DatabaseBackend::Postgres {
             candidates_query
                 .lock_with_behavior(LockType::Update, LockBehavior::SkipLocked)
                 .all(&txn)
@@ -800,18 +812,31 @@ impl OutboxRelay {
             candidates_query.all(&txn).await?
         };
 
-        let candidate_ids: Vec<Uuid> = candidates.iter().map(|m| m.id).collect();
-        if candidate_ids.is_empty() {
-            txn.commit().await?;
-            return Ok(Vec::new());
-        }
-
         let now = rustok_outbox_storage::database_now(&txn).await?;
         if now < admission_now {
             return Err(Error::External(
                 "outbox clock regressed during claim admission".to_string(),
             ));
         }
+        let turn = crate::admission::request(
+            &txn,
+            self.admission_incarnation,
+            now.timestamp_millis(),
+            !candidates.is_empty(),
+            capacity,
+        )
+        .await?;
+        if !turn.admitted {
+            self.config
+                .verify_locked_execution_policy(&txn, cap)
+                .await?;
+            txn.commit().await?;
+            return Ok(Vec::new());
+        }
+        if turn.contested {
+            candidates.truncate(1);
+        }
+        let candidate_ids: Vec<Uuid> = candidates.iter().map(|m| m.id).collect();
         let claimed_count = entity::Entity::update_many()
             .filter(entity::Column::Id.is_in(candidate_ids.clone()))
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
@@ -862,6 +887,7 @@ impl OutboxRelay {
         self.config
             .verify_locked_execution_policy(&txn, cap)
             .await?;
+        turn.verify(&txn).await?;
         txn.commit().await?;
         Ok(claimed)
     }
@@ -2653,6 +2679,125 @@ mod tests {
             .await
             .unwrap();
         config.verify_execution_admission(&db).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn fifo_admission_preserves_turns_and_expires_abandoned_waiters() {
+        let db = database().await;
+        let config = RelayConfig::default();
+        config.verify_execution_admission(&db).await.unwrap();
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let c = Uuid::new_v4();
+        // Inject logical clock values into the queue owner; no wall sleeps.
+        let txn = db.begin().await.unwrap();
+        config.lock_execution_policy(&txn, true).await.unwrap();
+        crate::admission::reserve(&txn).await.unwrap();
+        assert!(
+            !crate::admission::request(&txn, a, 1000, true, 0)
+                .await
+                .unwrap()
+                .admitted
+        );
+        assert!(
+            !crate::admission::request(&txn, b, 1001, true, 0)
+                .await
+                .unwrap()
+                .admitted
+        );
+        txn.commit().await.unwrap();
+
+        let txn = db.begin().await.unwrap();
+        config.lock_execution_policy(&txn, true).await.unwrap();
+        crate::admission::reserve(&txn).await.unwrap();
+        assert!(
+            !crate::admission::request(&txn, b, 1002, true, 8)
+                .await
+                .unwrap()
+                .admitted
+        );
+        assert!(
+            !crate::admission::request(&txn, c, 1003, true, 8)
+                .await
+                .unwrap()
+                .admitted
+        );
+        let turn = crate::admission::request(&txn, a, 1004, true, 8)
+            .await
+            .unwrap();
+        assert!(turn.admitted && turn.contested);
+        assert!(
+            !crate::admission::request(&txn, a, 1005, true, 8)
+                .await
+                .unwrap()
+                .admitted
+        );
+        let turn = crate::admission::request(&txn, b, 1006, true, 8)
+            .await
+            .unwrap();
+        assert!(turn.admitted && turn.contested);
+        // No-work withdrawal must not reserve a place in line.
+        assert!(
+            !crate::admission::request(&txn, a, 1007, false, 8)
+                .await
+                .unwrap()
+                .admitted
+        );
+        txn.commit().await.unwrap();
+
+        let txn = db.begin().await.unwrap();
+        config.lock_execution_policy(&txn, true).await.unwrap();
+        crate::admission::reserve(&txn).await.unwrap();
+        let turn = crate::admission::request(&txn, a, 6004, true, 8)
+            .await
+            .unwrap();
+        assert!(turn.admitted && !turn.contested); // C expired
+        txn.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn contested_claims_do_not_overtake_waiting_incarnations() {
+        let db = database().await;
+        db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 2 WHERE id = 1")
+            .await
+            .unwrap();
+        let config = RelayConfig::default();
+        let a = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
+            .with_config(config.clone());
+        let b = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
+            .with_config(config.clone());
+        let c = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish)).with_config(config);
+        let transport = crate::OutboxTransport::new(db.clone());
+        for _ in 0..5 {
+            transport
+                .publish(EventEnvelope::new(
+                    Uuid::new_v4(),
+                    None,
+                    rustok_events::DomainEvent::UserLoggedIn {
+                        user_id: Uuid::new_v4(),
+                    },
+                ))
+                .await
+                .unwrap();
+        }
+        let horizon = rustok_outbox_storage::observe_database_clock(&db)
+            .await
+            .unwrap();
+        let held = a.claim_batch(2, horizon, None).await.unwrap();
+        assert_eq!(held.len(), 2);
+        assert!(b.claim_batch(2, horizon, None).await.unwrap().is_empty());
+        assert!(c.claim_batch(2, horizon, None).await.unwrap().is_empty());
+        for claim in &held {
+            a.release_unpublished_claim(claim, None).await.unwrap();
+        }
+        assert!(a.claim_batch(2, horizon, None).await.unwrap().is_empty());
+        assert!(c.claim_batch(2, horizon, None).await.unwrap().is_empty());
+        let first = b.claim_batch(2, horizon, None).await.unwrap();
+        assert_eq!(first.len(), 1);
+        let second = c.claim_batch(2, horizon, None).await.unwrap();
+        assert_eq!(second.len(), 1);
+        assert_ne!(first[0].id, second[0].id);
+        assert!(a.claim_batch(2, horizon, None).await.unwrap().is_empty());
     }
 
     #[test]

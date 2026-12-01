@@ -352,11 +352,11 @@ impl OutboxConsumer {
         } else {
             query.one(txn).await?
         };
-        if registered.is_none() {
-            return Err(sea_orm::DbErr::Custom(
+        let registered = registered.ok_or_else(|| {
+            sea_orm::DbErr::Custom(
                 "outbox consumer is not registered for this event type".to_string(),
-            ));
-        }
+            )
+        })?;
 
         if backend == DatabaseBackend::Postgres {
             // Reserve the write-compatible table mode before the lookup so
@@ -415,6 +415,25 @@ impl OutboxConsumer {
                 "new outbox consumer acknowledgement readback mismatch".into(),
             ));
         }
+        // Receipt insertion can execute cross-table triggers. Do not admit
+        // the owner effect if its immutable source or subscription changed.
+        if sys_event::Entity::find_by_id(outbox_event_id)
+            .one(txn)
+            .await?
+            .as_ref()
+            != Some(&event)
+            || subscription::Entity::find()
+                .filter(subscription::Column::ConsumerKey.eq(consumer_key))
+                .filter(subscription::Column::EventType.eq(event_type))
+                .one(txn)
+                .await?
+                .as_ref()
+                != Some(&registered)
+        {
+            return Err(sea_orm::DbErr::Custom(
+                "outbox consumer acknowledgement authority changed during insertion".into(),
+            ));
+        }
         Ok(true)
     }
 }
@@ -434,11 +453,11 @@ fn validate_consumer_key(consumer_key: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::OutboxConsumer;
+    use super::{OutboxConsumer, receipt, sys_event};
     use crate::OutboxTransport;
     use rustok_core::events::EventTransport;
     use rustok_events::{DomainEvent, EventEnvelope};
-    use sea_orm::{ConnectionTrait, Database, TransactionTrait};
+    use sea_orm::{ConnectionTrait, Database, EntityTrait, TransactionTrait};
     use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
     use uuid::Uuid;
 
@@ -903,6 +922,73 @@ mod tests {
             OutboxConsumer::reserve_effect_in_transaction(
                 &txn,
                 "consumer.suppressed",
+                event.id,
+                &event.event_type
+            )
+            .await
+            .unwrap()
+        );
+        txn.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn receipt_insert_cannot_rewrite_source_before_effect_admission() {
+        let db = test_db().await;
+        let consumer = OutboxConsumer::new(db.clone());
+        let tenant_id = Uuid::new_v4();
+        let event = EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        consumer
+            .register_required_event_types("consumer.source", &[event.event_type.clone()])
+            .await
+            .unwrap();
+        OutboxTransport::new(db.clone())
+            .publish(event.clone())
+            .await
+            .unwrap();
+        let before = sys_event::Entity::find_by_id(event.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        // Isolate independent readback from the state guard.
+        db.execute_unprepared("DROP TRIGGER outbox_event_state_update_guard")
+            .await
+            .unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER rewrite_source_after_ack AFTER INSERT ON sys_event_consumer_receipts
+             BEGIN UPDATE sys_events SET last_error = 'unexpected rewrite' WHERE id = NEW.outbox_event_id; END",
+        ).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        let error = OutboxConsumer::reserve_effect_in_transaction(
+            &txn,
+            "consumer.source",
+            event.id,
+            &event.event_type,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("acknowledgement authority changed")
+        );
+        txn.rollback().await.unwrap();
+        assert_eq!(
+            sys_event::Entity::find_by_id(event.id)
+                .one(&db)
+                .await
+                .unwrap(),
+            Some(before)
+        );
+        assert!(receipt::Entity::find().one(&db).await.unwrap().is_none());
+        db.execute_unprepared("DROP TRIGGER rewrite_source_after_ack")
+            .await
+            .unwrap();
+        let txn = db.begin().await.unwrap();
+        assert!(
+            OutboxConsumer::reserve_effect_in_transaction(
+                &txn,
+                "consumer.source",
                 event.id,
                 &event.event_type
             )

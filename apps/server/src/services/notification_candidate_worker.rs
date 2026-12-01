@@ -144,6 +144,7 @@ pub fn start_notification_candidate_worker_if_ready(ctx: &ServerRuntimeContext) 
         tracing::info!("Notification candidate worker disabled by explicit runtime flag");
         return Ok(());
     }
+    ctx.require_runtime_worker::<NotificationCandidateWorkerHandle>();
     if !policy_runtime.relation_ports_ready() {
         tracing::warn!(
             "Notification candidate worker not started: recipient relation ports are not ready"

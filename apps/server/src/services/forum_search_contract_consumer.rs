@@ -149,6 +149,8 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
         return Ok(());
     }
 
+    ctx.require_runtime_worker::<ForumSearchContractConsumerWorkerHandle>();
+
     let event_runtime = ctx
         .shared_get::<Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime is unavailable".to_string()))?;

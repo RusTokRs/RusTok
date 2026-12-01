@@ -18,11 +18,12 @@
   },
   "repair_fixture": {
     "tenant_count": 1,
-    "affected_user_count": 2,
+    "affected_user_count": 0,
+    "observer_user_count": 2,
     "role": "manager",
-    "drift": "extra_settings_manage_permission_link",
+    "drift": "missing_builtin_roles_with_preserved_tenant_owned_settings_manage",
     "initial_cached_decision": "allow",
-    "authoritative_decision_after_repair": "deny"
+    "authoritative_decision_after_repair": "allow"
   },
   "cli_path": {
     "runner": "rustok_cli::run_with_runtime",
@@ -39,7 +40,7 @@
     "expected_exit_code": 0,
     "expected_applied": true,
     "expected_runtime_restart_required": false,
-    "expected_durable_generation": 1
+    "expected_durable_generation": "baseline_plus_seed_grant_links"
   },
   "replica_recovery": {
     "listener": "start_rbac_cache_invalidation_listener",
@@ -49,8 +50,9 @@
     "recovery_reason": "generation_advanced",
     "full_clear_required_per_replica": true,
     "maximum_recovery_ms": 7000,
-    "expected_final_decision": "deny",
-    "same_process_id_before_and_after": true
+    "expected_final_decision": "allow",
+    "same_process_id_before_and_after": true,
+    "expected_ungranted_decision": "deny"
   },
   "forbidden_shortcuts": [
     "direct_apply_system_role_repair_in_transaction_from_harness",
@@ -81,5 +83,19 @@
     "retained_multi_replica_execution": false,
     "core_rbac_complete": false
   },
-  "cursor_advanced": false
+  "cursor_advanced": false,
+  "historical_scenario": {
+    "base_revision": "c8cb49558f84c86dcd9e74d50466c198ddccecc8",
+    "repair_fixture": {
+      "tenant_count": 1,
+      "affected_user_count": 2,
+      "role": "manager",
+      "drift": "extra_settings_manage_permission_link",
+      "initial_cached_decision": "allow",
+      "authoritative_decision_after_repair": "deny"
+    },
+    "expected_durable_generation": 1,
+    "expected_final_decision": "deny"
+  },
+  "current_source_base_revision": "ee861c7f3802dbcf36b9ac6e211cbf4725695e6a"
 }

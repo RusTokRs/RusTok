@@ -688,10 +688,26 @@ impl Model {
         })
     }
 
+    /// Runtime admission, not merely membership in the stored grant array.
+    /// Embedded clients use direct sessions and never acquire OAuth grants.
     pub fn supports_grant_type(&self, grant_type: &str) -> bool {
-        self.grant_types_list()
-            .iter()
-            .any(|value| value == grant_type)
+        let compatible = match grant_type {
+            "authorization_code" | "refresh_token" => {
+                matches!(
+                    self.app_type.as_str(),
+                    "first_party" | "mobile" | "third_party"
+                )
+            }
+            "client_credentials" => matches!(self.app_type.as_str(), "first_party" | "service"),
+            _ => false,
+        };
+        if !compatible {
+            return false;
+        }
+        let grants = self.grant_types_list();
+        grants.iter().any(|value| value == grant_type)
+            && (grant_type != "refresh_token"
+                || grants.iter().any(|value| value == "authorization_code"))
     }
 
     pub fn can_edit(&self) -> bool {
@@ -807,6 +823,44 @@ mod tests {
         let mut app = app(false, serde_json::json!(["authorization_code"]));
         app.revoked_at = Some(chrono::Utc::now().into());
         assert!(!app.can_rotate_secret());
+    }
+
+    #[test]
+    fn runtime_grant_admission_enforces_application_type_and_dependencies() {
+        let mut candidate = app(
+            true,
+            serde_json::json!([
+                "authorization_code",
+                "refresh_token",
+                "client_credentials",
+                "password"
+            ]),
+        );
+        for (app_type, delegated, service) in [
+            ("first_party", true, true),
+            ("mobile", true, false),
+            ("third_party", true, false),
+            ("service", false, true),
+            ("embedded", false, false),
+            ("unknown", false, false),
+            ("", false, false),
+        ] {
+            candidate.app_type = app_type.to_string();
+            assert_eq!(
+                candidate.supports_grant_type("authorization_code"),
+                delegated
+            );
+            assert_eq!(candidate.supports_grant_type("refresh_token"), delegated);
+            assert_eq!(candidate.supports_grant_type("client_credentials"), service);
+            assert!(!candidate.supports_grant_type("password"));
+        }
+
+        candidate.app_type = "first_party".to_string();
+        candidate.grant_types = serde_json::json!(["refresh_token"]);
+        assert!(!candidate.supports_grant_type("refresh_token"));
+        candidate.grant_types = serde_json::json!(["authorization_code", "refresh_token", 1]);
+        assert!(!candidate.supports_grant_type("authorization_code"));
+        assert!(!candidate.supports_grant_type("refresh_token"));
     }
 
     #[test]

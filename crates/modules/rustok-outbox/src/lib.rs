@@ -29,11 +29,12 @@
 //!   dispatched events based on tenant or platform retention windows.
 //! - **Module Entry Point**: [`OutboxModule`] exposes canonical module metadata and migrations.
 
+pub mod admission;
 mod attempts;
 mod checkpoints;
 pub mod module;
 pub mod ports;
-pub mod relay;
+mod relay;
 pub mod retention;
 
 pub use module::OutboxModule;

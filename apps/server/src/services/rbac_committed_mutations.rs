@@ -27,7 +27,8 @@ impl RbacService {
     }
 
     /// Replace a role outside an enclosing transaction and invalidate the
-    /// authorization snapshot only after commit, locally and across replicas.
+    /// authorization snapshot after confirmed commit, locally and across replicas.
+    /// An unconfirmed commit expires local authority without fan-out or retry.
     ///
     /// The target user and the tenant's built-in super-admin role row are
     /// locked before continuity is checked. Concurrent role changes for one
@@ -64,8 +65,18 @@ impl RbacService {
             .await;
             match result {
                 Ok(Some(generation)) => {
-                    // A failed commit may have succeeded remotely. Never retry it.
-                    tx.commit().await?;
+                    // A failed commit may have succeeded remotely. Never expose
+                    // a retryable driver conflict or publish an unconfirmed marker.
+                    let settlement = tx.commit().await.map_err(|_| {
+                        tracing::error!(
+                            operation = "replace_user_role_committed",
+                            error_code = "rbac_commit_unconfirmed",
+                            "RBAC transaction commit was not confirmed"
+                        );
+                        Error::Message("RBAC transaction commit was not confirmed".into())
+                    });
+                    fence_unconfirmed_user_rbac_commit(settlement, tenant_id, user_id, true)
+                        .await?;
                     break generation;
                 }
                 Ok(None) => {
@@ -116,6 +127,22 @@ impl RbacService {
             "library",
         );
     }
+}
+
+/// An outer commit error does not establish rollback. Expire the affected
+/// local cache and matching request scopes, without acknowledging a generation
+/// or dispatching a notification. A confirmed settlement follows the normal
+/// post-commit notification path. Never retry a mutation here.
+pub(crate) async fn fence_unconfirmed_user_rbac_commit(
+    settlement: Result<()>,
+    tenant_id: &uuid::Uuid,
+    user_id: &uuid::Uuid,
+    changes_authority: bool,
+) -> Result<()> {
+    if settlement.is_err() && changes_authority {
+        RbacService::invalidate_user_rbac_caches(tenant_id, user_id).await;
+    }
+    settlement
 }
 
 fn role_persistence_error(error: rustok_rbac::RbacRolePersistenceError) -> Error {
@@ -191,6 +218,51 @@ mod tests {
         .expect("failed to insert user");
 
         (tenant_id, user_id)
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn uncertain_settlement_expires_only_authority_changing_local_snapshot() {
+        use super::fence_unconfirmed_user_rbac_commit;
+        use crate::services::rbac_request_scope::{
+            RbacRequestScope, ensure_scope_not_invalidated, with_rbac_request_scope,
+        };
+        use crate::services::rbac_runtime::MokaPermissionCache;
+        use rustok_rbac::PermissionCache;
+
+        let tenant = uuid::Uuid::new_v4();
+        let user = uuid::Uuid::new_v4();
+        let cache = MokaPermissionCache;
+        for changes_authority in [false, true] {
+            cache
+                .insert(&tenant, &user, vec![Permission::USERS_MANAGE])
+                .await;
+            let scope = RbacRequestScope::new(
+                tenant,
+                user,
+                vec![Permission::USERS_MANAGE],
+                UserRole::Admin,
+            );
+            with_rbac_request_scope(Some(scope), async {
+                let error = fence_unconfirmed_user_rbac_commit(
+                    Err(Error::Message("unconfirmed commit".into())),
+                    &tenant,
+                    &user,
+                    changes_authority,
+                )
+                .await
+                .unwrap_err();
+                assert!(
+                    matches!(error, Error::Message(message) if message == "unconfirmed commit")
+                );
+                assert_eq!(
+                    ensure_scope_not_invalidated(&tenant, &user).is_err(),
+                    changes_authority
+                );
+                assert_eq!(cache.get(&tenant, &user).await.is_none(), changes_authority);
+            })
+            .await;
+        }
     }
 
     #[tokio::test]

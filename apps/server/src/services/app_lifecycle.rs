@@ -520,6 +520,32 @@ pub(crate) fn runtime_worker_snapshots(ctx: &ServerRuntimeContext) -> Vec<Runtim
         },
     ];
     snapshots.extend(additional_runtime_worker_snapshots(ctx));
+    // All three SEO legs share one task. Sample it once and derive both
+    // readiness and metrics from the same configured leg inventory.
+    #[cfg(feature = "mod-seo")]
+    let seo_finished = ctx.shared_map::<SeoBulkWorkerHandle, _>(SeoBulkWorkerHandle::is_finished);
+    #[cfg(not(feature = "mod-seo"))]
+    let seo_finished = None;
+    for (name, enabled) in [
+        (
+            "seo_bulk",
+            settings.runtime.background_workers.seo_bulk_enabled,
+        ),
+        (
+            "seo_sitemap",
+            settings.runtime.background_workers.seo_sitemap_enabled,
+        ),
+        (
+            "seo_index_repair",
+            settings.runtime.background_workers.seo_index_repair_enabled,
+        ),
+    ] {
+        snapshots.push(RuntimeWorkerSnapshot {
+            name,
+            required: local && cfg!(feature = "mod-seo") && enabled,
+            finished: seo_finished,
+        });
+    }
     snapshots
 }
 
@@ -607,21 +633,20 @@ pub(crate) fn additional_runtime_worker_snapshots(
                 ModuleTransitionWatchdogHandle::is_finished,
             ),
         },
-        // These durable broker consumers deliberately stop with their source
-        // offset uncommitted on poison/receive failures. Once started, their
-        // liveness is part of readiness so a dead consumer cannot leave the
-        // HTTP host green while its projection queue is stalled.
+        // Composition elects these durable consumers before publishing their
+        // handles. Missing or terminated elected tasks must not be interpreted
+        // as disabled while durable work or uncommitted offsets remain.
         #[cfg(feature = "mod-product")]
         RuntimeWorkerSnapshot {
             name: "product_index_refresh",
-            required: local && ctx.shared_contains::<ProductIndexRefreshWorkerHandle>(),
+            required: local && ctx.runtime_worker_required::<ProductIndexRefreshWorkerHandle>(),
             finished: ctx
                 .shared_map::<ProductIndexRefreshWorkerHandle, _>(|worker| !worker.is_ready()),
         },
         #[cfg(feature = "mod-social_graph")]
         RuntimeWorkerSnapshot {
             name: "social_graph_index",
-            required: local && ctx.shared_contains::<SocialGraphIndexWorkerHandle>(),
+            required: local && ctx.runtime_worker_required::<SocialGraphIndexWorkerHandle>(),
             finished: ctx.shared_map::<SocialGraphIndexWorkerHandle, _>(
                 SocialGraphIndexWorkerHandle::is_finished,
             ),
@@ -629,7 +654,7 @@ pub(crate) fn additional_runtime_worker_snapshots(
         #[cfg(feature = "mod-forum")]
         RuntimeWorkerSnapshot {
             name: "forum_search_inbox",
-            required: local && ctx.shared_contains::<ForumSearchInboxWorkerHandle>(),
+            required: local && ctx.runtime_worker_required::<ForumSearchInboxWorkerHandle>(),
             finished: ctx.shared_map::<ForumSearchInboxWorkerHandle, _>(
                 ForumSearchInboxWorkerHandle::is_finished,
             ),
@@ -637,7 +662,8 @@ pub(crate) fn additional_runtime_worker_snapshots(
         #[cfg(feature = "mod-forum")]
         RuntimeWorkerSnapshot {
             name: "forum_search_contract_consumer",
-            required: local && ctx.shared_contains::<ForumSearchContractConsumerWorkerHandle>(),
+            required: local
+                && ctx.runtime_worker_required::<ForumSearchContractConsumerWorkerHandle>(),
             finished: ctx.shared_map::<ForumSearchContractConsumerWorkerHandle, _>(|worker| {
                 worker.is_finished()
             }),
@@ -660,7 +686,8 @@ pub(crate) fn additional_runtime_worker_snapshots(
         #[cfg(feature = "mod-notifications")]
         RuntimeWorkerSnapshot {
             name: "notification_outbox_intake",
-            required: local && ctx.shared_contains::<NotificationOutboxIntakeWorkerHandle>(),
+            required: local
+                && ctx.runtime_worker_required::<NotificationOutboxIntakeWorkerHandle>(),
             finished: ctx.shared_map::<NotificationOutboxIntakeWorkerHandle, _>(
                 NotificationOutboxIntakeWorkerHandle::is_finished,
             ),
@@ -668,7 +695,7 @@ pub(crate) fn additional_runtime_worker_snapshots(
         #[cfg(feature = "mod-notifications")]
         RuntimeWorkerSnapshot {
             name: "notification_fanout",
-            required: local && ctx.shared_contains::<NotificationFanoutWorkerHandle>(),
+            required: local && ctx.runtime_worker_required::<NotificationFanoutWorkerHandle>(),
             finished: ctx.shared_map::<NotificationFanoutWorkerHandle, _>(
                 NotificationFanoutWorkerHandle::is_finished,
             ),
@@ -676,7 +703,7 @@ pub(crate) fn additional_runtime_worker_snapshots(
         #[cfg(feature = "mod-notifications")]
         RuntimeWorkerSnapshot {
             name: "notification_candidate",
-            required: local && ctx.shared_contains::<NotificationCandidateWorkerHandle>(),
+            required: local && ctx.runtime_worker_required::<NotificationCandidateWorkerHandle>(),
             finished: ctx.shared_map::<NotificationCandidateWorkerHandle, _>(
                 NotificationCandidateWorkerHandle::is_finished,
             ),
@@ -2851,6 +2878,38 @@ mod tests {
             !workflow.required,
             "an intentionally disabled scheduler must not keep the worker host unready"
         );
+    }
+
+    #[cfg(feature = "mod-product")]
+    #[test]
+    fn elected_consumer_remains_required_without_a_handle() {
+        use crate::services::product_index_refresh_worker::ProductIndexRefreshWorkerHandle;
+
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = crate::common::settings::RuntimeHostMode::Worker;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let snapshot = || {
+            super::runtime_worker_snapshots(&ctx)
+                .into_iter()
+                .find(|worker| worker.name == "product_index_refresh")
+                .unwrap()
+        };
+        assert!(!snapshot().required);
+        ctx.require_runtime_worker::<ProductIndexRefreshWorkerHandle>();
+        ctx.clone()
+            .require_runtime_worker::<ProductIndexRefreshWorkerHandle>();
+        assert!(snapshot().required);
+        assert_eq!(snapshot().finished, None);
+        assert_eq!(
+            super::RuntimeWorkerLifecycleState::from_worker_snapshot(
+                snapshot().required,
+                snapshot().finished,
+                false,
+            ),
+            super::RuntimeWorkerLifecycleState::Starting,
+        );
+        assert!(!ctx.shared_contains::<ProductIndexRefreshWorkerHandle>());
+        assert!(snapshot().required);
     }
 
     #[tokio::test]

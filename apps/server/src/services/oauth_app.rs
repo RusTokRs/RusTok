@@ -744,7 +744,7 @@ impl OAuthAppService {
             .map_err(|_| Error::InternalServerError)?
             .filter(|app| app.is_active())
             .ok_or(Error::NotFound)?;
-        if !app.supports_grant_type("authorization_code") || app.app_type == "service" {
+        if !app.supports_grant_type("authorization_code") {
             return Err(Error::BadRequest(
                 "OAuth application does not allow authorization-code grants".to_string(),
             ));

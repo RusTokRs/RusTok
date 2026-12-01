@@ -112,7 +112,11 @@ retain exact scope, a non-nil UUID service actor, bounded deadline and read sema
 The server adapter resolves a deployment-owned `SecretRef` using `rustok-secrets` and calls
 the same current access-token/principal resolver as authenticated transports. Only OAuth
 `client_credentials` service principals are admitted; current app grants and module availability
-restrict claims. The host projects current authenticated facts into canonical `AuthContext` and
+restrict claims. The adapter uses that admitted permission snapshot directly, without a second
+asynchronous policy lookup. The returned read deadline is the lesser of the remaining task
+budget and the effective credential expiry, with expired credentials or sub-millisecond
+remaining deadlines rejected. This admission bound does not cancel already-started reads.
+The host projects current authenticated facts into canonical `AuthContext` and
 uses `AuthContext::port_actor()`: service actors carry the genuine authenticated `client_id`,
 which is distinct from the separately verified application/JWT subject. That distinction is not
 an identity defect and the worker must not introduce a competing subject-based actor rule.

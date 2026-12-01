@@ -72,9 +72,15 @@ async fn supervise_outbox_retention(
 
         let cycle = match config.retention.prune_once().await {
             Ok(report) => {
-                if report.pruned > 0 || report.batch_exhausted {
+                if report.pruned > 0
+                    || report.pruned_failed > 0
+                    || report.pruned_receipts > 0
+                    || report.batch_exhausted
+                {
                     tracing::info!(
                         pruned_events = report.pruned,
+                        pruned_failed_events = report.pruned_failed,
+                        pruned_receipts = report.pruned_receipts,
                         batch_exhausted = report.batch_exhausted,
                         "Outbox retention prune run completed"
                     );

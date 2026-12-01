@@ -946,3 +946,52 @@ format; no strict FIFO/fair-share guarantee across independent processes.
 SQLite source regression covers an offset-bearing live claim, capacity
 release during an old pass and unchanged reclaim eligibility. Runtime
 execution remains pending.
+
+### Durable cooperative FIFO admission (2026-12-01; source only)
+
+Migration `m20261201_000229_create_outbox_admission_waiters` adds a
+schema-local wait queue (also installed by standalone schema). Each relay
+instance has a random incarnation shared by clones, independent of configured
+worker_id. Under the existing execution-policy fence, reserve the waiter
+relation NOWAIT on PostgreSQL before event-row locks; SQLite owns the writer.
+Probe eligible work with the fixed pass horizon, even at zero capacity.
+Register waiting incarnations in ticket order; renew their five-second
+expiry when polling, withdraw on no work, and remove expired tickets in
+the same transaction. Ticket order is increasing within a nonempty queue.
+A live head with capacity receives one claim when other waiters remain;
+an uncontested caller may use its batch. A denied turn commits only wait
+state and returns an empty batch. Event claims remain the only execution
+permits. Consume a winning ticket and claim rows atomically; compare the
+complete bounded queue before commit, including after event triggers.
+Queue admission is bounded to 1024 canonical waiters; overflow waits
+without registering, not overtaking. The five-second expiry bounds abandoned
+head delay, but slow/inactive polls can lose position. This is FIFO among
+live registered canonical waiters, not equal per-worker throughput or
+unconditional starvation freedom. Direct SQL claim DML retains existing
+capacity/lease guards but does not participate in cooperative FIFO; restrict
+such writes operationally. Queue storage is internal runtime state, not audit
+history or a new event authority. Stop/drain all old relay binaries before
+migration, then deploy updated workers together; startup requires the table.
+SQLite regression sources cover ticket ordering, expiry, withdrawal and
+contested claim integration; compilation and PostgreSQL multi-process
+verification remain pending. No new dependency or wire change.
+
+### Exact retention and ACK transition readback (2026-12-01; source only)
+
+Retention and replay/ACK serialize on the source row (SQLite writer);
+retention additionally fences the subscription registry. Consumer receipts
+remain event-UUID lifetime evidence across replay, not generation-specific
+effects. Use parsed SQLite epoch milliseconds for retention selection,
+ordering and final age predicate, matching the database age guard and fixed
+sweep horizon. Require foreign keys on the SQLite deletion transaction.
+After admitting a bounded batch, require the exact delete count, absence of
+all selected sources and five cascading histories, and survival of every
+permanent UUID reservation. Read back in chunks of 256 IDs; a suppressed
+delete or mismatch rolls back the batch. Keep existing age windows and
+independent receipt pruning semantics. New consumer-effect admission
+independently checks the locked source and active subscription after receipt
+insertion; caller rollback on any error remains mandatory. Supervisor logs
+all three prune counts, including failed-only and receipt-only sweeps.
+SQLite source regressions exercise suppressed deletion with ACK history,
+offset-bearing age and cross-trigger source rewrites after ACK. No migration
+or wire change. Compilation and runtime verification remain pending.

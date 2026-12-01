@@ -75,9 +75,11 @@ rejected before acquiring a slot.
 
 Saturation is `AuthError::CredentialWorkUnavailable`, not a password
 mismatch or failed-login counter increment. The direct REST lifecycle
-maps it to HTTP 503 with Retry-After; OAuth client authentication returns
-503 temporarily_unavailable rather than invalid_client. Other execution
-failures remain server failures; GraphQL/admin adapters retain their
+maps it to HTTP 503 with Retry-After; OAuth client authentication at both
+the token and RFC 7009 revocation endpoints returns 503 temporarily_unavailable
+rather than invalid_client. A completed negative verification still returns
+401 invalid_client; other execution failures remain server failures and neither
+execution failure advertises a Basic authentication challenge. GraphQL/admin adapters retain their
 existing internal-error envelopes. Cold dummy initialization publishes a
 completed hash only, avoiding blocking on Argon2 under the OnceCell
 initialization lock; the host prewarms it at startup. Bootstrap also
@@ -777,6 +779,16 @@ app mutation lock, rejecting stale authentication before changing a family.
 Source regressions unrun.
 
 ## OAuth issuance fences
+
+Runtime grant admission checks both the registered grant array and the client
+application type through the same model predicate used by authorization-code
+issuance, token exchange and access-token admission. Embedded and unsupported
+application types cannot issue or use OAuth credentials even if their persisted
+grant array is inconsistent. Service clients admit only client credentials;
+mobile and third-party clients admit only delegated grants; first-party clients
+may admit both. Refresh additionally requires explicit authorization-code and
+refresh grants. Security-only RFC 7009 revocation remains available independently
+of issuance eligibility. Source regression definitions are unrun.
 
 Browser approval and authorization-code issuance share one transaction. The host
 locks app, user and direct session in order, rechecks ownership, session liveness,

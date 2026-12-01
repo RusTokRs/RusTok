@@ -1,6 +1,7 @@
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Statement,
+    TransactionTrait,
     sea_query::{Expr, LockBehavior, LockType},
 };
 
@@ -310,6 +311,20 @@ impl OutboxRetention {
         } else if self.db.get_database_backend() == DatabaseBackend::Sqlite {
             txn.execute_unprepared("UPDATE sys_events SET claimed_at = claimed_at WHERE 1 = 0")
                 .await?;
+            let fk = txn
+                .query_one_raw(Statement::from_string(
+                    DatabaseBackend::Sqlite,
+                    "PRAGMA foreign_keys",
+                ))
+                .await?
+                .ok_or_else(|| {
+                    Error::External("outbox retention requires SQLite foreign keys".into())
+                })?;
+            if fk.try_get::<i64>("", "foreign_keys")? != 1 {
+                return Err(Error::External(
+                    "outbox retention requires SQLite foreign keys".into(),
+                ));
+            }
         }
         Ok(txn)
     }
@@ -336,6 +351,7 @@ impl OutboxRetention {
                     Error::Validation("outbox retention cutoff is out of range".into())
                 })?,
         );
+        let backend = txn.get_database_backend();
         let candidates = entity::Entity::find()
             .select_only()
             .column(entity::Column::Id)
@@ -343,12 +359,16 @@ impl OutboxRetention {
             .filter(entity::Column::ClaimedBy.is_null())
             .filter(entity::Column::ClaimedAt.is_null())
             .filter(age_column.is_not_null())
-            .filter(age_column.lte(cutoff))
+            .filter(retention_age_predicate(backend, age_column, cutoff)?)
             .filter(required_consumers_acknowledged_predicate())
             .filter(no_open_dispatch_attempt_predicate())
-            .order_by_asc(age_column)
-            .order_by_asc(entity::Column::Id)
             .limit(self.config.batch_size);
+        let candidates = if backend == DatabaseBackend::Sqlite {
+            candidates.order_by_asc(Expr::cust(retention_age_epoch(age_column)?))
+        } else {
+            candidates.order_by_asc(age_column)
+        }
+        .order_by_asc(entity::Column::Id);
         let candidates = if txn.get_database_backend() == DatabaseBackend::Postgres {
             candidates.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked)
         } else {
@@ -374,17 +394,25 @@ impl OutboxRetention {
                 })?,
         );
         let deleted = entity::Entity::delete_many()
-            .filter(entity::Column::Id.is_in(candidate_ids))
+            .filter(entity::Column::Id.is_in(candidate_ids.iter().copied()))
             .filter(entity::Column::Status.eq(status))
             .filter(entity::Column::ClaimedBy.is_null())
             .filter(entity::Column::ClaimedAt.is_null())
             .filter(age_column.is_not_null())
-            .filter(age_column.lte(cutoff))
+            .filter(retention_age_predicate(backend, age_column, cutoff)?)
             .filter(required_consumers_acknowledged_predicate())
             .filter(no_open_dispatch_attempt_predicate())
             .exec(&txn)
             .await?
             .rows_affected;
+        // Eligibility and source rows were admitted under the same fences.
+        // Suppressed or rewritten deletion is not a successful short batch.
+        if deleted != candidate_ids.len() as u64 {
+            return Err(Error::External(
+                "outbox retention batch deletion mismatch".into(),
+            ));
+        }
+        Self::verify_pruned_history(&txn, &candidate_ids).await?;
         // A DELETE trigger (including a cascade) may rewrite the policy in
         // this very transaction despite the policy row lock.
         if Self::read_event_retention_policy(&txn).await? != self.expected_event_retention_policy()
@@ -395,6 +423,59 @@ impl OutboxRetention {
         }
         txn.commit().await?;
         Ok((deleted, batch_exhausted))
+    }
+
+    // Read back the exact admitted UUID set. Every dependent history must
+    // be gone, while permanent publication identity must survive. This is
+    // independent of affected-row counts and ordinary cascade guards.
+    async fn verify_pruned_history(txn: &DatabaseTransaction, ids: &[uuid::Uuid]) -> Result<()> {
+        let backend = txn.get_database_backend();
+        // Keep bind counts portable and reads bounded on both backends.
+        for chunk in ids.chunks(256) {
+            let placeholders = (1..=chunk.len())
+                .map(|i| match backend {
+                    DatabaseBackend::Postgres => format!("${i}"),
+                    _ => "?".to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            for (table, column) in [
+                ("sys_events", "id"),
+                ("outbox_dispatch_attempts", "event_id"),
+                ("outbox_delivery_checkpoints", "event_id"),
+                ("sys_event_consumer_receipts", "outbox_event_id"),
+                ("outbox_attempt_settlements", "event_id"),
+                ("outbox_primary_attempts", "event_id"),
+            ] {
+                let row = txn.query_one_raw(Statement::from_sql_and_values(backend,
+                    format!("SELECT COUNT(*) AS remaining FROM {table} WHERE {column} IN ({placeholders})"),
+                    chunk.iter().copied().map(sea_orm::Value::from),
+                )).await?.ok_or_else(|| Error::External("outbox retention history readback unavailable".into()))?;
+                if row.try_get::<i64>("", "remaining")? != 0 {
+                    return Err(Error::External(format!(
+                        "outbox retention left history in {table}"
+                    )));
+                }
+            }
+            let values: Vec<sea_orm::Value> = if backend == DatabaseBackend::Sqlite {
+                chunk
+                    .iter()
+                    .map(|id| id.simple().to_string().into())
+                    .collect()
+            } else {
+                chunk.iter().copied().map(sea_orm::Value::from).collect()
+            };
+            let row = txn.query_one_raw(Statement::from_sql_and_values(backend,
+                format!("SELECT COUNT(*) AS remaining FROM outbox_event_identities WHERE event_id IN ({placeholders})"),
+                values,
+            )).await?.ok_or_else(|| Error::External("outbox retention identity readback unavailable".into()))?;
+            if row.try_get::<i64>("", "remaining")? != chunk.len() as i64 {
+                return Err(Error::External(
+                    "outbox retention lost permanent event identity".into(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     // The parent rows are locked, so canonical child insertion cannot race
@@ -478,6 +559,38 @@ impl OutboxRetention {
         }
 
         Ok((pruned_failed, pruned_receipts, batch_exhausted))
+    }
+}
+
+// Match the SQLite retention-age guard's parsed epoch instead of comparing
+// timestamp text, which can sort an offset-bearing instant on the wrong side
+// of the fixed pass horizon. PostgreSQL retains its indexed native comparison.
+fn retention_age_epoch(column: entity::Column) -> Result<&'static str> {
+    match column {
+        entity::Column::DispatchedAt => {
+            Ok("CAST(ROUND((julianday(dispatched_at) - 2440587.5) * 86400000) AS INTEGER)")
+        }
+        entity::Column::CreatedAt => {
+            Ok("CAST(ROUND((julianday(created_at) - 2440587.5) * 86400000) AS INTEGER)")
+        }
+        _ => Err(Error::Validation(
+            "invalid outbox retention age column".into(),
+        )),
+    }
+}
+
+fn retention_age_predicate(
+    backend: DatabaseBackend,
+    column: entity::Column,
+    cutoff: chrono::DateTime<chrono::Utc>,
+) -> Result<Condition> {
+    if backend == DatabaseBackend::Sqlite {
+        Ok(Condition::all().add(Expr::cust_with_values(
+            format!("{} <= ?", retention_age_epoch(column)?),
+            [sea_orm::Value::from(cutoff.timestamp_millis())],
+        )))
+    } else {
+        Ok(Condition::all().add(column.lte(cutoff)))
     }
 }
 
@@ -776,6 +889,115 @@ mod tests {
                 .await
                 .expect("query")
                 .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn suppressed_retention_delete_rolls_back_the_entire_batch_and_ack_history() {
+        let db = test_db().await;
+        let consumer = crate::OutboxConsumer::new(db.clone());
+        consumer
+            .register_required_event_types("consumer.retention", &["test.pruned".to_string()])
+            .await
+            .unwrap();
+        let first = insert_event(&db, SysEventStatus::Dispatched).await;
+        let second = insert_event(&db, SysEventStatus::Dispatched).await;
+        for id in [first, second] {
+            consumer
+                .acknowledge_existing("consumer.retention", id)
+                .await
+                .unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let retention = OutboxRetention::new(db.clone()).with_config(OutboxRetentionConfig {
+            retention: chrono::Duration::milliseconds(1),
+            batch_size: 2,
+            ..Default::default()
+        });
+        db.execute_unprepared(
+            "CREATE TRIGGER suppress_one_retention_delete BEFORE DELETE ON sys_events
+             WHEN OLD.id = (SELECT id FROM sys_events ORDER BY id DESC LIMIT 1)
+             BEGIN SELECT RAISE(IGNORE); END",
+        )
+        .await
+        .unwrap();
+        assert!(retention.prune_once().await.is_err());
+        for id in [first, second] {
+            assert!(
+                crate::entity::Entity::find_by_id(id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        let row = db
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DatabaseBackend::Sqlite,
+                "SELECT COUNT(*) AS count FROM sys_event_consumer_receipts",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get::<i64>("", "count").unwrap(), 2);
+        db.execute_unprepared("DROP TRIGGER suppress_one_retention_delete")
+            .await
+            .unwrap();
+        assert_eq!(retention.prune_once().await.unwrap().pruned, 2);
+        let row = db
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DatabaseBackend::Sqlite,
+                "SELECT COUNT(*) AS count FROM outbox_event_identities",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.try_get::<i64>("", "count").unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn sqlite_retention_age_uses_the_instant_not_timestamp_text() {
+        use sea_orm::QueryFilter;
+        let db = test_db().await;
+        let id = insert_event(&db, SysEventStatus::Dispatched).await;
+        let row = crate::entity::Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let instant = row.dispatched_at.unwrap();
+        // Inject an alternate spelling of the same instant, independently
+        // of the event-state guard. The age and retention guards stay on.
+        db.execute_unprepared("DROP TRIGGER outbox_event_state_update_guard")
+            .await
+            .unwrap();
+        db.execute_raw(sea_orm::Statement::from_sql_and_values(sea_orm::DatabaseBackend::Sqlite,
+            "UPDATE sys_events SET dispatched_at = strftime('%Y-%m-%dT%H:%M:%f', dispatched_at, '-12 hours') || '-12:00' WHERE id = ?",
+            [id.into()])).await.unwrap();
+        let query = || crate::entity::Entity::find_by_id(id);
+        let predicate = |cutoff| {
+            super::retention_age_predicate(
+                sea_orm::DatabaseBackend::Sqlite,
+                crate::entity::Column::DispatchedAt,
+                cutoff,
+            )
+            .unwrap()
+        };
+        assert!(
+            query()
+                .filter(predicate(instant - chrono::Duration::milliseconds(1)))
+                .one(&db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            query()
+                .filter(predicate(instant))
+                .one(&db)
+                .await
+                .unwrap()
+                .is_some()
         );
     }
 

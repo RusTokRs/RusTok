@@ -48,10 +48,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_attempt_accounting_integrity(manager).await?;
         create_outbox_retry_deadline_integrity(manager).await?;
         create_outbox_primary_attempt_integrity(manager).await?;
+        create_outbox_admission_waiters(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_admission_waiters(manager).await?;
         drop_outbox_primary_attempt_integrity(manager).await?;
         drop_outbox_retry_deadline_integrity(manager).await?;
         drop_outbox_attempt_accounting_integrity(manager).await?;
@@ -5030,5 +5032,37 @@ async fn drop_outbox_owner_receipt_integrity(manager: &SchemaManager<'_>) -> Res
         db.execute_unprepared("DROP TABLE outbox_owner_receipt_retention_policy")
             .await?;
     }
+    Ok(())
+}
+
+/// Schema-local cooperative relay waiters; not durable event permits.
+/// The policy row serializes all canonical queue mutations.
+pub async fn create_outbox_admission_waiters(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    match manager.get_database_backend() {
+        DbBackend::Postgres | DbBackend::Sqlite => {}
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox admission backend".into(),
+            ));
+        }
+    }
+    manager
+        .get_connection()
+        .execute_unprepared(
+            "CREATE TABLE IF NOT EXISTS outbox_admission_waiters (
+            ticket BIGINT NOT NULL PRIMARY KEY CHECK (ticket > 0),
+            incarnation VARCHAR(36) NOT NULL UNIQUE CHECK (length(incarnation) = 36),
+            expires_at_ms BIGINT NOT NULL CHECK (expires_at_ms >= 0)
+        )",
+        )
+        .await?;
+    Ok(())
+}
+
+pub async fn drop_outbox_admission_waiters(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .get_connection()
+        .execute_unprepared("DROP TABLE IF EXISTS outbox_admission_waiters")
+        .await?;
     Ok(())
 }

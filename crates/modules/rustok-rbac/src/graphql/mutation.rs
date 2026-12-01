@@ -911,9 +911,27 @@ impl RbacMutation {
             if let Err(error) = authority_handle.0.ensure_deadline(&tx, &authority).await {
                 return Err(abort_tx(tx, map_role_write_error(error)).await);
             }
-            tx.commit()
-                .await
-                .map_err(|e| internal_db_error("rbac role mutation", e))?;
+            if tx.commit().await.is_err() {
+                if committed_generation.is_some()
+                    && let Some(writer) = role_writer.as_ref()
+                    && let Err(error) = writer
+                        .role_permissions_commit_unconfirmed(&tenant.id, &role_id)
+                        .await
+                {
+                    tracing::error!(
+                        %error, tenant_id = %tenant.id, role_id = %role_id,
+                        "RBAC unconfirmed commit local invalidation failed"
+                    );
+                }
+                tracing::error!(
+                    tenant_id = %tenant.id, role_id = %role_id,
+                    error_code = "rbac_commit_unconfirmed",
+                    "RBAC role mutation commit was not confirmed"
+                );
+                return Err(<FieldError as GraphQLError>::internal_error(
+                    "RBAC role mutation commit was not confirmed",
+                ));
+            }
 
             // The grant change is already committed, so a fast-path failure must
             // not make the client believe it rolled back. Durable-generation

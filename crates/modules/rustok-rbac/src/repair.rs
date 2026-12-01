@@ -772,7 +772,7 @@ mod tests {
         let permission = Rbac::permissions_for_role(&UserRole::SuperAdmin)
             .iter()
             .next()
-            .unwrap();
+            .expect("SuperAdmin seed must contain grants");
         let winner = Uuid::new_v4();
         db.execute_unprepared(&format!(
             "CREATE TRIGGER competing_permission BEFORE INSERT ON permissions

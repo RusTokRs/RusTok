@@ -32,6 +32,7 @@ use crate::services::auth_invite::{
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
 use crate::services::flex_attached_values::FlexAttachedValuesService;
 use crate::services::rbac_cache_invalidation::publish_user_rbac_invalidation;
+use crate::services::rbac_committed_mutations::fence_unconfirmed_user_rbac_commit;
 use crate::services::rbac_invalidation_generation::{
     flush_rbac_static_relation_generation, reserve_rbac_invalidation_generation,
 };
@@ -1531,9 +1532,16 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
 
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
-            crate::services::auth_lifecycle::commit_auth_transaction(tx, "update_user")
-                .await
-                .map_err(super::internal_admin_error)?;
+            let settlement =
+                crate::services::auth_lifecycle::commit_auth_transaction(tx, "update_user").await;
+            fence_unconfirmed_user_rbac_commit(
+                settlement,
+                &context.tenant_id,
+                &user.id,
+                durable_generation.is_some(),
+            )
+            .await
+            .map_err(super::internal_admin_error)?;
             if let Some(durable_generation) = durable_generation {
                 publish_committed_user_invalidation(
                     &self.cache_service,
@@ -1660,7 +1668,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             // Commit errors are never retried, including a lost commit response.
-            crate::services::auth_lifecycle::commit_auth_transaction(tx, "delete_user")
+            let settlement =
+                crate::services::auth_lifecycle::commit_auth_transaction(tx, "delete_user").await;
+            fence_unconfirmed_user_rbac_commit(settlement, &context.tenant_id, &user.id, true)
                 .await
                 .map_err(super::internal_admin_error)?;
             publish_committed_user_invalidation(
