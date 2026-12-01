@@ -95,7 +95,10 @@ async fn delete_before(
              DELETE FROM {table} target USING candidates
              WHERE target.id = candidates.id"
         ),
-        _ => format!("DELETE FROM {table} WHERE expires_at {comparison} {param}"),
+        DbBackend::Sqlite => format!(
+            "DELETE FROM {table} WHERE julianday(expires_at) {comparison} julianday({param})"
+        ),
+        _ => return Err(DbErr::Custom("Unsupported auth retention database".into())),
     };
     Ok(tx
         .execute_raw(Statement::from_sql_and_values(
@@ -119,8 +122,13 @@ async fn delete_expired_invite_receipts(
     if backend == DbBackend::Postgres {
         tx.execute_unprepared("LOCK TABLE auth_invite_consumptions IN ROW EXCLUSIVE MODE NOWAIT").await?;
     }
+    let expiry = match backend {
+        DbBackend::Postgres => format!("c.expires_at < {param}"),
+        DbBackend::Sqlite => format!("julianday(c.expires_at) < julianday({param})"),
+        _ => return Err(DbErr::Custom("Unsupported auth retention database".into())),
+    };
     let predicate = format!(
-        "c.expires_at < {param} AND NOT EXISTS (
+        "{expiry} AND NOT EXISTS (
              SELECT 1 FROM auth_invites i WHERE i.token_hash = c.token_hash)"
     );
     let sql = match backend {
@@ -362,23 +370,38 @@ async fn delete_artifacts(
         return Ok(report);
     }
 
-    // SQLite serializes writers. Retain the complete lineage until its
-    // latest member is past retention; descendants precede the root.
-    let param = parameter(backend)?;
+    // SQLite serializes writers. Compare instants, not offset-bearing text.
+    // MAX(julianday(...)) alone would ignore unparseable member deadlines.
+    // A family is eligible only when every member has a known, old expiry.
+    // Descendants precede the root; linked code evidence remains protected.
+    if backend != DbBackend::Sqlite {
+        return Err(DbErr::Custom("Unsupported auth retention database".into()));
+    }
     let descendants = tx.execute_raw(Statement::from_sql_and_values(
         backend,
-        format!("DELETE FROM oauth_tokens WHERE id <> family_id AND family_id IN (SELECT family_id FROM oauth_tokens GROUP BY family_id HAVING MAX(expires_at) < {param})"),
+        "DELETE FROM oauth_tokens WHERE id <> family_id
+           AND family_id IN (
+               SELECT family_id FROM oauth_tokens GROUP BY family_id
+               HAVING COUNT(*) = COUNT(julianday(expires_at))
+                  AND MAX(julianday(expires_at)) < julianday(?1)
+           )",
         [oauth_cutoff.into()],
     )).await?;
     let roots = tx.execute_raw(Statement::from_sql_and_values(
         backend,
-        format!("DELETE FROM oauth_tokens WHERE id = family_id AND family_id IN (SELECT family_id FROM oauth_tokens GROUP BY family_id HAVING MAX(expires_at) < {param}) AND NOT EXISTS (SELECT 1 FROM oauth_tokens member WHERE member.family_id = oauth_tokens.id AND member.id <> oauth_tokens.id)"),
+        "DELETE FROM oauth_tokens WHERE id = family_id
+           AND julianday(expires_at) < julianday(?1)
+           AND NOT EXISTS (SELECT 1 FROM oauth_tokens member
+               WHERE member.family_id = oauth_tokens.id AND member.id <> oauth_tokens.id)",
         [oauth_cutoff.into()],
     )).await?;
     report.oauth_tokens = descendants.rows_affected() + roots.rows_affected();
     report.oauth_authorization_codes = tx.execute_raw(Statement::from_sql_and_values(
         backend,
-        format!("DELETE FROM oauth_authorization_codes WHERE expires_at < {param} AND NOT EXISTS (SELECT 1 FROM oauth_tokens token WHERE token.authorization_code_id = oauth_authorization_codes.id)"),
+        "DELETE FROM oauth_authorization_codes
+           WHERE julianday(expires_at) < julianday(?1)
+           AND NOT EXISTS (SELECT 1 FROM oauth_tokens token
+               WHERE token.authorization_code_id = oauth_authorization_codes.id)",
         [code_cutoff.into()],
     )).await?.rows_affected();
     Ok(report)
@@ -625,6 +648,83 @@ mod tests {
             DbBackend::Sqlite, "SELECT token_hash FROM auth_invite_consumptions",
         )).await.unwrap().unwrap();
         assert_eq!(row.try_get::<String>("", "token_hash").unwrap(), "still-retained");
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sqlite_retention_compares_instants_and_preserves_ambiguous_lineage() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tx = db.begin().await.unwrap();
+        tx.execute_unprepared(
+            "CREATE TABLE sessions (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL, absolute_expires_at TEXT, revoked_at TEXT,
+                previous_token_revoked_at TEXT);
+             CREATE TABLE session_refresh_history (session_id INTEGER, rotated_at TEXT);
+             CREATE TABLE auth_invites (id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE, expires_at TEXT NOT NULL);
+             CREATE TABLE auth_invite_consumptions (id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE, expires_at TEXT NOT NULL);
+             CREATE TABLE auth_email_change_requests (id INTEGER PRIMARY KEY, expires_at TEXT NOT NULL);
+             CREATE TABLE oauth_authorization_codes (id INTEGER PRIMARY KEY, expires_at TEXT NOT NULL);
+             CREATE TABLE oauth_tokens (id INTEGER PRIMARY KEY, family_id INTEGER NOT NULL,
+                authorization_code_id INTEGER, expires_at TEXT NOT NULL);
+             INSERT INTO auth_invites VALUES
+                (1, 'expired', '2026-05-02 01:00:00+02:00'),
+                (2, 'live', '2026-05-01 23:30:00-01:00'),
+                (3, 'boundary', '2026-05-02 01:00:00+01:00'),
+                (4, 'invalid', '!');
+             INSERT INTO auth_invite_consumptions VALUES
+                (1, 'expired', '2026-05-02 01:00:00+02:00'),
+                (2, 'live', '2000-01-01'),
+                (3, 'orphan-live', '2026-05-01 23:30:00-01:00'),
+                (4, 'orphan-boundary', '2026-05-02 01:00:00+01:00'),
+                (5, 'orphan-invalid', '!');
+             INSERT INTO auth_email_change_requests VALUES
+                (1, '2026-06-01 01:00:00+02:00'),
+                (2, '2026-05-31 23:30:00-01:00'),
+                (3, '2026-06-01 01:00:00+01:00'),
+                (4, '!');
+             INSERT INTO oauth_authorization_codes VALUES
+                (1, '2026-02-01 01:00:00+02:00'),
+                (2, '2000-01-01'),
+                (3, '2000-01-01'),
+                (4, '2000-01-01'),
+                (5, '2026-01-31 23:30:00-01:00'),
+                (6, '2026-02-01 01:00:00+01:00'),
+                (7, '!');
+             INSERT INTO oauth_tokens VALUES
+                (1, 1, 1, '2000-01-01'),
+                (2, 1, 1, '2026-02-01 01:00:00+02:00'),
+                (3, 3, 2, '2000-01-01'),
+                (4, 3, 2, '2026-01-31 23:30:00-01:00'),
+                (5, 5, 3, '2000-01-01'),
+                (6, 5, 3, '!'),
+                (7, 7, 4, '2000-01-01'),
+                (8, 7, 4, '2026-02-01 01:00:00+01:00');"
+        ).await.unwrap();
+        let now = DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z")
+            .unwrap().with_timezone(&Utc);
+        let report = delete_artifacts(&tx, now, false).await.unwrap();
+        assert_eq!(report.invites, 1);
+        assert_eq!(report.invite_consumptions, 1);
+        assert_eq!(report.email_change_requests, 2);
+        assert_eq!(report.oauth_tokens, 2);
+        assert_eq!(report.oauth_authorization_codes, 1);
+        for (table, expected) in [
+            ("auth_invites", vec![2, 3, 4]),
+            ("auth_invite_consumptions", vec![2, 3, 4, 5]),
+            ("auth_email_change_requests", vec![2, 4]),
+            ("oauth_tokens", vec![3, 4, 5, 6, 7, 8]),
+            ("oauth_authorization_codes", vec![2, 3, 4, 5, 6, 7]),
+        ] {
+            let ids = tx.query_all_raw(Statement::from_string(
+                DbBackend::Sqlite, format!("SELECT id FROM {table} ORDER BY id"),
+            )).await.unwrap().into_iter()
+                .map(|row| row.try_get::<i32>("", "id").unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(ids, expected, "{table}");
+        }
+        let repeat = delete_artifacts(&tx, now, false).await.unwrap();
+        assert_eq!(repeat.invites + repeat.invite_consumptions + repeat.email_change_requests
+            + repeat.oauth_tokens + repeat.oauth_authorization_codes, 0);
         tx.commit().await.unwrap();
     }
 

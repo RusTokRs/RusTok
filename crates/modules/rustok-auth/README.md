@@ -380,6 +380,9 @@ PostgreSQL retention uses ordered nonblocking candidate locks and app-first
 OAuth family deletion with fresh whole-family expiry checks. Contention rolls
 back the complete sweep; the next attempt starts a new transaction. SQLite
 retains serialized writes. Source regressions are unrun.
+All SQLite Auth artifact expiry comparisons normalize offset timestamps;
+unparseable deadlines preserve rows and complete OAuth families. Existing
+retention horizons and linked evidence rules are unchanged. Source regression unrun.
 
 The RBAC-owned migration 000013 retains permanent user/role/permission UUID
 birth witnesses. A post-cutover hard-deleted user cannot be recreated under

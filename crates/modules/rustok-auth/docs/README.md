@@ -846,7 +846,12 @@ sample aborts, a detected clock fault is sticky for the process, and any
 pre-commit failure rolls back the full sweep. The CLI observes the same 30-day
 session horizon as the worker, including cascading refresh evidence, and
 rejects dry-run. The worker preserves its existing 120-day OAuth family/code
-windows and complete-lineage predicate. The shared application clock guard
+windows and complete-lineage predicate.
+SQLite compares normalized expiry instants for all retained Auth artifacts.
+Unparseable expiry values retain the row and, for OAuth, the entire family;
+linked authorization-code and invite receipt evidence remains protected.
+The existing strict retention cutoffs and inclusive email-change expiry are
+unchanged. Mixed-offset and invalid-expiry source regressions are unrun. The shared application clock guard
 is independent of JWT signing lease availability: the CLI does not need signing
 material.
 The same bounded-clock assumptions apply; a fresh process with coherently
