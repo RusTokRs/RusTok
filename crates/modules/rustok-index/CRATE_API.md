@@ -90,6 +90,8 @@ implementations remain outside the engine core.
 - `materialize_postgres_index_query_runtime`
 - `IndexQueryRuntimeCompositionError`
 - `PostgresMutationStore`, `MutationDelivery`, `MutationApplyOutcome`, `MutationStorageError`
+- `PostgresMutationStore::apply_in_transaction(&DatabaseTransaction, ...)` joins
+  owner effects and source acknowledgements without committing the caller's transaction
 - `PostgresIndexReplayJobStore`, `IndexReplayJobLeaseRequest`, `IndexReplayJobLease`
 - `IndexReplayJobAcquireOutcome`, `IndexReplayJobError`
 - `PostgresIndexReplayCheckpointStore`
