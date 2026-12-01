@@ -1064,3 +1064,22 @@ against privileged DDL that removes the owner tables. PostgreSQL
 regression source covers a shadow claim that must not authorize a
 checkpoint and a real claim that must succeed despite an empty shadow.
 Stop/drain workers before migration. Compilation and execution pending.
+
+
+### Parent settlement lock fence (2026-12-01; source only)
+
+Append-only migration `m20261201_000235_fence_outbox_settlement_locks`
+extends the relay's event-to-open-attempt locking contract to direct
+PostgreSQL parent updates. Before releasing a pending claim (success,
+failure, retry or unpublished release), the trigger reserves the
+attempt write relation and locks the exact open attempt FOR UPDATE,
+both NOWAIT. This rejects child row contention and incompatible table
+maintenance before mutating the parent, instead of deferring a lock
+wait to the attempt UPDATE or deferred settlement FK. Reclaim and
+unclaimed event updates are not affected. The existing outcome guards
+and deferred FK remain mandatory; no delivery or accounting semantics
+change. SQLite uses its existing writer serialization. Stop/drain
+workers before migration; the standalone schema installs the same
+reversible fence. PostgreSQL regression source covers both relation
+and row contention, rollback, migration reinstallation and valid
+two-statement settlement. Compilation and execution pending.

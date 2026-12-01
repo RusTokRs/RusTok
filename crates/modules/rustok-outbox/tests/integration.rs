@@ -1176,6 +1176,58 @@ async fn postgres_attempt_settlement_requires_atomic_event_and_attempt_update() 
         );
     }
 
+    // Direct parent settlement must prelock the attempt row and its
+    // eventual write relation, not defer the conflict until child UPDATE
+    // or the deferred composite foreign key at commit.
+    let manager = SchemaManager::new(&db);
+    rustok_outbox::migration::drop_outbox_settlement_lock_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_settlement_lock_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_settlement_lock_fence(&manager).await?;
+
+    let schema = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT current_schema() AS schema_name",
+        ))
+        .await?
+        .expect("schema")
+        .try_get::<String>("", "schema_name")?;
+    assert!(schema.starts_with("rustok_outbox_test_"));
+    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))?;
+    let mut options = ConnectOptions::new(database_url);
+    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    let second = Database::connect(options).await?;
+    second
+        .execute_unprepared(&format!(r#"SET search_path TO "{schema}""#))
+        .await?;
+
+    for lock in [
+        "LOCK TABLE outbox_dispatch_attempts IN SHARE MODE".to_string(),
+        format!("SELECT 1 FROM outbox_dispatch_attempts WHERE id = '{attempt}' FOR UPDATE"),
+    ] {
+        let blocker = second.begin().await?;
+        blocker.execute_unprepared(&lock).await?;
+        for sql in [&release, &fail, &dispatch] {
+            let txn = db.begin().await?;
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                txn.execute_unprepared(sql),
+            ).await;
+            let error = result
+                .expect("parent settlement must not wait on the attempt")
+                .expect_err("parent settlement must reject attempt contention");
+            assert!(error.to_string().contains("could not obtain lock"), "{error}");
+            txn.rollback().await?;
+        }
+        blocker.rollback().await?;
+        assert_eq!(
+            entity::Entity::find_by_id(event.id).one(&db).await?.as_ref(),
+            Some(&before),
+        );
+    }
+
     // Reject a stale snapshot even if no contention is currently visible.
     let txn = db.begin().await?;
     txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")

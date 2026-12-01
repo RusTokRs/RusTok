@@ -54,10 +54,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_ack_time_integrity(manager).await?;
         create_outbox_replay_audit_time_integrity(manager).await?;
         create_outbox_trigger_schema_fence(manager).await?;
+        create_outbox_settlement_lock_fence(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_settlement_lock_fence(manager).await?;
         drop_outbox_trigger_schema_fence(manager).await?;
         drop_outbox_replay_audit_time_integrity(manager).await?;
         drop_outbox_ack_time_integrity(manager).await?;
@@ -5683,4 +5685,63 @@ pub async fn create_outbox_trigger_schema_fence(manager: &SchemaManager<'_>) -> 
 
 pub async fn drop_outbox_trigger_schema_fence(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     set_outbox_trigger_schema_fence(manager, false).await
+}
+
+// The relay prelocks the open attempt before settling the event. Direct
+// parent DML must follow the same rule: the later attempt UPDATE and the
+// deferred composite FK cannot be allowed to wait with the parent locked.
+const POSTGRES_SETTLEMENT_LOCK_FENCE: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_settlement_locks() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox attempt settlement requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('LOCK TABLE %I.outbox_dispatch_attempts IN ROW EXCLUSIVE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT 1 FROM %I.outbox_dispatch_attempts WHERE event_id = $1 AND state = ''open'' FOR UPDATE NOWAIT', TG_TABLE_SCHEMA)
+        USING OLD.id;
+    RETURN NEW;
+END $body$;
+CREATE TRIGGER outbox_00_settlement_lock_fence BEFORE UPDATE ON sys_events
+FOR EACH ROW WHEN (OLD.status = 'pending' AND OLD.claimed_by IS NOT NULL
+    AND OLD.claimed_at IS NOT NULL AND NEW.claimed_by IS NULL AND NEW.claimed_at IS NULL)
+EXECUTE FUNCTION outbox_guard_settlement_locks();
+"#;
+
+async fn set_outbox_settlement_lock_fence(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
+    let db = manager.get_connection();
+    match db.get_database_backend() {
+        DbBackend::Postgres => {
+            let txn = db.begin().await?;
+            txn.execute_unprepared(
+                "LOCK TABLE sys_events, outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
+            txn.execute_unprepared(
+                "DROP TRIGGER IF EXISTS outbox_00_settlement_lock_fence ON sys_events",
+            )
+            .await?;
+            if install {
+                txn.execute_unprepared(POSTGRES_SETTLEMENT_LOCK_FENCE).await?;
+            } else {
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_settlement_locks()")
+                    .await?;
+            }
+            txn.commit().await
+        }
+        DbBackend::Sqlite => Ok(()), // The SQLite writer already serializes settlement.
+        _ => Err(DbErr::Migration(
+            "unsupported outbox settlement lock fence backend".into(),
+        )),
+    }
+}
+
+pub async fn create_outbox_settlement_lock_fence(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_settlement_lock_fence(manager, true).await
+}
+
+pub async fn drop_outbox_settlement_lock_fence(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_settlement_lock_fence(manager, false).await
 }
