@@ -116,6 +116,25 @@ fn storage_from_ctx(ctx: &ServerRuntimeContext) -> Option<rustok_storage::Storag
     ctx.shared_get::<rustok_storage::StorageRuntime>()
 }
 
+#[cfg(all(test, feature = "mod-media"))]
+mod storage_runtime_boundary_tests {
+    use sea_orm::Database;
+
+    use super::storage_from_ctx;
+    use crate::common::settings::RustokSettings;
+    use crate::services::server_runtime_context::ServerRuntimeContext;
+
+    #[tokio::test]
+    async fn missing_storage_remains_absent() {
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("test database should connect");
+        let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
+
+        assert!(storage_from_ctx(&ctx).is_none());
+    }
+}
+
 #[cfg(feature = "mod-alloy")]
 fn alloy_runtime_from_context(ctx: &ServerRuntimeContext) -> Option<alloy::SharedAlloyRuntime> {
     ctx.shared_get::<alloy::SharedAlloyRuntime>()

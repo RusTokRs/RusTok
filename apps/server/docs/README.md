@@ -284,7 +284,7 @@ registry before publishing one `SharedHostRuntimeContext` for the runtime
 generation. Commerce, Media, Storage, Alloy, Profiles and marketplace
 capabilities are composed into that immutable snapshot once. Module-work
 registration, GraphQL and native server functions consume clones of the same
-snapshot; neither consumer rebuilds provider registries or replaces extension
+snapshot; no consumer rebuilds provider registries or replaces extension
 identities.
 
 GraphQL schema composition is now a consumer only. It requires the
@@ -324,8 +324,8 @@ back to embedded execution through the standalone entrypoint. The Profiles
 public-image port is selected while building the single extension registry,
 before capability factories, event listeners, module work and GraphQL or
 native API consumers capture it. Host bootstrap then publishes one
-`SharedHostRuntimeContext`; module work and GraphQL consume the same provider
-snapshot without rebuilding or replacing it. The context owns the effective settings Arc; the
+`SharedHostRuntimeContext`; module work, GraphQL and native server functions
+consume the same provider snapshot without rebuilding or replacing it. The context owns the effective settings Arc; the
 legacy explicit router settings argument is only a consistency assertion
 and conflicting input is rejected before top-level bootstrap claims a phase.
 Router composition rejects authentication context and rate-limit trust

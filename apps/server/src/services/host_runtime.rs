@@ -261,6 +261,10 @@ mod tests {
 
             assert!(crate::services::graphql_schema::init_graphql_schema(&ctx).is_err());
             assert!(!ctx.shared_contains::<crate::graphql::SharedGraphqlSchema>());
+            if mode == RuntimeHostMode::RegistryOnly {
+                assert!(initialize_host_runtime_context(&ctx).is_err());
+                assert!(!ctx.shared_contains::<SharedHostRuntimeContext>());
+            }
             assert!(!ctx.shared_contains::<StopHandle>());
             assert!(!ctx.shared_contains::<SharedFieldDefinitionCache>());
             assert!(!ctx.shared_contains::<FieldDefinitionCacheInvalidationHandle>());

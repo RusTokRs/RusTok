@@ -242,7 +242,7 @@ Therefore, context-bound modules like `rustok-email`, `rustok-outbox` and `rusto
 
 - `status` and `observed_status` for effective/raw severity;
 - `rollout` (`observe|enforce`);
-- `host_mode` (`full|registry_only`);
+- `host_mode` (`full|registry_only|api|admin_ssr|storefront_ssr|worker`);
 - `runtime_dependencies_enabled` — whether full runtime dependency layer is up;
 - `reasons` with human-readable degradation causes;
 - `rate_limits`, `event_bus`, `event_transport`, `remote_executor`.
@@ -250,7 +250,7 @@ Therefore, context-bound modules like `rustok-email`, `rustok-outbox` and `rusto
 Prometheus surface now also publishes:
 
 - `rustok_runtime_guardrail_runtime_dependencies_enabled`
-- `rustok_runtime_guardrail_host_mode{mode="full|registry_only"}`
+- `rustok_runtime_guardrail_host_mode{mode="full|registry_only|api|admin_ssr|storefront_ssr|worker"}`
 - `rustok_runtime_guardrail_remote_executor_enabled`
 - `rustok_runtime_guardrail_remote_executor_state`
 - `rustok_runtime_guardrail_remote_executor_active_claims`

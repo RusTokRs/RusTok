@@ -1397,7 +1397,7 @@ fn graphql_schema_consumes_boot_published_host_runtime() {
         .nth(1)
         .expect("module work initializer must exist");
 
-    assert!(graphql.contains("SharedHostRuntimeContext"));
+    assert!(graphql.contains("host_runtime_context_from_context"));
     assert!(graphql.contains("SharedFieldDefinitionCache"));
     assert!(!graphql.contains("attach_commerce_provider_registries"));
     assert!(!graphql.contains("field_definition_cache_from_context"));
@@ -1408,7 +1408,8 @@ fn graphql_schema_consumes_boot_published_host_runtime() {
     assert!(module_work.contains("host_runtime_context_from_context"));
     assert!(!module_work.contains("attach_commerce_provider_registries"));
     let router = source("apps/server/src/services/app_router.rs");
-    assert!(router.contains("host_runtime_context_from_context(&middleware_runtime_ctx)"));
-    assert!(!router.contains("attach_commerce_provider_registries"));
-    assert!(!router.contains("ModuleRuntimeExtensions>>()"));
+    let router_runtime = router.split("#[cfg(test)]").next().expect("router runtime source");
+    assert!(router_runtime.contains("host_runtime_context_from_context(&middleware_runtime_ctx)"));
+    assert!(!router_runtime.contains("attach_commerce_provider_registries"));
+    assert!(!router_runtime.contains("ModuleRuntimeExtensions>>()"));
 }
