@@ -1856,27 +1856,50 @@ impl AuthLifecycleService {
                 .one(db).await.map_err(AuthLifecycleError::from)?
                 .ok_or(AuthLifecycleError::SessionLineageMismatch)?
         } else {
-            let current = sessions::Entity::find()
+            // Observe current and previous digests in one routing snapshot.
+            sessions::Entity::find()
                 .filter(sessions::Column::TenantId.eq(tenant_id))
-                .filter(sessions::Column::TokenHash.eq(&token_hash))
-                .one(db).await.map_err(AuthLifecycleError::from)?;
-            match current {
-                Some(session) => session,
-                None => sessions::Entity::find()
-                    .filter(sessions::Column::TenantId.eq(tenant_id))
-                    .filter(sessions::Column::PreviousTokenHash.eq(&token_hash))
-                    .filter(sessions::Column::RevokedAt.is_null())
-                    .one(db).await.map_err(AuthLifecycleError::from)?
-                    .ok_or(AuthLifecycleError::InvalidRefreshToken)?,
-            }
+                .filter(
+                    Condition::any()
+                        .add(sessions::Column::TokenHash.eq(&token_hash))
+                        .add(
+                            Condition::all()
+                                .add(sessions::Column::PreviousTokenHash.eq(&token_hash))
+                                .add(sessions::Column::RevokedAt.is_null()),
+                        ),
+                )
+                .one(db).await.map_err(AuthLifecycleError::from)?
+                .ok_or(AuthLifecycleError::InvalidRefreshToken)?
         };
 
+        Self::logout_observed_session(ctx, tenant_id, &token_hash, expected_session_id, observed)
+            .await
+    }
+
+    async fn logout_observed_session(
+        ctx: &ServerRuntimeContext,
+        tenant_id: uuid::Uuid,
+        token_hash: &str,
+        expected_session_id: Option<uuid::Uuid>,
+        observed: sessions::Model,
+    ) -> Result<(), AuthLifecycleError> {
         let invalid = || if expected_session_id.is_some() {
             AuthLifecycleError::SessionLineageMismatch
         } else {
             AuthLifecycleError::InvalidRefreshToken
         };
-        let txn = db.begin().await.map_err(AuthLifecycleError::from)?;
+        // Token-only callers must have matched the original projection.
+        // An expected ID is a hint, never a substitute for digest evidence.
+        if observed.tenant_id != tenant_id
+            || expected_session_id.is_some_and(|id| id != observed.id)
+            || (expected_session_id.is_none()
+                && observed.token_hash != token_hash
+                && !(observed.revoked_at.is_none()
+                    && observed.previous_token_hash.as_deref() == Some(token_hash)))
+        {
+            return Err(invalid());
+        }
+        let txn = ctx.db().begin().await.map_err(AuthLifecycleError::from)?;
         Self::lock_user_for_mutation(&txn, tenant_id, observed.user_id)
             .await.map_err(AuthLifecycleError::from)?
             .ok_or_else(invalid)?;
@@ -1886,16 +1909,17 @@ impl AuthLifecycleService {
             .filter(|session| session.user_id == observed.user_id)
             .ok_or_else(invalid)?;
         let known = if session.token_hash == token_hash
-            || session.previous_token_hash.as_deref() == Some(token_hash.as_str())
+            || session.previous_token_hash.as_deref() == Some(token_hash)
         {
             true
-        } else if expected_session_id.is_some() {
+        } else {
+            // An admitted digest may move into older history while waiting
+            // for the locks. Revalidate it against the exact locked lineage.
+            // Fresh token-only requests with older digests fail preflight.
             Self::reserve_refresh_history_relation(&txn, false).await?;
-            session_refresh_history::Entity::find_by_id(token_hash.clone())
+            session_refresh_history::Entity::find_by_id(token_hash.to_owned())
                 .filter(session_refresh_history::Column::SessionId.eq(session.id))
                 .one(&txn).await.map_err(AuthLifecycleError::from)?.is_some()
-        } else {
-            false
         };
         if !known {
             return Err(invalid());
@@ -5910,6 +5934,53 @@ mod tests {
 
     #[tokio::test]
     #[serial]
+    async fn token_only_logout_revalidates_preflight_digest_after_concurrent_rotation() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Logout race", "logout-race")
+            .insert(&db).await.expect("tenant");
+        let user = users::ActiveModel::new(tenant.id, "logout-race@example.com", "hash")
+            .insert(&db).await.expect("user");
+        let original = "logout-race-original";
+        let original_hash = hash_refresh_token(original);
+        let at = Utc::now() - Duration::seconds(5);
+        let observed = rotated_session_fixture(
+            &db, &user, original_hash.clone(),
+            hash_refresh_token("logout-race-successor"), at,
+        ).await;
+
+        // Interleave a committed rotation between routing and locking.
+        let mut next: sessions::ActiveModel = observed.clone().into();
+        let rotated_at = at + Duration::seconds(1);
+        next.token_hash = Set(hash_refresh_token("logout-race-latest"));
+        next.previous_token_hash = Set(Some(observed.token_hash.clone()));
+        next.previous_token_revoked_at = Set(Some(rotated_at.into()));
+        next.last_used_at = Set(Some(rotated_at.into()));
+        next.updated_at = Set(rotated_at.into());
+        let latest = next.update(&db).await.expect("concurrent rotation");
+
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        assert!(matches!(
+            AuthLifecycleService::logout_by_refresh_token_runtime(
+                &ctx, tenant.id, original, None,
+            ).await,
+            Err(AuthLifecycleError::InvalidRefreshToken)
+        ));
+        assert_eq!(
+            sessions::Entity::find_by_id(latest.id).one(&db).await.unwrap().unwrap(),
+            latest,
+        );
+        AuthLifecycleService::logout_observed_session(
+            &ctx, tenant.id, &original_hash, None, observed,
+        ).await.expect("in-flight logout follows exact lineage");
+        let revoked = sessions::Entity::find_by_id(latest.id)
+            .one(&db).await.unwrap().unwrap();
+        assert!(revoked.revoked_at.is_some());
+        assert_eq!(revoked.token_hash, latest.token_hash);
+        assert_eq!(revoked.previous_token_hash, latest.previous_token_hash);
+    }
+
+    #[tokio::test]
+    #[serial]
     async fn logout_by_refresh_token_revokes_expired_unrevoked_sessions() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
         let tenant = tenants::ActiveModel::new("Expired Logout Tenant", "expired-logout-tenant")
@@ -6020,10 +6091,19 @@ mod tests {
         .insert(&db)
         .await
         .expect("create tenant A session");
-        let session_b = sessions::ActiveModel::new(
+        // Permanent digest witnesses are global, not tenant-local.
+        assert!(sessions::ActiveModel::new(
             tenant_b.id,
             user_b.id,
             token_hash,
+            now + Duration::hours(1),
+            None,
+            None,
+        ).insert(&db).await.is_err());
+        let session_b = sessions::ActiveModel::new(
+            tenant_b.id,
+            user_b.id,
+            hash_refresh_token("logout-refresh-token-b"),
             now + Duration::hours(1),
             None,
             None,
@@ -6055,6 +6135,12 @@ mod tests {
         )
         .await
         .expect("tenant A logout should succeed");
+        assert!(matches!(
+            AuthLifecycleService::logout_by_refresh_token_runtime(
+                &runtime, tenant_b.id, refresh_token, None,
+            ).await,
+            Err(AuthLifecycleError::InvalidRefreshToken)
+        ));
 
         let session_a = sessions::Entity::find_by_id(session_a.id)
             .one(&db)

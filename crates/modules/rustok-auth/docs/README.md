@@ -849,6 +849,13 @@ after admission. This applies to bearer-authorized commands, not logout,
 refresh replay cleanup or OAuth RFC 7009 revocation, which retain independent
 protective semantics. Source regressions authored, unrun.
 
+Token-only logout observes current/previous digests in a single routing
+snapshot. A later rotation cannot erase that admission: under the original
+user and session fences it must revalidate the digest against current,
+previous or retained history of that exact session. Fresh token-only
+requests with an already older digest remain invalid. Regression source
+covers a committed rotation between routing and locking; unrun.
+
 Direct refresh and both logout paths reserve PostgreSQL session UPDATE
 relation mode with NOWAIT before acquiring the exact session row. History
 reads under that row lock use ACCESS SHARE NOWAIT; only an actual rotation
