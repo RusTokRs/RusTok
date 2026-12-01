@@ -560,6 +560,8 @@ pub struct RateLimitSettings {
     pub oauth_requests_per_minute: u32,
     #[serde(default = "default_oauth_burst")]
     pub oauth_burst: u32,
+    /// Charge an additional verified bearer-derived scope after the mandatory
+    /// IP budget (except in the IP-only Auth namespace).
     #[serde(default = "default_trusted_auth_dimensions")]
     pub trusted_auth_dimensions: bool,
 }

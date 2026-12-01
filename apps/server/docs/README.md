@@ -1,5 +1,26 @@
 # Documentation: `apps/server`
 
+## Mandatory IP rate-limit budget
+
+Both HTTP rate-limit middleware entrypoints charge the selected namespace's
+canonical IP counter before checking any optional bearer-derived scope.
+A signed tenant/app claim may add a narrower counter but cannot substitute
+for or expand the IP quota. Auth remains IP-only; the existing API and
+OAuth namespaces and key spellings are retained. The API IP bucket is
+shared with deferred GraphQL WebSocket operation starts. Invalid/missing
+bearers do not create an extra scope; disabled limits do not charge.
+The host charges the IP attempt first and never refunds it if the later
+scope is denied, unavailable or cancelled. Redis charges are separate atomic
+commands; no multi-key transaction or exactly-once debit is promised.
+Success headers report the smaller remaining budget and conservative
+longer reset. This intentionally reduces aggregate capacity for callers
+sharing an IP, and may add a second counter/backend operation per authenticated
+HTTP attempt. Mixed-version replicas do not enforce the same rule until
+cutover; existing scoped Redis counters remain valid but past scoped
+charges are not retroactively included in the IP counter. See
+[Request trust ADR](../../../DECISIONS/2026-04-03-request-trust-and-tenant-hardening.md).
+Regression sources are unrun.
+
 ## Redis rate-limit counter creation and readiness
 
 A missing counter is created with SET NX PX in one command, avoiding an
@@ -43,9 +64,9 @@ The upgrade retains its existing shared Auth IP-only quota. Before a
 `start` or `subscribe` message enters the protocol queue, the inbound
 forwarder charges the runtime's shared API limiter using the same canonical
 IP-only key as HTTP. A reconnect, tenant/channel selector or operation ID
-does not reset that counter. HTTP's optional verified tenant/app dimensions
-remain unchanged; WebSocket operation admission deliberately uses the
-unpartitioned IP bucket, also used by IP-only HTTP requests. Disabled rate
+does not reset that counter. Every HTTP request in the same API namespace
+now spends that IP bucket, including requests with verified bearer dimensions.
+WebSocket operation admission remains IP-only. Disabled rate
 limiting stays disabled; missing API limiter with enabled policy rejects
 upgrade. Exceeded quota closes with 4429 and backend failure with 1011;
 neither reaches the engine. Stop/complete and ping/pong do not spend this

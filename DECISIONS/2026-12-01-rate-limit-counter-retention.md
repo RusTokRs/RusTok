@@ -28,6 +28,10 @@ live windows, and cleanup retains its runtime-owned task.
 
 The rate limiter owns its counter and window state. HTTP and GraphQL
 adapters retain their existing key, namespace and error mapping contracts.
+The Request trust ADR additionally requires HTTP to charge IP before any
+optional bearer scope. Each counter charge retains its own window; this is
+not a multi-key transaction, and a failed secondary charge does not refund
+an admitted IP attempt.
 Redis remains the distributed counter authority when selected.
 
 ## Invariants

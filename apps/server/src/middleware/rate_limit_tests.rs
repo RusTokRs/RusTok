@@ -222,6 +222,128 @@ fn extract_client_id_falls_back_to_unknown() {
     assert_eq!(id, "ip:unknown");
 }
 
+// Existing selector regressions cover the leaf spelling through the
+// canonical helpers; admission now always charges the parent as well.
+fn build_rate_limit_key(
+    headers: &HeaderMap,
+    request: &Request,
+    auth_config: Option<&AuthConfig>,
+    trusted_auth_dimensions: bool,
+    request_trust: &RequestTrustSettings,
+) -> String {
+    let ip_key = extract_client_id_for_request(headers, request, request_trust);
+    scoped_rate_limit_key(&ip_key, headers, auth_config, trusted_auth_dimensions)
+        .unwrap_or(ip_key)
+}
+
+#[tokio::test]
+async fn both_http_entrypoints_share_ip_quota_with_deferred_operations() {
+    use axum::{Router, middleware::from_fn_with_state, routing::get};
+    use tower::ServiceExt;
+
+    let config = test_auth_config();
+    let tenant = Uuid::new_v4();
+    let direct = encode_access_token(
+        &config, Uuid::new_v4(), tenant, UserRole::Admin, Uuid::new_v4(),
+    ).unwrap();
+    let oauth = encode_oauth_access_token(
+        &config, Uuid::new_v4(), Uuid::new_v4(), UserRole::Customer,
+        Uuid::new_v4(), &["catalog:read".to_string()], "client_credentials",
+        3600, Uuid::new_v4(),
+    ).unwrap();
+
+    for path_aware in [false, true] {
+        let limiter = Arc::new(RateLimiter::new_with_namespace(
+            RateLimitConfig::new(4, 60), "api",
+        ));
+        let app = Router::new().route("/api/test", get(|| async { StatusCode::OK }));
+        let app = if path_aware {
+            app.layer(from_fn_with_state(PathRateLimitMiddlewareState {
+                policies: Arc::new(vec![PathRateLimitPolicy {
+                    limiter: limiter.clone(),
+                    prefixes: Arc::new(vec!["/api/"]),
+                }]),
+                auth_config: Some(config.clone()),
+                trusted_auth_dimensions: true,
+                request_trust: RequestTrustSettings::default(),
+            }, super::rate_limit_for_paths))
+        } else {
+            app.layer(from_fn_with_state(RateLimitMiddlewareState {
+                limiter: limiter.clone(),
+                auth_config: Some(config.clone()),
+                trusted_auth_dimensions: true,
+            }, super::rate_limit_middleware))
+        };
+        let request = |token: Option<&str>, ip: [u8; 4]| {
+            let mut request = request_with_peer_ip(IpAddr::V4(Ipv4Addr::from(ip)));
+            if let Some(token) = token {
+                request.headers_mut().insert(header::AUTHORIZATION,
+                    HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+            }
+            request
+        };
+        let peer = [192, 0, 2, 1];
+        for (index, token) in [None, Some(direct.as_str()), Some(oauth.as_str())].into_iter().enumerate() {
+            let response = app.clone().oneshot(request(token, peer)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()["x-ratelimit-remaining"].to_str().unwrap(),
+                (3 - index).to_string());
+        }
+
+        // Deferred WebSocket start/subscribe uses this same canonical key.
+        limiter.check_rate_limit("ip:192.0.2.1").await.unwrap();
+        for token in [None, Some(direct.as_str()), Some(oauth.as_str()), Some("invalid")] {
+            let response = app.clone().oneshot(request(token, peer)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        }
+        let response = app.oneshot(request(Some(&direct), [192, 0, 2, 2])).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn secondary_denial_does_not_refund_parent_or_charge_after_parent_denial() {
+    let config = test_auth_config();
+    let tenant = Uuid::new_v4();
+    let token = encode_access_token(
+        &config, Uuid::new_v4(), tenant, UserRole::Admin, Uuid::new_v4(),
+    ).unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+    let limiter = RateLimiter::new_with_namespace(RateLimitConfig::new(1, 60), "api");
+    let ip = "ip:192.0.2.1";
+    let leaf = scoped_rate_limit_key(ip, &headers, Some(&config), true).unwrap();
+    // Legacy leaf counter (e.g. Redis state from a previous deployment).
+    limiter.check_rate_limit(&leaf).await.unwrap();
+    assert!(matches!(check_http_rate_limit(&limiter, ip, &headers, Some(&config), true).await,
+        Err(RateLimitCheckError::Exceeded(_))));
+    assert!(matches!(limiter.check_rate_limit(ip).await, Err(RateLimitCheckError::Exceeded(_))));
+    let other_ip = "ip:192.0.2.2";
+    limiter.check_rate_limit(other_ip).await.unwrap();
+    let before = limiter.get_stats().await.active_clients;
+    assert!(matches!(check_http_rate_limit(&limiter, other_ip, &headers, Some(&config), true).await,
+        Err(RateLimitCheckError::Exceeded(_))));
+    assert_eq!(limiter.get_stats().await.active_clients, before,
+        "an exhausted parent must not create another scoped counter");
+}
+
+#[tokio::test]
+async fn auth_namespace_and_disabled_dimensions_charge_only_once() {
+    let config = test_auth_config();
+    let token = encode_access_token(
+        &config, Uuid::new_v4(), Uuid::new_v4(), UserRole::Admin, Uuid::new_v4(),
+    ).unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+    for (namespace, dimensions) in [("auth", true), ("api", false)] {
+        let limiter = RateLimiter::new_with_namespace(RateLimitConfig::new(2, 60), namespace);
+        let info = check_http_rate_limit(&limiter, "ip:192.0.2.1", &headers, Some(&config), dimensions)
+            .await.unwrap();
+        assert_eq!(info.remaining, 1);
+        assert_eq!(limiter.get_stats().await.active_clients, 1);
+    }
+}
+
 #[test]
 fn build_rate_limit_key_uses_ip_only_without_trusted_dimensions() {
     let headers = HeaderMap::new();

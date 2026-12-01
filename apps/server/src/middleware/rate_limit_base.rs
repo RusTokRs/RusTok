@@ -781,30 +781,63 @@ fn extract_trusted_rate_limit_claims(
     })
 }
 
-fn build_rate_limit_key(
+/// Optional bearer dimensions narrow the same IP budget, never replace it.
+/// These are verified token claims, not durable authorization evidence.
+fn scoped_rate_limit_key(
+    ip_key: &str,
     headers: &HeaderMap,
-    request: &Request,
     auth_config: Option<&AuthConfig>,
     trusted_auth_dimensions: bool,
-    request_trust: &RequestTrustSettings,
-) -> String {
-    let mut key = extract_client_id_for_request(headers, request, request_trust);
-
+) -> Option<String> {
     if !trusted_auth_dimensions {
-        return key;
+        return None;
     }
+    let claims = extract_trusted_rate_limit_claims(headers, auth_config)?;
+    let mut key = format!("{ip_key}|tenant:{}", claims.tenant_id);
+    if let Some(oauth_app_id) = claims.oauth_app_id {
+        key.push_str("|oauth_app:");
+        key.push_str(&oauth_app_id.to_string());
+    }
+    Some(key)
+}
 
-    if let Some(claims) = extract_trusted_rate_limit_claims(headers, auth_config) {
-        key.push_str("|tenant:");
-        key.push_str(&claims.tenant_id.to_string());
-
-        if let Some(oauth_app_id) = claims.oauth_app_id {
-            key.push_str("|oauth_app:");
-            key.push_str(&oauth_app_id.to_string());
+/// Shared admission for both HTTP middleware entrypoints. Charge IP first,
+/// even for a valid bearer. A rejected/failed secondary charge cannot refund
+/// the parent attempt. Redis charges are individually atomic, not a multi-key
+/// transaction; no request is admitted unless every required charge succeeds.
+async fn check_http_rate_limit(
+    limiter: &RateLimiter,
+    ip_key: &str,
+    headers: &HeaderMap,
+    auth_config: Option<&AuthConfig>,
+    trusted_auth_dimensions: bool,
+) -> Result<RateLimitInfo, RateLimitCheckError> {
+    let mut info = limiter.check_rate_limit(ip_key).await?;
+    if !limiter.enabled() {
+        return Ok(info);
+    }
+    if let Some(scoped_key) = scoped_rate_limit_key(
+        ip_key,
+        headers,
+        auth_config,
+        limiter.uses_trusted_auth_dimensions(trusted_auth_dimensions),
+    ) {
+        match limiter.check_rate_limit(&scoped_key).await {
+            Ok(scoped) => {
+                info.remaining = info.remaining.min(scoped.remaining);
+                // Conservative reset across independently anchored windows.
+                info.reset = info.reset.max(scoped.reset);
+            }
+            Err(RateLimitCheckError::Exceeded(mut exceeded)) => {
+                if info.remaining == 0 {
+                    exceeded.retry_after = exceeded.retry_after.max(info.reset);
+                }
+                return Err(RateLimitCheckError::Exceeded(exceeded));
+            }
+            Err(error) => return Err(error),
         }
     }
-
-    key
+    Ok(info)
 }
 
 fn redis_rate_limit_key(key_prefix: &str, identity: &str) -> String {
@@ -950,14 +983,8 @@ pub async fn rate_limit_middleware(
     request: Request,
     next: Next,
 ) -> Result<Response, impl IntoResponse> {
-    let rate_limit_key = build_rate_limit_key(
-        &headers,
-        &request,
-        state.auth_config.as_ref(),
-        state
-            .limiter
-            .uses_trusted_auth_dimensions(state.trusted_auth_dimensions),
-        &RequestTrustSettings::default(),
+    let rate_limit_key = extract_client_id_for_request(
+        &headers, &request, &RequestTrustSettings::default(),
     );
 
     let rate_limit_key_fingerprint = rate_limit_key_fingerprint(&rate_limit_key);
@@ -966,7 +993,13 @@ pub async fn rate_limit_middleware(
         "Checking rate limit"
     );
 
-    match state.limiter.check_rate_limit(&rate_limit_key).await {
+    match check_http_rate_limit(
+        &state.limiter,
+        &rate_limit_key,
+        &headers,
+        state.auth_config.as_ref(),
+        state.trusted_auth_dimensions,
+    ).await {
         Ok(info) => {
             let mut response = next.run(request).await;
             apply_rate_limit_headers(response.headers_mut(), &info);
@@ -1003,16 +1036,8 @@ pub async fn rate_limit_for_paths(
         return Ok(next.run(request).await);
     };
 
-    let rate_limit_key = build_rate_limit_key(
-        &headers,
-        &request,
-        state.auth_config.as_ref(),
-        // The Auth namespace shares an IP-only budget with GraphQL. A valid
-        // JWT must not partition the credential budget by tenant or app.
-        policy
-            .limiter
-            .uses_trusted_auth_dimensions(state.trusted_auth_dimensions),
-        &state.request_trust,
+    let rate_limit_key = extract_client_id_for_request(
+        &headers, &request, &state.request_trust,
     );
 
     let rate_limit_key_fingerprint = rate_limit_key_fingerprint(&rate_limit_key);
@@ -1023,7 +1048,13 @@ pub async fn rate_limit_for_paths(
         "Checking rate limit for matched path policy"
     );
 
-    match policy.limiter.check_rate_limit(&rate_limit_key).await {
+    match check_http_rate_limit(
+        &policy.limiter,
+        &rate_limit_key,
+        &headers,
+        state.auth_config.as_ref(),
+        state.trusted_auth_dimensions,
+    ).await {
         Ok(info) => {
             let mut response = next.run(request).await;
             apply_rate_limit_headers(response.headers_mut(), &info);
