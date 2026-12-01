@@ -14,6 +14,10 @@ and joins them within a separate two-second grace; deadline expiry is an
 error rather than clean shutdown. GraphQL upgrades retain their separate
 WebSocket shutdown contract. See the [transport ADR](../../../DECISIONS/2026-12-01-managed-http-transport.md)
 and [configuration reference](../../../docs/operations/configuration-reference.md#2-server--network-configuration).
+HTTP/2 extended CONNECT negotiation matches Axum's transport setting; the
+application's existing route methods and authorization are unchanged.
+Network regression sources cover graceful HTTP/1 completion and forced HTTP/2
+stream cancellation as well as socket admission and incomplete first requests.
 This is not an absolute process-exit deadline, a per-HTTP/2-stream header
 timer, or a durable mutation cancellation guarantee. Tests are unrun.
 

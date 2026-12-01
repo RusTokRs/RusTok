@@ -152,7 +152,8 @@ async fn connection(
     });
     let mut builder = Builder::new(executor);
     builder.http1().timer(TokioTimer::new()).header_read_timeout(policy.header_timeout);
-    builder.http2().timer(TokioTimer::new());
+    // Match Axum's HTTP/2 extended CONNECT negotiation for upgrades.
+    builder.http2().timer(TokioTimer::new()).enable_connect_protocol();
     let conn = builder.serve_connection_with_upgrades(TokioIo::new(io), service);
     tokio::pin!(conn);
     // Bound protocol detection as well as waiting for the first complete
@@ -249,6 +250,7 @@ pub(super) async fn serve(
 mod tests {
     use super::*;
     use axum::routing::get;
+    use futures_util::FutureExt;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn shutdown() -> HttpShutdown {
@@ -297,6 +299,95 @@ mod tests {
         let _read_result = tokio::time::timeout(Duration::from_secs(2), client.read_to_end(&mut response)).await.expect("incomplete request must close");
         stop.begin().await;
         task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn graceful_http1_drain_finishes_admitted_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = shutdown();
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let router = Router::new().route("/", get({
+            let entered = entered.clone();
+            let release = release.clone();
+            move || {
+                let entered = entered.clone();
+                let release = release.clone();
+                async move {
+                    entered.notify_one();
+                    release.notified().await;
+                    "finished"
+                }
+            }
+        }));
+        let task = tokio::spawn(serve(listener, router, stop.clone(), TransportPolicy {
+            max_connections: 1,
+            header_timeout: Duration::from_secs(2),
+            shutdown_grace: Duration::from_secs(2),
+        }));
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), entered.notified()).await.unwrap();
+        stop.begin().await;
+        release.notify_one();
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(3), client.read_to_end(&mut response))
+            .await.unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&response).contains("finished"));
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn http2_stream_task_is_cancelled_before_forced_drain_returns() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = shutdown();
+        let entered = Arc::new(Notify::new());
+        let dropped = Arc::new(Notify::new());
+        struct DropNotice(Arc<Notify>);
+        impl Drop for DropNotice {
+            fn drop(&mut self) { self.0.notify_one(); }
+        }
+        let router = Router::new().route("/", get({
+            let entered = entered.clone();
+            let dropped = dropped.clone();
+            move |ConnectInfo(peer): ConnectInfo<SocketAddr>| {
+                let entered = entered.clone();
+                let dropped = dropped.clone();
+                async move {
+                    assert!(peer.ip().is_loopback());
+                    let _notice = DropNotice(dropped);
+                    entered.notify_one();
+                    std::future::pending::<&'static str>().await
+                }
+            }
+        }));
+        let task = tokio::spawn(serve(listener, router, stop.clone(), TransportPolicy {
+            max_connections: 1,
+            header_timeout: Duration::from_secs(2),
+            shutdown_grace: Duration::from_millis(50),
+        }));
+        let client = TcpStream::connect(address).await.unwrap();
+        let (mut sender, connection) = hyper::client::conn::http2::handshake(
+            hyper_util::rt::TokioExecutor::new(),
+            TokioIo::new(client),
+        ).await.unwrap();
+        let driver = tokio::spawn(connection);
+        let request = hyper::Request::builder()
+            .uri("http://localhost/")
+            .body(Body::empty()).unwrap();
+        let request_task = tokio::spawn(async move { sender.send_request(request).await });
+        tokio::time::timeout(Duration::from_secs(2), entered.notified()).await.unwrap();
+        stop.begin().await;
+        let result = tokio::time::timeout(Duration::from_secs(3), task).await.unwrap().unwrap();
+        assert!(result.unwrap_err().to_string().contains("drain deadline"));
+        // The transport must join the cancelled stream, not just issue abort.
+        assert!(dropped.notified().now_or_never().is_some());
+        request_task.abort();
+        let _ = request_task.await;
+        driver.abort();
+        let _ = driver.await;
     }
 
     #[tokio::test]

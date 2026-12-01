@@ -311,6 +311,7 @@ rustok-migrations = { path = "../../crates/utils/rustok-migrations" }
 sea-orm-migration.workspace = true
 
 [dev-dependencies]
+hyper = { workspace = true, features = ["client"] }
 # Raw owner-store fixture methods are available only to tests.
 rustok-modules = { workspace = true, features = ["test-support"] }
 jsonwebtoken.workspace = true
