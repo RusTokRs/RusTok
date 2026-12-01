@@ -193,6 +193,12 @@ If a worker is disabled by settings, check remains `ok` and `non_critical` with 
 `worker disabled by runtime settings`. If a mandatory worker is not registered in `shared_store`
 or its task has already finished, check becomes `critical` + `unhealthy`. This prevents considering full
 runtime ready until mandatory relay/worker lifecycle is started.
+Worker and cache-supervisor readiness are sampled after awaited dependency
+and module checks, immediately before the final bootstrap, JWT lease and
+shutdown checks. A required worker that terminates during a slow dependency
+probe therefore cannot leave a previously captured healthy worker result in
+the final response. This is a late local observation, not an atomic snapshot
+across independently running tasks. Source regression authored, not run.
 Most checks establish local task liveness; the cache-reconciliation checks also
 require the supervisor's latest reconciliation state to be healthy. They do not
 measure continuous progress, backlog age, or remote workers, and do not yet cover

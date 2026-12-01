@@ -446,12 +446,6 @@ async fn collect_readiness(
             );
         }
         checks.push(email_backend_check(settings));
-        if profile.includes_local_worker_checks() {
-            checks.extend(check_runtime_workers(&ctx));
-        } else {
-            checks.push(worker_host_mode_check());
-            checks.extend(check_cache_reconciliation_workers(&ctx));
-        }
         #[cfg(feature = "mod-media")]
         {
             let ctx = ctx.clone();
@@ -530,6 +524,16 @@ async fn collect_readiness(
         });
     }
 
+    finish_readiness_checks(&ctx, profile, checks, module_checks, pending).await
+}
+
+async fn finish_readiness_checks(
+    ctx: &ServerRuntimeContext,
+    profile: ReadinessProfile,
+    mut checks: Vec<ReadinessCheck>,
+    mut module_checks: Vec<ReadinessCheck>,
+    pending: Vec<BoxFuture<'static, (bool, ReadinessCheck)>>,
+) -> ReadinessResponse {
     let results = run_readiness_checks(pending).await;
     for (is_module, check) in results {
         if is_module {
@@ -538,18 +542,28 @@ async fn collect_readiness(
             checks.push(check);
         }
     }
-    // This check is intentionally sampled after the awaited dependencies:
-    // a shutdown requested during a slow probe must also clear readiness.
-    // Registry-only hosts have no required background workers to reveal stop.
-    checks.push(runtime_shutdown_check(&ctx));
-    if let Some(check) = runtime_bootstrap_check(&ctx) {
+    // Sample required workers after the awaited dependency checks, not at
+    // probe construction. A worker can terminate or lose reconciliation
+    // readiness while database, storage or module health I/O is pending.
+    if profile.includes_runtime_dependencies() {
+        if profile.includes_local_worker_checks() {
+            checks.extend(check_runtime_workers(ctx));
+        } else {
+            checks.push(worker_host_mode_check());
+            checks.extend(check_cache_reconciliation_workers(ctx));
+        }
+    }
+
+    // Sample the terminal host admission gates after all awaited work and
+    // worker observations. Registry-only hosts also honor shutdown.
+    if let Some(check) = runtime_bootstrap_check(ctx) {
         checks.push(check);
     }
-    // Sample the same monotonic gate used by JWT crypto, after the awaited
-    // dependency checks so a lease expiring during the probe is not hidden.
-    if let Some(check) = jwt_cluster_lease_check(&ctx) {
+    if let Some(check) = jwt_cluster_lease_check(ctx) {
         checks.push(check);
     }
+
+    checks.push(runtime_shutdown_check(ctx));
 
     // Stable output is useful to operators and avoids completion-order churn.
     checks.sort_by(|left, right| left.name.cmp(&right.name));
@@ -1811,6 +1825,63 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn readiness_observes_worker_exit_during_dependency_io() {
+        use crate::common::settings::RuntimeHostMode;
+        use crate::services::module_transition_watchdog::ModuleTransitionWatchdogHandle;
+
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = RuntimeHostMode::Worker;
+        let ctx = ServerRuntimeContext::new(DatabaseConnection::default(), settings);
+        let profile = ReadinessProfile::from_settings(ctx.settings());
+        let task = tokio::spawn(std::future::pending::<()>());
+        let abort = task.abort_handle();
+        ctx.shared_insert(ModuleTransitionWatchdogHandle {
+            instance_id: 1,
+            join_handle: task,
+        });
+        let name = "worker:module_transition_watchdog";
+        let initial = check_runtime_workers(&ctx)
+            .into_iter()
+            .find(|check| check.name == name)
+            .unwrap();
+        assert_eq!(initial.status, ReadinessStatus::Ok);
+
+        let pending: Vec<BoxFuture<'static, (bool, ReadinessCheck)>> = vec![
+            async move {
+                abort.abort();
+                tokio::time::timeout(Duration::from_secs(1), async {
+                    while !abort.is_finished() {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("worker exits before dependency observation completes");
+                (
+                    false,
+                    check(
+                        "dependency",
+                        DependencyCriticality::Critical,
+                        ReadinessStatus::Ok,
+                        None,
+                    ),
+                )
+            }
+            .boxed(),
+        ];
+        let response =
+            finish_readiness_checks(&ctx, profile, Vec::new(), Vec::new(), pending).await;
+        let observed = response
+            .checks
+            .iter()
+            .find(|check| check.name == name)
+            .unwrap();
+        assert_eq!(observed.criticality, DependencyCriticality::Critical);
+        assert_eq!(observed.status, ReadinessStatus::Unhealthy);
+        assert_eq!(response.status, ReadinessStatus::Unhealthy);
+        assert_eq!(readiness_http_status(response.status), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]

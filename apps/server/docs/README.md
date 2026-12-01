@@ -266,6 +266,17 @@ loads only the configured default UUID and correlates the supplied slug as
 an assertion; multi-tenant self-resolving handshake behavior is unchanged.
 Focused regression sources are unrun.
 
+## Late worker readiness observation
+
+The HTTP readiness collector completes bounded dependency and module I/O
+before sampling the required worker inventory and cache-reconciliation
+supervisors. It then samples bootstrap, JWT lease and shutdown admission
+before aggregation, preserving existing host-mode and criticality rules.
+The result is a late local observation, not a simultaneous snapshot of all
+tasks. A regression terminates a required worker during dependency I/O and
+asserts critical failure in the resulting readiness response. Source test
+authored, not run. See [health.md](./health.md#runtime-worker-checks).
+
 ## Single-generation runtime bootstrap
 
 Each ServerRuntimeContext admits at most one context initialization and one
