@@ -56,6 +56,18 @@ pub trait RbacGraphqlRoleWriter: Send + Sync {
         Ok(())
     }
 
+    /// Expire local authorization after an unconfirmed grant-changing commit.
+    /// No generation is confirmed: implementations must not publish or
+    /// acknowledge a durable invalidation marker. Hosts with a namespace cache
+    /// should clear it rather than rely on a fallible membership lookup.
+    async fn role_permissions_commit_unconfirmed(
+        &self,
+        tenant_id: &Uuid,
+        role_id: &Uuid,
+    ) -> Result<(), RbacGraphqlRoleWriteError> {
+        self.invalidate_role_users(tenant_id, role_id).await
+    }
+
     /// Notify the host after a role-grant replacement and its durable generation commit.
     ///
     /// The generation is a global recovery watermark, not a per-role event.

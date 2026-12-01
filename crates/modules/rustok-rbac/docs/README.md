@@ -125,6 +125,21 @@ The older live CLI drift-removal packet predates the seed-only repair policy;
 its historical retained evidence is not current-revision validation. Source
 regressions for unused-role seeding and no-op repair are authored, unrun.
 
+### Unconfirmed authorization commits
+
+Standalone role replacement and Auth user-administration update/deactivation
+expire the target's local RBAC authority on a failed commit acknowledgement
+when the transaction changed authorization. GraphQL grant replacement invokes
+a separate local-only host hook; the server clears the namespace cache and
+request scope without a membership lookup. An unconfirmed generation is never
+published or acknowledged. The original error still reaches the caller;
+standalone replacement hides retryable driver conflicts at the commit boundary.
+Transactional Outbox writes remain before commit and the durable watchdog
+recovers remote caches if the transaction actually committed. This is not a
+proof of rollback or immediate cross-process revocation. Regression sources
+cover the local settlement fence and GraphQL host hook, not a real lost
+PostgreSQL commit acknowledgement. Execution is pending.
+
 ## Standalone role lock ordering
 
 PostgreSQL standalone replacement takes the target user fence, then the

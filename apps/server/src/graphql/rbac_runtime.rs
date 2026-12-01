@@ -87,6 +87,15 @@ impl RbacGraphqlRoleWriter for ServerRbacGraphqlRoleWriter {
             .map_err(map_auth_admin_error)
     }
 
+    async fn role_permissions_commit_unconfirmed(
+        &self,
+        _tenant_id: &Uuid,
+        _role_id: &Uuid,
+    ) -> Result<(), RbacGraphqlRoleWriteError> {
+        crate::services::rbac_runtime::invalidate_all_user_permissions_cache().await;
+        Ok(())
+    }
+
     async fn role_permissions_committed(
         &self,
         _tenant_id: &Uuid,
@@ -332,6 +341,37 @@ mod tests {
             assert!(cache.get(&tenant, &actor).await.is_none());
         })
         .await;
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn unconfirmed_grant_notification_clears_cache_without_database_or_generation() {
+        use crate::services::rbac_runtime::MokaPermissionCache;
+        use rustok_rbac::PermissionCache;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let provider = ServerAuthAdminMutationProvider::new(
+            &ServerRuntimeContext::new(db.clone(), Default::default()),
+            crate::auth::test_auth_config("test-secret-key-for-unit-tests-only-32bytes!".to_string()),
+        );
+        let writer = ServerRbacGraphqlRoleWriter {
+            runtime: UserAdminMutationRuntime::new(Arc::new(provider)),
+            db,
+            cache_service: CacheService::from_url(None),
+        };
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let cache = MokaPermissionCache;
+        cache.insert(&tenant, &actor, vec![Permission::USERS_MANAGE]).await;
+        let scope = RbacRequestScope::new(
+            tenant, actor, vec![Permission::USERS_MANAGE], UserRole::Admin,
+        );
+        with_rbac_request_scope(Some(scope), async {
+            writer.role_permissions_commit_unconfirmed(&tenant, &Uuid::new_v4())
+                .await.unwrap();
+            assert!(ensure_scope_not_invalidated(&tenant, &actor).is_err());
+            assert!(cache.get(&tenant, &actor).await.is_none());
+        }).await;
     }
 
     #[tokio::test]
