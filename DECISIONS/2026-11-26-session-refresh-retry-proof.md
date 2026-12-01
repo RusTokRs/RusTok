@@ -293,7 +293,30 @@ isolated history-aging fixtures are unrun.
 
 Auth migration 000014 adds a permanent session UUID birth witness without
 a foreign key to sessions. Cleanup cannot release that UUID, and a rolled
-back creation consumes no witness. Current/history digest rotation and
-retention are unchanged; a permanent raw refresh digest non-reuse contract
-and terminal revocation timestamp integrity are separate pending work.
-Source regressions unrun.
+back creation consumes no witness. The same migration permanently claims
+current and retained historical session digests and prevents terminal
+revocation timestamp changes. Retention continues to remove session/history
+rows without removing consumed identity witnesses. Source regressions unrun.
+
+## Session rotation effect integrity (2026-12-01)
+
+Auth migration `m20261201_000002_guard_session_rotation_effect` adds portable
+update-side guards to the existing session/digest/history constraints.
+A digest change requires matching outgoing history for the same session,
+the previous digest and the same rotation timestamp; the predecessor must
+be unrevoked, its recorded lifetime must contain that timestamp, and the
+successor deadline must not exceed the absolute lineage cap. Rotation
+timestamps agree with last_used_at and updated_at. Without digest rotation,
+expiry may only shorten for a live session, and predecessor projection may
+not change except clearing the digest during first revocation. Revoked
+sessions cannot rotate or alter their sliding expiry. Recovery remains a
+no-op. PostgreSQL takes history ACCESS SHARE NOWAIT for the integrity check;
+SQLite uses normalized date comparison and refuses ambiguous changed expiry.
+
+This is a structural update guard, not an independent time or authorization
+source. It neither validates arbitrary history inserts nor authenticates a
+SQL-supplied timestamp as current; the verified application clock remains
+the admission authority. Existing rows are not rewritten or silently
+repaired. Legacy projection validation, restricting history births and
+retention verification remain separate work. Migration downgrade is refused;
+SQLite/PostgreSQL source regressions are unrun.

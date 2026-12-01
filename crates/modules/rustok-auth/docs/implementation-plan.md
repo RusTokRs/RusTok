@@ -834,6 +834,16 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   replacement preserving the proving session. Compilation/runtime unrun;
   mounted transport and PostgreSQL contention evidence remain pending.
 
+- Session rotation storage integrity: additive Auth migration
+  `m20261201_000002_guard_session_rotation_effect` rejects digest changes
+  without exact outgoing history, out-of-lifetime rotation timestamps,
+  successor expiry beyond the lineage cap, independent predecessor mutation,
+  same-digest expiry extension and terminal rotation/expiry changes. It
+  retains ordinary revocation, recovery/no-op writes and legacy rows.
+  SQLite/PostgreSQL source regressions and explicit migration dependencies
+  are authored, unrun. Arbitrary history inserts, historical data validation
+  and proof of current time for direct SQL remain separate boundaries.
+
 - Direct refresh/logout relation admission: reserve PostgreSQL sessions
   ROW EXCLUSIVE NOWAIT before exact session row locking, and history ACCESS
   SHARE NOWAIT before locked history reads. Only fresh rotation reserves

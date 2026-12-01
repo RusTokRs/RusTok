@@ -34,6 +34,7 @@ mod m20261128_000001_fence_invite_consumption_keys;
 mod m20261128_000002_preserve_invite_terminal_authority;
 mod m20261128_000003_fence_auth_parent_cascades;
 mod m20261201_000001_preserve_auth_application_clock;
+mod m20261201_000002_guard_session_rotation_effect;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -94,6 +95,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     migrations.push(Box::new(m20261128_000002_preserve_invite_terminal_authority::Migration));
     migrations.push(Box::new(m20261128_000003_fence_auth_parent_cascades::Migration));
     migrations.push(Box::new(m20261201_000001_preserve_auth_application_clock::Migration));
+    migrations.push(Box::new(m20261201_000002_guard_session_rotation_effect::Migration));
     migrations
 }
 
@@ -108,6 +110,10 @@ pub(crate) fn jwt_fence_migrations() -> Vec<Box<dyn MigrationTrait>> {
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261201_000002_guard_session_rotation_effect",
+            vec!["m20261127_000014_preserve_credential_identity", "m20261127_000011_session_evidence_integrity"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261201_000001_preserve_auth_application_clock",
             vec!["m20261126_000062_create_auth_application_clock"],

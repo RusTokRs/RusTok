@@ -1352,8 +1352,25 @@ An explicit session absolute deadline may be shortened but not cleared or
 extended; NULL legacy deadlines can be materialized, and the runtime still
 applies the original creation-time cap. SQLite rejects ambiguous changes
 within its date comparison precision. Pre-cutover removed identities, reuse
-of a consent timestamp under a fresh UUID, sliding expiry manipulation, and
-privileged DDL/restore remain outside this protection. Source regressions unrun.
+of a consent timestamp under a fresh UUID, and privileged DDL/restore
+remain outside that protection. Source regressions unrun.
+
+Migration `m20261201_000002_guard_session_rotation_effect` adds update-side
+session rotation integrity. A changed digest requires a live predecessor,
+matching outgoing history for the same session and exact rotation timestamp,
+a transition within the predecessor's recorded lifetime, and a successor
+deadline bounded by the original absolute cap. The existing session expiry
+cannot increase without changing the digest; a terminal session cannot
+rotate or change its sliding expiry. The predecessor projection cannot be
+rewritten independently (replay revocation may clear its digest). Recovery
+and no-op lock reservations remain valid. PostgreSQL history visibility
+uses a nonwaiting relation fence; SQLite compares normalized dates and
+rejects ambiguous changed same-digest expiries. The guard does not validate
+arbitrary new history inserts or retroactively repair legacy projections,
+and a fabricated/backdated SQL rotation timestamp is not trusted admission.
+The checked application clock and authorized owner transaction remain
+mandatory. Migration preserves existing rows; SQLite and PostgreSQL source
+regressions are authored, unrun.
 
 ## OAuth consent revocation retry admission
 
