@@ -573,6 +573,20 @@ impl OutboxRelay {
         Ok(())
     }
 
+    // SQLite's datetime storage accepts several text encodings. Compare
+    // parsed instants, not their lexical order, on both claim passes.
+    fn retry_due_at(backend: DatabaseBackend, eligible_at: DateTime<Utc>) -> Condition {
+        let condition = Condition::any().add(entity::Column::NextAttemptAt.is_null());
+        if backend == DatabaseBackend::Sqlite {
+            condition.add(sea_orm::sea_query::Expr::cust_with_values(
+                "julianday(next_attempt_at) <= julianday(?)",
+                [sea_orm::Value::from(eligible_at)],
+            ))
+        } else {
+            condition.add(entity::Column::NextAttemptAt.lte(eligible_at))
+        }
+    }
+
     async fn claim_batch(
         &self,
         batch_size: u64,
@@ -605,11 +619,7 @@ impl OutboxRelay {
 
         let mut candidates_query = entity::Entity::find()
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
-            .filter(
-                Condition::any()
-                    .add(entity::Column::NextAttemptAt.is_null())
-                    .add(entity::Column::NextAttemptAt.lte(eligible_at)),
-            )
+            .filter(Self::retry_due_at(backend, eligible_at))
             .filter(
                 Condition::any()
                     .add(entity::Column::ClaimedAt.is_null())
@@ -649,11 +659,7 @@ impl OutboxRelay {
         let claimed_count = entity::Entity::update_many()
             .filter(entity::Column::Id.is_in(candidate_ids.clone()))
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
-            .filter(
-                Condition::any()
-                    .add(entity::Column::NextAttemptAt.is_null())
-                    .add(entity::Column::NextAttemptAt.lte(eligible_at)),
-            )
+            .filter(Self::retry_due_at(backend, eligible_at))
             .filter(
                 Condition::any()
                     .add(entity::Column::ClaimedAt.is_null())
@@ -769,6 +775,16 @@ impl OutboxRelay {
         if let Some(outcome) = self.recover_interrupted_attempt(model).await? {
             self.record_processed(&model.event_type, started.elapsed().as_millis() as u64,
                 matches!(&outcome, DispatchOutcome::Succeeded));
+            return Ok(outcome);
+        }
+        // A drained policy change can lower the budget below an already
+        // pending row's history. Recover old evidence first, then quarantine
+        // without admitting any further external effect.
+        if model.retry_count >= self.config.max_attempts {
+            let outcome = self.mark_failed_attempt(model,
+                Error::Validation("outbox durable retry budget exhausted before intent admission".into()),
+                true, None).await?;
+            self.record_processed(&model.event_type, started.elapsed().as_millis() as u64, false);
             return Ok(outcome);
         }
         let envelope = match Self::decode_envelope(model) {
@@ -996,7 +1012,7 @@ impl OutboxRelay {
             let _ = checkpoints::Entity::find_by_id(model.id)
                 .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
                 .one(txn).await?;
-            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT").await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock, outbox_execution_policy IN ACCESS SHARE MODE NOWAIT").await?;
         }
         Ok(())
     }
@@ -1411,18 +1427,8 @@ impl OutboxRelay {
         let now = rustok_outbox_storage::database_now(&txn).await?;
         let retry_count = model.retry_count.checked_add(1).unwrap_or(i32::MAX);
         let terminal = terminal || model.retry_count == i32::MAX;
-        let (status, next_attempt_at, moved_to_dlq) =
-            if terminal || retry_count >= self.config.max_attempts {
-                (SysEventStatus::Failed, None, true)
-            } else {
-                (
-                    SysEventStatus::Pending,
-                    Some(now
-                        .checked_add_signed(self.jittered_backoff(retry_count, Uuid::new_v4().as_u128())?)
-                        .ok_or_else(|| Error::Validation("outbox retry deadline is out of range".to_string()))?),
-                    false,
-                )
-            };
+        let moved_to_dlq = terminal || retry_count >= self.config.max_attempts;
+        let status = if moved_to_dlq { SysEventStatus::Failed } else { SysEventStatus::Pending };
 
         let error_str = error.to_string();
         let last_error = if error_str.chars().count() > 2048 {
@@ -1431,23 +1437,27 @@ impl OutboxRelay {
             error_str
         };
 
-        let result = entity::Entity::update_many()
-            .filter(entity::Column::Id.eq(model.id))
-            .filter(entity::Column::Status.eq(SysEventStatus::Pending))
-            .filter(entity::Column::ClaimedBy.eq(model.claimed_by.clone()))
-            .filter(entity::Column::ClaimedAt.eq(model.claimed_at))
-            .set(entity::ActiveModel {
-                retry_count: Set(retry_count),
-                last_error: Set(Some(last_error.clone())),
-                claimed_by: Set(None),
-                claimed_at: Set(None),
-                status: Set(status.clone()),
-                next_attempt_at: Set(next_attempt_at),
-                ..Default::default()
-            })
-            .exec(&txn)
-            .await?;
-        self.ensure_claim_owned(model.id, result.rows_affected)?;
+        let next_attempt_at = if moved_to_dlq {
+            let result = entity::Entity::update_many()
+                .filter(entity::Column::Id.eq(model.id))
+                .filter(entity::Column::Status.eq(SysEventStatus::Pending))
+                .filter(entity::Column::ClaimedBy.eq(model.claimed_by.clone()))
+                .filter(entity::Column::ClaimedAt.eq(model.claimed_at))
+                .set(entity::ActiveModel {
+                    retry_count: Set(retry_count),
+                    last_error: Set(Some(last_error.clone())),
+                    claimed_by: Set(None),
+                    claimed_at: Set(None),
+                    status: Set(status.clone()),
+                    next_attempt_at: Set(None),
+                    ..Default::default()
+                }).exec(&txn).await?;
+            self.ensure_claim_owned(model.id, result.rows_affected)?;
+            None
+        } else {
+            let delay = self.jittered_backoff(retry_count, Uuid::new_v4().as_u128())?;
+            Some(self.schedule_retry_locked(&txn, model, retry_count, &last_error, now, delay).await?)
+        };
         if let Some((id, token)) = attempt {
             self.finish_dispatch_attempt(&txn, model.id, id, token, attempts::UNCERTAIN, now).await?;
         }
@@ -1492,6 +1502,38 @@ impl OutboxRelay {
                 "outbox event {event_id} claim was lost before completion"
             )))
         }
+    }
+
+
+    // SQL chooses the scheduling instant in the exact UPDATE statement.
+    // RETURNING provides the independently sampled anchor and written
+    // deadline; the caller subsequently verifies the complete parent row.
+    async fn schedule_retry_locked(
+        &self, txn: &DatabaseTransaction, model: &entity::Model, retry_count: i32,
+        last_error: &str, before: DateTime<Utc>, delay: chrono::Duration,
+    ) -> Result<DateTime<Utc>> {
+        let backend = txn.get_database_backend();
+        let sql = match backend {
+            DatabaseBackend::Postgres => "UPDATE sys_events SET retry_count = $1, last_error = $2, next_attempt_at = date_trunc('milliseconds', statement_timestamp()) + $3::bigint * interval '1 millisecond', claimed_by = NULL, claimed_at = NULL WHERE id = $4 AND status = 'pending' AND claimed_by = $5 AND claimed_at = $6 RETURNING next_attempt_at, CAST(FLOOR(EXTRACT(EPOCH FROM statement_timestamp()) * 1000) AS BIGINT) AS anchor_ms",
+            DatabaseBackend::Sqlite => "UPDATE sys_events SET retry_count = ?1, last_error = ?2, next_attempt_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', printf('+%.3f seconds', ?3 / 1000.0)), claimed_by = NULL, claimed_at = NULL WHERE id = ?4 AND status = 'pending' AND claimed_by = ?5 AND claimed_at = ?6 RETURNING next_attempt_at, CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER) AS anchor_ms",
+            _ => return Err(Error::Validation("unsupported outbox retry scheduling backend".into())),
+        };
+        let row = txn.query_one_raw(Statement::from_sql_and_values(backend, sql, [
+            retry_count.into(), last_error.to_owned().into(), delay.num_milliseconds().into(),
+            model.id.into(), model.claimed_by.clone().into(), model.claimed_at.into(),
+        ])).await?.ok_or_else(|| Error::External(format!("outbox event {} retry schedule was not written", model.id)))?;
+        let anchor_ms: i64 = row.try_get("", "anchor_ms")?;
+        let anchor = DateTime::from_timestamp_millis(anchor_ms)
+            .ok_or_else(|| Error::External("outbox retry scheduling anchor out of range".into()))?;
+        let deadline: DateTime<Utc> = row.try_get("", "next_attempt_at")?;
+        let after = rustok_outbox_storage::database_now(txn).await?;
+        // SQLite rounds the statement clock to its millisecond precision;
+        // the general clock observer floors the floating-point epoch.
+        let upper = after.timestamp_millis().saturating_add(if backend == DatabaseBackend::Sqlite { 1 } else { 0 });
+        if anchor < before || anchor_ms > upper || anchor.checked_add_signed(delay) != Some(deadline) {
+            return Err(Error::External("outbox retry schedule readback mismatch".into()));
+        }
+        Ok(deadline)
     }
 
     // Equal jitter spreads a shared outage's retry traffic without exceeding

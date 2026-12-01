@@ -1084,3 +1084,32 @@ outside the guarantee. The record establishes state/charge pairing, not broker
 truth, policy backoff enforcement, or exact primary receipt attribution.
 Drain writers before upgrade. Regression sources added; compilation,
 migrations and tests remain unrun.
+
+## Durable retry deadline and intent budget (2026-12-01; source only)
+
+Migration `m20261201_000227_fence_outbox_retry_deadline` and standalone
+schema setup enforce the durable retry limit at new intent admission and
+charged pending retry scheduling. Equal-jitter delay must lie within
+[max(1, floor(ceiling/2)), ceiling] milliseconds, where ceiling is the
+capped exponential backoff for the newly charged retry count. PostgreSQL
+uses the millisecond-truncated SQL statement timestamp and SQLite the
+statement's parsed millisecond clock. The relay schedules the deadline in
+the actual UPDATE and validates its returned clock anchor and deadline
+against the chosen jitter and surrounding database-clock observations,
+then verifies the full settlement write set. PostgreSQL preflights the
+policy relation NOWAIT and requires READ COMMITTED for intent admission
+and charged retry scheduling. Both databases reject claiming before a
+persisted retry deadline; SQLite relay candidate selection parses timestamps
+instead of comparing their text encodings. Existing deadlines are not
+rewritten when a drained policy changes. If a reduced budget is exhausted,
+the relay first recovers open evidence, otherwise quarantines without a
+new intent, using the existing terminal failure charge (which can exceed
+the newly reduced limit). Early terminal failures remain legitimate;
+the guard prohibits scheduling or opening another attempt beyond budget,
+not all DLQ transitions below it. Backoff is measured from the scheduling
+statement, not commit; a direct PostgreSQL statement that waited before
+acquiring its event row can have an earlier anchor than execution time.
+Canonical relay acquires the exact row first. This is not a privilege
+boundary against disabling guards. Drain writers before upgrade; paired
+PostgreSQL/SQLite regression sources are authored, compilation, migration
+execution and tests remain unrun.

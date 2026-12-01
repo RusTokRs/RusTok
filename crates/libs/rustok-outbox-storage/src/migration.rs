@@ -46,10 +46,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_delivery_time_integrity(manager).await?;
         create_outbox_checkpoint_outcome_integrity(manager).await?;
         create_outbox_attempt_accounting_integrity(manager).await?;
+        create_outbox_retry_deadline_integrity(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_retry_deadline_integrity(manager).await?;
         drop_outbox_attempt_accounting_integrity(manager).await?;
         drop_outbox_checkpoint_outcome_integrity(manager).await?;
         drop_outbox_delivery_time_integrity(manager).await?;
@@ -234,6 +236,166 @@ pub async fn drop_outbox_relation_lock_fences(manager: &SchemaManager<'_>) -> Re
 
 
 
+
+
+const POSTGRES_RETRY_DEADLINE_GUARDS: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_retry_deadline() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    retry_limit bigint;
+    base_ms bigint;
+    ceiling_ms bigint;
+    max_ms bigint;
+    remaining bigint;
+    anchor_at timestamptz;
+BEGIN
+    IF NEW.claimed_by IS NOT NULL AND NEW.claimed_at IS NOT NULL
+       AND (NEW.claimed_by IS DISTINCT FROM OLD.claimed_by OR NEW.claimed_at IS DISTINCT FROM OLD.claimed_at) THEN
+        IF NEW.next_attempt_at IS NOT NULL AND
+           (NEW.claimed_at < NEW.next_attempt_at OR NEW.next_attempt_at > clock_timestamp()) THEN
+            RAISE EXCEPTION 'outbox retry deadline has not elapsed' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF OLD.status <> 'pending' OR NEW.status <> 'pending'
+       OR NEW.retry_count IS NOT DISTINCT FROM OLD.retry_count THEN
+        RETURN NEW;
+    END IF;
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox retry deadline requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    -- The parent is already locked. Policy changes require drained claims;
+    -- refuse maintenance contention rather than waiting on an earlier row.
+    EXECUTE format('LOCK TABLE %I.outbox_execution_policy IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT retry_max_attempts, retry_backoff_base_ms, retry_backoff_max_ms FROM %I.outbox_execution_policy WHERE id = 1', TG_TABLE_SCHEMA)
+        INTO retry_limit, base_ms, max_ms;
+    IF retry_limit IS NULL OR base_ms IS NULL OR max_ms IS NULL
+       OR retry_limit NOT BETWEEN 1 AND 2147483647 OR base_ms NOT BETWEEN 1 AND 315360000000
+       OR max_ms NOT BETWEEN base_ms AND 315360000000
+       OR NEW.retry_count < 1 OR NEW.retry_count >= retry_limit THEN
+        RAISE EXCEPTION 'outbox retry budget exhausted or unbound' USING ERRCODE = '23514';
+    END IF;
+    ceiling_ms := base_ms;
+    remaining := NEW.retry_count - 1;
+    WHILE remaining > 0 AND ceiling_ms < max_ms LOOP
+        ceiling_ms := LEAST(max_ms, ceiling_ms * 2);
+        remaining := remaining - 1;
+    END LOOP;
+    -- The application schedules using this same SQL statement clock, not a
+    -- timestamp supplied by the caller or sampled before admission locks.
+    anchor_at := date_trunc('milliseconds', statement_timestamp());
+    IF NEW.next_attempt_at IS NULL OR NOT isfinite(NEW.next_attempt_at)
+       OR NEW.next_attempt_at < anchor_at + GREATEST(1, ceiling_ms / 2) * interval '1 millisecond'
+       OR NEW.next_attempt_at > anchor_at + ceiling_ms * interval '1 millisecond' THEN
+        RAISE EXCEPTION 'outbox retry deadline outside durable backoff window' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+
+CREATE OR REPLACE FUNCTION outbox_guard_retry_intent_budget() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    allowed boolean;
+BEGIN
+    -- The structural attempt guard has already locked the event.
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox retry intent requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('LOCK TABLE %I.outbox_execution_policy IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.sys_events e CROSS JOIN %I.outbox_execution_policy p WHERE e.id = $1 AND p.id = 1 AND e.retry_count >= 0 AND e.retry_count < p.retry_max_attempts AND p.retry_max_attempts BETWEEN 1 AND 2147483647 AND p.retry_backoff_base_ms BETWEEN 1 AND 315360000000 AND p.retry_backoff_max_ms BETWEEN p.retry_backoff_base_ms AND 315360000000)', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA)
+        INTO allowed USING NEW.event_id;
+    IF NOT allowed THEN
+        RAISE EXCEPTION 'outbox dispatch intent retry budget exhausted or unbound' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+"#;
+
+const SQLITE_RETRY_DEADLINE_GUARDS: &str = r#"
+CREATE TRIGGER outbox_retry_claim_deadline_guard BEFORE UPDATE ON sys_events
+WHEN NEW.claimed_by IS NOT NULL AND NEW.claimed_at IS NOT NULL
+ AND (NEW.claimed_by IS NOT OLD.claimed_by OR NEW.claimed_at IS NOT OLD.claimed_at)
+ AND NEW.next_attempt_at IS NOT NULL
+ AND (julianday(NEW.next_attempt_at) IS NULL OR julianday(NEW.claimed_at) IS NULL
+      OR julianday(NEW.claimed_at) < julianday(NEW.next_attempt_at)
+      OR julianday(NEW.next_attempt_at) > julianday('now'))
+BEGIN SELECT RAISE(ABORT, 'outbox retry deadline has not elapsed'); END;
+
+CREATE TRIGGER outbox_retry_deadline_guard BEFORE UPDATE ON sys_events
+WHEN OLD.status = 'pending' AND NEW.status = 'pending' AND NEW.retry_count IS NOT OLD.retry_count
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (
+        WITH RECURSIVE backoff(step, ceiling_ms, max_ms) AS (
+            SELECT 1, retry_backoff_base_ms, retry_backoff_max_ms
+            FROM outbox_execution_policy WHERE id = 1
+              AND typeof(retry_max_attempts) = 'integer'
+              AND typeof(retry_backoff_base_ms) = 'integer'
+              AND typeof(retry_backoff_max_ms) = 'integer'
+              AND retry_max_attempts BETWEEN 1 AND 2147483647
+              AND retry_backoff_base_ms BETWEEN 1 AND 315360000000
+              AND retry_backoff_max_ms BETWEEN retry_backoff_base_ms AND 315360000000
+              AND typeof(NEW.retry_count) = 'integer'
+              AND NEW.retry_count >= 1 AND NEW.retry_count < retry_max_attempts
+            UNION ALL
+            SELECT step + 1, MIN(max_ms, ceiling_ms * 2), max_ms
+            FROM backoff WHERE step < NEW.retry_count AND ceiling_ms < max_ms
+        )
+        SELECT 1 FROM backoff
+        WHERE (step = NEW.retry_count OR ceiling_ms = max_ms)
+          AND typeof(NEW.next_attempt_at) = 'text'
+          AND CAST(ROUND((julianday(NEW.next_attempt_at) - 2440587.5) * 86400000) AS INTEGER)
+              - CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)
+              BETWEEN MAX(1, ceiling_ms / 2) AND ceiling_ms
+    ) THEN RAISE(ABORT, 'outbox retry budget or deadline outside durable policy') END;
+END;
+
+CREATE TRIGGER outbox_retry_intent_budget_guard BEFORE INSERT ON outbox_dispatch_attempts
+WHEN NOT EXISTS (SELECT 1 FROM sys_events e CROSS JOIN outbox_execution_policy p
+    WHERE e.id = NEW.event_id AND p.id = 1 AND e.retry_count >= 0 AND e.retry_count < p.retry_max_attempts
+      AND typeof(p.retry_max_attempts) = 'integer'
+      AND typeof(p.retry_backoff_base_ms) = 'integer' AND typeof(p.retry_backoff_max_ms) = 'integer'
+      AND p.retry_max_attempts BETWEEN 1 AND 2147483647
+      AND p.retry_backoff_base_ms BETWEEN 1 AND 315360000000
+      AND p.retry_backoff_max_ms BETWEEN p.retry_backoff_base_ms AND 315360000000)
+BEGIN SELECT RAISE(ABORT, 'outbox dispatch intent retry budget exhausted or unbound'); END;
+"#;
+
+/// Apply the durable equal-jitter bounds at the SQL retry scheduling boundary.
+/// Existing deadlines survive policy reconfiguration; no new intent can spend
+/// an exhausted budget, but existing open intents remain recoverable.
+async fn set_outbox_retry_deadline_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    match txn.get_database_backend() {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE sys_events, outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_retry_deadline_guard ON sys_events").await?;
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_retry_intent_budget_guard ON outbox_dispatch_attempts").await?;
+            if install {
+                txn.execute_unprepared(POSTGRES_RETRY_DEADLINE_GUARDS).await?;
+                txn.execute_unprepared("CREATE TRIGGER outbox_retry_deadline_guard BEFORE UPDATE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_retry_deadline()").await?;
+                txn.execute_unprepared("CREATE TRIGGER outbox_retry_intent_budget_guard BEFORE INSERT ON outbox_dispatch_attempts FOR EACH ROW EXECUTE FUNCTION outbox_guard_retry_intent_budget()").await?;
+            } else {
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_retry_deadline()").await?;
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_retry_intent_budget()").await?;
+            }
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            for trigger in ["outbox_retry_claim_deadline_guard", "outbox_retry_deadline_guard", "outbox_retry_intent_budget_guard"] {
+                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}")).await?;
+            }
+            if install { txn.execute_unprepared(SQLITE_RETRY_DEADLINE_GUARDS).await?; }
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox retry deadline backend".into())),
+    }
+    txn.commit().await
+}
+
+pub async fn create_outbox_retry_deadline_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_retry_deadline_integrity(manager, true).await
+}
+
+pub async fn drop_outbox_retry_deadline_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_retry_deadline_integrity(manager, false).await
+}
 
 const POSTGRES_ATTEMPT_ACCOUNTING_GUARDS: &str = r#"
 CREATE OR REPLACE FUNCTION outbox_capture_attempt_outcome() RETURNS TRIGGER LANGUAGE plpgsql AS $body$

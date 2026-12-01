@@ -99,6 +99,7 @@ mod composition {
     mod m20261201_000223_fence_outbox_delivery_time;
     mod m20261201_000225_fence_outbox_checkpoint_outcome;
     mod m20261201_000226_fence_outbox_attempt_accounting;
+    mod m20261201_000227_fence_outbox_retry_deadline;
 
     #[cfg(test)]
     mod contract_tests;
@@ -583,6 +584,7 @@ mod composition {
         all.push(Box::new(m20261201_000223_fence_outbox_delivery_time::Migration));
         all.push(Box::new(m20261201_000225_fence_outbox_checkpoint_outcome::Migration));
         all.push(Box::new(m20261201_000226_fence_outbox_attempt_accounting::Migration));
+        all.push(Box::new(m20261201_000227_fence_outbox_retry_deadline::Migration));
         all
     }
 

@@ -850,7 +850,7 @@ async fn assert_attempt_accounting_integrity(db: &DatabaseConnection) -> TestRes
     db.execute_unprepared("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT id, id, claimed_by, claimed_at, 'open' FROM sys_events").await?;
     let before = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
     let (stamp, deadline) = match db.get_database_backend() {
-        DatabaseBackend::Postgres => ("clock_timestamp()", "clock_timestamp() + interval '1 second'"),
+        DatabaseBackend::Postgres => ("clock_timestamp()", "date_trunc('milliseconds', statement_timestamp()) + interval '1 second'"),
         DatabaseBackend::Sqlite => ("strftime('%Y-%m-%d %H:%M:%f+00:00','now')", "strftime('%Y-%m-%d %H:%M:%f+00:00','now','+1 second')"),
         _ => unreachable!(),
     };
@@ -933,7 +933,7 @@ async fn assert_checkpoint_outcome_integrity(db: &DatabaseConnection) -> TestRes
     db.execute_unprepared(&format!("UPDATE outbox_delivery_checkpoints SET primary_confirmed_at = {stamp}")).await?;
     let before = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
     let retry_deadline = match db.get_database_backend() {
-        DatabaseBackend::Postgres => "clock_timestamp() + interval '5 milliseconds'",
+        DatabaseBackend::Postgres => "date_trunc('milliseconds', statement_timestamp()) + interval '5 milliseconds'",
         DatabaseBackend::Sqlite => "strftime('%Y-%m-%d %H:%M:%f+00:00','now','+0.005 seconds')",
         _ => unreachable!(),
     };
@@ -1703,6 +1703,111 @@ async fn relay_claims_only_available_slots_and_reports_each_clone_pass() -> Test
     assert_eq!((second.claimed_count, second.success_total, second.processed_total), (2, 2, 2));
     assert_eq!(first.failure_total + second.failure_total, 0);
     Ok(())
+}
+
+
+async fn assert_retry_deadline_policy(db: &DatabaseConnection) -> TestResult<()> {
+    let config = RelayConfig {
+        max_attempts: 2,
+        backoff_base: std::time::Duration::from_secs(2),
+        backoff_max: std::time::Duration::from_secs(4),
+        ..Default::default()
+    };
+    config.verify_execution_admission(db).await?;
+    let event = seed_event(db).await?;
+    let now = rustok_outbox_storage::database_now(db).await?;
+    entity::Entity::update_many().filter(entity::Column::Id.eq(event.id))
+        .set(entity::ActiveModel {
+            claimed_by: Set(Some("retry-limit-worker".into())), claimed_at: Set(Some(now)),
+            ..Default::default()
+        }).exec(db).await?;
+    db.execute_unprepared("INSERT INTO outbox_delivery_checkpoints (event_id, route_key) SELECT id, 'retry-limit-route' FROM sys_events").await?;
+    db.execute_unprepared("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT id, id, claimed_by, claimed_at, 'open' FROM sys_events").await?;
+    let retry = |deadline: &str| format!("UPDATE sys_events SET retry_count = retry_count + 1, last_error = 'retry', next_attempt_at = {deadline}, claimed_by = NULL, claimed_at = NULL");
+    let (early, late, valid, stamp) = match db.get_database_backend() {
+        DatabaseBackend::Postgres => (
+            "date_trunc('milliseconds', statement_timestamp()) + interval '1 millisecond'",
+            "date_trunc('milliseconds', statement_timestamp()) + interval '3 seconds'",
+            "date_trunc('milliseconds', statement_timestamp()) + interval '1500 milliseconds'",
+            "clock_timestamp()"),
+        DatabaseBackend::Sqlite => (
+            "strftime('%Y-%m-%dT%H:%M:%f+00:00','now','+0.001 seconds')",
+            "strftime('%Y-%m-%dT%H:%M:%f+00:00','now','+3 seconds')",
+            "strftime('%Y-%m-%dT%H:%M:%f+00:00','now','+1.5 seconds')",
+            "strftime('%Y-%m-%dT%H:%M:%f+00:00','now')"),
+        _ => unreachable!(),
+    };
+    for deadline in [early, late] {
+        let txn = db.begin().await?;
+        assert!(txn.execute_unprepared(&retry(deadline)).await.is_err(), "{deadline}");
+        txn.rollback().await?;
+    }
+    let txn = db.begin().await?;
+    txn.execute_unprepared(&retry(valid)).await?;
+    txn.execute_unprepared(&format!("UPDATE outbox_dispatch_attempts SET state = 'uncertain', finished_at = {stamp}")).await?;
+    txn.commit().await?;
+    // The durable due time cannot be bypassed by direct claim mutation.
+    let claim = format!("UPDATE sys_events SET claimed_by = 'next-worker', claimed_at = {stamp}");
+    assert!(db.execute_unprepared(&claim).await.is_err());
+    // A drained policy may shrink below historical usage. The relay can
+    // claim and quarantine it once due, without publishing another intent.
+    db.execute_unprepared("UPDATE outbox_execution_policy SET retry_max_attempts = 1 WHERE id = 1").await?;
+    tokio::time::sleep(std::time::Duration::from_millis(1550)).await;
+    let txn = db.begin().await?;
+    txn.execute_unprepared(&claim).await?;
+    let attempt = Uuid::new_v4();
+    assert!(txn.execute_unprepared(&format!("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT '{attempt}', id, claimed_by, claimed_at, 'open' FROM sys_events")).await.is_err());
+    txn.rollback().await?;
+    let target = Arc::new(MockTransport::default());
+    let relay = OutboxRelay::new(db.clone(), target.clone())
+        .with_config(RelayConfig { max_attempts: 1, ..config }).with_delivery_route("retry-limit-route");
+    assert_eq!(relay.process_pending_once(None).await?, 1);
+    assert!(target.delivered().await.is_empty());
+    let row = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
+    assert_eq!(row.status, SysEventStatus::Failed);
+    assert!(row.next_attempt_at.is_none());
+
+    // At max_attempts=1 a fresh event may open its first intent, but
+    // settlement may only dispatch or enter DLQ, never schedule retry 1.
+    let last = seed_event(db).await?;
+    let now = rustok_outbox_storage::database_now(db).await?;
+    entity::Entity::update_many().filter(entity::Column::Id.eq(last.id))
+        .set(entity::ActiveModel {
+            claimed_by: Set(Some("last-attempt-worker".into())), claimed_at: Set(Some(now)),
+            ..Default::default()
+        }).exec(db).await?;
+    db.execute_unprepared(&format!(
+        "INSERT INTO outbox_delivery_checkpoints (event_id, route_key) SELECT id, 'retry-limit-route' FROM sys_events WHERE id = '{}'", last.id,
+    )).await?;
+    db.execute_unprepared(&format!(
+        "INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT id, id, claimed_by, claimed_at, 'open' FROM sys_events WHERE id = '{}'", last.id,
+    )).await?;
+    let txn = db.begin().await?;
+    let error = txn.execute_unprepared(&format!("{} WHERE id = '{}'", retry(valid), last.id)).await
+        .expect_err("last attempt must not schedule another retry");
+    assert!(error.to_string().contains("retry budget"), "{error}");
+    txn.rollback().await?;
+    let txn = db.begin().await?;
+    txn.execute_unprepared(&format!("UPDATE sys_events SET status = 'failed', retry_count = retry_count + 1, last_error = 'last attempt failed', claimed_by = NULL, claimed_at = NULL WHERE id = '{}'", last.id)).await?;
+    txn.execute_unprepared(&format!("UPDATE outbox_dispatch_attempts SET state = 'uncertain', finished_at = {stamp} WHERE event_id = '{}'", last.id)).await?;
+    txn.commit().await?;
+    let row = entity::Entity::find_by_id(last.id).one(db).await?.expect("last event");
+    assert_eq!(row.retry_count, 1);
+    assert_eq!(row.status, SysEventStatus::Failed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_retry_deadline_and_intent_budget_are_durable() -> TestResult<()> {
+    assert_retry_deadline_policy(&setup_sqlite_db().await?).await
+}
+
+#[tokio::test]
+async fn postgres_retry_deadline_and_intent_budget_are_durable() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else { return Ok(()) };
+    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    assert_retry_deadline_policy(&db).await
 }
 
 async fn assert_durable_retry_policy(db: &DatabaseConnection) -> TestResult<()> {
