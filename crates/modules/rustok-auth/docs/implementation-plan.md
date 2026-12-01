@@ -810,6 +810,12 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   Regression assertions cover a stale grant observation and mismatched
   prepared lineage. Source regressions unrun.
 
+- Direct-session tenant admission error parity: the host lifecycle adapter
+  now handles the tenant-inactive service error exhaustively and preserves
+  the non-disclosing not-found result through the typed Auth port and GraphQL.
+  REST mapping remains unchanged. Focused mapping regressions are authored,
+  unrun; compilation and mounted transport evidence remain pending.
+
 - OAuth tenant admission continuation: authorization-code issuance (including
   browser confirmation), direct consent grants, client-credentials exchange,
   code exchange and refresh rotation/recovery now reserve the active tenant

@@ -36,6 +36,7 @@ fn map_lifecycle_error(error: AuthLifecycleError) -> AuthLifecycleMutationError 
         AuthLifecycleError::EmailAlreadyExists => AuthLifecycleMutationError::EmailAlreadyExists,
         AuthLifecycleError::InvalidCredentials => AuthLifecycleMutationError::InvalidCredentials,
         AuthLifecycleError::UserInactive => AuthLifecycleMutationError::UserInactive,
+        AuthLifecycleError::TenantInactive => AuthLifecycleMutationError::TenantUnavailable,
         AuthLifecycleError::AccountLocked => AuthLifecycleMutationError::AccountLocked,
         AuthLifecycleError::EmailNotVerified => AuthLifecycleMutationError::EmailNotVerified,
         AuthLifecycleError::InvalidRefreshToken => AuthLifecycleMutationError::InvalidRefreshToken,
@@ -513,7 +514,8 @@ impl AuthUserBackfillReadPort for ServerAuthLifecycleProvider {
 
 #[cfg(test)]
 mod tests {
-    use super::ServerAuthLifecycleProvider;
+    use super::{ServerAuthLifecycleProvider, map_lifecycle_error};
+    use crate::services::auth_lifecycle::AuthLifecycleError;
     use rustok_api::AuthPrincipalKind;
     use rustok_auth::{AuthLifecycleContext, AuthLifecycleMutationError};
 
@@ -526,6 +528,18 @@ mod tests {
             permissions: Vec::new(),
             locale: rustok_core::Locale::default(),
         }
+    }
+
+    #[test]
+    fn tenant_admission_failure_preserves_non_disclosing_transport_semantics() {
+        assert_eq!(
+            map_lifecycle_error(AuthLifecycleError::TenantInactive),
+            AuthLifecycleMutationError::TenantUnavailable,
+        );
+        assert!(matches!(
+            crate::error::Error::from(AuthLifecycleError::TenantInactive),
+            crate::error::Error::NotFound
+        ));
     }
 
     #[test]

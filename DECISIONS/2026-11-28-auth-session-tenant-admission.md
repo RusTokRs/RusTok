@@ -152,7 +152,9 @@ responsible for derived state.
 ## Failure semantics
 
 - Missing/inactive tenant: deny issuance; return the existing non-disclosing
-  tenant-not-found response.
+  tenant-not-found response. REST maps the service error to `NotFound`;
+  the Auth lifecycle port preserves `TenantUnavailable` and GraphQL returns
+  generic `NOT_FOUND`. Neither transport distinguishes absent from inactive.
 - Tenant-lock, database, or verified-clock failure: fail closed; do not issue.
 - Refresh replay within grace: deny because the tenant is inactive, but do not
   revoke the lineage.

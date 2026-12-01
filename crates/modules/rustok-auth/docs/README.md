@@ -738,6 +738,11 @@ admission time. The code's own expiry is checked before commit and after its
 acknowledgement; no code is published if the gate closes after commit (the
 committed grant cannot be rolled back at that point). Non-browser bearer
 authorization also uses this gate without gaining consent-grant authority.
+Direct registration, login and refresh preserve final tenant-admission denial
+across transports: REST returns not found; the lifecycle port returns
+`TenantUnavailable`, which GraphQL maps to a generic `NOT_FOUND` without
+revealing whether the tenant is absent or inactive. Source mapping regressions
+are authored, unrun.
 Application DB clock corroboration now lives in `rustok_auth::application_clock`.
 OAuth code/refresh admission and time-based replay classification sample it
 before deciding expiry; code issuance, standalone consent grants and all token

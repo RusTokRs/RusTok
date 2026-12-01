@@ -155,7 +155,35 @@ mod tests {
 
     use crate::AuthAdminMutationError;
 
-    use super::map_error;
+    use super::{map_auth_lifecycle_error, map_error};
+
+    struct TenantAdmissionQuery;
+
+    #[async_graphql::Object]
+    impl TenantAdmissionQuery {
+        async fn admission(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<bool> {
+            Err(map_auth_lifecycle_error(
+                ctx,
+                crate::AuthLifecycleMutationError::TenantUnavailable,
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn tenant_admission_failure_is_generic_not_found() {
+        let schema = async_graphql::Schema::build(
+            TenantAdmissionQuery,
+            async_graphql::EmptyMutation,
+            async_graphql::EmptySubscription,
+        )
+        .finish();
+        let response = schema.execute("{ admission }").await;
+        assert_eq!(response.errors.len(), 1);
+        let error = &response.errors[0];
+        let code = error.extensions.as_ref().and_then(|ext| ext.get("code"));
+        assert_eq!(code, Some(&async_graphql::Value::String("NOT_FOUND".into())));
+        assert_eq!(error.message, "Not found");
+    }
 
     #[test]
     fn oauth_mutation_conflicts_keep_the_conflict_error_code() {
@@ -213,6 +241,9 @@ fn map_auth_lifecycle_error(ctx: &Context<'_>, error: AuthLifecycleMutationError
         }
         AuthLifecycleMutationError::UserInactive => {
             unauthenticated_auth_error(&t("auth.user_inactive"))
+        }
+        AuthLifecycleMutationError::TenantUnavailable => {
+            <FieldError as GraphQLError>::not_found("Not found")
         }
         AuthLifecycleMutationError::AccountLocked => {
             unauthenticated_auth_error(&t("auth.account_locked"))

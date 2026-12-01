@@ -89,7 +89,7 @@
 
 ### Errors / Failure Codes
 
-- `AuthError` and port-specific mutation errors (`AuthAdminMutationError`, `AuthLifecycleMutationError`) represent typed failure reasons (InvalidCredentials, TokenExpired, UserNotFound, ValidationFailed).
+- `AuthError` and port-specific mutation errors (`AuthAdminMutationError`, `AuthLifecycleMutationError`) represent typed failure reasons (InvalidCredentials, TokenExpired, UserNotFound, ValidationFailed). `AuthLifecycleMutationError::TenantUnavailable` represents both missing and inactive tenant admission, mapped to generic not-found semantics, not an account or credential error.
 
 ## Current worker service contexts
 
