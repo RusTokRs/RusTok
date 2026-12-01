@@ -284,7 +284,7 @@ impl OAuthAppService {
         let prepared = Self::prepare_app(tenant_id, input).await?;
         let tx = db.begin().await?;
         let result = Self::create_prepared_app_in_transaction(&tx, prepared).await?;
-        tx.commit().await?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_app").await?;
         Ok(result)
     }
 
@@ -379,7 +379,7 @@ impl OAuthAppService {
             .map_err(|_| Error::InternalServerError)?
             .ok_or(Error::NotFound)?;
         let updated = Self::update_locked_app(&tx, app, input).await?;
-        tx.commit().await.map_err(|_| Error::InternalServerError)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "update_app").await?;
         Ok(updated)
     }
 
@@ -536,7 +536,7 @@ impl OAuthAppService {
             .await?
             .ok_or(Error::NotFound)?;
         let result = Self::rotate_locked_secret(&tx, locked, prepared).await?;
-        tx.commit().await?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "rotate_secret").await?;
         Ok(result)
     }
 
@@ -615,7 +615,7 @@ impl OAuthAppService {
             .ok_or(Error::NotFound)?;
 
         let updated = Self::revoke_locked_app(&tx, app).await?;
-        tx.commit().await.map_err(|_| Error::InternalServerError)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_app").await?;
         Ok(updated)
     }
 
@@ -897,7 +897,7 @@ impl OAuthAppService {
                 "OAuth authorization code expired before commit".to_string(),
             ));
         }
-        tx.commit().await.map_err(|_| Error::InternalServerError)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "generate_authorization_code").await?;
         // A committed code cannot be rolled back after acknowledgement.
         // Refuse publication if the clock fence closed or the code expired.
         rustok_auth::application_clock::check_local()?;
@@ -1030,7 +1030,7 @@ impl OAuthAppService {
             ).await?;
         }
 
-        tx.commit().await.map_err(|_| Error::InternalServerError)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_token_by_hash_inner").await?;
         // Per RFC 7009: always succeed even if token not found.
         Ok(())
     }
@@ -1166,7 +1166,7 @@ impl OAuthAppService {
             .map_err(|_| Error::InternalServerError)?
             .ok_or(Error::NotFound)?;
         Self::revoke_locked_user_consent(&tx, app_id, user_id, tenant_id).await?;
-        tx.commit().await.map_err(|_| Error::InternalServerError)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_consent").await?;
         Ok(())
     }
 
@@ -1419,10 +1419,7 @@ pub async fn sync_app_connections(
         revoke_oauth_app_credentials(&tx, current_app.id, tenant_id, now.clone()).await?;
     }
 
-    tx.commit().await.map_err(|error| {
-        tracing::error!(%error, %tenant_id, "Failed to commit OAuth manifest reconciliation");
-        Error::InternalServerError
-    })?;
+    crate::services::auth_lifecycle::commit_auth_transaction(tx, "sync_app_connections").await?;
     Ok(())
 }
 

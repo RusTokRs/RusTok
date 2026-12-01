@@ -392,6 +392,14 @@ administrative account changes use the same tenant/user-scoped invalidation
 helper. A busy challenge aborts the owner transaction; unrelated reservations
 are not locked. The PostgreSQL source regression covers relation/row contention,
 rollback, isolation and idempotence; unrun.
+Auth outer transaction settlement uses one commit attempt and maps an
+unconfirmed commit to a terminal internal failure, not a pre-commit database
+conflict or a confirmed rollback. Static operation labels identify the
+boundary without logging driver details or credentials. No automatic replay,
+compensation, success response, or post-commit action follows an unconfirmed
+commit. Existing proof-bound refresh recovery remains a separate fresh
+request; this does not add general idempotency or resolve a lost COMMIT
+acknowledgement. Source regression for error classification is unrun.
 PostgreSQL session revocation and exact/bulk OAuth credential revocation
 set transaction-local `row_security = off` before their scope probes. This
 rejects RLS-filtered statements instead of silently leaving hidden credentials

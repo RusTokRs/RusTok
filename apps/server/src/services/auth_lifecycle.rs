@@ -172,6 +172,28 @@ impl std::fmt::Display for AuthLifecycleError {
     }
 }
 
+/// An outer COMMIT is a settlement boundary, not a retryable statement.
+/// A failed acknowledgement may mean the server committed but the client
+/// did not receive confirmation. Do not expose a driver conflict here or
+/// claim rollback, and never re-execute the mutation inside this helper.
+pub(crate) async fn commit_auth_transaction(
+    tx: DatabaseTransaction,
+    operation: &'static str,
+) -> Result<(), Error> {
+    tx.commit().await.map_err(|error| unconfirmed_auth_commit(operation, error))
+}
+
+fn unconfirmed_auth_commit(operation: &'static str, _error: sea_orm::DbErr) -> Error {
+    // Driver details may contain credential or identity values. The static
+    // operation label is sufficient to locate the uncertain boundary.
+    tracing::error!(
+        operation,
+        error_code = "auth_commit_unconfirmed",
+        "Auth transaction commit was not confirmed"
+    );
+    Error::Message("Auth transaction commit was not confirmed".into())
+}
+
 impl From<Error> for AuthLifecycleError {
     fn from(value: Error) -> Self {
         Self::Internal(value)
@@ -432,7 +454,7 @@ impl AuthLifecycleService {
             DomainEvent::UserAccountRegistered { user_id: user.id },
         )
         .await?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user_runtime").await.map_err(AuthLifecycleError::from)?;
         Ok(user)
     }
 
@@ -452,7 +474,7 @@ impl AuthLifecycleService {
 
         let user = Self::create_user_in_tx(&tx, tenant_id, prepared, role, status).await?;
 
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user_db").await.map_err(AuthLifecycleError::from)?;
 
         Ok(user)
     }
@@ -683,7 +705,7 @@ impl AuthLifecycleService {
         // in the original credential's exclusive admission deadline.
         let final_now = rustok_auth::application_clock::verified_now(&tx).await?;
         Self::ensure_admitted_session_live_at(&session, expires_at, final_now)?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "update_profile_db").await.map_err(AuthLifecycleError::from)?;
         Ok(updated)
     }
 
@@ -725,7 +747,7 @@ impl AuthLifecycleService {
         .await?;
 
         prepared_tokens.ensure_live(Self::credential_now(&tx, config).await?)?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "register_runtime").await.map_err(AuthLifecycleError::from)?;
 
         Ok((user, prepared_tokens.finish_live(config)?))
     }
@@ -896,7 +918,7 @@ impl AuthLifecycleService {
         )
         .await?;
         prepared_tokens.ensure_live(Self::credential_now(&txn, config).await?)?;
-        txn.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(txn, "login_with_config").await.map_err(AuthLifecycleError::from)?;
 
         Ok((user, prepared_tokens.finish_live(config)?))
     }
@@ -950,7 +972,7 @@ impl AuthLifecycleService {
             active.update(&tx).await.map_err(AuthLifecycleError::from)?;
         }
         rustok_auth::application_clock::verified_now(&tx).await?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "register_failed_login_attempt").await.map_err(AuthLifecycleError::from)?;
         Ok(())
     }
 
@@ -1260,7 +1282,7 @@ impl AuthLifecycleService {
                     // Commit a possible lineage revocation before reporting
                     // an invalid historical credential.
                     Self::credential_now(&txn, config).await?;
-                    txn.commit().await.map_err(AuthLifecycleError::from)?;
+                    crate::services::auth_lifecycle::commit_auth_transaction(txn, "refresh_with_config_db").await.map_err(AuthLifecycleError::from)?;
                     return Err(AuthLifecycleError::InvalidRefreshToken);
                 }
             }
@@ -1417,7 +1439,7 @@ impl AuthLifecycleService {
         // Reject dead credentials before committing, but account for commit
         // latency too. A recovered operation does not change the lineage.
         tokens.ensure_live(finished_at)?;
-        txn.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(txn, "refresh_with_config_db").await.map_err(AuthLifecycleError::from)?;
         let committed_at = Self::response_now(config)?;
         Self::ensure_refresh_recovery_within_grace(recovery_rotation, committed_at)?;
         let mut tokens = tokens.finish(committed_at)?;
@@ -1486,7 +1508,7 @@ impl AuthLifecycleService {
         // the caller still receives TenantInactive below.
         Self::reserve_refresh_history_relation(&txn, false).await?;
         let _ = Self::detect_refresh_reuse_in_tx(&txn, config, session, token_hash).await?;
-        txn.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(txn, "detect_refresh_reuse_after_tenant_deactivation").await.map_err(AuthLifecycleError::from)?;
         Ok(())
     }
 
@@ -1778,7 +1800,7 @@ impl AuthLifecycleService {
         // The password replacement itself advances recovery_revision; do not
         // reject our own write by comparing that successor to the old revision.
         Self::ensure_admitted_session_live_at(&session, expires_at, final_now)?;
-        txn.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(txn, "change_password_db").await.map_err(AuthLifecycleError::from)?;
         AUTH_CHANGE_PASSWORD_SESSIONS_REVOKED_TOTAL.fetch_add(revoked_sessions, Ordering::Relaxed);
 
         Ok(())
@@ -1859,7 +1881,7 @@ impl AuthLifecycleService {
         }
 
         Self::persist_logout_in_tx(ctx, &txn, session).await?;
-        txn.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(txn, "logout_by_refresh_token_runtime").await.map_err(AuthLifecycleError::from)?;
         Ok(())
     }
 
@@ -1918,7 +1940,7 @@ impl AuthLifecycleService {
             Self::persist_logout_in_tx(ctx, &tx, session).await?;
         }
 
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "logout_db").await.map_err(AuthLifecycleError::from)?;
         Ok(())
     }
 
@@ -2077,7 +2099,7 @@ impl AuthLifecycleService {
         // this check fail, but the original access deadline still applies.
         let final_now = rustok_auth::application_clock::verified_now(&tx).await?;
         Self::ensure_admitted_session_live_at(&proving_session, expires_at, final_now)?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_admitted_sessions_db").await.map_err(AuthLifecycleError::from)?;
         Ok(count)
     }
 
@@ -2101,7 +2123,7 @@ impl AuthLifecycleService {
         )
         .await?;
         prepared.ensure_live(Self::credential_now(&tx, config).await?)?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_session_and_tokens_db").await.map_err(AuthLifecycleError::from)?;
         prepared.finish_live(config)
     }
 
@@ -2302,7 +2324,7 @@ impl AuthLifecycleService {
             .ok_or(AuthLifecycleError::UserNotFound)?;
         let count = Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user_id, None, Utc::now())
             .await?;
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_sessions_db").await.map_err(AuthLifecycleError::from)?;
         Ok(count)
     }
 }
@@ -2334,6 +2356,18 @@ mod tests {
     use serial_test::serial;
     use std::sync::atomic::Ordering;
     use uuid::Uuid;
+
+    #[test]
+    fn unconfirmed_commit_never_escapes_as_a_precommit_database_error() {
+        let error = super::unconfirmed_auth_commit(
+            "test_settlement", sea_orm::DbErr::RecordNotFound("private driver detail".into()),
+        );
+        assert!(matches!(&error, Error::Message(_)));
+        assert_eq!(error.to_string(), "Auth transaction commit was not confirmed");
+        let mapped = AuthLifecycleError::from(error);
+        assert!(matches!(&mapped, AuthLifecycleError::Internal(Error::Message(_))));
+        assert!(!mapped.to_string().contains("private driver detail"));
+    }
 
     // These isolated SQLite tests intentionally simulate elapsed time without
     // waiting for the replay grace period. Restore the exact production

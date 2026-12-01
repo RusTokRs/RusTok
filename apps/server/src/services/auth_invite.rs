@@ -612,9 +612,8 @@ impl AuthLifecycleService {
                     .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
                 return Err(InviteAcceptanceError::InvalidToken);
             }
-            tx.commit()
-                .await
-                .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "accept_invite").await
+                .map_err(InviteAcceptanceError::Internal)?;
 
             return Ok(AcceptedInvite { user, email, role });
         }

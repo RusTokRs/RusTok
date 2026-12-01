@@ -262,7 +262,7 @@ impl AuthLifecycleService {
         if final_now >= expires_at {
             return Err(AuthLifecycleError::InvalidEmailChangeToken);
         }
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_email_change_request_db").await.map_err(AuthLifecycleError::from)?;
         Ok(expires_at)
     }
 
@@ -333,7 +333,7 @@ impl AuthLifecycleService {
 
         if !email_change_request_matches_user(&request, &user) {
             delete_email_change_request(&tx, request.id, token_hash).await?;
-            tx.commit().await.map_err(AuthLifecycleError::from)?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_email_change_db").await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::InvalidEmailChangeToken);
         }
 
@@ -352,7 +352,7 @@ impl AuthLifecycleService {
         }
         if request.expires_at.with_timezone(&Utc) <= transition_at {
             delete_email_change_request(&tx, request.id, token_hash).await?;
-            tx.commit().await.map_err(AuthLifecycleError::from)?;
+            crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_email_change_db").await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::InvalidEmailChangeToken);
         }
 
@@ -398,7 +398,7 @@ impl AuthLifecycleService {
                     return Err(AuthLifecycleError::InvalidEmailChangeToken);
                 }
                 delete_email_change_request(&tx, request.id, token_hash).await?;
-                tx.commit().await.map_err(AuthLifecycleError::from)?;
+                crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_email_change_db").await.map_err(AuthLifecycleError::from)?;
                 return Err(if request.expires_at.with_timezone(&Utc) <= conflict_now {
                     AuthLifecycleError::InvalidEmailChangeToken
                 } else {
@@ -454,7 +454,7 @@ impl AuthLifecycleService {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::SessionExpired);
         }
-        tx.commit().await.map_err(AuthLifecycleError::from)?;
+        crate::services::auth_lifecycle::commit_auth_transaction(tx, "confirm_email_change_db").await.map_err(AuthLifecycleError::from)?;
         Ok(ConfirmedEmailChange {
             old_email,
             new_email,
@@ -566,7 +566,7 @@ async fn reclaim_stale_mailbox_reservation(
                 .map_err(AuthLifecycleError::from)?;
         }
     }
-    tx.commit().await.map_err(AuthLifecycleError::from)?;
+    crate::services::auth_lifecycle::commit_auth_transaction(tx, "reclaim_stale_mailbox_reservation").await.map_err(AuthLifecycleError::from)?;
     Ok(())
 }
 
