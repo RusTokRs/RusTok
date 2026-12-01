@@ -1402,6 +1402,8 @@ fn graphql_schema_consumes_boot_published_host_runtime() {
     assert!(!graphql.contains("attach_commerce_provider_registries"));
     assert!(!graphql.contains("field_definition_cache_from_context"));
     assert!(!graphql.contains("start_seo_redirect_cache_reconciliation"));
+    assert!(!graphql.contains("alloy_release_governance_handle"));
+    assert!(!graphql.contains("alloy_published_rhai_source_provider_handle"));
     assert!(host.contains("attach_commerce_provider_registries"));
     assert!(host.contains("SharedHostRuntimeContext"));
     assert!(host.contains("initialize_serving_runtime_services"));

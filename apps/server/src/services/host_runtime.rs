@@ -28,6 +28,12 @@ struct IndexReplayStopKeepalive {
 /// before this function runs. GraphQL and module work only clone the published
 /// snapshot; neither consumer is allowed to enrich or replace its identity.
 pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()> {
+    if ctx.settings().runtime.is_registry_only() {
+        return Err(Error::BadRequest(
+            "Registry-only host does not compose a host capability snapshot".to_string(),
+        ));
+    }
+
     let candidate = HostRuntimeCompositionLock::default();
     ctx.shared_insert_if_absent(candidate.clone());
     let lock = ctx
@@ -37,12 +43,6 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-    if ctx.settings().runtime.is_registry_only() {
-        return Err(Error::BadRequest(
-            "Registry-only host does not compose a host capability snapshot".to_string(),
-        ));
-    }
 
     let stop = crate::services::app_lifecycle::StopHandle::ensure(ctx);
     if stop.is_stopping() {
@@ -145,6 +145,7 @@ pub fn initialize_serving_runtime_services(ctx: &ServerRuntimeContext) -> Result
     if !ctx.settings().runtime.serves_http() {
         return Ok(());
     }
+    let _host_runtime = host_runtime_context_from_context(ctx)?;
 
     let stop = crate::services::app_lifecycle::StopHandle::ensure(ctx);
     if stop.is_stopping() {
@@ -246,6 +247,28 @@ mod tests {
     use sea_orm::Database;
 
     #[tokio::test]
+    async fn serving_runtime_services_require_the_host_snapshot_before_side_effects() {
+        use crate::common::settings::RuntimeHostMode;
+        use crate::services::field_definition_cache::{
+            FieldDefinitionCacheGenerationReconciliationHandle, FieldDefinitionCacheInvalidationHandle,
+        };
+        use sea_orm::Database;
+
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("host runtime test database");
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = RuntimeHostMode::Api;
+        let ctx = ServerRuntimeContext::new(db, settings);
+
+        assert!(initialize_serving_runtime_services(&ctx).is_err());
+        assert!(!ctx.shared_contains<StopHandle>());
+        assert!(!ctx.shared_contains::<SharedFieldDefinitionCache>());
+        assert!(!ctx.shared_contains::<FieldDefinitionCacheInvalidationHandle>());
+        assert!(!ctx.shared_contains::<FieldDefinitionCacheGenerationReconciliationHandle>());
+    }
+
+    #[tokio::test]
     async fn non_serving_modes_skip_graphql_runtime_services() {
         let db = Database::connect("sqlite::memory:")
             .await
@@ -263,6 +286,7 @@ mod tests {
             assert!(!ctx.shared_contains::<crate::graphql::SharedGraphqlSchema>());
             if mode == RuntimeHostMode::RegistryOnly {
                 assert!(initialize_host_runtime_context(&ctx).is_err());
+                assert!(!ctx.shared_contains::<HostRuntimeCompositionLock>());
                 assert!(!ctx.shared_contains::<SharedHostRuntimeContext>());
             }
             assert!(!ctx.shared_contains::<StopHandle>());

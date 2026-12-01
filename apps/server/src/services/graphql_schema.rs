@@ -63,7 +63,13 @@ pub fn init_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>>
     let event_bus = event_bus_from_context(ctx);
     let transactional_event_bus = transactional_event_bus_from_context(ctx);
     #[cfg(feature = "mod-alloy")]
-    let alloy_runtime = alloy_runtime_from_context(ctx);
+    let alloy_runtime = host_runtime.shared_get::<alloy::SharedAlloyRuntime>();
+    #[cfg(feature = "mod-alloy")]
+    let alloy_release_governance =
+        host_runtime.shared_get::<alloy::AlloyReleaseGovernanceHandle>();
+    #[cfg(feature = "mod-alloy")]
+    let alloy_published_rhai_source =
+        host_runtime.shared_get::<alloy::AlloyPublishedRhaiSourceProviderHandle>();
     let static_module_registry_reader =
         static_module_registry_reader_from_context(ctx, registry);
 
@@ -89,9 +95,9 @@ pub fn init_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>>
         #[cfg(feature = "mod-alloy")]
         alloy_runtime,
         #[cfg(feature = "mod-alloy")]
-        alloy_release_governance: alloy_release_governance_from_ctx(ctx),
+        alloy_release_governance,
         #[cfg(feature = "mod-alloy")]
-        alloy_published_rhai_source: alloy_published_rhai_source_from_ctx(ctx),
+        alloy_published_rhai_source,
         #[cfg(all(
             feature = "mod-content",
             feature = "mod-blog",
@@ -133,69 +139,6 @@ mod storage_runtime_boundary_tests {
 
         assert!(storage_from_ctx(&ctx).is_none());
     }
-}
-
-#[cfg(feature = "mod-alloy")]
-fn alloy_runtime_from_context(ctx: &ServerRuntimeContext) -> Option<alloy::SharedAlloyRuntime> {
-    ctx.shared_get::<alloy::SharedAlloyRuntime>()
-}
-
-#[cfg(all(test, feature = "mod-alloy"))]
-mod alloy_runtime_boundary_tests {
-    use sea_orm::Database;
-
-    use super::alloy_runtime_from_context;
-    use crate::common::settings::RustokSettings;
-    use crate::services::server_runtime_context::ServerRuntimeContext;
-
-    #[tokio::test]
-    async fn missing_alloy_runtime_remains_absent() {
-        let db = Database::connect("sqlite::memory:")
-            .await
-            .expect("test database should connect");
-        let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
-
-        assert!(alloy_runtime_from_context(&ctx).is_none());
-    }
-}
-
-#[cfg(all(test, feature = "mod-alloy"))]
-mod alloy_published_source_boundary_tests {
-    use sea_orm::Database;
-
-    use super::alloy_published_rhai_source_from_ctx;
-    use crate::common::settings::RustokSettings;
-    use crate::services::server_runtime_context::ServerRuntimeContext;
-
-    #[tokio::test]
-    async fn missing_storage_remains_unavailable_for_published_rhai_source() {
-        let db = Database::connect("sqlite::memory:")
-            .await
-            .expect("test database should connect");
-        let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
-
-        assert!(alloy_published_rhai_source_from_ctx(&ctx).is_none());
-    }
-}
-
-#[cfg(feature = "mod-alloy")]
-fn alloy_release_governance_from_ctx(
-    ctx: &ServerRuntimeContext,
-) -> alloy::AlloyReleaseGovernanceHandle {
-    crate::services::registry_governance::alloy_release_governance_handle(ctx.db_clone())
-}
-
-#[cfg(feature = "mod-alloy")]
-fn alloy_published_rhai_source_from_ctx(
-    ctx: &ServerRuntimeContext,
-) -> Option<alloy::AlloyPublishedRhaiSourceProviderHandle> {
-    let storage = ctx.shared_get::<rustok_storage::StorageRuntime>()?;
-    Some(
-        crate::services::registry_governance::alloy_published_rhai_source_provider_handle(
-            ctx.db_clone(),
-            storage,
-        ),
-    )
 }
 
 #[cfg(all(
