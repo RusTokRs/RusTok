@@ -45,7 +45,7 @@
 - Root consumers use `PersistentConsumerGroup`; bounded-family consumers use `PersistentContractConsumerGroup`.
 - Root poison-aware consumers use `PersistentConsumerGroup::receive_delivery()`; a valid sealed family is refused and must use the contract cursor.
 - A successfully decoded `ConsumedContractEvent` retains exact original broker bytes alongside the canonical envelope and connector metadata.
-- A deserialization or registered-schema failure returned by `receive_delivery()` retains exact bytes, stream/topic/partition/offset, and the opaque acknowledgement token without exposing an untrusted tenant or event id.
+- A deserialization or registered-schema failure returned by `receive_delivery()` retains exact bytes, stream/topic/partition/offset, and the opaque acknowledgement token. Only a schema-validation failure whose envelope decoded carries candidate tenant/UUID/type/canonical payload facts; they are not trusted until all fields match the canonical Outbox source row.
 - The compatibility `receive()` paths map typed decode failures to bounded validation errors and leave the offset uncommitted. Poison-aware callers must use the corresponding `receive_delivery()` method from the first read.
 - Supports DLQ movement and entry-based retry without silently interpreting family events as `DomainEvent`.
 - Replay remains unavailable until bounded broker reads, republish, durable progress, and real-broker evidence exist.
@@ -57,7 +57,7 @@
 - The connector delivery UUIDv8 uses length-framed SHA-256 over the established raw-delivery domain, stream, topic, partition, offset, and exact payload. Root and contract readers derive the same identity for the same physical delivery.
 - Error kind, retry count, time, process identity, credentials, acknowledgement token, connector message id, and random values are excluded from that identity.
 - `to_dlq_entry()` uses the connector delivery UUID in the transport-required event-shaped field and as the explicit broker message ID. It does not claim that the UUID is a decoded domain event ID.
-- No tenant-scoped durable receipt can be selected before decoding establishes trusted tenant/event facts. Owners must choose a connector-level persistence/publication contract before acknowledging.
+- Pure deserialization failures still have no trusted tenant/event facts and cannot release an Outbox retention hold. Schema-validation failures may carry candidate envelope facts only because deserialization succeeded; owners must compare tenant, UUID, type, and canonical payload against the durable source row before acknowledging.
 - The new contract does not itself wire Social Graph or another worker to automatic raw-byte DLQ publication.
 - Acknowledge a decode failure before a connector-level terminal result exists.
 
