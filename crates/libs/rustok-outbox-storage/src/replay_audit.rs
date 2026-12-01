@@ -158,6 +158,63 @@ pub async fn verify(txn: &DatabaseTransaction, record: &ReplayAuditRecord) -> Re
     Ok(())
 }
 
+/// A retained successful command must still have its permanent audit witness.
+/// Join the exact owner receipt, rather than accepting another command's audit
+/// for the same source generation. No live source row is required after pruning.
+pub async fn verify_retained_success(
+    txn: &DatabaseTransaction,
+    receipt_key: &str,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    client_id: Option<Uuid>,
+    event_id: Uuid,
+    generation: i64,
+) -> Result<(), DbErr> {
+    let backend = txn.get_database_backend();
+    let sql = match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared(
+                "LOCK TABLE owner_operation_receipts, outbox_dlq_replay_audit IN ACCESS SHARE MODE NOWAIT",
+            ).await?;
+            "SELECT a.client_id FROM outbox_dlq_replay_audit a
+             JOIN owner_operation_receipts r ON r.id::text = a.operation_id
+             WHERE r.scope_key = $1 AND r.owner_slug = 'outbox'
+               AND r.operation = 'dlq-replay' AND r.idempotency_key = $2
+               AND r.status = 'completed' AND r.tenant_id::text = a.tenant_id
+               AND a.tenant_id = $3 AND a.actor_id = $4
+               AND a.event_id = $5 AND a.replay_generation = $6"
+        }
+        DbBackend::Sqlite => {
+            "SELECT a.client_id FROM outbox_dlq_replay_audit a
+             JOIN owner_operation_receipts r
+               ON replace(lower(CASE WHEN typeof(r.id) = 'blob' THEN hex(r.id) ELSE CAST(r.id AS TEXT) END), '-', '') = replace(a.operation_id, '-', '')
+             WHERE r.scope_key = ?1 AND r.owner_slug = 'outbox'
+               AND r.operation = 'dlq-replay' AND r.idempotency_key = ?2
+               AND r.status = 'completed'
+               AND replace(lower(CASE WHEN typeof(r.tenant_id) = 'blob' THEN hex(r.tenant_id) ELSE CAST(r.tenant_id AS TEXT) END), '-', '') = replace(a.tenant_id, '-', '')
+               AND a.tenant_id = ?3 AND a.actor_id = ?4
+               AND a.event_id = ?5 AND a.replay_generation = ?6"
+        }
+        _ => return Err(invalid()),
+    };
+    let row = txn.query_one_raw(Statement::from_sql_and_values(
+        backend,
+        sql,
+        [
+            format!("tenant:{tenant_id}").into(),
+            receipt_key.to_string().into(),
+            tenant_id.to_string().into(),
+            actor_id.to_string().into(),
+            event_id.to_string().into(),
+            generation.into(),
+        ],
+    )).await?.ok_or_else(invalid)?;
+    if row.try_get::<Option<String>>("", "client_id")? != client_id.map(|id| id.to_string()) {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 /// Per-event history preservation witness. Never log the projected history.
 /// The source row must already be locked by the caller (SQLite: writer
 /// reservation); normal attempt, checkpoint and ACK writers share that fence.

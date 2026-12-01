@@ -426,6 +426,11 @@ async fn replay_with_authority(
     let lease = match admission {
         Ok(Admission::Run(lease)) => lease,
         outcome => {
+            if matches!(&outcome, Ok(Admission::Replay(stored)) if *stored == response) {
+                replay_audit::verify_retained_success(
+                    &txn, &receipt_key, tenant_id, actor_id, client_id, id, generation,
+                ).await.map_err(|_| unavailable())?;
+            }
             authority.check(&txn, deadline).await?;
             txn.commit().await.map_err(|_| unavailable())?;
             return match outcome {
@@ -1947,6 +1952,34 @@ mod tests {
                 .status,
             SysEventStatus::Pending
         );
+    }
+
+    #[tokio::test]
+    async fn retained_success_requires_permanent_replay_audit() {
+        use sea_orm::ConnectionTrait;
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let key = Uuid::new_v4();
+        let client = Some(Uuid::new_v4());
+        let id = seed_failed_event(
+            &db, Some(tenant), "sample.failed", serde_json::json!({"tenant_id": tenant}),
+        ).await;
+        super::replay_with_receipt(&db, tenant, actor, client, id, key, 0)
+            .await.unwrap();
+        super::replay_with_receipt(&db, tenant, actor, client, id, key, 0)
+            .await.unwrap();
+        let before = entity::Entity::find_by_id(id).one(&db).await.unwrap();
+
+        db.execute_unprepared("DROP TRIGGER outbox_dlq_replay_audit_no_delete")
+            .await.unwrap();
+        db.execute_unprepared("DELETE FROM outbox_dlq_replay_audit")
+            .await.unwrap();
+        let error = super::replay_with_receipt(&db, tenant, actor, client, id, key, 0)
+            .await.expect_err("retained success requires its audit");
+        assert_eq!(error.code, "outbox.dlq_replay_unavailable");
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), before);
     }
 
     #[tokio::test]
