@@ -1108,3 +1108,25 @@ skipping publication. These are structural and temporal checks, not proof of
 a remote effect or a privilege boundary. Drain writers before upgrade and
 reconcile invalid history offline. SQLite/PostgreSQL regression sources added;
 compilation, migration execution and tests remain pending.
+
+## Primary checkpoint lifetime through attempt closure (2026-12-01; source only)
+
+Migration `m20261201_000225_fence_outbox_checkpoint_outcome` and standalone
+schema setup preserve a non-cancelled attempt interval containing every
+committed primary confirmation. A closing attempt cannot erase the only
+supporting interval by reporting not_started or backdating its finish before
+confirmation. An older confirmed/uncertain interval may legitimately support
+inherited checkpoint evidence during a later cancellation. PostgreSQL uses
+READ COMMITTED, the already locked parent and a NOWAIT checkpoint relation
+preflight; SQLite uses parsed timestamp comparisons. Existing unsupported
+history blocks the migration rather than fabricating a receipt. The relay
+also excludes not_started history before skipping primary publication and
+rechecks a closed supporting interval before attempt settlement commits.
+Interval coverage is not an exact attempt identifier or proof of broker truth;
+equal timestamps can have overlapping intervals. SQLite raw split settlement
+and exact retry/outcome pairing remain separate boundaries.
+Durable clock observation now skips real row UPDATEs when the sampled floor
+has not advanced, while genuine advances still require exactly one affected
+row and exact readback. A deterministic same-tick regression and paired
+SQLite/PostgreSQL checkpoint closure regression sources were added. Drain
+writers before upgrading; compilation, migrations and tests remain unrun.

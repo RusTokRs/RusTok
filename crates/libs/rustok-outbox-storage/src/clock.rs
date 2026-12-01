@@ -90,17 +90,34 @@ pub async fn observe_database_clock(db: &DatabaseConnection) -> Result<DateTime<
             return Err(error);
         }
     };
+    persist_observed_floor(&txn, now).await?;
+    txn.commit().await?;
+    Ok(now)
+}
+
+// The caller owns the singleton writer reservation. Same-tick observations
+// need no real row mutation; a genuine advance must affect exactly one row.
+async fn persist_observed_floor(txn: &sea_orm::DatabaseTransaction, now: DateTime<Utc>) -> Result<(), DbErr> {
+    let backend = txn.get_database_backend();
+    let before = txn.query_one_raw(Statement::from_string(backend,
+        "SELECT high_water_ms FROM outbox_temporal_clock WHERE id = 1",
+    )).await?.ok_or_else(|| unavailable("missing clock floor"))?;
+    let before: i64 = before.try_get("", "high_water_ms")?;
+    if before < 0 || before > now.timestamp_millis() {
+        return Err(unavailable("database clock is behind its durable floor"));
+    }
     let sql = match backend {
         DbBackend::Postgres => "UPDATE outbox_temporal_clock SET high_water_ms = $1 WHERE id = 1",
         DbBackend::Sqlite => "UPDATE outbox_temporal_clock SET high_water_ms = ? WHERE id = 1",
         _ => return Err(unavailable("unsupported database backend")),
     };
-    let advanced = txn.execute_raw(Statement::from_sql_and_values(
-        backend, sql, [now.timestamp_millis().into()],
-    )).await?;
-    if advanced.rows_affected() != 1 {
-        txn.rollback().await?;
-        return Err(unavailable("clock floor disappeared"));
+    if before < now.timestamp_millis() {
+        let advanced = txn.execute_raw(Statement::from_sql_and_values(
+            backend, sql, [now.timestamp_millis().into()],
+        )).await?;
+        if advanced.rows_affected() != 1 {
+            return Err(unavailable("clock floor disappeared"));
+        }
     }
     // A successful affected-row count is not proof of the persisted floor.
     // Read it under the same writer reservation before admitting work.
@@ -112,11 +129,9 @@ pub async fn observe_database_clock(db: &DatabaseConnection) -> Result<DateTime<
         None => None,
     };
     if saved != Some(now.timestamp_millis()) {
-        txn.rollback().await?;
         return Err(unavailable("clock floor readback mismatch"));
     }
-    txn.commit().await?;
-    Ok(now)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -171,6 +186,11 @@ mod tests {
              BEGIN SELECT RAISE(ABORT, 'synthetic clock update'); END",
         ).await.unwrap();
         let first = observe_database_clock(&db).await.unwrap();
+        // Deterministic same-tick replay under the real writer reservation.
+        let txn = db.begin().await.unwrap();
+        txn.execute_unprepared("UPDATE outbox_temporal_clock SET high_water_ms = high_water_ms WHERE 1 = 0").await.unwrap();
+        persist_observed_floor(&txn, first).await.unwrap();
+        txn.commit().await.unwrap();
         db.execute_unprepared("DROP TRIGGER reject_synthetic_clock_update").await.unwrap();
 
         // Fault injection deliberately removes the monotonicity guard:

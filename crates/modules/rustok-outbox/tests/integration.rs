@@ -828,6 +828,91 @@ async fn postgres_delivery_time_rejects_future_and_expired_evidence() -> TestRes
     assert_delivery_time_integrity(&db).await
 }
 
+
+async fn assert_checkpoint_outcome_integrity(db: &DatabaseConnection) -> TestResult<()> {
+    RelayConfig {
+        backoff_base: std::time::Duration::from_millis(5),
+        backoff_max: std::time::Duration::from_millis(5),
+        ..Default::default()
+    }.verify_execution_admission(db).await?;
+    let event = seed_event(db).await?;
+    let now = rustok_outbox_storage::database_now(db).await?;
+    entity::Entity::update_many()
+        .filter(entity::Column::Id.eq(event.id))
+        .set(entity::ActiveModel {
+            claimed_by: Set(Some("outcome-worker".into())),
+            claimed_at: Set(Some(now)),
+            ..Default::default()
+        }).exec(db).await?;
+    db.execute_unprepared("INSERT INTO outbox_delivery_checkpoints (event_id, route_key) SELECT id, 'outcome-route' FROM sys_events").await?;
+    db.execute_unprepared("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT id, id, claimed_by, claimed_at, 'open' FROM sys_events").await?;
+    db.execute_unprepared("UPDATE outbox_delivery_checkpoints SET local_required = false").await?;
+    // Separate the timestamps so an earlier valid completion cannot cover
+    // the later committed primary confirmation.
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    let stamp = match db.get_database_backend() {
+        DatabaseBackend::Postgres => "clock_timestamp()",
+        DatabaseBackend::Sqlite => "strftime('%Y-%m-%d %H:%M:%f+00:00','now')",
+        _ => unreachable!(),
+    };
+    db.execute_unprepared(&format!("UPDATE outbox_delivery_checkpoints SET primary_confirmed_at = {stamp}")).await?;
+    let before = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
+    let retry_deadline = match db.get_database_backend() {
+        DatabaseBackend::Postgres => "clock_timestamp() + interval '5 milliseconds'",
+        DatabaseBackend::Sqlite => "strftime('%Y-%m-%d %H:%M:%f+00:00','now','+0.005 seconds')",
+        _ => unreachable!(),
+    };
+    let release = "UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL";
+    let retry = format!("UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL, retry_count = retry_count + 1, last_error = 'local failure', next_attempt_at = {retry_deadline}");
+    for (parent, sql) in [
+        (release, format!("UPDATE outbox_dispatch_attempts SET state = 'not_started', finished_at = {stamp}")),
+        (retry.as_str(), "UPDATE outbox_dispatch_attempts SET state = 'uncertain', finished_at = started_at".into()),
+    ] {
+        let txn = db.begin().await?;
+        txn.execute_unprepared(parent).await?;
+        let err = txn.execute_unprepared(&sql).await.expect_err("checkpoint evidence must survive closure");
+        assert!(err.to_string().contains("invalidate primary confirmation evidence"), "{err}");
+        txn.rollback().await?;
+        assert_eq!(entity::Entity::find_by_id(event.id).one(db).await?.as_ref(), Some(&before));
+    }
+    let txn = db.begin().await?;
+    txn.execute_unprepared(&retry).await?;
+    txn.execute_unprepared(&format!("UPDATE outbox_dispatch_attempts SET state = 'uncertain', finished_at = {stamp}")).await?;
+    txn.commit().await?;
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    // A later cancellation may reuse (but must not invalidate) the older
+    // accepted interval. It does not manufacture another primary receipt.
+    let now = rustok_outbox_storage::database_now(db).await?;
+    entity::Entity::update_many()
+        .filter(entity::Column::Id.eq(event.id))
+        .set(entity::ActiveModel {
+            claimed_by: Set(Some("later-worker".into())),
+            claimed_at: Set(Some(now)),
+            ..Default::default()
+        }).exec(db).await?;
+    let id = Uuid::new_v4();
+    db.execute_unprepared(&format!("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT '{id}', id, claimed_by, claimed_at, 'open' FROM sys_events")).await?;
+    let txn = db.begin().await?;
+    txn.execute_unprepared("UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL").await?;
+    txn.execute_unprepared(&format!("UPDATE outbox_dispatch_attempts SET state = 'not_started', finished_at = {stamp} WHERE state = 'open'")).await?;
+    txn.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_checkpoint_outcome_preserves_accepted_interval() -> TestResult<()> {
+    let db = setup_sqlite_db().await?;
+    assert_checkpoint_outcome_integrity(&db).await
+}
+
+#[tokio::test]
+async fn postgres_checkpoint_outcome_preserves_accepted_interval() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else { return Ok(()) };
+    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    assert_checkpoint_outcome_integrity(&db).await
+}
+
 #[tokio::test]
 async fn postgres_reclaimed_attempt_requires_broker_only_checkpoint() -> TestResult<()> {
     let _guard = test_lock().lock().await;

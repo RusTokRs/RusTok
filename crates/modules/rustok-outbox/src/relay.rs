@@ -1082,6 +1082,7 @@ impl OutboxRelay {
             if confirmed_at < scope.model.created_at || confirmed_at > now
                 || attempts::Entity::find()
                     .filter(attempts::Column::EventId.eq(scope.model.id))
+                    .filter(attempts::Column::State.is_in([attempts::OPEN, attempts::CONFIRMED, attempts::UNCERTAIN]))
                     .filter(attempts::Column::StartedAt.lte(confirmed_at))
                     .filter(Condition::any()
                         .add(attempts::Column::FinishedAt.is_null())
@@ -1215,6 +1216,19 @@ impl OutboxRelay {
         let saved = attempts::Entity::find_by_id(attempt_id).one(txn).await?;
         if saved.as_ref() != Some(&expected) {
             return Err(Error::External(format!("outbox event {event_id} attempt outcome readback mismatch")));
+        }
+        if let Some(confirmed_at) = checkpoints::Entity::find_by_id(event_id).one(txn).await?
+            .and_then(|checkpoint| checkpoint.primary_confirmed_at)
+        {
+            if attempts::Entity::find()
+                .filter(attempts::Column::EventId.eq(event_id))
+                .filter(attempts::Column::State.is_in([attempts::CONFIRMED, attempts::UNCERTAIN]))
+                .filter(attempts::Column::StartedAt.lte(confirmed_at))
+                .filter(attempts::Column::FinishedAt.gte(confirmed_at))
+                .one(txn).await?.is_none()
+            {
+                return Err(Error::External(format!("outbox event {event_id} settlement would invalidate primary confirmation evidence")));
+            }
         }
         Ok(())
     }

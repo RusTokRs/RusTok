@@ -44,10 +44,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_attempt_settlement_integrity(manager).await?;
         create_outbox_broker_recovery_integrity(manager).await?;
         create_outbox_delivery_time_integrity(manager).await?;
+        create_outbox_checkpoint_outcome_integrity(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_checkpoint_outcome_integrity(manager).await?;
         drop_outbox_delivery_time_integrity(manager).await?;
         drop_outbox_attempt_settlement_integrity(manager).await?;
         drop_outbox_policy_relation_lock_fences(manager).await?;
@@ -228,6 +230,100 @@ pub async fn drop_outbox_relation_lock_fences(manager: &SchemaManager<'_>) -> Re
 }
 
 
+
+
+const POSTGRES_CHECKPOINT_OUTCOME_GUARD: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_checkpoint_outcome() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    orphaned boolean;
+BEGIN
+    -- Structural attempt guard already owns the parent. Do not wait on
+    -- a checkpoint maintenance fence in the reverse relation order.
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox checkpoint outcome requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('LOCK TABLE %I.outbox_delivery_checkpoints IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format(
+        'SELECT EXISTS (SELECT 1 FROM %I.outbox_delivery_checkpoints c WHERE c.event_id = $1 AND c.primary_confirmed_at IS NOT NULL AND ($2 = ''not_started'' OR c.primary_confirmed_at < $3 OR c.primary_confirmed_at > $4) AND NOT EXISTS (SELECT 1 FROM %I.outbox_dispatch_attempts a WHERE a.event_id = c.event_id AND a.id <> $5 AND a.state IN (''confirmed'', ''uncertain'') AND a.started_at <= c.primary_confirmed_at AND a.finished_at >= c.primary_confirmed_at))',
+        TG_TABLE_SCHEMA, TG_TABLE_SCHEMA
+    ) INTO orphaned USING OLD.event_id, NEW.state, OLD.started_at, NEW.finished_at, OLD.id;
+    IF orphaned THEN
+        RAISE EXCEPTION 'outbox attempt closure would invalidate primary confirmation evidence' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+"#;
+
+const SQLITE_CHECKPOINT_OUTCOME_GUARD: &str = r#"
+CREATE TRIGGER outbox_checkpoint_outcome_guard BEFORE UPDATE ON outbox_dispatch_attempts
+WHEN OLD.state = 'open' AND NEW.state IN ('confirmed', 'uncertain', 'not_started')
+ AND EXISTS (SELECT 1 FROM outbox_delivery_checkpoints c WHERE c.event_id = OLD.event_id
+     AND c.primary_confirmed_at IS NOT NULL
+     AND (NEW.state = 'not_started'
+          OR julianday(c.primary_confirmed_at) IS NULL
+          OR julianday(OLD.started_at) IS NULL OR julianday(NEW.finished_at) IS NULL
+          OR julianday(c.primary_confirmed_at) < julianday(OLD.started_at)
+          OR julianday(c.primary_confirmed_at) > julianday(NEW.finished_at))
+     AND NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.event_id = c.event_id
+         AND a.id <> OLD.id AND a.state IN ('confirmed', 'uncertain')
+         AND julianday(a.started_at) <= julianday(c.primary_confirmed_at)
+         AND julianday(a.finished_at) >= julianday(c.primary_confirmed_at)))
+BEGIN SELECT RAISE(ABORT, 'outbox attempt closure would invalidate primary confirmation evidence'); END;
+"#;
+
+/// Confirmed primary evidence must retain a non-cancelled attempt interval
+/// throughout settlement. Inherited evidence can remain attached to an older
+/// closed interval; a later pre-publication cancellation must not erase it.
+async fn set_outbox_checkpoint_outcome_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let backend = txn.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE sys_events, outbox_dispatch_attempts, outbox_delivery_checkpoints IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox checkpoint outcome backend".into())),
+    }
+    if install {
+        let invalid = match backend {
+            DbBackend::Postgres => "SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints c WHERE c.primary_confirmed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.event_id = c.event_id AND a.state IN ('open', 'confirmed', 'uncertain') AND a.started_at <= c.primary_confirmed_at AND (a.finished_at IS NULL OR a.finished_at >= c.primary_confirmed_at))",
+            DbBackend::Sqlite => "SELECT COUNT(*) AS count FROM outbox_delivery_checkpoints c WHERE c.primary_confirmed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts a WHERE a.event_id = c.event_id AND a.state IN ('open', 'confirmed', 'uncertain') AND julianday(a.started_at) <= julianday(c.primary_confirmed_at) AND (a.finished_at IS NULL OR julianday(a.finished_at) >= julianday(c.primary_confirmed_at)))",
+            _ => unreachable!(),
+        };
+        let row = txn.query_one_raw(Statement::from_string(backend, invalid)).await?
+            .ok_or_else(|| DbErr::Migration("outbox checkpoint outcome validation unavailable".into()))?;
+        if row.try_get::<i64>("", "count")? != 0 {
+            return Err(DbErr::Migration("outbox confirmation has no non-cancelled attempt interval; offline reconciliation required".into()));
+        }
+    }
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_checkpoint_outcome_guard ON outbox_dispatch_attempts").await?;
+            if install {
+                txn.execute_unprepared(POSTGRES_CHECKPOINT_OUTCOME_GUARD).await?;
+                txn.execute_unprepared("CREATE TRIGGER outbox_checkpoint_outcome_guard BEFORE UPDATE ON outbox_dispatch_attempts FOR EACH ROW WHEN (OLD.state = 'open' AND NEW.state IN ('confirmed', 'uncertain', 'not_started')) EXECUTE FUNCTION outbox_guard_checkpoint_outcome()").await?;
+            } else {
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_checkpoint_outcome()").await?;
+            }
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_checkpoint_outcome_guard").await?;
+            if install { txn.execute_unprepared(SQLITE_CHECKPOINT_OUTCOME_GUARD).await?; }
+        }
+        _ => unreachable!(),
+    }
+    txn.commit().await
+}
+
+pub async fn create_outbox_checkpoint_outcome_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_checkpoint_outcome_integrity(manager, true).await
+}
+
+pub async fn drop_outbox_checkpoint_outcome_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_checkpoint_outcome_integrity(manager, false).await
+}
 
 const POSTGRES_DELIVERY_TIME_GUARD: &str = r#"
 CREATE OR REPLACE FUNCTION outbox_guard_delivery_time() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
