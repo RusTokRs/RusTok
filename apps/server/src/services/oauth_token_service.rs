@@ -112,6 +112,19 @@ fn check_application_clock() -> Result<(), OAuthTokenProtocolError> {
     })
 }
 
+/// Keep all OAuth grant and replay settlement failures on the same
+/// protocol boundary; the original database error is never retry advice.
+async fn commit_oauth_transaction(
+    tx: sea_orm::DatabaseTransaction,
+    operation: &'static str,
+) -> Result<(), OAuthTokenProtocolError> {
+    crate::services::auth_lifecycle::commit_auth_transaction(tx, operation)
+        .await
+        .map_err(|_| {
+            OAuthTokenProtocolError::server_error("OAuth transaction commit was not confirmed")
+        })
+}
+
 pub struct OAuthTokenService;
 
 impl OAuthTokenService {
@@ -171,9 +184,7 @@ impl OAuthTokenService {
                 persist_prepared_tokens(&tx, &prepared).await?;
                 let now = verify_application_clock(&tx, &clock).await?;
                 validate_prepared_deadlines(&prepared, now, None)?;
-                crate::services::auth_lifecycle::commit_auth_transaction(tx, "oauth_client_credentials").await.map_err(|_| {
-        OAuthTokenProtocolError::server_error("OAuth transaction commit was not confirmed")
-    })?;
+                commit_oauth_transaction(tx, "oauth_client_credentials").await?;
 
                 (prepared, scopes)
             }
@@ -1039,9 +1050,7 @@ async fn detect_oauth_refresh_reuse(
         ));
     }
     verify_application_clock(&tx, clock).await?;
-    crate::services::auth_lifecycle::commit_auth_transaction(tx, "oauth_refresh_replay_revocation").await.map_err(|_| {
-        OAuthTokenProtocolError::server_error("OAuth transaction commit was not confirmed")
-    })?;
+    commit_oauth_transaction(tx, "oauth_refresh_replay_revocation").await?;
     Ok(true)
 }
 
@@ -1110,9 +1119,7 @@ async fn revoke_authorization_code_family(
         })?;
         return Err(error);
     }
-    crate::services::auth_lifecycle::commit_auth_transaction(tx, "oauth_code_replay_revocation").await.map_err(|_| {
-        OAuthTokenProtocolError::server_error("OAuth transaction commit was not confirmed")
-    })?;
+    commit_oauth_transaction(tx, "oauth_code_replay_revocation").await?;
     Ok(true)
 }
 
@@ -1746,9 +1753,7 @@ async fn commit_authorization_code_exchange(
             .is_some();
         if used {
             revoke_authorization_code_family_in_tx(&tx, code).await?;
-            crate::services::auth_lifecycle::commit_auth_transaction(tx, "oauth_code_replay_revocation").await.map_err(|_| {
-        OAuthTokenProtocolError::server_error("OAuth transaction commit was not confirmed")
-    })?;
+            commit_oauth_transaction(tx, "oauth_code_replay_revocation").await?;
         } else {
             tx.rollback().await.map_err(|_| {
                 OAuthTokenProtocolError::server_error(
@@ -1764,9 +1769,7 @@ async fn commit_authorization_code_exchange(
     let now = verify_application_clock(&tx, clock).await?;
     validate_prepared_deadlines(prepared, now, None)?;
 
-    crate::services::auth_lifecycle::commit_auth_transaction(tx, "oauth_code_exchange").await.map_err(|_| {
-        OAuthTokenProtocolError::server_error("OAuth transaction commit was not confirmed")
-    })
+    commit_oauth_transaction(tx, "oauth_code_exchange").await
 }
 
 #[derive(Debug)]
@@ -1990,9 +1993,7 @@ async fn commit_refresh_rotation(
         // converting the admitted request into theft evidence. New post-grace
         // presentations are handled by validate_refresh_token at admission.
         let window = recover_refresh_in_tx(&tx, &stored, &family, prepared, clock).await?;
-        crate::services::auth_lifecycle::commit_auth_transaction(tx, "oauth_refresh_recovery").await.map_err(|_| {
-        OAuthTokenProtocolError::server_error("OAuth transaction commit was not confirmed")
-    })?;
+        commit_oauth_transaction(tx, "oauth_refresh_recovery").await?;
         window.ensure_live(clock()?)?;
         return Ok(Some(window));
     }
@@ -2046,9 +2047,7 @@ async fn commit_refresh_rotation(
         now,
         Some(refresh_family_deadline(family.created_at)?),
     )?;
-    crate::services::auth_lifecycle::commit_auth_transaction(tx, "oauth_refresh_rotation").await.map_err(|_| {
-        OAuthTokenProtocolError::server_error("OAuth transaction commit was not confirmed")
-    })?;
+    commit_oauth_transaction(tx, "oauth_refresh_rotation").await?;
     Ok(None)
 }
 
