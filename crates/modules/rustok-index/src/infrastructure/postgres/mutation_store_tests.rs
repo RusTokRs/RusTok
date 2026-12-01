@@ -179,6 +179,41 @@ async fn scalar_i64(db: &DatabaseConnection, sql: &str) -> i64 {
 }
 
 #[tokio::test]
+async fn terminal_delivery_check_requires_exact_tenant_source_and_payload_hash() {
+    let fixture = Fixture::new(true).await;
+    let event_id = Uuid::from_u128(905);
+    let delivery = MutationDelivery::from_event(
+        "social_graph",
+        IndexMutation::Upsert {
+            event_id,
+            record: fixture.record(TENANT_A, Uuid::from_u128(906), 1, Uuid::new_v4()),
+        },
+    )
+    .unwrap();
+    fixture.store.apply(&fixture.registry, &delivery).await.unwrap();
+    assert!(fixture.store.has_terminal_delivery(&delivery).await.unwrap());
+
+    let changed = MutationDelivery::new(
+        "social_graph",
+        delivery.delivery_id(),
+        IndexMutation::Upsert {
+            event_id,
+            record: fixture.record(TENANT_A, Uuid::from_u128(907), 1, Uuid::new_v4()),
+        },
+    )
+    .unwrap();
+    assert!(!fixture.store.has_terminal_delivery(&changed).await.unwrap());
+
+    let wrong_source = MutationDelivery::new(
+        "other-source",
+        delivery.delivery_id(),
+        delivery.mutation().clone(),
+    )
+    .unwrap();
+    assert!(!fixture.store.has_terminal_delivery(&wrong_source).await.unwrap());
+}
+
+#[tokio::test]
 async fn terminal_delivery_identity_pages_are_bounded_source_scoped_and_stable() {
     let fixture = Fixture::new(true).await;
     let entity_ids = [Uuid::from_u128(901), Uuid::from_u128(902), Uuid::from_u128(903)];

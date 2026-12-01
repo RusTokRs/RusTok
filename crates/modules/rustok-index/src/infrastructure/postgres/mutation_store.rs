@@ -231,6 +231,62 @@ impl PostgresMutationStore {
         Ok(outcome)
     }
 
+    /// Confirms that this exact mutation already has a durable terminal inbox receipt.
+    ///
+    /// The payload hash is recomputed from the mutation, so a reused delivery ID with
+    /// different tenant, source, or payload is never treated as an existing receipt.
+    pub async fn has_terminal_delivery(
+        &self,
+        delivery: &MutationDelivery,
+    ) -> Result<bool, MutationStorageError> {
+        validate_delivery_part("source name", delivery.source_name(), MAX_SOURCE_NAME_BYTES)?;
+        validate_delivery_part("delivery id", delivery.delivery_id(), MAX_DELIVERY_ID_BYTES)?;
+        if delivery.mutation().event_id().is_nil()
+            || delivery.mutation().key().tenant_id.is_nil()
+        {
+            return Err(MutationStorageError::InvalidDelivery {
+                field: "delivery identity",
+                reason: "event and tenant IDs must not be nil",
+            });
+        }
+        let payload_bytes = serde_json::to_vec(delivery.mutation())
+            .map_err(|error| MutationStorageError::Serialization(error.to_string()))?;
+        let payload_hash = hex::encode(Sha256::digest(payload_bytes));
+        let backend = self.db.get_database_backend();
+        ensure_supported_backend(backend)?;
+        let (sql, values) = match backend {
+            DbBackend::Postgres => (
+                "SELECT 1 AS present FROM index_inbox WHERE tenant_id = $1 AND source_name = $2 AND delivery_id = $3 AND payload_hash = $4 AND state = 'applied' LIMIT 1",
+                vec![
+                    uuid_value(delivery.mutation().key().tenant_id, backend),
+                    delivery.source_name().to_owned().into(),
+                    delivery.delivery_id().to_owned().into(),
+                    payload_hash.into(),
+                ],
+            ),
+            DbBackend::Sqlite => (
+                "SELECT 1 AS present FROM index_inbox WHERE tenant_id = ?1 AND source_name = ?2 AND delivery_id = ?3 AND payload_hash = ?4 AND state = 'applied' LIMIT 1",
+                vec![
+                    uuid_value(delivery.mutation().key().tenant_id, backend),
+                    delivery.source_name().to_owned().into(),
+                    delivery.delivery_id().to_owned().into(),
+                    payload_hash.into(),
+                ],
+            ),
+            backend => {
+                return Err(MutationStorageError::Storage(format!(
+                    "Index mutation storage does not support {backend:?}"
+                )));
+            }
+        };
+        Ok(self
+            .db
+            .query_one_raw(Statement::from_sql_and_values(backend, sql, values))
+            .await
+            .map_err(storage_error)?
+            .is_some())
+    }
+
     /// Returns bounded, keyset-paginated terminal inbox identities for one source.
     ///
     /// This is intended for trusted startup backfill of Outbox consumer receipts.
