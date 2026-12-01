@@ -1037,6 +1037,13 @@ reconciliation and durable watchdog recovery through one runtime-owned gate.
 A tracker offset from before a database restore cannot advance a lower
 durable checkpoint; events beyond the recovered checkpoint trigger a full
 cache clear against the database generation until the tracker catches up.
+Even a contiguous event must corroborate its generation against the current
+database before acknowledging targeted invalidation. If the durable marker or
+shared checkpoint disagrees, clear the entire cache through the observed
+database marker; never acknowledge an event ahead of it. This prevents a
+premature offset from hiding a later committed change with the same number.
+A restored database that already reproduces the same generation is not
+distinguishable by a scalar marker alone; coordinated restore remains required.
 If the durable read itself fails, both listener recovery/reconciliation and
 the watchdog clear permission snapshots and advance cache fill tokens without
 acknowledging an unknown generation. The error remains visible and the last

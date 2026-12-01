@@ -227,11 +227,18 @@ impl RbacCacheInvalidationListener {
     // Caller holds the shared reconciliation lock; do not reacquire it here.
     async fn recover_generation_and_clear_locked(&self) -> Result<u64> {
         let recovered_through = self.read_generation().await?;
+        self.clear_through_locked(recovered_through).await?;
+        Ok(recovered_through)
+    }
+
+    // Only pass a generation obtained from the owner database while holding
+    // the shared reconciliation gate. An event offset is not this evidence.
+    async fn clear_through_locked(&self, recovered_through: u64) -> Result<()> {
         invalidate_all_user_permissions_cache().await;
         acknowledge_rbac_recovery(&self.tracker, recovered_through)?;
         self.durable_state
             .record_full_cache_recovery(recovered_through);
-        Ok(recovered_through)
+        Ok(())
     }
 
     async fn reconcile_generation_if_advanced(&self) -> Result<Option<u64>> {
@@ -297,6 +304,23 @@ impl RbacCacheInvalidationListener {
 
         match self.tracker.observe(&event) {
             CacheInvalidationObservation::InOrder { generation } => {
+                // Contiguous transport offsets are not durable authority.
+                // A delayed pre-restore event could otherwise acknowledge a
+                // generation that has not committed in the current database.
+                // A later real change reusing that number would then escape
+                // reconciliation. Corroborate even the fast path.
+                let durable = self.read_generation().await?;
+                if durable != generation
+                    || self.durable_state.current() != generation.checked_sub(1)
+                {
+                    self.clear_through_locked(durable).await?;
+                    if durable < generation {
+                        return Err(Error::Cache(format!(
+                            "durable RBAC invalidation generation {durable} trails received {generation}"
+                        )));
+                    }
+                    return Ok(());
+                }
                 match parse_rbac_invalidation_target(&event.key)? {
                     RbacInvalidationTarget::All => {
                         invalidate_all_user_permissions_cache().await;
@@ -945,7 +969,13 @@ mod tests {
 
     #[tokio::test]
     async fn listener_waits_for_shared_reconciliation_before_acknowledging() {
+        use sea_orm::ConnectionTrait;
+
         let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE rbac_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL);
+             INSERT INTO rbac_invalidation_state VALUES ('permissions', 6)",
+        ).await.unwrap();
         let state = RbacInvalidationGenerationState::default();
         state.observe_applied(5);
         let listener = RbacCacheInvalidationListener::new(db, state.clone());
@@ -975,6 +1005,51 @@ mod tests {
         drop(held);
         applying.await.unwrap();
         assert_eq!(state.current(), Some(6));
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn contiguous_future_event_cannot_hide_a_later_real_generation() {
+        use crate::services::rbac_runtime::MokaPermissionCache;
+        use rustok_api::Permission;
+        use rustok_rbac::PermissionCache;
+        use sea_orm::ConnectionTrait;
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE rbac_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL);
+             INSERT INTO rbac_invalidation_state VALUES ('permissions', 5)",
+        ).await.unwrap();
+        let state = RbacInvalidationGenerationState::default();
+        state.observe_applied(5);
+        let listener = RbacCacheInvalidationListener::new(db.clone(), state.clone());
+        listener.tracker.seed(RBAC_PERMISSION_INVALIDATION_CHANNEL, 5).unwrap();
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let cache = MokaPermissionCache;
+        cache.insert(&tenant, &user, vec![Permission::USERS_READ]).await;
+
+        // A pre-restore notification for a different subject looks contiguous.
+        let message = VersionedCacheInvalidation::new(
+            RBAC_PERMISSION_INVALIDATION_CHANNEL,
+            rbac_invalidation_key(tenant, Uuid::new_v4()),
+            6,
+            1,
+        ).unwrap().to_message().unwrap();
+        assert!(listener.handle_message(message).await.is_err());
+        assert_eq!(state.current(), Some(5));
+        assert_eq!(listener.tracker.last_generation(RBAC_PERMISSION_INVALIDATION_CHANNEL), Some(5));
+        assert!(cache.get(&tenant, &user).await.is_none());
+
+        // A fresh cache fill followed by a new committed generation 6 must
+        // still be cleared even when that mutation's event never arrives.
+        cache.insert(&tenant, &user, vec![Permission::USERS_READ]).await;
+        db.execute_unprepared(
+            "UPDATE rbac_invalidation_state SET generation = 6 WHERE scope = 'permissions'",
+        ).await.unwrap();
+        assert_eq!(listener.reconcile_generation_if_advanced().await.unwrap(), Some(6));
+        assert_eq!(state.current(), Some(6));
+        assert!(cache.get(&tenant, &user).await.is_none());
     }
 
     #[tokio::test]
@@ -1024,16 +1099,24 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         let user_id = Uuid::new_v4();
 
-        for reconcile in [false, true] {
+        for path in 0..3 {
             cache
                 .insert(&tenant_id, &user_id, vec![Permission::USERS_READ])
                 .await;
             let (cached, old_token) = cache.lookup(&tenant_id, &user_id).await.into_parts();
             assert_eq!(cached, Some(vec![Permission::USERS_READ]));
-            if reconcile {
-                assert!(listener.reconcile_generation_if_advanced().await.is_err());
-            } else {
-                assert!(listener.recover_generation_and_clear().await.is_err());
+            match path {
+                0 => assert!(listener.recover_generation_and_clear().await.is_err()),
+                1 => assert!(listener.reconcile_generation_if_advanced().await.is_err()),
+                _ => {
+                    let message = VersionedCacheInvalidation::new(
+                        RBAC_PERMISSION_INVALIDATION_CHANNEL,
+                        RBAC_PERMISSION_INVALIDATE_ALL_KEY,
+                        6,
+                        1,
+                    ).unwrap().to_message().unwrap();
+                    assert!(listener.handle_message(message).await.is_err());
+                }
             }
             assert!(cache.get(&tenant_id, &user_id).await.is_none());
             assert!(

@@ -28,6 +28,12 @@ After commit the owner offers the committed generation to a host callback. The
 server clears its local permission cache and attempts an all-users invalidation
 publication using that generation. Publication is a latency optimization, not the
 authoritative record: existing generation watchers reconcile a missed signal.
+Contiguous delivery alone does not authorize checkpoint advancement: the
+listener corroborates the current database marker and shared process
+predecessor. On disagreement it clears the namespace through the database
+observation, never acknowledging a future event offset. This is not a
+database-incarnation witness; equal-generation restore requires coordinated
+recovery. Source regressions unrun.
 Host callback failure must not change a successful committed mutation into an
 error that implies rollback. A caller still needs idempotency-aware recovery if
 execution is cancelled or the response is lost after commit.

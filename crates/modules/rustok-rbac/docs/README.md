@@ -341,6 +341,16 @@ and tenant before reservation. The generation-bearing outbox insert and final
 live credential deadline check remain after reservation and must not acquire
 new domain identities. SQLite and opt-in PostgreSQL regressions are unrun.
 
+The host corroborates contiguous invalidation events with the current durable
+marker under the shared reconciliation gate. Only an exact database generation
+and contiguous process checkpoint allow targeted invalidation; disagreement
+requires a full cache clear through the observed marker. An event ahead of the
+database returns an error without acknowledging that offset. Read failure
+clears cached permissions and fences outstanding fills without advancing the
+checkpoint. This adds one database read to in-order event processing, not to
+every cached permission lookup. Equal-generation restore ABA still requires
+coordinated recovery; regression sources are unrun.
+
 ### Raw relation writes and cached decisions
 
 Unscoped persisted permission resolution validates each cache hit by exact
