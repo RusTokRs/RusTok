@@ -2444,16 +2444,42 @@ impl AuthLifecycleService {
                     [tenant_id.into(), user_id.into(), target_id.into()],
                 )).await?;
             }
-            sessions::Entity::update_many()
-                .col_expr(sessions::Column::RevokedAt, Expr::value(now))
-                .col_expr(sessions::Column::UpdatedAt, Expr::value(now))
+            // The user fence and PostgreSQL target probe protect this exact
+            // live row. Missing, foreign and already revoked rows remain no-ops.
+            let target = sessions::Entity::find_by_id(target_id)
                 .filter(sessions::Column::TenantId.eq(tenant_id))
                 .filter(sessions::Column::UserId.eq(user_id))
-                .filter(sessions::Column::Id.eq(target_id))
                 .filter(sessions::Column::RevokedAt.is_null())
-                .exec(&tx)
-                .await?
-                .rows_affected
+                .one(&tx)
+                .await?;
+            if let Some(mut expected) = target {
+                let revoked_at = recovery_persisted_timestamp(&tx, now)?;
+                expected.revoked_at = Some(revoked_at);
+                expected.updated_at = revoked_at;
+                let result = sessions::Entity::update_many()
+                    .col_expr(sessions::Column::RevokedAt, Expr::value(now))
+                    .col_expr(sessions::Column::UpdatedAt, Expr::value(now))
+                    .filter(sessions::Column::TenantId.eq(tenant_id))
+                    .filter(sessions::Column::UserId.eq(user_id))
+                    .filter(sessions::Column::Id.eq(target_id))
+                    .filter(sessions::Column::RevokedAt.is_null())
+                    .exec(&tx)
+                    .await?;
+                // A trigger can suppress the UPDATE or change/delete its row.
+                let persisted = sessions::Entity::find_by_id(target_id)
+                    .filter(sessions::Column::TenantId.eq(tenant_id))
+                    .filter(sessions::Column::UserId.eq(user_id))
+                    .one(&tx)
+                    .await?;
+                if result.rows_affected != 1 || persisted.as_ref() != Some(&expected) {
+                    return Err(AuthLifecycleError::Internal(Error::Message(
+                        "single session revocation did not settle".into(),
+                    )));
+                }
+                1
+            } else {
+                0
+            }
         } else {
             Self::revoke_user_sessions_db_with_connection(
                 &tx,
@@ -7396,6 +7422,57 @@ mod tests {
                 .expect("read repeated revocation")
                 .expect("session"),
             revoked,
+        );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn revoke_session_rejects_suppressed_or_changed_settlement() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Revocation settlement", "revoke-settlement")
+            .insert(&db).await.expect("tenant");
+        let user = users::ActiveModel::new(tenant.id, "revoke-settlement@example.com", "hash")
+            .insert(&db).await.expect("user");
+        let target = sessions::ActiveModel::new(
+            tenant.id, user.id, "revoke-settlement-token".to_string(),
+            Utc::now() + Duration::hours(1), None, None,
+        )
+        .insert(&db).await.expect("target");
+        let authority = profile_authority(&db, &user).await;
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        for trigger in [
+            "CREATE TRIGGER revoke_settlement_fault BEFORE UPDATE ON sessions
+             WHEN OLD.token_hash = 'revoke-settlement-token'
+               AND OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
+             BEGIN SELECT RAISE(IGNORE); END;",
+            "CREATE TRIGGER revoke_settlement_fault AFTER UPDATE ON sessions
+             WHEN OLD.token_hash = 'revoke-settlement-token'
+               AND OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
+             BEGIN UPDATE sessions SET user_agent = 'unexpected mutation'
+                   WHERE id = NEW.id; END;",
+        ] {
+            db.execute_unprepared(trigger).await.expect("inject fault");
+            let result = AuthLifecycleService::revoke_session_runtime(
+                &ctx, tenant.id, user.id, authority.clone(), target.id,
+            ).await;
+            assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
+            db.execute_unprepared("DROP TRIGGER revoke_settlement_fault")
+                .await.expect("remove fault");
+            assert_eq!(
+                sessions::Entity::find_by_id(target.id).one(&db).await.unwrap(),
+                Some(target.clone()),
+                "failed settlement must roll back the exact target"
+            );
+        }
+        assert!(
+            AuthLifecycleService::revoke_session_runtime(
+                &ctx, tenant.id, user.id, authority.clone(), target.id,
+            ).await.expect("retry after fault remediation")
+        );
+        assert!(
+            !AuthLifecycleService::revoke_session_runtime(
+                &ctx, tenant.id, user.id, authority, target.id,
+            ).await.expect("already revoked")
         );
     }
 

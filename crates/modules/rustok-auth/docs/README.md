@@ -863,7 +863,11 @@ the exact admitted direct-session evidence, recovery revision and original
 access deadline. The owner transaction locks the user before the proving
 session and target sessions, reserves PostgreSQL UPDATE relation mode
 without waiting, and rechecks the deadline before commit. Unknown, foreign
-or already-revoked targets still return false; explicit self-revocation uses
+or already-revoked targets still return false; a known live target must
+settle as exactly one revoked row with expected persisted timestamps and
+unchanged remaining fields. Suppressed or changed settlement is an internal
+transaction failure. SQLite BEFORE/AFTER-trigger fault regressions cover
+rollback and retry; unrun. Explicit self-revocation uses
 the locked pre-write proving session. The tenant need not remain active
 after admission. This applies to bearer-authorized commands, not logout,
 refresh replay cleanup or OAuth RFC 7009 revocation, which retain independent

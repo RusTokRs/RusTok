@@ -1314,8 +1314,12 @@ Direct refresh and bulk session revocation acquire the tenant-scoped user
 mutation fence before session locks. The initial refresh digest lookup is a
 non-authoritative routing hint; state is rechecked under lock. History-only
 replay reserves the SQLite writer before reading evidence. Bulk self-service
-revocation rechecks the current session under lock. Source regressions authored,
-PostgreSQL contention and mounted verification remain pending.
+revocation rechecks the current session under lock. Single-session revocation
+reads the exact live target under existing fences, requires one affected row
+and verifies the complete expected persisted row before commit. Suppressed
+or changed settlement aborts rather than returning normal false/success.
+SQLite fault-injection regressions authored, unrun. PostgreSQL contention and
+mounted verification remain pending.
 
 Direct-session rotation records the outgoing hash and its rotation time in
 `session_refresh_history` atomically with replacement. Replay of any recorded
