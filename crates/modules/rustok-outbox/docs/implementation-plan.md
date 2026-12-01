@@ -59,16 +59,33 @@ these surfaces.
 
 ## Open results
 
-1. **Close the transport-to-consumer durability gap.** `sys_events=dispatched`
-   currently means the configured `EventTransport::publish` returned success.
-   In local fan-out modes, module handlers can still fail after that point or
-   miss events through broadcast lag without a durable consumer receipt,
-   consumer DLQ, or automatic source rebuild.
-   **Depends on:** server event transport, `rustok-core` dispatcher semantics,
-   and projection consumers such as Search.
-   **Done when:** terminal consumer failure is durably observable and replayable,
-   restart/lag recovery is executable, and projection consumers prove
-   idempotent duplicate/out-of-order handling.
+1. **Complete consumer-side recovery guarantees beyond acknowledged local dispatch.**
+   `sys_events=dispatched` records successful completion of the configured
+   `EventTransport::publish` target. In server local fan-out, that target now
+   awaits primary acceptance and every matching registered root/sealed module
+   handler through the acknowledged `EventBus` listener registry; the Outbox
+   path does not rely on the broadcast receive queue for those handlers.
+   Missing/stopped registries fail closed, and handler errors return to the
+   relay while the source event remains retryable. If primary acceptance was
+   already checkpointed, a retry can skip that primary effect and retry local
+   handlers. This is at-least-once: a handler that succeeded before a later
+   handler failed, or before relay settlement was committed, may run again.
+   Handler side effects must therefore be idempotent.
+
+   Remote broker consumer-group processing remains a separate asynchronous
+   boundary. Broker acceptance and `dispatched` do not prove that remote
+   consumers committed their cursor offsets or owner receipts. Generic Outbox
+   retention ACKs protect only consumers that register and use the Outbox
+   consumer ACK contract; an Iggy cursor ACK is not automatically bridged to
+   that receipt.
+
+   **Depends on:** server event transport, `rustok-core` acknowledged dispatcher,
+   remote consumer owners, and projection recovery contracts.
+   **Done when:** local handler retry/idempotency and crash/restart behavior are
+   executed; each remote consumer that requires source retention has a durable
+   owner receipt ordered before exact cursor ACK and an explicit Outbox
+   retention ACK integration; projection rebuild/replay and duplicate or
+   out-of-order handling are demonstrated.
 
 2. **Execute relay, backlog, retry, and DLQ runtime contracts.** Replace static
    evidence with targeted provider execution and fallback proof for relay
@@ -123,9 +140,9 @@ these surfaces.
 - Scope inspected: `relay claim/dispatch/retry/DLQ state machine, REST DLQ list/replay, native admin counters, tenant/RBAC trust boundaries, and server local-delivery composition`
 - Findings: `P0=1, P1=1, P2=0, P3=0`
 - Fixed in this pass: `P0 tenant isolation and authorization: tenant admins can no longer select or inspect another tenant's DLQ events; replay now requires logs:manage and a tenant-qualified event lookup; native operational counters require tenant context and are tenant-scoped`
-- Remaining risks or blockers: `P1: outbox dispatched state proves transport acceptance only; local module handler terminal failure or broadcast lag can leave Search and other projections stale without a durable consumer receipt/DLQ/replay contract`
-- Evidence: `source regressions in admin_events.rs and rustok-outbox-admin native adapter; scripts/verify/verify-outbox-dlq-tenant-rbac.mjs is included by npm run verify:outbox:fba; same-SHA Actions are required before merge`
-- Next action: `design and execute a durable consumer completion/recovery contract with server event delivery, rustok-core dispatcher, and Search projection owners; then run relay and restart E2E evidence`
+- Remaining risks or blockers: `P1: local module handlers are awaited before relay settlement but remain at-least-once without per-handler receipts; remote Iggy cursor ACK is owner-owned and not automatically bridged to generic Outbox retention receipts; crash/restart and projection idempotency runtime evidence remains pending`
+- Evidence: `server event_transport_factory source regressions cover awaited root/sealed handlers, primary checkpoint reuse on local retry, and failure propagation; scripts/verify/verify-outbox-dlq-tenant-rbac.mjs remains part of npm run verify:outbox:fba; same-SHA Actions are required before merge`
+- Next action: `verify local handler idempotency and crash/restart behavior; define the owner-receipt -> exact Iggy cursor ACK -> generic Outbox retention ACK bridge for remote consumers that require it; then run relay and restart E2E evidence`
 - Resume command: `node scripts/verify/verify-outbox-dlq-tenant-rbac.mjs && npm run verify:outbox:fba && cargo test -p rustok-outbox && cargo test -p rustok-server admin_events`
 
 ## Unconditional publication row admission (2026-11-01; source only)
@@ -1210,3 +1227,37 @@ provenance. Downgrade drops that provenance; re-upgrade marks historical
 matches inferred. This is not proof of broker truth or a privilege boundary.
 Drain writers before upgrade. SQLite and PostgreSQL regression sources
 extended; compilation, migration execution and tests remain unrun.
+
+## Acknowledged local module delivery boundary (2026-12-01; source only)
+
+The server's `LocalEventDeliveryTransport` and
+`LocalDeliveryFanoutTransport` use the acknowledged root/sealed delivery
+methods on the `EventRuntime.listener_bus`. The `rustok-core`
+`ContractListenerSet` awaits matching module handlers and propagates handler
+errors to the transport. Outbox local delivery therefore does not depend on
+the lossy broadcast receive queue. A missing/stopped registry fails closed;
+sealed families with required local listeners cannot be acknowledged by an
+empty or reservation-only registry.
+
+For external fan-out, the primary broker effect is checkpointed before local
+handlers. If local delivery fails, the relay retains the event for retry and
+the persisted primary checkpoint prevents republishing an already-confirmed
+primary effect. All matching local handlers may still run again after a later
+handler failure, process crash or lost SQL settlement; this is at-least-once,
+not per-handler exactly-once. Handler-owned effects must be idempotent.
+
+Source regressions in
+`apps/server/src/services/event_transport_factory.rs` include
+`single_node_outbox_target_waits_for_root_projection_completion`,
+`fanout_transport_waits_for_local_root_handler_after_primary_acceptance`,
+`durable_fanout_retries_local_projection_without_republishing_confirmed_primary`,
+`local_root_projection_failure_is_returned_to_the_outbox_relay`,
+`local_failure_retains_original_frame_for_at_least_once_primary_and_local_retry`,
+and `source_fanout_listener_error_retains_the_same_frame_for_at_least_once_retry`.
+They are source evidence only until executed.
+
+Remote broker consumers remain a separate result-first boundary. Their owner
+must persist a terminal receipt before acknowledging the exact broker cursor;
+Outbox retention protection additionally requires registering and acknowledging
+through the generic Outbox consumer contract. No generic Iggy-to-Outbox ACK
+bridge is implied by broker publication or by the local handler ACK path.
