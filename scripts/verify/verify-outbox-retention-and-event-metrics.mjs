@@ -192,9 +192,14 @@ const workerLoop = worker.slice(
 );
 requireText(
   workerLoop,
-  "if *stop_rx.borrow() {",
+  "may_admit_next_worker_operation(&stop_rx)",
   "retention worker must observe the shutdown signal before a run",
 );
+const stopAdmission = workerLoop.indexOf("may_admit_next_worker_operation(&stop_rx)");
+const pruneAdmission = workerLoop.indexOf("match config.retention.prune_once().await");
+if (stopAdmission < 0 || pruneAdmission < 0 || stopAdmission > pruneAdmission) {
+  failures.push("retention worker must check shutdown admission before starting a prune run");
+}
 requireText(
   workerLoop,
   "changed = stop_rx.changed() => {",
@@ -212,8 +217,18 @@ requireText(
 );
 requireText(
   lifecycle,
-  "if !runtime_ctx.shared_contains::<OutboxRetentionWorkerHandle>() {",
-  "retention worker must be spawned once per runtime",
+  "published_worker_running::<OutboxRetentionWorkerHandle>(",
+  "retention worker must validate the existing owner handle before spawning",
+);
+requireText(
+  lifecycle,
+  "ModuleArtifactMaintenanceInitializationLock::ensure(&runtime_ctx)",
+  "runtime worker registration must be serialized per host generation",
+);
+requireText(
+  lifecycle,
+  "runtime_ctx.shared_insert(spawn_outbox_retention_handle(",
+  "retention worker must publish one lifecycle-owned handle",
 );
 requireText(
   lifecycle,
@@ -227,10 +242,14 @@ requireText(
 );
 
 const health = readRepo("apps/server/src/controllers/health.rs");
-requireText(health, '"worker:outbox_retention",', "retention worker readiness check");
 requireText(
   health,
-  ".and_then(|runtime| runtime.outbox_retention.clone())",
+  "fn check_runtime_workers(ctx: &ServerRuntimeContext)",
+  "readiness must use the canonical runtime worker inventory",
+);
+requireText(
+  health,
+  "runtime_worker_snapshots(ctx)",
   "readiness must require the retention worker only when retention is enabled",
 );
 
@@ -247,8 +266,13 @@ requireText(
 );
 requireText(
   serverMetrics,
-  '"outbox_retention",\n        retention_required,',
-  "retention worker state must be exported",
+  "for worker in runtime_worker_snapshots(ctx)",
+  "Prometheus must export worker state from the canonical inventory",
+);
+requireText(
+  serverMetrics,
+  "format_runtime_worker_state(\n            worker.name,\n            worker.required,\n            worker.finished,",
+  "retention worker state must be exported from its required/finished snapshot",
 );
 
 // --- runtime: the event-bus metric family is produced by production code ----

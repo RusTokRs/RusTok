@@ -62,3 +62,5 @@ FUL = "FUL"
 UPDATEs = "UPDATEs"
 UPDAT = "UPDAT"
 ede = "ede"
+# Intentional serde_json serializer size-flavor module path.
+ser_flavors = "ser_flavors"

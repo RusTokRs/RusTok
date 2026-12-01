@@ -33,7 +33,7 @@ database time must lie within the host wall interval plus/minus 500 ms.
 An out-of-window timestamp latches the authority fault; an inconclusive
 slow sample refuses the operation without claiming a detected clock jump.
 Both host samples must pass the lifetime clock guard. Checked JWT authority
-loads and application timestamp SELECTs also enforce the remaining original
+loads and application timestamp SQL reads also enforce the remaining original
 one-second deadline while awaiting the observation, rather than only
 rejecting a late result. An expired deadline never starts a fresh read.
 Timeout is inconclusive, not itself proof of a clock jump; the post-wait

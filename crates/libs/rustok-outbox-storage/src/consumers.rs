@@ -9,6 +9,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use rustok_core::{Error, Result};
+use rustok_events::ContractEventEnvelope;
 
 use crate::entity as sys_event;
 
@@ -217,7 +218,7 @@ impl OutboxConsumer {
         }
 
         let txn = self.db.begin().await?;
-        Self::acknowledge_on(&txn, consumer_key, outbox_event_id, None).await?;
+        Self::acknowledge_on(&txn, consumer_key, outbox_event_id, None, None, None).await?;
         txn.commit().await?;
         Ok(())
     }
@@ -299,6 +300,69 @@ impl OutboxConsumer {
             .map(|_| ())
     }
 
+    /// Acknowledge a decoded sealed envelope only when the complete canonical
+    /// payload also matches the durable Outbox source row.
+    pub async fn acknowledge_contract_envelope_in_transaction(
+        txn: &DatabaseTransaction,
+        consumer_key: &str,
+        envelope: &ContractEventEnvelope,
+    ) -> std::result::Result<(), sea_orm::DbErr> {
+        let payload = serde_json::to_value(envelope).map_err(|error| {
+            sea_orm::DbErr::Custom(format!(
+                "outbox consumer envelope serialization failed: {error}"
+            ))
+        })?;
+        Self::acknowledge_payload_in_transaction(
+            txn,
+            consumer_key,
+            envelope.id(),
+            envelope.tenant_id(),
+            envelope.event_type(),
+            &payload,
+        )
+        .await
+    }
+
+    /// Acknowledge an exact decoded payload in the caller's transaction.
+    ///
+    /// The source UUID, event type and serialized payload must all match the
+    /// canonical sys_events row. This is intended for poison deliveries whose
+    /// envelope decoded but failed a later schema/owner validation step.
+    pub async fn acknowledge_payload_in_transaction(
+        txn: &DatabaseTransaction,
+        consumer_key: &str,
+        outbox_event_id: Uuid,
+        tenant_id: Uuid,
+        event_type: &str,
+        payload: &serde_json::Value,
+    ) -> std::result::Result<(), sea_orm::DbErr> {
+        if consumer_key.contains('\0')
+            || consumer_key.trim().is_empty()
+            || consumer_key.trim() != consumer_key
+            || consumer_key.len() > 128
+            || outbox_event_id.is_nil()
+            || tenant_id.is_nil()
+            || event_type.contains('\0')
+            || event_type.trim().is_empty()
+            || event_type.trim() != event_type
+            || event_type.len() > 255
+        {
+            return Err(sea_orm::DbErr::Custom(
+                "invalid outbox consumer effect identity".into(),
+            ));
+        }
+        Self::acknowledge_on(
+            txn,
+            consumer_key,
+            outbox_event_id,
+            Some(event_type),
+            Some(tenant_id),
+            Some(payload),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// Reserve an exact consumer effect in the caller's SQL transaction.
     /// True admits a new effect; false is an exact prior receipt. The caller
     /// MUST commit the new receipt and owner writes together, and roll back
@@ -324,7 +388,7 @@ impl OutboxConsumer {
                 "invalid outbox consumer effect identity".into(),
             ));
         }
-        Self::acknowledge_on(txn, consumer_key, outbox_event_id, Some(event_type)).await
+        Self::acknowledge_on(txn, consumer_key, outbox_event_id, Some(event_type), None, None).await
     }
 
     // Only trusted startup backfill of terminal receipts may accept a
@@ -334,6 +398,8 @@ impl OutboxConsumer {
         consumer_key: &str,
         outbox_event_id: Uuid,
         expected_event_type: Option<&str>,
+        expected_tenant_id: Option<Uuid>,
+        expected_payload: Option<&serde_json::Value>,
     ) -> std::result::Result<bool, sea_orm::DbErr> {
         let backend = txn.get_database_backend();
         match backend {
@@ -394,6 +460,16 @@ impl OutboxConsumer {
         if event.event_type != event_type {
             return Err(sea_orm::DbErr::Custom(
                 "outbox consumer acknowledgement event type mismatch".to_string(),
+            ));
+        }
+        if expected_tenant_id.is_some_and(|expected| event.tenant_id != Some(expected)) {
+            return Err(sea_orm::DbErr::Custom(
+                "outbox consumer acknowledgement tenant mismatch".to_string(),
+            ));
+        }
+        if expected_payload.is_some_and(|expected| &event.payload != expected) {
+            return Err(sea_orm::DbErr::Custom(
+                "outbox consumer acknowledgement payload mismatch".to_string(),
             ));
         }
 
@@ -527,7 +603,7 @@ mod tests {
     use super::{OutboxConsumer, receipt, sys_event};
     use crate::OutboxTransport;
     use rustok_core::events::EventTransport;
-    use rustok_events::{DomainEvent, EventEnvelope};
+    use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope, SocialGraphRelationEvent};
     use sea_orm::{ConnectionTrait, Database, EntityTrait, TransactionTrait};
     use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
     use uuid::Uuid;
@@ -589,6 +665,95 @@ mod tests {
             .expect("row")
             .try_get::<i64>("", "count")
             .expect("count");
+        assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn contract_ack_requires_the_exact_canonical_source_payload() {
+        let db = test_db().await;
+        let key = "social_graph.index";
+        let tenant_id = Uuid::new_v4();
+        let envelope = ContractEventEnvelope::new(
+            tenant_id,
+            None,
+            SocialGraphRelationEvent::RelationStateChanged {
+                relation_id: Uuid::new_v4(),
+                source_user_id: Uuid::new_v4(),
+                target_user_id: Uuid::new_v4(),
+                relation_kind: "follow".to_string(),
+                active: true,
+                revision: 1,
+            },
+        )
+        .expect("sealed relation envelope");
+        let event_type = envelope.event_type().to_string();
+        OutboxConsumer::new(db.clone())
+            .register_required_event_types(key, std::slice::from_ref(&event_type))
+            .await
+            .expect("register exact event type");
+        let txn = db.begin().await.expect("begin source write");
+        OutboxTransport::new(db.clone())
+            .write_contract_to_outbox(&txn, envelope.clone())
+            .await
+            .expect("persist canonical source");
+        txn.commit().await.expect("commit source");
+
+        let mut tampered = serde_json::to_value(&envelope).expect("serialize envelope");
+        tampered
+            .as_object_mut()
+            .expect("object envelope")
+            .insert("unexpected".to_string(), serde_json::Value::Bool(true));
+        let txn = db.begin().await.expect("begin mismatched ack");
+        assert!(
+            OutboxConsumer::acknowledge_payload_in_transaction(
+                &txn,
+                key,
+                envelope.id(),
+                envelope.tenant_id(),
+                envelope.event_type(),
+                &tampered,
+            )
+            .await
+            .is_err(),
+            "a matching UUID and event type must not acknowledge different payload bytes"
+        );
+        txn.rollback().await.expect("rollback mismatched ack");
+
+        let txn = db.begin().await.expect("begin mismatched tenant ack");
+        assert!(
+            OutboxConsumer::acknowledge_payload_in_transaction(
+                &txn,
+                key,
+                envelope.id(),
+                Uuid::new_v4(),
+                envelope.event_type(),
+                &serde_json::to_value(&envelope).expect("serialize exact envelope"),
+            )
+            .await
+            .is_err(),
+            "a source UUID and payload must not cross tenant boundaries"
+        );
+        txn.rollback().await.expect("rollback mismatched tenant ack");
+
+        let txn = db.begin().await.expect("begin exact ack");
+        OutboxConsumer::acknowledge_contract_envelope_in_transaction(
+            &txn,
+            key,
+            &envelope,
+        )
+        .await
+        .expect("ack exact canonical envelope");
+        txn.commit().await.expect("commit exact ack");
+        let count = db
+            .query_one_raw(sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS count FROM sys_event_consumer_receipts".to_string(),
+            ))
+            .await
+            .expect("query receipt")
+            .expect("receipt count row")
+            .try_get::<i64>("", "count")
+            .expect("receipt count");
         assert_eq!(count, 1);
     }
 

@@ -247,6 +247,25 @@ mod tests {
     use sea_orm::Database;
 
     #[tokio::test]
+    async fn host_runtime_context_accessor_preserves_shared_provider_identity() {
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("host runtime test database");
+        let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        let provider = std::sync::Arc::new("provider identity".to_string());
+        let host = HostRuntimeContext::new(db).with_shared_value(provider.clone());
+        ctx.shared_insert(SharedHostRuntimeContext(host));
+
+        let resolved =
+            host_runtime_context_from_context(&ctx).expect("published host capability snapshot");
+        let selected = resolved
+            .shared_get::<std::sync::Arc<String>>()
+            .expect("published provider value");
+
+        assert!(std::sync::Arc::ptr_eq(&provider, &selected));
+    }
+
+    #[tokio::test]
     async fn serving_runtime_services_require_the_host_snapshot_before_side_effects() {
         let db = Database::connect("sqlite::memory:")
             .await

@@ -99,14 +99,22 @@ impl PersistentContractConsumerGroup {
             }
         };
         if envelope.validate_registered_schema().is_err() {
+            let candidate_payload = serde_json::to_value(&envelope)?;
+            let failure = ConsumedContractDecodeFailure::new(
+                self.stream.clone(),
+                self.topic.clone(),
+                connector_metadata,
+                raw_payload,
+                ContractDecodeFailureKind::SchemaValidation,
+            )?
+            .with_candidate_envelope_identity(
+                envelope.id(),
+                envelope.tenant_id(),
+                envelope.event_type().to_string(),
+                candidate_payload,
+            );
             return Ok(Some(PersistentContractDelivery::DecodeFailure(Box::new(
-                ConsumedContractDecodeFailure::new(
-                    self.stream.clone(),
-                    self.topic.clone(),
-                    connector_metadata,
-                    raw_payload,
-                    ContractDecodeFailureKind::SchemaValidation,
-                )?,
+                failure,
             ))));
         }
 
