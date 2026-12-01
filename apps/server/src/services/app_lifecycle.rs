@@ -989,7 +989,7 @@ impl Default for InstallerJobTaskRegistry {
 }
 
 impl InstallerJobTaskRegistry {
-    fn spawn<F>(&self, task: F) -> bool
+    fn spawn<F>(&self, stop: &StopHandle, task: F) -> bool
     where
         F: Future<Output = ()> + Send + 'static,
     {
@@ -997,7 +997,7 @@ impl InstallerJobTaskRegistry {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.closed {
+        if state.closed || stop.is_stopping() {
             return false;
         }
 
@@ -1007,6 +1007,11 @@ impl InstallerJobTaskRegistry {
             if !observe_installer_job_task_result(result) {
                 state.failed = true;
             }
+        }
+        // Reaping may take time. Check the terminal host signal again at
+        // admission, while holding the same mutex used by the drain.
+        if stop.is_stopping() {
+            return false;
         }
         let _abort_handle = state.tasks.spawn(task);
         true
@@ -1092,15 +1097,16 @@ fn observe_installer_job_task_result(result: std::result::Result<(), JoinError>)
 
 /// Register an HTTP installer job in the runtime-owned JoinSet.
 ///
-/// The registry's close operation is serialized with task admission, so a
-/// request racing shutdown is either included in the drain or rejected.
+/// The registry checks the host stop signal under its admission mutex, even
+/// before shutdown reaches the installer drain. A task admitted before stop
+/// remains owned by the registry and is included in the drain.
 pub(crate) fn spawn_installer_job_task<F>(ctx: &ServerRuntimeContext, task: F) -> bool
 where
     F: Future<Output = ()> + Send + 'static,
 {
     let registry =
         ctx.shared_get_or_insert_with(|| std::sync::Arc::new(InstallerJobTaskRegistry::default()));
-    registry.spawn(task)
+    registry.spawn(&StopHandle::ensure(ctx), task)
 }
 
 /// Close installer-job admission and join all accepted tasks before the event
@@ -3928,11 +3934,12 @@ mod installer_job_task_registry_tests {
         }
 
         let registry = InstallerJobTaskRegistry::default();
+        let (stop, _receiver) = super::StopHandle::new();
         let dropped = Arc::new(AtomicBool::new(false));
         let task_dropped = Arc::clone(&dropped);
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
 
-        assert!(registry.spawn(async move {
+        assert!(registry.spawn(&stop, async move {
             let _drop_flag = DropFlag(task_dropped);
             let _ = started_tx.send(());
             std::future::pending::<()>().await;
@@ -3950,7 +3957,7 @@ mod installer_job_task_registry_tests {
             dropped.load(Ordering::SeqCst),
             "aborting the timed-out JoinSet must drop the in-flight task"
         );
-        assert!(!registry.spawn(async {}), "drained registry stays closed");
+        assert!(!registry.spawn(&stop, async {}), "drained registry stays closed");
     }
 }
 

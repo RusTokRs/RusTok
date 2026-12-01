@@ -2253,7 +2253,13 @@ preflight`, `install apply`, `install status`, and `seed apply`; apply uses
   `running` INSERT before releasing its process-local slot; a missing row is
   harmless and a different job/session/submission or terminal status is never
   overwritten. This is best-effort when storage is unavailable and never
-  relabels a job after the installer executor has been entered. If shutdown is detected after durable claim
+  relabels a job after the installer executor has been entered. The runtime
+  task registry also checks the terminal stop signal under its admission
+  mutex, before spawning or creating a durable claim, even when the installer
+  drain has not yet started. A rejected request releases its local reservation
+  and receives the existing 503 response. Previously admitted jobs remain
+  owned by the drain. Focused regression sources are unrun.
+  If shutdown is detected after durable claim
   creation but before executor entry, the background owner transitions that
   unstarted job to `failed` and releases the slot, instead of beginning new
   installer side effects. A stop racing after the executor's final admission

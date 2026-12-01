@@ -1407,7 +1407,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn installer_shutdown_after_claim_marks_unstarted_job_failed() {
+    async fn installer_shutdown_after_admission_marks_unstarted_job_failed() {
         use crate::common::settings::RustokSettings;
         use std::time::Duration;
 
@@ -1416,9 +1416,6 @@ mod tests {
         let persistence = InstallerPersistenceService::new(db);
         let job_id = Uuid::new_v4();
         assert!(ctx.shared_insert_if_absent(ActiveInstallerJobHandle(job_id)));
-        crate::services::app_lifecycle::StopHandle::ensure(&ctx)
-            .stop()
-            .await;
         let (ran_tx, mut ran_rx) = tokio::sync::mpsc::channel(1);
         let ready = spawn_persisted_installer_job(
             ctx.clone(),
@@ -1430,6 +1427,11 @@ mod tests {
             },
         )
         .expect("runtime accepts installer job task");
+        // On this current-thread test runtime, spawn has not polled the
+        // admitted task yet. stop() publishes true before its first yield.
+        crate::services::app_lifecycle::StopHandle::ensure(&ctx)
+            .stop()
+            .await;
         ready.await.expect("claim reply").expect("claim persisted");
         tokio::time::timeout(Duration::from_secs(2), async {
             while ctx.shared_contains::<ActiveInstallerJobHandle>() {
@@ -1445,6 +1447,43 @@ mod tests {
             .expect("job");
         assert_eq!(job.status, "failed");
         assert!(ran_rx.try_recv().is_err(), "installer work must not start");
+    }
+
+    #[tokio::test]
+    async fn installer_admission_rejects_stopped_host_before_creating_durable_claim() {
+        use crate::common::settings::RustokSettings;
+
+        for initialize_registry in [false, true] {
+            let db = installer_job_test_db().await;
+            let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+            let persistence = InstallerPersistenceService::new(db);
+            if initialize_registry {
+                assert!(crate::services::app_lifecycle::spawn_installer_job_task(
+                    &ctx,
+                    async {},
+                ));
+            }
+            let job_id = Uuid::new_v4();
+            assert!(ctx.shared_insert_if_absent(ActiveInstallerJobHandle(job_id)));
+            crate::services::app_lifecycle::StopHandle::ensure(&ctx)
+                .stop()
+                .await;
+
+            let ready = spawn_persisted_installer_job(
+                ctx.clone(),
+                persistence.clone(),
+                job_id,
+                Utc::now(),
+                async { panic!("rejected installer must not execute") },
+            );
+            assert!(ready.is_none(), "stop must fence admission before the drain");
+            assert!(!ctx.shared_contains::<ActiveInstallerJobHandle>());
+            assert!(
+                persistence.get_http_job(job_id).await.expect("lookup").is_none(),
+                "rejected installer must not create a durable claim"
+            );
+            assert!(crate::services::app_lifecycle::drain_installer_job_tasks(&ctx).await);
+        }
     }
 
     #[tokio::test]
