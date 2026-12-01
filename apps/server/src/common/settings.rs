@@ -2788,6 +2788,24 @@ mod tests {
     }
 
     #[test]
+    fn http_serving_predicate_excludes_non_serving_host_modes() {
+        for (host_mode, expected) in [
+            (RuntimeHostMode::Full, true),
+            (RuntimeHostMode::Api, true),
+            (RuntimeHostMode::AdminSsr, true),
+            (RuntimeHostMode::StorefrontSsr, true),
+            (RuntimeHostMode::Worker, false),
+            (RuntimeHostMode::RegistryOnly, false),
+        ] {
+            let settings = RuntimeSettings {
+                host_mode,
+                ..RuntimeSettings::default()
+            };
+            assert_eq!(settings.serves_http(), expected, "{host_mode:?}");
+        }
+    }
+
+    #[test]
     fn parses_worker_runtime_host_mode() {
         let _guard = env_lock().lock().expect("env lock poisoned");
         let _env_guard = EnvVarGuard::clear(EVENT_TRANSPORT_ENV);

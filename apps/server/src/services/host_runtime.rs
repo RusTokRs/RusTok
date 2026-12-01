@@ -38,8 +38,10 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-    if ctx.shared_contains::<SharedHostRuntimeContext>() {
-        return Ok(());
+    if ctx.settings().runtime.is_registry_only() {
+        return Err(Error::BadRequest(
+            "Registry-only host does not compose a host capability snapshot".to_string(),
+        ));
     }
 
     let stop = crate::services::app_lifecycle::StopHandle::ensure(ctx);
@@ -47,6 +49,9 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
         return Err(Error::Message(
             "server shutdown started before host capability composition".to_string(),
         ));
+    }
+    if ctx.shared_contains::<SharedHostRuntimeContext>() {
+        return Ok(());
     }
 
     let registry = ctx.shared_get::<ModuleRegistry>().ok_or_else(|| {
@@ -242,6 +247,8 @@ mod tests {
             initialize_serving_runtime_services(&ctx)
                 .expect("non-serving host must skip GraphQL sidecars");
 
+            assert!(crate::services::graphql_schema::init_graphql_schema(&ctx).is_err());
+            assert!(!ctx.shared_contains::<crate::graphql::SharedGraphqlSchema>());
             assert!(!ctx.shared_contains::<StopHandle>());
             assert!(!ctx.shared_contains::<SharedFieldDefinitionCache>());
             assert!(!ctx.shared_contains::<FieldDefinitionCacheInvalidationHandle>());

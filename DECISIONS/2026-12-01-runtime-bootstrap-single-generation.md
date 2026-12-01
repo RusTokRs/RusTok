@@ -33,11 +33,11 @@ providers in the internal runtime operation before provider-dependent
 composition. Finalize the Profiles public-image port before any consumer
 captures the extension registry; GraphQL reads that published identity.
 Readiness rejects observed incomplete or failed generation state.
-Registry-only hosts do not compose a GraphQL schema or start schema-owned
-Flex cache workers. Schema absence is explicit in the application bootstrap
-result, and the schema initializer rejects this mode before side effects.
-Serving routers require the composed schema. The shared worker inventory
-marks Flex cache reconciliation non-required in registry-only mode.
+Registry-only hosts do not compose a host capability snapshot or GraphQL
+schema. Worker hosts compose the shared capability snapshot but do not
+compose GraphQL or GraphQL-owned cache workers. Serving routers require the
+composed schema. The shared worker inventory marks Flex cache reconciliation
+required only for HTTP-serving modes.
 
 ## Sources of truth and ownership
 
@@ -108,7 +108,8 @@ and cannot undo existing durable initialization effects.
 
 Focused regressions for phase replay, cancellation, independent contexts,
 and real registry-only repeated bootstrap preserving extension identity
-and proving schema/cache-worker absence, common deployment selection ordering and Profiles provider
+and proving schema/capability/cache-worker absence, plus worker-host provider
+snapshot publication without GraphQL or serving-only cache workers, common deployment selection ordering and Profiles provider
 registration before host snapshots, mismatched effective settings rejection,
 and stable raw snapshot/typed settings identity across clones. Scoped build, tests and ADR
 verification remain pending.
