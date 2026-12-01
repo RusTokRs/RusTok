@@ -421,7 +421,9 @@ async fn collect_readiness(
                         "storage",
                         DependencyCriticality::NonCritical,
                         "dependency",
-                        move || async move { check_storage_backend(&ctx).await },
+                        move || async move {
+                            crate::services::storage_health_probe::check_storage_backend(&ctx).await
+                        },
                     )
                     .await;
                     (false, check)
@@ -658,19 +660,6 @@ fn resolve_modules_health_status(any_unhealthy: bool, any_degraded: bool) -> &'s
     } else {
         "ok"
     }
-}
-
-#[cfg(feature = "mod-media")]
-async fn check_storage_backend(ctx: &ServerRuntimeContext) -> std::result::Result<(), String> {
-    use rustok_storage::StorageRuntime;
-
-    let Some(storage) = ctx.shared_get::<StorageRuntime>() else {
-        return Err("storage runtime is not configured".to_string());
-    };
-
-    let result = crate::services::storage_health_probe::probe_storage_backend(ctx, &storage).await;
-    rustok_telemetry::metrics::update_storage_health(storage.kind.as_str(), result.is_ok());
-    result
 }
 
 async fn check_database(db: &DatabaseConnection) -> std::result::Result<(), String> {

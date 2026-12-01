@@ -588,7 +588,12 @@ Local documentation for the main RusToK backend host application. This file capt
   Its non-nil object identity and operation lock are scoped to the
   `ServerRuntimeContext`, so concurrent probes cannot overwrite or delete
   each other's staging object; ambiguous writes are cleaned up and retried
-  through the same stable key.
+  through the same stable key. Both health transports resolve storage from
+  the live runtime and use the same probe result and metric update. In the
+  media-enabled profile, missing storage is degraded, never healthy; an
+  unhealthy database still takes precedence in the GraphQL aggregate.
+  A GraphQL regression covers missing storage and later runtime registration
+  against the same schema; it has not been executed.
 - Server build code generation watches optional module manifests and both
   fallback GraphQL entrypoint paths even before those files exist, so adding
   a package manifest or GraphQL entrypoint cannot leave generated wiring stale

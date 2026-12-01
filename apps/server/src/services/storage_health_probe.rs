@@ -43,6 +43,19 @@ fn storage_health_probe_key(
     .map_err(|_| "storage health probe could not be constructed".to_string())
 }
 
+/// Resolve the live storage capability from the runtime for both health transports.
+#[cfg(feature = "mod-media")]
+pub(crate) async fn check_storage_backend(
+    ctx: &ServerRuntimeContext,
+) -> std::result::Result<(), String> {
+    let Some(storage) = ctx.shared_get::<StorageRuntime>() else {
+        return Err("storage runtime is not configured".to_string());
+    };
+    let result = probe_storage_backend(ctx, &storage).await;
+    rustok_telemetry::metrics::update_storage_health(storage.kind.as_str(), result.is_ok());
+    result
+}
+
 /// Probe the configured object store with one stable, runtime-owned staging key.
 ///
 /// The lock is shared by cloned runtime contexts and by HTTP/GraphQL health
