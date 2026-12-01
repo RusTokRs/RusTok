@@ -172,6 +172,32 @@ pub async fn admit<T: Serialize>(
         .await
         .map_err(database_error)?;
     let txn = database.begin().await.map_err(database_error)?;
+    // Reserve the receipt writer before reading time. Never wait for a
+    // reverse-order relation lock or upgrade a stale SQLite read snapshot.
+    match txn.get_database_backend() {
+        DbBackend::Postgres => {
+            txn.execute_unprepared(
+                "LOCK TABLE owner_operation_receipts IN ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await
+            .map_err(database_error)?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await
+                .map_err(database_error)?;
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared(
+                "UPDATE owner_operation_receipts SET lease_token = lease_token WHERE 1 = 0",
+            )
+            .await
+            .map_err(database_error)?;
+        }
+        _ => {
+            return Err(database_error(DbErr::Custom(
+                "unsupported receipt database backend".into(),
+            )));
+        }
+    }
     let now = crate::database_now(&txn)
         .await
         .map_err(database_error)?
@@ -1143,10 +1169,10 @@ async fn find(
 
 fn validate_identity(value: &str, field: &'static str) -> Result<String, PortError> {
     let value = value.trim();
-    if value.is_empty() || value.len() > MAX_IDENTITY_LENGTH {
+    if value.contains('\0') || value.is_empty() || value.len() > MAX_IDENTITY_LENGTH {
         return Err(PortError::validation(
             "outbox.operation_receipt_identity_invalid",
-            format!("{field} must contain 1 to {MAX_IDENTITY_LENGTH} bytes"),
+            format!("{field} must contain 1 to {MAX_IDENTITY_LENGTH} bytes without NUL"),
         ));
     }
     Ok(value.to_string())
@@ -1263,6 +1289,30 @@ mod tests {
             .await
             .unwrap();
         verify_readable_schema(&database).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn receipt_identity_rejects_nul_before_database_access() {
+        let database = Database::connect("sqlite::memory:").await.unwrap();
+        for (owner, key, operation) in [
+            ("owner\0", "key", "write"),
+            ("owner", "key\0", "write"),
+            ("owner", "key", "write\0"),
+        ] {
+            let result = admit(
+                &database,
+                OwnerOperationScope::Platform,
+                owner,
+                key,
+                operation,
+                &serde_json::json!({}),
+            )
+            .await;
+            assert!(matches!(
+                result,
+                Err(error) if error.code == "outbox.operation_receipt_identity_invalid"
+            ));
+        }
     }
 
     #[test]

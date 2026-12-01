@@ -2000,6 +2000,67 @@ async fn postgres_late_owner_and_consumer_admission_reject_table_contention() ->
         txn.rollback().await?;
     }
 
+    // Initial receipt admission may read through SHARE, but must not
+    // wait for its later write mode while holding a temporal read fence.
+    let blocker = db.begin().await?;
+    blocker
+        .execute_unprepared("LOCK TABLE owner_operation_receipts IN SHARE MODE")
+        .await?;
+    let request = serde_json::json!({"fresh": true});
+    let denied = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        idempotency::admit(
+            &second,
+            OwnerOperationScope::Platform,
+            "owner",
+            "fresh-table-fence",
+            "write",
+            &request,
+        ),
+    )
+    .await;
+    blocker.rollback().await?;
+    assert!(
+        denied
+            .expect("fresh receipt admission must not wait on a table fence")
+            .is_err()
+    );
+    assert!(matches!(
+        idempotency::admit(
+            &second,
+            OwnerOperationScope::Platform,
+            "owner",
+            "fresh-table-fence",
+            "write",
+            &request,
+        )
+        .await,
+        Ok(Admission::Run(_))
+    ));
+
+    // A new registration must fail without waiting while the temporal
+    // relation is fenced. Exact registration replay does not sample time.
+    let blocker = db.begin().await?;
+    blocker
+        .execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS EXCLUSIVE MODE")
+        .await?;
+    let second_consumer = OutboxConsumer::new(second.clone());
+    let event_types = [event.event_type.clone()];
+    let denied = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        second_consumer.register_required_event_types("consumer.fresh-fence", &event_types),
+    )
+    .await;
+    blocker.rollback().await?;
+    assert!(
+        denied
+            .expect("consumer registration must not wait on temporal relation")
+            .is_err()
+    );
+    second_consumer
+        .register_required_event_types("consumer.fresh-fence", &event_types)
+        .await?;
+
     let txn = second.begin().await?;
     idempotency::lock_current(&txn, lease).await.unwrap();
     assert!(

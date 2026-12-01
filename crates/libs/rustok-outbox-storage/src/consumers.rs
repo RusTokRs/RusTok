@@ -119,6 +119,14 @@ impl OutboxConsumer {
             if expected.contains_key(&event_type) {
                 continue;
             }
+            // A new subscription needs the clock under the registry fence.
+            // Never wait behind temporal DDL while holding that fence.
+            if txn.get_database_backend() == DatabaseBackend::Postgres {
+                txn.execute_unprepared(
+                    "LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT",
+                )
+                .await?;
+            }
             let created_at = crate::database_now(&txn).await?;
             let affected = subscription::Entity::insert(subscription::ActiveModel {
                 event_type: Set(event_type.clone()),

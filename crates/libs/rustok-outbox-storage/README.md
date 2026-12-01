@@ -48,6 +48,13 @@ Owner-operation receipts now enforce a strict five-minute half-open live
 interval. A matching token cannot renew, lock, finalize or release an expired
 receipt. Sample SQL time after acquiring the receipt write lock, recheck
 expiry on reclaim and restamp fresh admission after unique-index contention.
+Fresh admission reserves the receipt write relation and then the temporal
+read relation with NOWAIT on PostgreSQL; SQLite reserves the writer before
+sampling time. New consumer registrations reserve the temporal read relation
+with NOWAIT under the registry fence. Exact registration replay needs no
+clock sample. Receipt identity strings reject NUL before any SQL. PostgreSQL
+contention and SQLite input-validation regression sources cover these paths;
+runtime verification remains pending.
 Completion and failure use a transaction or an owner-transaction savepoint;
 owner errors require rollback of the entire owner transaction. Expired release
 preserves the request fingerprint for exact-request reclamation. Owners must

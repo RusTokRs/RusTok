@@ -99,9 +99,12 @@ impl RelayConfig {
         // `claimed_by` is capped at 128 bytes and also carries a per-claim
         // fencing nonce (`{worker_id}:{uuid}`), so the worker id itself must
         // leave room for it.
-        if self.worker_id.trim().is_empty() || self.worker_id.len() > 64 {
+        if self.worker_id.contains('\0')
+            || self.worker_id.trim().is_empty()
+            || self.worker_id.len() > 64
+        {
             return Err(Error::Validation(
-                "outbox relay worker_id must contain 1 to 64 bytes".to_string(),
+                "outbox relay worker_id must contain 1 to 64 bytes without NUL".to_string(),
             ));
         }
         if self.backoff_base < Duration::from_millis(1) {
@@ -694,6 +697,7 @@ impl OutboxRelay {
     fn validate_config(&self) -> Result<()> {
         self.config.validate()?;
         if self.delivery_route.is_empty()
+            || self.delivery_route.contains('\0')
             || self.delivery_route.len() > 128
             || self.delivery_route.trim() != self.delivery_route
             || (self.broker_only_recovery.is_some() && self.delivery_route == "unclassified")
@@ -2515,6 +2519,18 @@ mod tests {
         assert!(relay.validate_config().is_ok());
     }
 
+    #[test]
+    fn relay_worker_identity_rejects_nul() {
+        assert!(matches!(
+            RelayConfig {
+                worker_id: "relay\0worker".into(),
+                ..RelayConfig::default()
+            }
+            .validate(),
+            Err(Error::Validation(_))
+        ));
+    }
+
     #[tokio::test]
     async fn invalid_delivery_route_is_rejected_before_claiming_events() {
         let db = database().await;
@@ -2531,7 +2547,12 @@ mod tests {
             .await
             .unwrap();
 
-        for route in [String::new(), " padded ".into(), "x".repeat(129)] {
+        for route in [
+            String::new(),
+            " padded ".into(),
+            "x".repeat(129),
+            "route\0key".into(),
+        ] {
             let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
                 .with_delivery_route(route);
             assert!(matches!(

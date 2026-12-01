@@ -120,7 +120,8 @@ environment variables over the `RelayConfig` defaults:
 - `claim_ttl` defines when a stuck claim can be reclaimed by a later iteration.
   Each claim pass fences its rows with a unique `{worker_id}:{uuid}` owner
   value, so two relays sharing a configured `worker_id` cannot complete each
-  other's claims.
+  other's claims. Worker IDs and delivery route keys reject embedded NUL
+  before claim admission, consistently across PostgreSQL and SQLite.
 - Dispatch concurrency is bounded by `RelayConfig.max_concurrency`. A queued
   claim is refreshed by a conditional pending/token/timestamp update before
   dispatch. A reclaimed or terminal row cannot reach the target through the
