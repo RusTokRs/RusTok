@@ -82,6 +82,7 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     let host = attach_commerce_provider_registries(host, ctx)?;
     let host = host.with_shared_value(marketplace_catalog);
     let host = attach_storage_runtime(host, ctx);
+    let host = attach_cache_runtime(host, ctx);
 
     #[cfg(all(feature = "mod-forum", feature = "mod-media"))]
     let host = attach_forum_media_asset_read_provider(host, ctx);
@@ -185,6 +186,24 @@ fn attach_storage_runtime(
         host.with_shared_value(storage)
     } else {
         host
+    }
+}
+
+fn attach_cache_runtime(host: HostRuntimeContext, ctx: &ServerRuntimeContext) -> HostRuntimeContext {
+    if !ctx.settings().runtime.serves_http() {
+        return host;
+    }
+    let service = crate::services::cache_runtime::ensure_cache_service(ctx);
+    let host = host.with_shared_value(service.clone());
+    match crate::common::settings::resolve_environment_name() {
+        Ok(environment) => host.with_shared_value(rustok_cache::CacheRuntime {
+            service,
+            environment,
+        }),
+        Err(error) => {
+            tracing::warn!(%error, "Skipping host cache namespace for module reads");
+            host
+        }
     }
 }
 

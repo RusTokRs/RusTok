@@ -41,6 +41,7 @@ pub(super) fn render(
             .replace("__ENTITY__", &entity_type)
             .replace("__PUBLIC_SEARCH_ROUTE__", &search_route)
             .replace("__STOREFRONT_ROUTE_SEGMENT__", &format!("{:?}", options.mounts_record_storefront().then(|| options.kebab_name())))
+            .replace("__PUBLIC_CACHE_ENABLED__", if options.with_public_cache { "true" } else { "false" })
             .replace("__TABLE__", &table)
             .replace("__TRANSLATIONS__", &translations)
             .replace("__MIGRATION__", &migration)

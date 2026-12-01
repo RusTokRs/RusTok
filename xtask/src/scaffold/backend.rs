@@ -695,6 +695,7 @@ mod tests {
             with_db: false,
             entity: None,
             admin_resource: None,
+            with_public_cache: false,
             ui: ScaffoldUi::None,
             dry_run: true,
             skip_server_wire: false,

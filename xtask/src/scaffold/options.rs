@@ -60,6 +60,7 @@ pub struct ScaffoldOptions {
     pub with_db: bool,
     pub entity: Option<String>,
     pub admin_resource: Option<String>,
+    pub with_public_cache: bool,
     pub ui: ScaffoldUi,
     pub dry_run: bool,
     pub skip_server_wire: bool,
@@ -92,6 +93,7 @@ fn validate_scaffold_arguments(args: &[String]) -> Result<()> {
                 | "--skip-validate"
                 | "--no-db"
                 | "--with-db"
+                | "--with-public-cache"
                 | "--no-ui"
                 | "--with-ui"
         );
@@ -271,6 +273,11 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
         ui != ScaffoldUi::Dual || entity.is_none() || skip_server_wire || admin_resource.is_some(),
         "A persisted dual workspace requires --admin-resource for its admin surface"
     );
+    let with_public_cache = args.iter().any(|arg| arg == "--with-public-cache");
+    anyhow::ensure!(
+        !with_public_cache || (ui.has_storefront() && entity.is_some() && !skip_server_wire),
+        "--with-public-cache requires a mounted storefront and --with-db --entity <name>"
+    );
 
     Ok(Some(ScaffoldOptions {
         profile,
@@ -281,6 +288,7 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
         with_db,
         entity,
         admin_resource,
+        with_public_cache,
         ui,
         dry_run,
         skip_server_wire,
@@ -333,6 +341,7 @@ pub fn print_scaffold_usage() {
     println!("  --category <cat>         Marketplace category (default: 'collaboration')");
     println!("  --no-db                  No storage schema (default)");
     println!("  --with-db --entity <name>  Generate a tenant-owned record with localized titles");
+    println!("  --with-public-cache      Enable the platform cache for generated storefront details");
     println!(
         "  --admin-resource <Variant>  Generate authenticated admin GraphQL operations for that platform permission resource"
     );

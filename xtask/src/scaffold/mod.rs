@@ -273,6 +273,10 @@ fn scaffold_in_workspace(
             "--with-db requires an actual owner schema and migration contract. Supply --entity for the localized record contract"
         );
     }
+    anyhow::ensure!(
+        !options.with_public_cache || options.mounts_record_storefront(),
+        "--with-public-cache requires a mounted storefront and --with-db --entity <name>"
+    );
     // Cargo package generation is independent of host registration.
     if options.ui != ScaffoldUi::None {
         if options.has_record_admin() {
@@ -417,6 +421,7 @@ mod tests {
             with_db: false,
             entity: None,
             admin_resource: None,
+            with_public_cache: false,
             ui: ScaffoldUi::None,
             dry_run: true,
             skip_server_wire: false,

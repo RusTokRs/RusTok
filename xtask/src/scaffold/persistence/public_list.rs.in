@@ -4,6 +4,7 @@ use rustok_api::{
     HostRuntimeContext, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
     SharedStaticModuleSettingsReader, TenantContext,
 };
+use rustok_cache::CacheRuntime;
 use rustok_channel_ports::{
     CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
     ReadChannelPublicModule,
@@ -21,16 +22,19 @@ use rustok_search::{
 };
 use uuid::Uuid;
 
-use super::{repository, resolve_public_discovery};
+use super::{queries::read_published, resolve_public_discovery};
+use crate::integrations::cache::PublicRecordCache;
 use crate::RecordError;
 
 const MODULE: &str = "__SLUG__";
+const USE_HOST_CACHE: bool = __PUBLIC_CACHE_ENABLED__;
 
 pub struct PublicRecordReader {
     runtime: HostRuntimeContext,
     settings: SharedStaticModuleSettingsReader,
     channel: Option<Arc<dyn ChannelPublicModuleReadPort>>,
     index: Option<SharedIndexQueryRuntime>,
+    cache_runtime: Option<CacheRuntime>,
 }
 
 impl PublicRecordReader {
@@ -43,6 +47,7 @@ impl PublicRecordReader {
             settings,
             channel: runtime.shared_get(),
             index: runtime.shared_get(),
+            cache_runtime: if USE_HOST_CACHE { runtime.shared_get() } else { None },
         }
     }
 
@@ -130,13 +135,17 @@ impl PublicRecordReader {
         if id.is_nil() || !self.available(tenant, request).await? {
             return Ok(None);
         }
-        match repository::load(
+        let cache = match &self.cache_runtime {
+            Some(runtime) => PublicRecordCache::from_runtime(runtime).await,
+            None => None,
+        };
+        match read_published(
             self.runtime.db(),
+            cache.as_ref(),
             tenant.id,
             id,
             &request.locale,
             None,
-            true,
         )
         .await
         {
