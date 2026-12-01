@@ -15,7 +15,7 @@ fn source(relative: &str) -> String {
 }
 
 #[test]
-fn rbac_integrity_migration_is_registered_once_through_auth_module() {
+fn rbac_integrity_migration_is_registered_once_through_rbac_module() {
     let root = repo_root();
     let registry = source("crates/modules/rustok-rbac/src/lib.rs");
     let migration = source(
@@ -23,10 +23,10 @@ fn rbac_integrity_migration_is_registered_once_through_auth_module() {
     );
 
     assert!(registry.contains("mod m20260714_900001_enforce_rbac_relation_tenant_integrity;"));
-    assert!(
-        registry.contains(
-            "Box::new(m20260714_900001_enforce_rbac_relation_tenant_integrity::Migration)"
-        )
+    let module = source("crates/modules/rustok-rbac/src/module.rs");
+    assert_eq!(
+        module.matches("Box::new(crate::m20260714_900001_enforce_rbac_relation_tenant_integrity::Migration)").count(),
+        1
     );
     assert!(!root
         .join(
@@ -49,15 +49,17 @@ fn rbac_integrity_migration_is_registered_once_through_auth_module() {
 }
 
 #[test]
-fn durable_rbac_generation_migration_is_registered_once_through_auth_module() {
+fn durable_rbac_generation_migration_is_registered_once_through_rbac_module() {
     let root = repo_root();
     let registry = source("crates/modules/rustok-rbac/src/lib.rs");
     let migration =
         source("crates/modules/rustok-rbac/src/m20260714_900002_create_rbac_invalidation_state.rs");
 
     assert!(registry.contains("mod m20260714_900002_create_rbac_invalidation_state;"));
-    assert!(
-        registry.contains("Box::new(m20260714_900002_create_rbac_invalidation_state::Migration)")
+    let module = source("crates/modules/rustok-rbac/src/module.rs");
+    assert_eq!(
+        module.matches("Box::new(crate::m20260714_900002_create_rbac_invalidation_state::Migration)").count(),
+        1
     );
     assert!(!root
         .join(
