@@ -9,7 +9,7 @@ use crate::auth::{
     AuthConfig, decode_password_reset_token, encode_password_reset_token, hash_password_async,
     mask_auth_lookup_timing, password_reset_credential_matches, validate_password_policy,
 };
-use crate::models::{auth_email_change_requests, users};
+use crate::models::users;
 use crate::services::email::{
     PASSWORD_RESET_TOKEN_TTL_SECS, email_service_from_ctx, password_reset_url,
     spawn_password_reset_email,
@@ -149,12 +149,9 @@ impl AuthLifecycleService {
             )
             .await
             .map_err(AuthLifecycleError::from)?;
-        auth_email_change_requests::Entity::delete_many()
-            .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
-            .filter(auth_email_change_requests::Column::UserId.eq(user.id))
-            .exec(&tx)
-            .await
-            .map_err(AuthLifecycleError::from)?;
+        crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
+            &tx, tenant_id, user.id,
+        ).await?;
 
         // A successful reset proves mailbox control: clear any brute-force
         // lockout so the legitimate owner is not kept out afterwards.

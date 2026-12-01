@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use crate::auth::{AuthConfig, hash_password_async};
 use crate::models::{
-    auth_email_change_requests, auth_invite_consumptions, auth_invites, oauth_apps, oauth_tokens,
+    auth_invite_consumptions, auth_invites, oauth_apps, oauth_tokens,
     users,
 };
 use crate::services::auth_invite::{
@@ -1402,12 +1402,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // credentials in the same transaction as the identity change.
             if password_changed || status_disables_user || email_changed {
                 revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
-                auth_email_change_requests::Entity::delete_many()
-                    .filter(auth_email_change_requests::Column::TenantId.eq(context.tenant_id))
-                    .filter(auth_email_change_requests::Column::UserId.eq(user.id))
-                    .exec(&tx)
-                    .await
-                    .map_err(super::internal_admin_error)?;
+                crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
+                    &tx, context.tenant_id, user.id,
+                ).await.map_err(super::internal_admin_error)?;
             }
             if let (Some(locale), Some(values)) = (
                 prepared.locale.as_deref(),
@@ -1593,12 +1590,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 .await
                 .map_err(super::internal_admin_error)?;
             revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
-            auth_email_change_requests::Entity::delete_many()
-                .filter(auth_email_change_requests::Column::TenantId.eq(context.tenant_id))
-                .filter(auth_email_change_requests::Column::UserId.eq(user.id))
-                .exec(&tx)
-                .await
-                .map_err(super::internal_admin_error)?;
+            crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
+                &tx, context.tenant_id, user.id,
+            ).await.map_err(super::internal_admin_error)?;
             let durable_generation = match reserve_rbac_invalidation_generation(&tx).await {
                 Ok(generation) => generation,
                 Err(crate::error::Error::Database(error)) => {

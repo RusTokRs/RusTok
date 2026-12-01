@@ -1,8 +1,8 @@
 use chrono::{Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set, TransactionTrait,
-    sea_query::Expr,
+    DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set, Statement, TransactionTrait,
+    sea_query::{Expr, LockBehavior, LockType},
 };
 use uuid::Uuid;
 
@@ -163,6 +163,7 @@ impl AuthLifecycleService {
         reclaim_stale_mailbox_reservation(db, tenant_id, user_id, new_email).await?;
 
         let tx = db.begin().await.map_err(AuthLifecycleError::from)?;
+        require_email_change_visibility(&tx).await?;
         let locked_user = Self::lock_user_for_mutation(&tx, tenant_id, user_id)
             .await
             .map_err(AuthLifecycleError::from)?
@@ -208,12 +209,7 @@ impl AuthLifecycleService {
         // Replace only this user's previous challenge. The retention worker
         // owns broad expiry cleanup; the unique tenant/email index still
         // serializes concurrent issuance for the same address.
-        AuthEmailChangeRequests::delete_many()
-            .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
-            .filter(auth_email_change_requests::Column::UserId.eq(user_id))
-            .exec(&tx)
-            .await
-            .map_err(AuthLifecycleError::from)?;
+        delete_user_email_change_requests_in_tx(&tx, tenant_id, user_id).await?;
 
         // Cleanup and uniqueness checks can wait on other transactions. Start
         // the challenge lifetime only after those waits, and recheck the
@@ -280,9 +276,9 @@ impl AuthLifecycleService {
         let db = ctx.db();
         let observed_at = rustok_auth::application_clock::admit_now(db).await?;
 
-        // Read only the owner ID before opening the transaction. Every
-        // mutation then locks user first and challenge second, matching the
-        // request path's lock order and avoiding a user/challenge deadlock.
+        // Read only the owner identity before opening the transaction.
+        // Both issuance and confirmation lock user, optional proving session,
+        // then the exact challenge. Late bulk credential locks are NOWAIT.
         let observed_request = AuthEmailChangeRequests::find()
             .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
             .filter(auth_email_change_requests::Column::TokenHash.eq(token_hash))
@@ -302,12 +298,25 @@ impl AuthLifecycleService {
         }
 
         let tx = db.begin().await.map_err(AuthLifecycleError::from)?;
+        require_email_change_visibility(&tx).await?;
         let user = Self::lock_user_for_mutation(&tx, tenant_id, observed_request.user_id)
             .await
             .map_err(AuthLifecycleError::from)?
             .ok_or(AuthLifecycleError::InvalidEmailChangeToken)?;
 
-        // Re-evaluate expiry after acquiring the user mutation fence. A
+        let proving_session = if let Some(session_id) = current_session_id {
+            Some(
+                Self::find_current_session_for_password_change_in_tx(
+                    &tx, tenant_id, user.id, session_id,
+                )
+                .await?
+                .ok_or(AuthLifecycleError::SessionExpired)?,
+            )
+        } else {
+            None
+        };
+
+        // Re-evaluate expiry after acquiring the user and proving-session fences. A
         // request that waited behind another mutation must not be accepted
         // using the timestamp captured before that lock wait.
         let confirmation_now = rustok_auth::application_clock::verified_now(&tx).await?;
@@ -327,18 +336,6 @@ impl AuthLifecycleService {
             tx.commit().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::InvalidEmailChangeToken);
         }
-
-        let proving_session = if let Some(session_id) = current_session_id {
-            Some(
-                Self::find_current_session_for_password_change_in_tx(
-                    &tx, tenant_id, user.id, session_id,
-                )
-                .await?
-                .ok_or(AuthLifecycleError::SessionExpired)?,
-            )
-        } else {
-            None
-        };
 
         // Expiry is checked again after all row-lock waits and session
         // validation. The unique tenant/email index decides mailbox ownership
@@ -529,20 +526,26 @@ async fn reclaim_stale_mailbox_reservation(
     };
 
     let tx = db.begin().await.map_err(AuthLifecycleError::from)?;
+    // A hidden owner must not be mistaken for an orphaned reservation.
+    require_email_change_visibility(&tx).await?;
     let owner = AuthLifecycleService::lock_user_for_mutation(&tx, tenant_id, observed.user_id)
         .await
         .map_err(AuthLifecycleError::from)?;
 
     // All issuers and confirmers hold the owner fence before changing a
     // challenge. Retention can only delete it, not modify or replace it.
-    let exact_request = AuthEmailChangeRequests::find_by_id(observed.id)
+    reserve_email_change_writes(&tx).await?;
+    let exact = AuthEmailChangeRequests::find_by_id(observed.id)
         .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
         .filter(auth_email_change_requests::Column::UserId.eq(observed.user_id))
         .filter(auth_email_change_requests::Column::NewEmail.eq(new_email))
-        .filter(auth_email_change_requests::Column::TokenHash.eq(&observed.token_hash))
-        .one(&tx)
-        .await
-        .map_err(AuthLifecycleError::from)?;
+        .filter(auth_email_change_requests::Column::TokenHash.eq(&observed.token_hash));
+    let exact_request = if tx.get_database_backend() == DatabaseBackend::Postgres {
+        exact.lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+            .one(&tx).await?
+    } else {
+        exact.one(&tx).await?
+    };
     if let Some(request) = exact_request {
         let now = rustok_auth::application_clock::verified_now(&tx).await?;
         if request.expires_at.with_timezone(&Utc) <= now
@@ -574,6 +577,50 @@ fn is_canonical_email_change_token(token: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+// The setting rejects policy-filtered reads/writes; it never bypasses RLS.
+async fn require_email_change_visibility(tx: &DatabaseTransaction) -> Result<(), sea_orm::DbErr> {
+    if tx.get_database_backend() == DatabaseBackend::Postgres {
+        tx.execute_unprepared("SET LOCAL row_security = off").await?;
+    }
+    Ok(())
+}
+
+async fn reserve_email_change_writes(tx: &DatabaseTransaction) -> Result<(), sea_orm::DbErr> {
+    match tx.get_database_backend() {
+        DatabaseBackend::Postgres => {
+            require_email_change_visibility(tx).await?;
+            tx.execute_unprepared(
+                "LOCK TABLE auth_email_change_requests IN ROW EXCLUSIVE MODE NOWAIT"
+            ).await?;
+        }
+        DatabaseBackend::Sqlite => {}
+        _ => return Err(sea_orm::DbErr::Custom("unsupported email-change database".into())),
+    }
+    Ok(())
+}
+
+/// Invalidate only the locked user's pending challenges. Retention and
+/// other writers must not cause a late wait while owner fences are held.
+pub(crate) async fn delete_user_email_change_requests_in_tx(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    user_id: Uuid,
+) -> Result<u64, sea_orm::DbErr> {
+    reserve_email_change_writes(tx).await?;
+    if tx.get_database_backend() == DatabaseBackend::Postgres {
+        tx.query_all_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT id FROM auth_email_change_requests
+             WHERE tenant_id = $1 AND user_id = $2 ORDER BY id FOR UPDATE NOWAIT",
+            [tenant_id.into(), user_id.into()],
+        )).await?;
+    }
+    Ok(AuthEmailChangeRequests::delete_many()
+        .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
+        .filter(auth_email_change_requests::Column::UserId.eq(user_id))
+        .exec(tx).await?.rows_affected)
+}
+
 async fn lock_email_change_request(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -591,9 +638,10 @@ async fn lock_email_change_request(
             .filter(auth_email_change_requests::Column::ExpiresAt.gt(now))
     };
 
+    reserve_email_change_writes(tx).await?;
     match tx.get_database_backend() {
-        DatabaseBackend::Postgres | DatabaseBackend::MySql => query()
-            .lock_exclusive()
+        DatabaseBackend::Postgres => query()
+            .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
             .one(tx)
             .await
             .map_err(AuthLifecycleError::from),
@@ -709,6 +757,74 @@ mod tests {
         .insert(db)
         .await
         .expect("insert pending email change");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_AUTH_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_email_change_invalidation_fences_exact_scope() {
+        let db = sea_orm::Database::connect(
+            std::env::var("RUSTOK_AUTH_TEST_DATABASE_URL").unwrap()
+        ).await.unwrap();
+        assert_eq!(db.get_database_backend(), DatabaseBackend::Postgres);
+        let schema = format!("email_change_fence_{}", Uuid::new_v4().simple());
+        let tenant = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let other_user = Uuid::new_v4();
+        let target = Uuid::new_v4();
+        let unrelated = Uuid::new_v4();
+        let foreign = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema};
+             CREATE TABLE {schema}.auth_email_change_requests (
+                 id UUID PRIMARY KEY, tenant_id UUID NOT NULL, user_id UUID NOT NULL);
+             INSERT INTO {schema}.auth_email_change_requests VALUES
+                 ('{target}', '{tenant}', '{user}'),
+                 ('{unrelated}', '{tenant}', '{other_user}'),
+                 ('{foreign}', '{other_tenant}', '{user}')"
+        )).await.unwrap();
+        for lock in [
+            format!("LOCK TABLE {schema}.auth_email_change_requests IN SHARE MODE"),
+            format!("SELECT id FROM {schema}.auth_email_change_requests WHERE id = '{target}' FOR UPDATE"),
+        ] {
+            let holder = db.begin().await.unwrap();
+            holder.execute_unprepared(&lock).await.unwrap();
+            let tx = db.begin().await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            let error = tokio::time::timeout(std::time::Duration::from_secs(3),
+                delete_user_email_change_requests_in_tx(&tx, tenant, user),
+            ).await.expect("late challenge lock must not wait").unwrap_err();
+            assert_eq!(
+                rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                    DatabaseBackend::Postgres, &error),
+                Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable)
+            );
+            tx.rollback().await.unwrap();
+            holder.rollback().await.unwrap();
+        }
+
+        let holder = db.begin().await.unwrap();
+        holder.execute_unprepared(&format!(
+            "SELECT id FROM {schema}.auth_email_change_requests
+             WHERE id IN ('{unrelated}', '{foreign}') FOR UPDATE"
+        )).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        assert_eq!(delete_user_email_change_requests_in_tx(&tx, tenant, user).await.unwrap(), 1);
+        tx.rollback().await.unwrap();
+
+        let tx = db.begin().await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        assert_eq!(delete_user_email_change_requests_in_tx(&tx, tenant, user).await.unwrap(), 1);
+        assert_eq!(delete_user_email_change_requests_in_tx(&tx, tenant, user).await.unwrap(), 0);
+        tx.commit().await.unwrap();
+        holder.rollback().await.unwrap();
+        let row = db.query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            format!("SELECT COUNT(*) AS remaining FROM {schema}.auth_email_change_requests"),
+        )).await.unwrap().unwrap();
+        assert_eq!(row.try_get::<i64>("", "remaining").unwrap(), 2);
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
     }
 
     #[tokio::test]

@@ -15,7 +15,7 @@ use crate::auth::{
     validate_password_policy, verify_password_async,
 };
 use crate::models::{
-    _entities::session_refresh_history, auth_email_change_requests, sessions, users,
+    _entities::session_refresh_history, sessions, users,
 };
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::server_runtime_context::ServerRuntimeContext;
@@ -1763,12 +1763,9 @@ impl AuthLifecycleService {
             )
             .await
             .map_err(AuthLifecycleError::from)?;
-        auth_email_change_requests::Entity::delete_many()
-            .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
-            .filter(auth_email_change_requests::Column::UserId.eq(user_id))
-            .exec(&txn)
-            .await
-            .map_err(AuthLifecycleError::from)?;
+        crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
+            &txn, tenant_id, user_id,
+        ).await?;
         Self::publish_user_event_in_tx(
             ctx,
             &txn,

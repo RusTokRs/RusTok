@@ -384,6 +384,14 @@ RLS admission and dependent writes therefore cannot accidentally run in
 separate autocommit statements. A SQLite regression injects a failure during
 code invalidation after token revocation and verifies explicit rollback,
 then successful retry and idempotence. Source regression unrun.
+Email-change confirmation now locks the user and optional proving session
+before the exact challenge. Issuance, confirmation and reclamation reject
+policy-filtered PostgreSQL reads/writes; challenge writers reserve the DELETE
+relation mode and lock exact rows NOWAIT. Password replacement/reset and
+administrative account changes use the same tenant/user-scoped invalidation
+helper. A busy challenge aborts the owner transaction; unrelated reservations
+are not locked. The PostgreSQL source regression covers relation/row contention,
+rollback, isolation and idempotence; unrun.
 PostgreSQL session revocation and exact/bulk OAuth credential revocation
 set transaction-local `row_security = off` before their scope probes. This
 rejects RLS-filtered statements instead of silently leaving hidden credentials
