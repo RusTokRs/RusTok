@@ -323,3 +323,14 @@ inside the request. Independent standalone extraction without middleware
 markers and protocol-owned endpoints retain their earlier contract. This
 is not a transaction fence; profile fields are admission-time data.
 Source regressions are unrun.
+
+## Native server-function HTTP admission (2026-12-01)
+
+The canonical host native dispatcher reuses REST original-admission
+validation before invoking module server functions that can read AuthContext
+from Leptos request parts. It requires explicit anonymous or authenticated
+middleware evidence, rejects partial context, and never replaces an admitted
+RBAC scope with a fresh one. Anonymous dispatch explicitly masks outer
+scope. This is a pre-dispatch observation, not a transaction fence, and does
+not change independent module routes or document SSR. Source regressions
+are unrun.

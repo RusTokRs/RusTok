@@ -417,6 +417,28 @@ async fn dispatch_embedded_admin_fallback(
     }
 }
 
+/// Enforce the original HTTP admission before exposing request parts to
+/// Leptos. Public functions keep anonymous access, while authenticated
+/// functions retain the middleware's existing task-local RBAC state.
+async fn native_server_fn_authority(
+    axum::extract::State(runtime): axum::extract::State<ServerAuthRuntime>,
+    request: axum::extract::Request,
+    next: axum_middleware::Next,
+) -> Response {
+    let (mut parts, body) = request.into_parts();
+    match crate::extractors::auth::validate_native_http_admission(&mut parts, &runtime).await {
+        Ok(true) => next.run(axum::http::Request::from_parts(parts, body)).await,
+        Ok(false) => crate::services::rbac_request_scope::with_rbac_request_scope(
+            None, next.run(axum::http::Request::from_parts(parts, body)),
+        ).await,
+        Err((status, _)) => rustok_web::HttpError::new(
+            status,
+            "native_request_authority_unavailable",
+            "Native request authority is unavailable",
+        ).into_response(),
+    }
+}
+
 pub fn compose_application_router(
     router: AxumRouter,
     middleware_runtime_ctx: ServerRuntimeContext,
@@ -647,7 +669,10 @@ pub fn compose_application_router(
                     )
                     .await
                 }
-            }),
+            }).layer(axum_middleware::from_fn_with_state(
+                auth_runtime.clone(),
+                native_server_fn_authority,
+            )),
         ),
         runtime
             .deployment_surfaces
@@ -796,6 +821,59 @@ mod tests {
                 .and_then(|value| value.to_str().ok()),
             Some("public, max-age=0, must-revalidate")
         );
+    }
+
+    #[tokio::test]
+    async fn native_dispatch_requires_explicit_coherent_http_admission() {
+        use crate::extractors::auth::HttpUserAdmission;
+        use rustok_api::{AuthContext, AuthContextExtension};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use uuid::Uuid;
+
+        let runtime = ServerAuthRuntime::without_auth(ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(), RustokSettings::default(),
+        ));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let app = AxumRouter::new().route(
+            "/api/fn/test",
+            post({
+                let calls = calls.clone();
+                move || {
+                    let calls = calls.clone();
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        StatusCode::OK
+                    }
+                }
+            }).layer(axum_middleware::from_fn_with_state(
+                runtime, super::native_server_fn_authority,
+            )),
+        );
+        let make_request = || Request::builder().method("POST").uri("/api/fn/test")
+            .body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(make_request()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let mut injected = make_request();
+        injected.extensions_mut().insert(HttpUserAdmission::Anonymous);
+        injected.headers_mut().insert("authorization", "Bearer injected".parse().unwrap());
+        assert_eq!(app.clone().oneshot(injected).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED);
+
+        let mut partial = make_request();
+        partial.extensions_mut().insert(HttpUserAdmission::Anonymous);
+        partial.extensions_mut().insert(AuthContextExtension(AuthContext {
+            tenant_id: Uuid::new_v4(), user_id: Uuid::new_v4(), session_id: Uuid::new_v4(),
+            permissions: vec![], client_id: None, scopes: vec![], grant_type: "direct".into(),
+        }));
+        assert_eq!(app.clone().oneshot(partial).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        let mut anonymous = make_request();
+        anonymous.extensions_mut().insert(HttpUserAdmission::Anonymous);
+        assert_eq!(app.oneshot(anonymous).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

@@ -1778,6 +1778,7 @@ async fn rest_current_user_retains_original_admission_and_rejects_revocation() {
     with_rbac_request_scope(Some(scope.clone()), async {
         let original = resolve_current_user(&mut parts, &runtime).await.unwrap();
         assert_eq!(RbacRequestScope::authenticated(&original, original.access_token_expires_at), scope);
+        assert_eq!(super::validate_native_http_admission(&mut parts, &runtime).await, Ok(true));
         let header = parts.headers.remove(AUTHORIZATION).unwrap();
         assert!(OptionalCurrentUser::from_request_parts(&mut parts, &runtime).await.is_err());
         parts.headers.insert(AUTHORIZATION, "Bearer different".parse().unwrap());
@@ -1788,6 +1789,9 @@ async fn rest_current_user_retains_original_admission_and_rejects_revocation() {
             revoked_at: Set(Some(Utc::now().into())),
             ..Default::default()
         }.update(&db).await.unwrap();
+        // The native guard must also reject the revoked original session,
+        // before any module-owned server function can read the extensions.
+        assert!(super::validate_native_http_admission(&mut parts, &runtime).await.is_err());
         assert!(resolve_current_user(&mut parts, &runtime).await.is_err());
         assert!(crate::services::rbac_request_scope::permissions_for(&tenant.id, &user.id).is_none());
     }).await;

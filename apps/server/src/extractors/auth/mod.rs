@@ -601,6 +601,36 @@ where
     resolve_current_user_from_access_token(&auth_runtime, tenant_id, bearer.token()).await
 }
 
+/// The canonical native server-function route must never use standalone
+/// extractor fallback. Module functions may read AuthContext directly, so
+/// bind and revalidate the original admission before dispatching any of them.
+pub(crate) async fn validate_native_http_admission(
+    parts: &mut Parts,
+    runtime: &ServerAuthRuntime,
+) -> Result<bool, (StatusCode, &'static str)> {
+    use crate::middleware::auth_context::AdmittedHttpRbacScope;
+    use rustok_api::context::{AuthContextExtension, AuthPrincipalContextExtension};
+
+    let unavailable = (StatusCode::SERVICE_UNAVAILABLE, "Request authority is temporarily unavailable");
+    match parts.extensions.get::<HttpUserAdmission>() {
+        Some(HttpUserAdmission::Authenticated { .. }) => {
+            resolve_current_user(parts, runtime).await?;
+            Ok(true)
+        }
+        Some(HttpUserAdmission::Anonymous) => {
+            if parts.headers.contains_key(axum::http::header::AUTHORIZATION)
+                || parts.extensions.get::<AdmittedHttpRbacScope>().is_some()
+                || parts.extensions.get::<AuthContextExtension>().is_some()
+                || parts.extensions.get::<AuthPrincipalContextExtension>().is_some()
+            {
+                return Err((StatusCode::UNAUTHORIZED, "Request credentials changed"));
+            }
+            Ok(false)
+        }
+        None => Err(unavailable),
+    }
+}
+
 async fn resolve_admitted_http_user<S>(
     parts: &mut Parts,
     state: &S,

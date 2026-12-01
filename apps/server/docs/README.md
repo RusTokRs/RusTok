@@ -1,5 +1,22 @@
 # Documentation: `apps/server`
 
+## Native server-function HTTP admission
+
+The canonical `POST /api/fn/*` dispatcher now requires an explicit,
+coherent HTTP middleware admission before handing request parts to Leptos.
+Authenticated admission reuses the original REST snapshot validation
+(header digest, tenant, principal, task-local RBAC state, clock, signing
+authority and durable credential/static/module evidence). It keeps the
+same task-local state, rather than creating a replacement scope. Anonymous
+admission must have no bearer or authenticated context markers and
+explicitly masks any outer RBAC scope. Missing or partial evidence rejects
+before dispatch, with a fixed error envelope. Module functions still own
+their authorization and effect checks; this is a transport checkpoint,
+not a transaction fence or a promise to propagate Tokio task-locals through
+arbitrary spawned work. Standalone relays, independent module routes and
+cookie-authenticated storefront document SSR are not changed here.
+Regression sources are unrun.
+
 ## REST CurrentUser original admission
 
 The ordinary optional auth middleware publishes a private request-local
