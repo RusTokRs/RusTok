@@ -933,7 +933,12 @@ fn jwt_cluster_lease_check(ctx: &ServerRuntimeContext) -> Option<ReadinessCheck>
 fn runtime_shutdown_check(ctx: &ServerRuntimeContext) -> ReadinessCheck {
     let stopping = ctx
         .shared_map::<StopHandle, _>(StopHandle::is_stopping)
-        .unwrap_or(false);
+        .unwrap_or(false)
+        || ctx
+            .shared_map::<crate::services::stop_handle::HttpShutdown, _>(
+                crate::services::stop_handle::HttpShutdown::is_stopping,
+            )
+            .unwrap_or(false);
     ReadinessCheck {
         name: "runtime_shutdown".to_string(),
         kind: "runtime",
@@ -1417,6 +1422,20 @@ mod tests {
             readiness_http_status(response.status),
             StatusCode::SERVICE_UNAVAILABLE
         );
+    }
+
+    #[tokio::test]
+    async fn readiness_rejects_http_drain_before_workers_stop() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        let workers = StopHandle::ensure(&ctx);
+        crate::services::stop_handle::HttpShutdown::ensure(&ctx)
+            .begin()
+            .await;
+        assert!(!workers.is_stopping());
+        assert_eq!(runtime_shutdown_check(&ctx).status, ReadinessStatus::Unhealthy);
     }
 
     #[tokio::test]

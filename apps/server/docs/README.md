@@ -1,5 +1,22 @@
 # Documentation: `apps/server`
 
+## HTTP and GraphQL WebSocket shutdown
+
+Axum graceful shutdown publishes a separate runtime-local HTTP shutdown
+signal. Readiness fails and new GraphQL WebSocket upgrades are rejected.
+Ordinary accepted HTTP requests retain access to the live worker runtime.
+An upgrade reserves a read guard before its response; completion, cancellation
+or failed upgrade releases it. Shutdown interrupts pending protocol work
+and attempts a bounded 1001 close. The inbound forwarder is joined on
+normal exit and aborted on cancellation.
+
+Before draining producer handles, runtime shutdown closes upgrade admission
+and waits up to six seconds for reserved connections. Timeout is diagnosed
+and worker drain continues. Interrupted GraphQL mutations retain the same
+durable recovery obligations as peer disconnect. No exactly-once guarantee
+or hard deadline for all ordinary HTTP response bodies is introduced.
+Focused admission, readiness and cancellation regressions are unrun.
+
 ## Concurrent runtime shutdown ownership
 
 The runtime owns a dedicated async shutdown-drain lock, separate from the

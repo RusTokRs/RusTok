@@ -139,12 +139,89 @@ impl StopHandle {
     }
 }
 
+/// Transport shutdown is separate from worker shutdown so accepted HTTP
+/// requests can finish using the live runtime.
+#[derive(Clone)]
+pub(crate) struct HttpShutdown {
+    stop: StopHandle,
+    websockets: std::sync::Arc<tokio::sync::RwLock<()>>,
+}
+
+impl HttpShutdown {
+    pub(crate) fn ensure(ctx: &ServerRuntimeContext) -> Self {
+        ctx.shared_get_or_insert_with(|| Self {
+            stop: StopHandle::new().0,
+            websockets: Default::default(),
+        })
+    }
+
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.stop.is_stopping()
+    }
+
+    pub(crate) async fn begin(&self) {
+        self.stop.stop().await;
+    }
+
+    pub(crate) async fn wait(&self) {
+        let mut stopped = self.stop.subscribe();
+        if may_admit_next_worker_operation(&stopped) {
+            // A closed watch channel is terminal too.
+            let _stopped_or_closed = stopped.changed().await;
+        }
+    }
+
+    /// Reserve the connection before issuing the upgrade response.
+    pub(crate) fn admit_websocket(&self) -> Option<tokio::sync::OwnedRwLockReadGuard<()>> {
+        let guard = self.websockets.clone().try_read_owned().ok()?;
+        if self.is_stopping() {
+            return None;
+        }
+        Some(guard)
+    }
+
+    pub(crate) async fn drain_websockets(&self, grace: std::time::Duration) -> bool {
+        self.begin().await;
+        tokio::time::timeout(grace, self.websockets.write())
+            .await
+            .is_ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         StopHandle, await_worker_startup_or_stop, may_admit_next_worker_operation,
         run_admitted_worker_operation, run_until_stopped, wait_for_worker_retry_or_stop,
     };
+
+    #[tokio::test]
+    async fn http_shutdown_fences_upgrades_without_stopping_workers() {
+        use std::time::Duration;
+
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let http = super::HttpShutdown::ensure(&ctx);
+        let workers = StopHandle::ensure(&ctx);
+        let connection = http.admit_websocket().expect("upgrade admitted");
+        let clone = super::HttpShutdown::ensure(&ctx.clone());
+        let mut waiting = Box::pin(clone.wait());
+        assert!(tokio::time::timeout(Duration::from_millis(1), waiting.as_mut())
+            .await
+            .is_err());
+        http.begin().await;
+        tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .expect("shutdown wakes socket");
+        assert!(!workers.is_stopping());
+        assert!(clone.admit_websocket().is_none());
+        assert!(!http.drain_websockets(Duration::from_millis(1)).await);
+        drop(connection);
+        assert!(http.drain_websockets(Duration::from_secs(1)).await);
+        assert!(clone.admit_websocket().is_none());
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn concurrent_stop_handle_resolution_shares_one_terminal_signal() {

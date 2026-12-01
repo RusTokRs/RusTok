@@ -1035,6 +1035,8 @@ async fn shutdown_runtime_workers_with_startup_barrier(
 ) {
     // Publish shutdown even when startup has not created a stop handle yet.
     // A concurrent initializer must not start workers after the drain.
+    let http_shutdown = crate::services::stop_handle::HttpShutdown::ensure(runtime_ctx);
+    http_shutdown.begin().await;
     let stop = StopHandle::ensure(runtime_ctx);
     tracing::info!("Stopping background workers");
     stop.stop().await;
@@ -1044,6 +1046,14 @@ async fn shutdown_runtime_workers_with_startup_barrier(
     // The current drain retains exclusive ownership across all stages.
     let drain = RuntimeShutdownDrainLock::ensure(runtime_ctx);
     let _drain_guard = drain.0.lock().await;
+
+    // Upgraded connection futures outlive the HTTP upgrade response.
+    if !http_shutdown.drain_websockets(Duration::from_secs(6)).await {
+        tracing::warn!(
+            failure_code = "graphql_ws_shutdown_timeout",
+            "GraphQL WebSocket drain did not finish within the shutdown grace"
+        );
+    }
 
     // A single deadline bounds the startup-publication barrier. Every worker
     // starter has its own stop/admission fence; if a pre-publication operation

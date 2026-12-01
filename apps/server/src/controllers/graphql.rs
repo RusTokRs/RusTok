@@ -317,7 +317,13 @@ async fn graphql_ws_handler(
     let query = request.uri().query().map(str::to_owned);
     let peer_ip = crate::common::peer_ip_from_extensions(request.extensions());
 
-    ws.on_upgrade(move |socket| {
+    let shutdown = crate::services::stop_handle::HttpShutdown::ensure(&runtime_ctx);
+    let Some(admission) = shutdown.admit_websocket() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+
+    ws.on_upgrade(move |socket| async move {
+        let _admission = admission;
         handle_graphql_ws(
             socket,
             schema,
@@ -329,6 +335,7 @@ async fn graphql_ws_handler(
             query,
             peer_ip,
         )
+        .await;
     })
 }
 
@@ -343,6 +350,7 @@ async fn handle_graphql_ws(
     query: Option<String>,
     peer_ip: Option<IpAddr>,
 ) {
+    let shutdown = crate::services::stop_handle::HttpShutdown::ensure(&runtime_ctx);
     let (mut sink, mut source) = socket.split();
     let (incoming_tx, incoming_rx) =
         tokio::sync::mpsc::channel::<String>(WS_INCOMING_QUEUE_CAPACITY);
@@ -405,6 +413,8 @@ async fn handle_graphql_ws(
         }
     });
 
+    let _forwarder_guard = WsForwarderAbortGuard(forward_incoming.abort_handle());
+
     // The timeout covers receipt of the init message, not tenant/auth/locale validation after
     // the callback starts. `connection_init_received` is set at callback entry so a slow but
     // legitimately received initialization is not cancelled by the transport deadline.
@@ -412,110 +422,130 @@ async fn handle_graphql_ws(
     let mut auth_revalidation = tokio::time::interval(WS_AUTH_REVALIDATION_INTERVAL);
     auth_revalidation.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-    loop {
-        let scope_before_poll = match auth_lease.get() {
-            Some(lease) => match lease.revalidate(&auth_runtime).await {
-                Ok(scope) => Some(scope),
-                Err(_) => {
-                    close_ws_for_auth_change_observed(&mut sink).await;
+    // Shutdown interrupts pending protocol work just like peer disconnect.
+    let stopping = tokio::select! {
+        biased;
+        _ = shutdown.wait() => true,
+        _ = async {
+            loop {
+                let scope_before_poll = match auth_lease.get() {
+                    Some(lease) => match lease.revalidate(&auth_runtime).await {
+                        Ok(scope) => Some(scope),
+                        Err(_) => {
+                            close_ws_for_auth_change_observed(&mut sink).await;
+                            break;
+                        }
+                    },
+                    None => None,
+                };
+
+                let next_message = tokio::select! {
+                    timed_out = connection_init_timed_out(
+                        connection_init_deadline.as_mut(), &connection_init_received,
+                    ), if auth_lease.get().is_none() && connection_init_received.get().is_none() =>
+                    {
+                        // The init callback may have started while this select was pending.
+                        // Guards are evaluated only when select starts, so check again.
+                        if !timed_out {
+                            continue;
+                        }
+                        close_ws_observed(
+                            &mut sink,
+                            WS_CONNECTION_INIT_TIMEOUT_CLOSE,
+                            WS_CONNECTION_INIT_TIMEOUT_REASON,
+                        )
+                        .await;
+                        break;
+                    }
+                    _ = async {
+                        if let Some(lease) = auth_lease.get() {
+                            tokio::time::sleep(lease.remaining()).await;
+                        }
+                    }, if auth_lease.get().is_some() => {
+                        close_ws_for_auth_change_observed(&mut sink).await;
+                        break;
+                    }
+                    reason = close_rx.recv() => {
+                        if let Some(reason) = reason {
+                            close_ws_observed(&mut sink, reason.code, reason.message).await;
+                        }
+                        break;
+                    }
+                    _ = auth_revalidation.tick(), if auth_lease.get().is_some() => {
+                        if let Some(lease) = auth_lease.get()
+                            && lease.revalidate(&auth_runtime).await.is_err()
+                        {
+                            close_ws_for_auth_change_observed(&mut sink).await;
+                            break;
+                        }
+                        continue;
+                    }
+                    message = with_rbac_request_scope(scope_before_poll, graphql_stream.next()) => message,
+                };
+                // Admission may reject an input while the protocol engine also has a
+                // ready output. Prioritize the close over that output.
+                if let Ok(reason) = close_rx.try_recv() {
+                    close_ws_observed(&mut sink, reason.code, reason.message).await;
                     break;
                 }
-            },
-            None => None,
-        };
+                let Some(message) = next_message else {
+                    break;
+                };
 
-        let next_message = tokio::select! {
-            timed_out = connection_init_timed_out(
-                connection_init_deadline.as_mut(), &connection_init_received,
-            ), if auth_lease.get().is_none() && connection_init_received.get().is_none() =>
-            {
-                // The init callback may have started while this select was pending.
-                // Guards are evaluated only when select starts, so check again.
-                if !timed_out {
-                    continue;
-                }
-                close_ws_observed(
-                    &mut sink,
-                    WS_CONNECTION_INIT_TIMEOUT_CLOSE,
-                    WS_CONNECTION_INIT_TIMEOUT_REASON,
-                )
-                .await;
-                break;
-            }
-            _ = async {
-                if let Some(lease) = auth_lease.get() {
-                    tokio::time::sleep(lease.remaining()).await;
-                }
-            }, if auth_lease.get().is_some() => {
-                close_ws_for_auth_change_observed(&mut sink).await;
-                break;
-            }
-            reason = close_rx.recv() => {
-                if let Some(reason) = reason {
-                    close_ws_observed(&mut sink, reason.code, reason.message).await;
-                }
-                break;
-            }
-            _ = auth_revalidation.tick(), if auth_lease.get().is_some() => {
                 if let Some(lease) = auth_lease.get()
                     && lease.revalidate(&auth_runtime).await.is_err()
                 {
                     close_ws_for_auth_change_observed(&mut sink).await;
                     break;
                 }
-                continue;
-            }
-            message = with_rbac_request_scope(scope_before_poll, graphql_stream.next()) => message,
-        };
-        // Admission may reject an input while the protocol engine also has a
-        // ready output. Prioritize the close over that output.
-        if let Ok(reason) = close_rx.try_recv() {
-            close_ws_observed(&mut sink, reason.code, reason.message).await;
-            break;
-        }
-        let Some(message) = next_message else {
-            break;
-        };
 
-        if let Some(lease) = auth_lease.get()
-            && lease.revalidate(&auth_runtime).await.is_err()
-        {
-            close_ws_for_auth_change_observed(&mut sink).await;
-            break;
-        }
+                let message = match message {
+                    WsMessage::Text(text) => {
+                        if !ws_should_forward_text(
+                            protocol,
+                            &text,
+                            &mut operations
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        ) {
+                            continue;
+                        }
+                        Message::Text(text.into())
+                    }
+                    WsMessage::Close(code, reason) => Message::Close(Some(CloseFrame {
+                        code,
+                        reason: reason.into(),
+                    })),
+                };
 
-        let message = match message {
-            WsMessage::Text(text) => {
-                if !ws_should_forward_text(
-                    protocol,
-                    &text,
-                    &mut operations
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner),
-                ) {
-                    continue;
+                if let Some(lease) = auth_lease.get()
+                    && lease.ensure_local_authority(&auth_runtime).is_err()
+                {
+                    close_ws_for_auth_change_observed(&mut sink).await;
+                    break;
                 }
-                Message::Text(text.into())
+                let remaining = auth_lease.get().map(WebSocketAuthLease::remaining);
+                if !send_ws_message(&mut sink, message, remaining).await {
+                    break;
+                }
             }
-            WsMessage::Close(code, reason) => Message::Close(Some(CloseFrame {
-                code,
-                reason: reason.into(),
-            })),
-        };
-
-        if let Some(lease) = auth_lease.get()
-            && lease.ensure_local_authority(&auth_runtime).is_err()
-        {
-            close_ws_for_auth_change_observed(&mut sink).await;
-            break;
-        }
-        let remaining = auth_lease.get().map(WebSocketAuthLease::remaining);
-        if !send_ws_message(&mut sink, message, remaining).await {
-            break;
-        }
+        } => false,
+    };
+    drop(graphql_stream);
+    if stopping {
+        close_ws_observed(&mut sink, 1001, "server shutting down").await;
     }
 
     abort_and_join_incoming_forwarder(forward_incoming).await;
+}
+
+/// Cancellation or unwind must not detach the connection's inbound task.
+struct WsForwarderAbortGuard(tokio::task::AbortHandle);
+
+impl Drop for WsForwarderAbortGuard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 async fn abort_and_join_incoming_forwarder(task: tokio::task::JoinHandle<()>) {
@@ -2067,14 +2097,33 @@ mod incoming_forwarder_shutdown_tests {
     async fn aborting_incoming_forwarder_waits_for_task_drop() {
         let dropped = Arc::new(AtomicBool::new(false));
         let task_dropped = Arc::clone(&dropped);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let _drop_signal = SetOnDrop(task_dropped);
+            started_tx.send(()).expect("forwarder started");
             std::future::pending::<()>().await;
         });
+        started_rx.await.expect("forwarder was polled");
 
         super::abort_and_join_incoming_forwarder(task).await;
 
         assert!(dropped.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn dropping_connection_guard_aborts_incoming_forwarder() {
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            started_tx.send(()).expect("forwarder started");
+            std::future::pending::<()>().await;
+        });
+        started_rx.await.expect("forwarder was polled");
+        drop(super::WsForwarderAbortGuard(task.abort_handle()));
+        let error = tokio::time::timeout(std::time::Duration::from_secs(1), task)
+            .await
+            .expect("forwarder stopped")
+            .expect_err("forwarder was aborted");
+        assert!(error.is_cancelled());
     }
 
     #[test]

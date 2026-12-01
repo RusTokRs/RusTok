@@ -333,12 +333,16 @@ pub async fn run() -> Result<()> {
             result = &mut supervisor => return result,
         };
 
+        let http_shutdown = crate::services::stop_handle::HttpShutdown::ensure(&runtime_ctx);
         let serve = async {
             axum::serve(
                 listener,
                 router.into_make_service_with_connect_info::<SocketAddr>(),
             )
-            .with_graceful_shutdown(shutdown_signal)
+            .with_graceful_shutdown(async move {
+                shutdown_signal.await;
+                http_shutdown.begin().await;
+            })
             .await
             .map_err(Error::Io)
         };
