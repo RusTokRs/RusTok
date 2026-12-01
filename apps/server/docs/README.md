@@ -265,8 +265,15 @@ retain owner recovery rules. Readiness reports an observed incomplete or
 failed bootstrap as critical. Contexts constructed by lower-level callers
 without a bootstrap claim retain their existing readiness contract.
 
-Manifest validation runs before publishing application service identities
-or opening storage. Existing per-worker safe retry policies are unchanged.
+Manifest validation runs before configuring Product and Profile Media
+deployment providers, publishing application service identities, or opening
+storage. Standalone runtime and full router bootstrap execute the same
+deployment selection; an invalid remote configuration cannot silently fall
+back to embedded execution through the standalone entrypoint. The Profiles
+public-image port is selected while building the single extension registry,
+before capability factories, event listeners, module work and GraphQL or
+native API consumers capture it. GraphQL consumes the published registry
+without replacing it. Existing per-worker safe retry policies are unchanged.
 See the [bootstrap ADR](../../../DECISIONS/2026-12-01-runtime-bootstrap-single-generation.md).
 Focused regression sources are unrun.
 

@@ -12,10 +12,8 @@ use crate::services::app_router::compose_application_router;
 use crate::services::app_runtime::bootstrap_app_runtime_inner;
 use crate::services::cache_runtime::ensure_cache_service;
 use crate::services::channel_cache_invalidation::start_channel_cache_invalidation_listener;
-use crate::services::product_catalog_deployment::configure_product_catalog_deployment;
 #[cfg(feature = "mod-product")]
 use crate::services::product_index_refresh_worker;
-use crate::services::profile_media_public_image_deployment::configure_profile_media_public_image_deployment;
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
 use crate::services::rbac_invalidation_generation::start_rbac_invalidation_generation_watchdog;
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
@@ -394,28 +392,6 @@ pub async fn bootstrap_application_router(
     };
     let attempt = BootstrapAttempt::begin(&runtime_ctx, BootstrapPhase::Router)?;
     tracing::info!("RusTok application bootstrap started");
-
-    let Some(product_catalog_result) =
-        await_worker_startup_or_stop(&stop, configure_product_catalog_deployment(&runtime_ctx))
-            .await
-    else {
-        return Err(crate::error::Error::Message(
-            "server shutdown started during product catalog deployment bootstrap".to_string(),
-        ));
-    };
-    product_catalog_result?;
-
-    let Some(profile_media_result) = await_worker_startup_or_stop(
-        &stop,
-        configure_profile_media_public_image_deployment(&runtime_ctx),
-    )
-    .await
-    else {
-        return Err(crate::error::Error::Message(
-            "server shutdown started during profile media deployment bootstrap".to_string(),
-        ));
-    };
-    profile_media_result?;
 
     let runtime = bootstrap_app_runtime_inner(runtime_ctx.clone(), auth_config.clone()).await?;
     if stop.is_stopping() {

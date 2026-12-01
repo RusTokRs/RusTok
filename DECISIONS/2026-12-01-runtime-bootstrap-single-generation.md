@@ -27,7 +27,11 @@ most once, after context initialization or directly for existing lower-level
 callers. Router composition uses the internal runtime operation under its
 own phase claim. A phase claim is terminal on cancellation or error;
 successful phases cannot be repeated. Rejected replay does not poison the
-successful owner. Validate manifest before application service publication.
+successful owner. Validate manifest before application service publication. Both application
+entrypoints configure deployment-selected Product and Profile Media
+providers in the internal runtime operation before provider-dependent
+composition. Finalize the Profiles public-image port before any consumer
+captures the extension registry; GraphQL reads that published identity.
 Readiness rejects observed incomplete or failed generation state.
 
 ## Sources of truth and ownership
@@ -94,7 +98,9 @@ and cannot undo existing durable initialization effects.
 
 Focused regressions for phase replay, cancellation, independent contexts,
 and real registry-only repeated bootstrap preserving extension/schema
-identity. Scoped build, tests and ADR verification remain pending.
+identity, common deployment selection ordering and Profiles provider
+registration before host snapshots. Scoped build, tests and ADR
+verification remain pending.
 
 ## Consequences
 
