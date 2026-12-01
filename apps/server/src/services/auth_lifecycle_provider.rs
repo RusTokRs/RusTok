@@ -50,7 +50,7 @@ fn map_lifecycle_error(error: AuthLifecycleError) -> AuthLifecycleMutationError 
         AuthLifecycleError::UserNotFound => AuthLifecycleMutationError::UserNotFound,
         AuthLifecycleError::InvalidResetToken => AuthLifecycleMutationError::InvalidResetToken,
         AuthLifecycleError::InvalidVerificationToken => {
-            AuthLifecycleMutationError::Validation("Invalid verification token".to_string())
+            AuthLifecycleMutationError::InvalidVerificationToken
         }
         AuthLifecycleError::InvalidEmailChangeToken => {
             AuthLifecycleMutationError::InvalidEmailChangeToken
@@ -566,6 +566,14 @@ mod tests {
             crate::error::Error::from(AuthLifecycleError::TenantInactive),
             crate::error::Error::NotFound
         ));
+    }
+
+    #[test]
+    fn invalid_verification_token_remains_a_credential_failure() {
+        assert_eq!(
+            map_lifecycle_error(AuthLifecycleError::InvalidVerificationToken),
+            AuthLifecycleMutationError::InvalidVerificationToken,
+        );
     }
 
     #[test]

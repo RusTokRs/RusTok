@@ -99,7 +99,7 @@
 
 ### Errors / Failure Codes
 
-- `AuthError` and port-specific mutation errors (`AuthAdminMutationError`, `AuthLifecycleMutationError`) represent typed failure reasons (InvalidCredentials, TokenExpired, UserNotFound, ValidationFailed). `AuthLifecycleMutationError::TenantUnavailable` represents both missing and inactive tenant admission, mapped to generic not-found semantics, not an account or credential error.
+- `AuthError` and port-specific mutation errors (`AuthAdminMutationError`, `AuthLifecycleMutationError`) represent typed failure reasons (InvalidCredentials, TokenExpired, UserNotFound, ValidationFailed). `AuthLifecycleMutationError::InvalidVerificationToken` keeps verification-token rejection distinct from ordinary input validation. Invalid/expired reset, verification, invitation, email-change and refresh credentials map to GraphQL `UNAUTHENTICATED`, matching REST; duplicate email and policy validation map to `BAD_USER_INPUT`. `AuthLifecycleMutationError::TenantUnavailable` represents both missing and inactive tenant admission, mapped to generic not-found semantics, not an account or credential error.
 
 ## Current worker service contexts
 

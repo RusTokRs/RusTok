@@ -1338,6 +1338,10 @@ Source DTO regressions remain unrun pending maintainer verification. This does
 not certify unrelated raw request-body logging or downstream transport
 diagnostics.
 
+## Auth lifecycle transport error parity
+
+The typed lifecycle port preserves credential failures instead of downgrading them to input validation. Invalid or expired verification, invitation, reset, email-change and refresh credentials map to `UNAUTHENTICATED` in GraphQL, matching REST authentication failures. Duplicate email and policy validation map to `BAD_USER_INPUT`; tenant admission remains generic not-found. Regression coverage locks the verification/invite/duplicate-email GraphQL error codes.
+
 ## GraphQL credential throttling
 
 The Auth-owned rate-limit extension charges each distinct root credential mutation
