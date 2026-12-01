@@ -2806,3 +2806,24 @@ The storage append API now takes the lease explicitly. SQLite regression
 source covers mismatched actor, client, event, generation, tenant, operation
 and lease token, followed by a successful exact append and settlement.
 Compilation and runtime verification remain pending.
+
+### Replay delivery-history preservation (source only)
+
+Under the existing source lock, the replay owner captures the selected
+source's full dispatch-attempt, route/checkpoint and consumer-receipt history,
+including absent rows. PostgreSQL reserves read relation modes with NOWAIT;
+SQLite uses its existing writer reservation. Each history has a separate
+length-framed SHA-256 comparison witness over complete ordered row projections,
+read in keyset pages of at most 256 rows. These transient witnesses bound
+application memory, not total work or transaction duration, and are not
+external audit proofs. No history content is logged or persisted anew.
+Compare the same witness after requeue, and again after audit append and
+receipt completion in the outer transaction. A mismatch fails retryably;
+rollback preserves the source, generation, audit and delivery history, and
+the exact receipt can be retried after confirmed rollback. Normal ACK and
+attempt writers already share the source ownership fence. This guards the
+selected event, not arbitrary cross-event changes by privileged triggers.
+No migration or HTTP wire change. SQLite regression source injects otherwise
+legal ACK writes at both mutation boundaries. PostgreSQL fixture regression
+source covers nonempty histories, multiple pages and same-count rewrites.
+Compilation and runtime verification remain pending.

@@ -1,6 +1,7 @@
 //! Durable evidence for committed operator requeues. No independent transaction.
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
 use uuid::Uuid;
+use sha2::{Digest, Sha256};
 
 use crate::idempotency::{self, Lease, OwnerOperationScope};
 
@@ -109,4 +110,103 @@ pub async fn verify(txn: &DatabaseTransaction, record: &ReplayAuditRecord) -> Re
         return Err(invalid());
     }
     Ok(())
+}
+
+/// Per-event history preservation witness. Never log the projected history.
+/// The source row must already be locked by the caller (SQLite: writer
+/// reservation); normal attempt, checkpoint and ACK writers share that fence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplayHistorySnapshot {
+    attempts: [u8; 32],
+    checkpoint: [u8; 32],
+    consumer_receipts: [u8; 32],
+}
+
+const HISTORY_PAGE_SIZE: usize = 256;
+
+// Hash complete, length-framed row projections in unique key order. Keyset
+// pages bound application memory independently of the number of replay cycles
+// or consumer subscriptions. This is a transaction-local comparison, not
+// an externally authenticated audit digest.
+async fn history_digest(
+    txn: &DatabaseTransaction,
+    event_id: Uuid,
+    table: &str,
+    parent: &str,
+    key: &str,
+    sqlite_key: &str,
+    sqlite_row: &str,
+) -> Result<[u8; 32], DbErr> {
+    let backend = txn.get_database_backend();
+    let (key, row, first, second) = match backend {
+        DbBackend::Postgres => (format!("({key}) COLLATE \"C\""), "row_to_json(h)::text".to_string(), "$1", "$2"),
+        DbBackend::Sqlite => (format!("({sqlite_key}) COLLATE BINARY"), sqlite_row.to_string(), "?1", "?2"),
+        _ => return Err(invalid()),
+    };
+    let sql = format!(
+        "SELECT history_key, witness FROM (
+            SELECT {key} AS history_key, {row} AS witness
+            FROM {table} h WHERE {parent} = {first}
+         ) AS history
+         WHERE CAST({second} AS TEXT) IS NULL OR history_key > {second}
+         ORDER BY history_key LIMIT {HISTORY_PAGE_SIZE}"
+    );
+    let mut digest = Sha256::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let rows = txn.query_all_raw(Statement::from_sql_and_values(
+            backend, sql.clone(), [event_id.into(), cursor.clone().into()],
+        )).await?;
+        let count = rows.len();
+        for row in rows {
+            let next: String = row.try_get("", "history_key")?;
+            if cursor.as_deref() == Some(next.as_str()) {
+                return Err(invalid());
+            }
+            let witness: String = row.try_get("", "witness")?;
+            digest.update((witness.len() as u64).to_be_bytes());
+            digest.update(witness.as_bytes());
+            cursor = Some(next);
+        }
+        if count < HISTORY_PAGE_SIZE {
+            break;
+        }
+    }
+    Ok(digest.finalize().into())
+}
+
+impl ReplayHistorySnapshot {
+    /// Capture the exact event's attempt, route/checkpoint and consumer ACK
+    /// history, including absence. Reserve only the read relation modes.
+    pub async fn capture(txn: &DatabaseTransaction, event_id: Uuid) -> Result<Self, DbErr> {
+        if txn.get_database_backend() == DbBackend::Postgres {
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_dispatch_attempts, outbox_delivery_checkpoints, sys_event_consumer_receipts IN ACCESS SHARE MODE NOWAIT",
+            ).await?;
+        }
+        Ok(Self {
+            attempts: history_digest(
+                txn, event_id, "outbox_dispatch_attempts", "event_id", "id::text",
+                "typeof(id) || ':' || hex(id)",
+                "json_array(typeof(id), hex(id), typeof(event_id), hex(event_id), claim_token, started_at, finished_at, state)",
+            ).await?,
+            checkpoint: history_digest(
+                txn, event_id, "outbox_delivery_checkpoints", "event_id", "event_id::text",
+                "typeof(event_id) || ':' || hex(event_id)",
+                "json_array(typeof(event_id), hex(event_id), route_key, local_required, primary_confirmed_at)",
+            ).await?,
+            consumer_receipts: history_digest(
+                txn, event_id, "sys_event_consumer_receipts", "outbox_event_id", "consumer_key",
+                "consumer_key",
+                "json_array(typeof(outbox_event_id), hex(outbox_event_id), consumer_key, event_type, acknowledged_at)",
+            ).await?,
+        })
+    }
+
+    pub async fn verify(&self, txn: &DatabaseTransaction, event_id: Uuid) -> Result<(), DbErr> {
+        if Self::capture(txn, event_id).await? != *self {
+            return Err(DbErr::Custom("outbox DLQ replay changed delivery history".into()));
+        }
+        Ok(())
+    }
 }

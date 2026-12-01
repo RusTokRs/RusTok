@@ -246,7 +246,7 @@ async fn replay_with_receipt(
     let txn = db.begin().await.map_err(|_| unavailable())?;
     idempotency::lock_current(&txn, lease).await?;
     match requeue_failed_event(&txn, tenant_id, id, generation).await {
-        Ok(expected) => {
+        Ok((expected, history)) => {
             // Audit, source transition and receipt settle in one outer transaction.
             let settlement: std::result::Result<(), PortError> = async {
                 let audit = replay_audit::append(&txn, lease, replay_audit::ReplayAuditIdentity {
@@ -255,6 +255,7 @@ async fn replay_with_receipt(
                 }).await.map_err(|_| unavailable())?;
                 idempotency::complete(&txn, lease, &response).await?;
                 replay_audit::verify(&txn, &audit).await.map_err(|_| unavailable())?;
+                history.verify(&txn, id).await.map_err(|_| unavailable())?;
                 let saved = entity::Entity::find()
                     .filter(entity::Column::Id.eq(id))
                     .filter(sys_event_tenant_condition(txn.get_database_backend(), tenant_id))
@@ -310,7 +311,7 @@ async fn requeue_failed_event(
     tenant_id: Uuid,
     id: Uuid,
     generation: i64,
-) -> Result<entity::Model> {
+) -> Result<(entity::Model, replay_audit::ReplayHistorySnapshot)> {
     let next_generation = generation.checked_add(1)
         .filter(|_| generation >= 0)
         .ok_or_else(|| Error::Conflict("DLQ replay generation exhausted or invalid".into()))?;
@@ -377,6 +378,9 @@ async fn requeue_failed_event(
         ));
     }
 
+    let history = replay_audit::ReplayHistorySnapshot::capture(&txn, id)
+        .await.map_err(Error::Database)?;
+
     // The generation column belongs only to replay admission, not ordinary
     // event writers. Update it in the same SQL statement as the state edge.
     let sql = match backend {
@@ -414,8 +418,9 @@ async fn requeue_failed_event(
         txn.rollback().await.map_err(Error::Database)?;
         return Err(Error::InternalServerError);
     }
+    history.verify(&txn, id).await.map_err(Error::Database)?;
     txn.commit().await.map_err(Error::Database)?;
-    Ok(expected)
+    Ok((expected, history))
 }
 
 pub fn router() -> crate::routes::ServerRouter {
@@ -628,7 +633,19 @@ mod tests {
         .await
         .expect("create transaction-local outbox fixture");
         txn.execute_unprepared(
-            "CREATE TEMP TABLE outbox_dispatch_attempts (event_id uuid NOT NULL, state text NOT NULL) ON COMMIT DROP",
+            "CREATE TEMP TABLE outbox_dispatch_attempts (
+                id uuid PRIMARY KEY, event_id uuid NOT NULL, claim_token text NOT NULL,
+                started_at timestamptz NOT NULL, finished_at timestamptz, state text NOT NULL
+             ) ON COMMIT DROP;
+             CREATE TEMP TABLE outbox_delivery_checkpoints (
+                event_id uuid PRIMARY KEY, route_key text NOT NULL, local_required boolean,
+                primary_confirmed_at timestamptz
+             ) ON COMMIT DROP;
+             CREATE TEMP TABLE sys_event_consumer_receipts (
+                outbox_event_id uuid NOT NULL, consumer_key text NOT NULL,
+                event_type text NOT NULL, acknowledged_at timestamptz NOT NULL,
+                PRIMARY KEY (outbox_event_id, consumer_key)
+             ) ON COMMIT DROP",
         ).await.expect("create transaction-local attempt fixture");
 
         let owner = Uuid::new_v4();
@@ -688,8 +705,8 @@ mod tests {
         // A genuine unresolved attempt is a terminal validation refusal.
         txn.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "INSERT INTO outbox_dispatch_attempts (event_id, state) VALUES ($1, 'open')",
-            [ids[0].into()],
+            "INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) VALUES ($1, $2, 'test-claim', clock_timestamp(), 'open')",
+            [Uuid::new_v4().into(), ids[0].into()],
         )).await.unwrap();
         assert!(matches!(requeue_failed_event(&txn, owner, ids[0], 0).await, Err(Error::BadRequest(_))));
         txn.execute_unprepared("DELETE FROM outbox_dispatch_attempts").await.unwrap();
@@ -701,6 +718,36 @@ mod tests {
         ).await.unwrap();
         assert!(matches!(requeue_failed_event(&txn, owner, ids[0], 0).await, Err(Error::InternalServerError)));
         txn.execute_unprepared("DROP TRIGGER suppress_requeue ON sys_events").await.unwrap();
+        // Exercise all three nonempty projections and a page boundary in
+        // the transaction-local fixture. Changing content without changing
+        // row counts must be detected.
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, finished_at, state) SELECT md5(i::text)::uuid, $1, i::text, clock_timestamp(), clock_timestamp(), 'uncertain' FROM generate_series(1, 257) AS series(i)",
+            [ids[0].into()],
+        )).await.unwrap();
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO outbox_delivery_checkpoints (event_id, route_key, local_required, primary_confirmed_at) VALUES ($1, 'fixture-route', false, clock_timestamp())",
+            [ids[0].into()],
+        )).await.unwrap();
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO sys_event_consumer_receipts (outbox_event_id, consumer_key, event_type, acknowledged_at) SELECT $1, i::text, 'sample.failed', clock_timestamp() FROM generate_series(1, 257) AS series(i)",
+            [ids[0].into()],
+        )).await.unwrap();
+        let history = rustok_outbox::replay_audit::ReplayHistorySnapshot::capture(&txn, ids[0]).await.unwrap();
+        for sql in [
+            "UPDATE outbox_dispatch_attempts SET state = 'not_started' WHERE claim_token = '257'",
+            "UPDATE outbox_delivery_checkpoints SET route_key = 'unexpected'",
+            "UPDATE sys_event_consumer_receipts SET event_type = 'unexpected' WHERE consumer_key = '99'",
+        ] {
+            let nested = txn.begin().await.unwrap();
+            nested.execute_unprepared(sql).await.unwrap();
+            assert!(history.verify(&nested, ids[0]).await.is_err(), "{sql}");
+            nested.rollback().await.unwrap();
+            history.verify(&txn, ids[0]).await.unwrap();
+        }
         for id in &ids[..3] {
             requeue_failed_event(&txn, owner, *id, 0)
                 .await
@@ -721,6 +768,7 @@ mod tests {
                 .expect("requeued count"),
             3
         );
+        history.verify(&txn, ids[0]).await.unwrap();
         txn.rollback().await.expect("rollback temporary fixture");
     }
 
@@ -866,6 +914,74 @@ mod tests {
         )).await.unwrap();
         assert_eq!(audit.len(), 1);
         assert_eq!(audit[0].try_get::<i64>("", "replay_generation").unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn replay_rolls_back_history_changes_during_requeue_and_receipt_settlement() {
+        use rustok_outbox::OutboxConsumer;
+        use sea_orm::{ConnectionTrait, Statement, TransactionTrait};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let id = seed_failed_event(
+            &db, Some(tenant), "sample.failed", serde_json::json!({"tenant_id": tenant}),
+        ).await;
+        let key = Uuid::new_v4();
+        let consumer = OutboxConsumer::new(db.clone());
+        for key in ["existing.consumer", "unexpected.consumer"] {
+            consumer.register_required_event_types(key, &["sample.failed".to_string()]).await.unwrap();
+        }
+        consumer.acknowledge_existing("existing.consumer", id).await.unwrap();
+        let before = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        let read_history = db.begin().await.unwrap();
+        let history = rustok_outbox::replay_audit::ReplayHistorySnapshot::capture(&read_history, id).await.unwrap();
+        read_history.commit().await.unwrap();
+
+        // Both fault injections use a legal consumer receipt INSERT, without
+        // dropping the built-in immutability or source ownership guards.
+        for sql in [
+            "CREATE TRIGGER unexpected_ack AFTER UPDATE OF status ON sys_events
+             WHEN OLD.status = 'failed' AND NEW.status = 'pending'
+             BEGIN
+               INSERT INTO sys_event_consumer_receipts (outbox_event_id, consumer_key, event_type, acknowledged_at)
+               VALUES (NEW.id, 'unexpected.consumer', NEW.event_type, CURRENT_TIMESTAMP);
+             END",
+            "CREATE TRIGGER unexpected_ack AFTER UPDATE OF status ON owner_operation_receipts
+             WHEN NEW.status = 'completed' AND NEW.owner_slug = 'outbox' AND NEW.operation = 'dlq-replay'
+             BEGIN
+               INSERT INTO sys_event_consumer_receipts (outbox_event_id, consumer_key, event_type, acknowledged_at)
+               SELECT id, 'unexpected.consumer', event_type, CURRENT_TIMESTAMP FROM sys_events;
+             END",
+        ] {
+            db.execute_unprepared(sql).await.unwrap();
+            let error = super::replay_with_receipt(&db, tenant, actor, None, id, key, 0).await.unwrap_err();
+            assert!(error.retryable);
+            assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap().as_ref(), Some(&before));
+            let verify = db.begin().await.unwrap();
+            history.verify(&verify, id).await.unwrap();
+            let generation = verify.query_one_raw(Statement::from_string(
+                DbBackend::Sqlite, "SELECT replay_generation FROM sys_events",
+            )).await.unwrap().unwrap().try_get::<i64>("", "replay_generation").unwrap();
+            assert_eq!(generation, 0);
+            let audit = verify.query_all_raw(Statement::from_string(
+                DbBackend::Sqlite, "SELECT * FROM outbox_dlq_replay_audit",
+            )).await.unwrap();
+            assert!(audit.is_empty());
+            verify.commit().await.unwrap();
+            db.execute_unprepared("DROP TRIGGER unexpected_ack").await.unwrap();
+        }
+        super::replay_with_receipt(&db, tenant, actor, None, id, key, 0).await.unwrap();
+        let verify = db.begin().await.unwrap();
+        history.verify(&verify, id).await.unwrap();
+        let generation = verify.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite, "SELECT replay_generation FROM sys_events",
+        )).await.unwrap().unwrap().try_get::<i64>("", "replay_generation").unwrap();
+        assert_eq!(generation, 1);
+        assert_eq!(verify.query_all_raw(Statement::from_string(
+            DbBackend::Sqlite, "SELECT * FROM outbox_dlq_replay_audit",
+        )).await.unwrap().len(), 1);
+        verify.commit().await.unwrap();
     }
 
     #[tokio::test]
