@@ -179,6 +179,62 @@ async fn scalar_i64(db: &DatabaseConnection, sql: &str) -> i64 {
 }
 
 #[tokio::test]
+async fn terminal_delivery_identity_pages_are_bounded_source_scoped_and_stable() {
+    let fixture = Fixture::new(true).await;
+    let entity_ids = [Uuid::from_u128(901), Uuid::from_u128(902), Uuid::from_u128(903)];
+    let event_ids = [Uuid::from_u128(101), Uuid::from_u128(102), Uuid::from_u128(103)];
+    let tenants = [TENANT_A, TENANT_A, TENANT_B];
+    for index in 0..3 {
+        let tenant_id = Uuid::parse_str(tenants[index]).unwrap();
+        let delivery = MutationDelivery::from_event(
+            "social_graph",
+            IndexMutation::Upsert {
+                event_id: event_ids[index],
+                record: fixture.record(tenants[index], entity_ids[index], 1, Uuid::new_v4()),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            fixture.store.apply(&fixture.registry, &delivery).await.unwrap(),
+            MutationApplyOutcome::Applied { source_version: 1 }
+        );
+        assert_eq!(delivery.mutation().key().tenant_id, tenant_id);
+    }
+    let unrelated = MutationDelivery::from_event(
+        "other-source",
+        IndexMutation::Upsert {
+            event_id: Uuid::from_u128(104),
+            record: fixture.record(TENANT_A, Uuid::from_u128(904), 1, Uuid::new_v4()),
+        },
+    )
+    .unwrap();
+    fixture.store.apply(&fixture.registry, &unrelated).await.unwrap();
+
+    let first = fixture
+        .store
+        .terminal_delivery_identities_after("social_graph", None, 2)
+        .await
+        .unwrap();
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0], (Uuid::parse_str(TENANT_A).unwrap(), event_ids[0].to_string()));
+    assert_eq!(first[1], (Uuid::parse_str(TENANT_A).unwrap(), event_ids[1].to_string()));
+
+    let second = fixture
+        .store
+        .terminal_delivery_identities_after("social_graph", first.last().cloned(), 2)
+        .await
+        .unwrap();
+    assert_eq!(second, vec![(Uuid::parse_str(TENANT_B).unwrap(), event_ids[2].to_string())]);
+    assert!(
+        fixture
+            .store
+            .terminal_delivery_identities_after("social_graph", None, 0)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn atomically_upserts_entity_links_and_terminal_inbox_state() {
     let fixture = Fixture::new(true).await;
     let entity_id = Uuid::new_v4();
