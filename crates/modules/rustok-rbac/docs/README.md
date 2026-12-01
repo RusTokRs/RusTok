@@ -102,6 +102,15 @@ The caller-owned write transaction must roll back on a failed postcondition.
 SQLite regression sources cover suppressed inserts/deletes, rollback and
 idempotent retries; execution is pending.
 
+System-role repair dry runs estimate missing rows; apply reports count only
+actual permission and grant-link DML effects, not a prior missing-key read.
+A competing vocabulary insert can win the unique key: repair reuses the
+persisted winner without claiming its creation. Exact grant-set validation
+still rejects incomplete effects before commit. No new generation write is
+introduced; the existing static-relation generation triggers and host
+recovery protocol remain authoritative. The SQLite conflict simulation is
+authored; real PostgreSQL contention and compilation remain unverified.
+
 ## Standalone role lock ordering
 
 PostgreSQL standalone replacement takes the target user fence, then the
