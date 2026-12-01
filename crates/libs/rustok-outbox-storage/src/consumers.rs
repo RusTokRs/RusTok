@@ -218,7 +218,7 @@ impl OutboxConsumer {
         }
 
         let txn = self.db.begin().await?;
-        Self::acknowledge_on(&txn, consumer_key, outbox_event_id, None, None, None, false).await?;
+        Self::acknowledge_on(&txn, consumer_key, outbox_event_id, None, None, None).await?;
         txn.commit().await?;
         Ok(())
     }
@@ -323,67 +323,6 @@ impl OutboxConsumer {
         .await
     }
 
-    /// Acknowledge a decoded sealed envelope when its source row is still
-    /// retained. If the row was already pruned, the exact consumer subscription
-    /// is still required and the method returns false without inventing a receipt.
-    pub async fn acknowledge_contract_envelope_if_present_in_transaction(
-        txn: &DatabaseTransaction,
-        consumer_key: &str,
-        envelope: &ContractEventEnvelope,
-    ) -> std::result::Result<bool, sea_orm::DbErr> {
-        let payload = serde_json::to_value(envelope).map_err(|error| {
-            sea_orm::DbErr::Custom(format!(
-                "outbox consumer envelope serialization failed: {error}"
-            ))
-        })?;
-        Self::acknowledge_payload_if_present_in_transaction(
-            txn,
-            consumer_key,
-            envelope.id(),
-            envelope.tenant_id(),
-            envelope.event_type(),
-            &payload,
-        )
-        .await
-    }
-
-    /// Acknowledge an exact payload when its source row is retained. A missing
-    /// source is a no-op only for an active subscription to this exact event type.
-    pub async fn acknowledge_payload_if_present_in_transaction(
-        txn: &DatabaseTransaction,
-        consumer_key: &str,
-        outbox_event_id: Uuid,
-        tenant_id: Uuid,
-        event_type: &str,
-        payload: &serde_json::Value,
-    ) -> std::result::Result<bool, sea_orm::DbErr> {
-        if consumer_key.contains('\0')
-            || consumer_key.trim().is_empty()
-            || consumer_key.trim() != consumer_key
-            || consumer_key.len() > 128
-            || outbox_event_id.is_nil()
-            || tenant_id.is_nil()
-            || event_type.contains('\0')
-            || event_type.trim().is_empty()
-            || event_type.trim() != event_type
-            || event_type.len() > 255
-        {
-            return Err(sea_orm::DbErr::Custom(
-                "invalid outbox consumer effect identity".into(),
-            ));
-        }
-        Self::acknowledge_on(
-            txn,
-            consumer_key,
-            outbox_event_id,
-            Some(event_type),
-            Some(tenant_id),
-            Some(payload),
-            true,
-        )
-        .await
-    }
-
     /// Acknowledge an exact decoded payload in the caller's transaction.
     ///
     /// The source UUID, event type and serialized payload must all match the
@@ -419,7 +358,6 @@ impl OutboxConsumer {
             Some(event_type),
             Some(tenant_id),
             Some(payload),
-            false,
         )
         .await
         .map(|_| ())
@@ -450,11 +388,11 @@ impl OutboxConsumer {
                 "invalid outbox consumer effect identity".into(),
             ));
         }
-        Self::acknowledge_on(txn, consumer_key, outbox_event_id, Some(event_type), None, None, false).await
+        Self::acknowledge_on(txn, consumer_key, outbox_event_id, Some(event_type), None, None).await
     }
 
-    // A missing-source no-op is limited to the explicit if-present ACK or a
-    // trusted startup backfill; it always requires an active exact subscription.
+    // Only trusted startup backfill of terminal receipts may accept a
+    // previously pruned event.
     async fn acknowledge_on(
         txn: &DatabaseTransaction,
         consumer_key: &str,
@@ -462,7 +400,6 @@ impl OutboxConsumer {
         expected_event_type: Option<&str>,
         expected_tenant_id: Option<Uuid>,
         expected_payload: Option<&serde_json::Value>,
-        allow_missing_source: bool,
     ) -> std::result::Result<bool, sea_orm::DbErr> {
         let backend = txn.get_database_backend();
         match backend {
@@ -489,44 +426,32 @@ impl OutboxConsumer {
             }
         }
 
-        let load_event = || sys_event::Entity::find_by_id(outbox_event_id);
-        let mut event = if backend == DatabaseBackend::Postgres {
+        let query = sys_event::Entity::find_by_id(outbox_event_id);
+        let event = if backend == DatabaseBackend::Postgres {
             // Serialize canonical ACKs for this event without waiting with owner locks.
-            load_event()
+            query
                 .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
                 .one(txn)
                 .await?
         } else {
-            load_event().one(txn).await?
+            query.one(txn).await?
         };
-        if event.is_none() && allow_missing_source && backend == DatabaseBackend::Postgres {
-            // If the row is absent, exclude a concurrent insert before treating
-            // it as already pruned. This stronger table lock is paid only on
-            // the missing-row path and fails fast behind active writers.
-            txn.execute_unprepared("LOCK TABLE sys_events IN SHARE MODE NOWAIT")
-                .await?;
-            event = load_event()
-                .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
-                .one(txn)
-                .await?;
-        }
         let Some(event) = event else {
-            if expected_event_type.is_some() && !allow_missing_source {
+            if expected_event_type.is_some() {
                 return Err(sea_orm::DbErr::RecordNotFound(format!(
                     "sys_events row {outbox_event_id}"
                 )));
             }
-            // A missing source has no retention row to protect. Still require
-            // the exact event-type subscription before allowing the owner cursor.
-            let mut registered_query = subscription::Entity::find()
-                .filter(subscription::Column::ConsumerKey.eq(consumer_key));
-            if let Some(event_type) = expected_event_type {
-                registered_query =
-                    registered_query.filter(subscription::Column::EventType.eq(event_type));
-            }
-            if registered_query.one(txn).await?.is_none() {
+            // Only trusted startup backfill of terminal receipts may accept an
+            // absent event, and it still requires an active consumer registration.
+            if subscription::Entity::find()
+                .filter(subscription::Column::ConsumerKey.eq(consumer_key))
+                .one(txn)
+                .await?
+                .is_none()
+            {
                 return Err(sea_orm::DbErr::Custom(
-                    "outbox consumer is not registered for this event type".to_string(),
+                    "outbox consumer is not registered".to_string(),
                 ));
             }
             return Ok(false);
@@ -830,67 +755,6 @@ mod tests {
             .try_get::<i64>("", "count")
             .expect("receipt count");
         assert_eq!(count, 1);
-    }
-
-    #[tokio::test]
-    async fn if_present_ack_requires_exact_registration_for_pruned_source() {
-        let db = test_db().await;
-        let key = "social_graph.index";
-        let tenant_id = Uuid::new_v4();
-        let envelope = ContractEventEnvelope::new(
-            tenant_id,
-            None,
-            SocialGraphRelationEvent::RelationStateChanged {
-                relation_id: Uuid::new_v4(),
-                source_user_id: Uuid::new_v4(),
-                target_user_id: Uuid::new_v4(),
-                relation_kind: "follow".to_string(),
-                active: true,
-                revision: 1,
-            },
-        )
-        .expect("sealed relation envelope");
-        let event_type = envelope.event_type().to_string();
-
-        let txn = db.begin().await.expect("begin unregistered no-op");
-        assert!(
-            OutboxConsumer::acknowledge_contract_envelope_if_present_in_transaction(
-                &txn,
-                key,
-                &envelope,
-            )
-            .await
-            .is_err(),
-            "a missing source must not bypass exact consumer registration"
-        );
-        txn.rollback().await.expect("rollback unregistered no-op");
-
-        OutboxConsumer::new(db.clone())
-            .register_required_event_types(key, std::slice::from_ref(&event_type))
-            .await
-            .expect("register exact event type");
-        let txn = db.begin().await.expect("begin pruned-source no-op");
-        let inserted = OutboxConsumer::acknowledge_contract_envelope_if_present_in_transaction(
-            &txn,
-            key,
-            &envelope,
-        )
-        .await
-        .expect("registered consumer may process already-pruned source");
-        assert!(!inserted, "a missing source must not create a synthetic receipt");
-        txn.commit().await.expect("commit pruned-source no-op");
-
-        let count = db
-            .query_one_raw(sea_orm::Statement::from_string(
-                db.get_database_backend(),
-                "SELECT COUNT(*) AS count FROM sys_event_consumer_receipts".to_string(),
-            ))
-            .await
-            .expect("query receipt")
-            .expect("receipt count row")
-            .try_get::<i64>("", "count")
-            .expect("receipt count");
-        assert_eq!(count, 0);
     }
 
     #[tokio::test]
