@@ -1462,6 +1462,13 @@ Authorization-code issuance independently checks the exact stored code and
 its locked app, user, direct session and applicable consent after code insertion
 and before the final clock check. Unexpected state aborts the transaction,
 including a consent grant made during browser approval.
+Consent grant/re-grant and revocation share exact token/code/consent target
+snapshots under the existing owner locks, affected-count checks and full-row
+readback in bounded batches. Re-grant requires exactly the new expected active
+consent and no pending old credentials. Browser approval repeats the receipt
+check after code insertion, allowing only the separately verified new code.
+Standalone grants recheck the locked app and user. SQLite source regressions
+are unrun.
 Stored authorization-code and consent scopes are decoded as complete JSON string
 arrays. A malformed element rejects the entire grant, including during locked
 token issuance and access-token consent admission. Consent lookups report an

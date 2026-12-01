@@ -803,7 +803,19 @@ of INSERT RETURNING and re-observes the scoped code, locked app/user/session
 and captured active consent after insertion. A mismatch aborts the transaction
 including consent approval; final expiry is measured from the expected code
 at database precision. No additional write locks or deferred-trigger guarantee
-is introduced. SQLite fault regression is authored, unrun. Code exchange admits only the interval
+is introduced. Consent grant and revocation share one retirement primitive:
+snapshot all previously unrevoked token/consent and unused code rows in the
+exact app/user/tenant intersection before writes, require the expected affected
+counts and complete terminal rows, and reject any surviving outstanding
+credential. A grant must retain exactly the intended new consent (identity,
+scopes, timestamp and unrevoked state); a revoke must leave none. Browser
+approval retains the receipt through code insertion and permits only its
+independently verified new pending code. Standalone grants also re-observe
+the locked app and user. Repeated revocation leaves old terminal evidence
+unchanged. Reads are batched; snapshot memory is proportional to outstanding
+credentials. Already-terminal or unrelated rows and deferred commit effects
+are not certified. SQLite fault regressions are authored, unrun.
+Code exchange admits only the interval
 `created_at <= now < expires_at`, using one timestamp for the conditional
 consumption and its recorded use time. Prepared access/refresh deadlines are
 rechecked after insertion before commit. Service-token responses likewise
