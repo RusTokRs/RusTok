@@ -37,10 +37,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_owner_receipt_integrity(manager).await?;
         create_outbox_event_identity_authority(manager).await?;
         create_outbox_replay_generation_integrity(manager).await?;
+        create_outbox_dlq_replay_audit(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_dlq_replay_audit(manager).await?;
         drop_outbox_replay_generation_integrity(manager).await?;
         drop_outbox_event_identity_authority(manager).await?;
         drop_outbox_owner_receipt_integrity(manager).await?;
@@ -2168,6 +2170,132 @@ async fn drop_outbox_replay_generation_integrity(manager: &SchemaManager<'_>) ->
         _ => return Err(DbErr::Migration("unsupported outbox replay generation backend".into())),
     };
     for sql in statements { db.execute_unprepared(sql).await?; }
+    Ok(())
+}
+
+
+const POSTGRES_DLQ_REPLAY_AUDIT_GUARD: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_dlq_replay_audit() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE witness uuid;
+BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'outbox DLQ replay audit is append-only' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('LOCK TABLE %I.owner_operation_receipts, %I.sys_events IN ROW SHARE MODE NOWAIT', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT id FROM %I.owner_operation_receipts WHERE id = $1::uuid AND tenant_id = $2::uuid AND owner_slug = ''outbox'' AND operation = ''dlq-replay'' AND status = ''processing'' FOR UPDATE NOWAIT', TG_TABLE_SCHEMA)
+        INTO witness USING NEW.operation_id, NEW.tenant_id;
+    IF witness IS NULL THEN
+        RAISE EXCEPTION 'outbox replay audit requires processing receipt' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('SELECT id FROM %I.sys_events WHERE id = $1::uuid AND (tenant_id = $2::uuid OR (tenant_id IS NULL AND (CASE WHEN payload->''tenant_id'' IS NOT NULL THEN payload->>''tenant_id'' ELSE payload->''event''->>''tenant_id'' END) = $2::text)) AND status = ''pending'' AND claimed_by IS NULL AND claimed_at IS NULL AND replay_generation = $3 + 1 FOR UPDATE NOWAIT', TG_TABLE_SCHEMA)
+        INTO witness USING NEW.event_id, NEW.tenant_id, NEW.replay_generation;
+    IF witness IS NULL THEN
+        RAISE EXCEPTION 'outbox replay audit requires the requeued source generation' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+CREATE TRIGGER outbox_dlq_replay_audit_guard BEFORE INSERT OR UPDATE OR DELETE ON outbox_dlq_replay_audit
+FOR EACH ROW EXECUTE FUNCTION outbox_guard_dlq_replay_audit();
+CREATE TRIGGER outbox_dlq_replay_audit_no_truncate BEFORE TRUNCATE ON outbox_dlq_replay_audit
+FOR EACH STATEMENT EXECUTE FUNCTION outbox_guard_dlq_replay_audit();
+"#;
+
+const SQLITE_DLQ_REPLAY_AUDIT_GUARDS: &str = r#"
+CREATE TRIGGER outbox_dlq_replay_audit_no_update BEFORE UPDATE ON outbox_dlq_replay_audit
+BEGIN SELECT RAISE(ABORT, 'outbox DLQ replay audit is append-only'); END;
+CREATE TRIGGER outbox_dlq_replay_audit_no_delete BEFORE DELETE ON outbox_dlq_replay_audit
+BEGIN SELECT RAISE(ABORT, 'outbox DLQ replay audit is append-only'); END;
+CREATE TRIGGER outbox_dlq_replay_audit_insert_guard BEFORE INSERT ON outbox_dlq_replay_audit
+BEGIN
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM outbox_dlq_replay_audit
+        WHERE operation_id = NEW.operation_id OR (event_id = NEW.event_id AND replay_generation = NEW.replay_generation))
+        THEN RAISE(ABORT, 'outbox replay audit identity already exists') END;
+    SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM owner_operation_receipts r
+        WHERE replace(lower(CASE WHEN typeof(r.id) = 'blob' THEN hex(r.id) ELSE CAST(r.id AS TEXT) END), '-', '') = replace(NEW.operation_id, '-', '')
+          AND replace(lower(CASE WHEN typeof(r.tenant_id) = 'blob' THEN hex(r.tenant_id) ELSE CAST(r.tenant_id AS TEXT) END), '-', '') = replace(NEW.tenant_id, '-', '')
+          AND r.owner_slug = 'outbox' AND r.operation = 'dlq-replay' AND r.status = 'processing')
+        THEN RAISE(ABORT, 'outbox replay audit requires processing receipt') END;
+    SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM sys_events e
+        WHERE replace(lower(CASE WHEN typeof(e.id) = 'blob' THEN hex(e.id) ELSE CAST(e.id AS TEXT) END), '-', '') = replace(NEW.event_id, '-', '')
+          AND (replace(lower(CASE WHEN typeof(e.tenant_id) = 'blob' THEN hex(e.tenant_id) ELSE CAST(e.tenant_id AS TEXT) END), '-', '') = replace(NEW.tenant_id, '-', '')
+            OR (e.tenant_id IS NULL AND (CASE WHEN json_type(e.payload, '$.tenant_id') IS NOT NULL THEN json_extract(e.payload, '$.tenant_id') ELSE json_extract(e.payload, '$.event.tenant_id') END) = NEW.tenant_id))
+          AND e.status = 'pending' AND e.claimed_by IS NULL AND e.claimed_at IS NULL
+          AND e.replay_generation = NEW.replay_generation + 1)
+        THEN RAISE(ABORT, 'outbox replay audit requires the requeued source generation') END;
+END;
+"#;
+
+/// Permanent successful operator-command evidence, independent of both
+/// event and receipt retention. Canonical textual UUIDs fence SQLite aliases.
+pub async fn create_outbox_dlq_replay_audit(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let nested = SchemaManager::new(&txn);
+    let backend = nested.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE owner_operation_receipts, sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox replay audit backend".into())),
+    }
+    let uuid_check = |column: &str| match backend {
+        DbBackend::Postgres => format!("{column} ~ '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$' AND {column} <> '00000000-0000-0000-0000-000000000000'"),
+        DbBackend::Sqlite => format!("typeof({column}) = 'text' AND length({column}) = 36 AND substr({column},9,1) = '-' AND substr({column},14,1) = '-' AND substr({column},19,1) = '-' AND substr({column},24,1) = '-' AND length(replace({column},'-','')) = 32 AND replace({column},'-','') NOT GLOB '*[^0-9a-f]*' AND {column} <> '00000000-0000-0000-0000-000000000000'"),
+        _ => unreachable!(),
+    };
+    let integer_check = if backend == DbBackend::Sqlite {
+        " AND typeof(replay_generation) = 'integer' AND typeof(recorded_at_ms) = 'integer'"
+    } else { "" };
+    txn.execute_unprepared(&format!(
+        "CREATE TABLE IF NOT EXISTS outbox_dlq_replay_audit (
+            operation_id TEXT PRIMARY KEY NOT NULL CHECK ({}),
+            event_id TEXT NOT NULL CHECK ({}),
+            tenant_id TEXT NOT NULL CHECK ({}),
+            actor_id TEXT NOT NULL CHECK ({}),
+            client_id TEXT CHECK (client_id IS NULL OR ({})),
+            replay_generation BIGINT NOT NULL CHECK (replay_generation >= 0 AND replay_generation < 9223372036854775807),
+            recorded_at_ms BIGINT NOT NULL CHECK (recorded_at_ms >= 0),
+            CHECK (replay_generation >= 0{integer_check}),
+            UNIQUE (event_id, replay_generation)
+        )",
+        uuid_check("operation_id"), uuid_check("event_id"), uuid_check("tenant_id"),
+        uuid_check("actor_id"), uuid_check("client_id")
+    )).await?;
+    txn.execute_unprepared("CREATE INDEX IF NOT EXISTS idx_outbox_dlq_replay_audit_tenant_time ON outbox_dlq_replay_audit (tenant_id, recorded_at_ms, operation_id)").await?;
+    drop_outbox_dlq_replay_audit_guards(&nested).await?;
+    txn.execute_unprepared(match backend {
+        DbBackend::Postgres => POSTGRES_DLQ_REPLAY_AUDIT_GUARD,
+        DbBackend::Sqlite => SQLITE_DLQ_REPLAY_AUDIT_GUARDS,
+        _ => unreachable!(),
+    }).await?;
+    txn.commit().await
+}
+
+async fn drop_outbox_dlq_replay_audit_guards(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let statements: &[&str] = match manager.get_database_backend() {
+        DbBackend::Postgres => &[
+            "DROP TRIGGER IF EXISTS outbox_dlq_replay_audit_guard ON outbox_dlq_replay_audit",
+            "DROP TRIGGER IF EXISTS outbox_dlq_replay_audit_no_truncate ON outbox_dlq_replay_audit",
+            "DROP FUNCTION IF EXISTS outbox_guard_dlq_replay_audit()",
+        ],
+        DbBackend::Sqlite => &[
+            "DROP TRIGGER IF EXISTS outbox_dlq_replay_audit_no_update",
+            "DROP TRIGGER IF EXISTS outbox_dlq_replay_audit_no_delete",
+            "DROP TRIGGER IF EXISTS outbox_dlq_replay_audit_insert_guard",
+        ],
+        _ => return Err(DbErr::Migration("unsupported outbox replay audit backend".into())),
+    };
+    for sql in statements { manager.get_connection().execute_unprepared(sql).await?; }
+    Ok(())
+}
+
+async fn drop_outbox_dlq_replay_audit(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    if manager.has_table("outbox_dlq_replay_audit").await? {
+        drop_outbox_dlq_replay_audit_guards(manager).await?;
+        manager.get_connection().execute_unprepared("DROP TABLE outbox_dlq_replay_audit").await?;
+    }
     Ok(())
 }
 

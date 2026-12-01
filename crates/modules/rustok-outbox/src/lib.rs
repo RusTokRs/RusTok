@@ -51,7 +51,7 @@ pub use retention::{
 pub use rustok_outbox_storage::{
     ContractEventWriteOnceError, OutboxConsumer, OutboxRootEventWriter, OutboxTransport, SysEvent,
     SysEvents, SysEventsMigration, TransactionalEventBus, entity, idempotency, migration,
-    transactional, transport,
+    replay_audit, transactional, transport,
 };
 
 #[cfg(test)]

@@ -40,6 +40,9 @@ requireMarkers(controller, [
   'optional_uuid_header(&headers)',
   'idempotency::lock_current(&txn, lease)',
   'idempotency::complete(&txn, lease, &response)',
+  'replay_audit::append(&txn',
+  'replay_audit::verify(&txn, &audit)',
+  'replay_audit_failure_rolls_back_requeue_and_allows_same_key_retry',
   'dlq_replay_permission_is_manage_not_read',
   'tenant_condition_covers_current_and_legacy_envelope_shapes',
 ], controllerPath);

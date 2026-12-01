@@ -2,7 +2,7 @@
 
 ## Public Modules
 
-`entity`, `migration`, `ports`, `relay`, `retention`, `transactional`, `transport`.
+`entity`, `idempotency`, `migration`, `ports`, `relay`, `replay_audit`, `retention`, `transactional`, `transport`.
 
 ## Primary Public Types and Signatures
 
@@ -31,6 +31,8 @@
 - `pub async fn create_sys_events_superseded_indexes(manager)` / `drop_sys_events_superseded_indexes` (`migration`)
 - `pub async fn add_sys_events_tenant_column(manager)` / `drop_sys_events_tenant_column` / `create_sys_events_tenant_index` / `drop_sys_events_tenant_index` / `add_sys_events_integrity_checks` / `drop_sys_events_integrity_checks` (`migration`)
 - `pub async fn idempotency::renew_lease(database, lease)` / `idempotency::prune_terminal_receipts(database, older_than, batch_size)` (`idempotency`)
+- `pub struct replay_audit::ReplayAuditIdentity` / `ReplayAuditRecord`
+- `pub async fn replay_audit::append(transaction, identity) -> Result<ReplayAuditRecord, DbErr>` / `verify(transaction, record)` (successful operator replay in the owner transaction after the source transition and before receipt completion; no separate commit)
 - `pub use entity::{Entity as SysEvents, Model as SysEvent}`
 
 ## Events

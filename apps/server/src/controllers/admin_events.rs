@@ -6,7 +6,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use rustok_api::{Action, Permission, PortError, Resource, has_effective_permission};
-use rustok_outbox::{entity::{self, SysEventStatus}, idempotency::{self, Admission, OwnerOperationScope}};
+use rustok_outbox::{entity::{self, SysEventStatus}, idempotency::{self, Admission, OwnerOperationScope}, replay_audit};
 use rustok_telemetry::metrics;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait, QueryFilter,
@@ -221,7 +221,8 @@ async fn replay_with_receipt(
     if generation < 0 {
         return Err(PortError::validation("outbox.dlq_replay_generation_invalid", "Replay generation must be nonnegative"));
     }
-    if tenant_id.is_nil() || actor_id.is_nil() || id.is_nil() || key.is_nil() {
+    if tenant_id.is_nil() || actor_id.is_nil() || id.is_nil() || key.is_nil()
+        || client_id.is_some_and(|id| id.is_nil()) {
         return Err(PortError::validation("outbox.dlq_replay_identity_invalid", "DLQ replay identities must not be nil"));
     }
     let receipt_key = idempotency::scoped_caller_idempotency_key(
@@ -245,8 +246,37 @@ async fn replay_with_receipt(
     let txn = db.begin().await.map_err(|_| unavailable())?;
     idempotency::lock_current(&txn, lease).await?;
     match requeue_failed_event(&txn, tenant_id, id, generation).await {
-        Ok(()) => {
-            idempotency::complete(&txn, lease, &response).await?;
+        Ok(expected) => {
+            // Audit, source transition and receipt settle in one outer transaction.
+            let settlement: std::result::Result<(), PortError> = async {
+                let audit = replay_audit::append(&txn, replay_audit::ReplayAuditIdentity {
+                    operation_id: lease.operation_id, tenant_id, actor_id, client_id,
+                    event_id: id, generation,
+                }).await.map_err(|_| unavailable())?;
+                idempotency::complete(&txn, lease, &response).await?;
+                replay_audit::verify(&txn, &audit).await.map_err(|_| unavailable())?;
+                let saved = entity::Entity::find()
+                    .filter(entity::Column::Id.eq(id))
+                    .filter(sys_event_tenant_condition(txn.get_database_backend(), tenant_id))
+                    .one(&txn).await.map_err(|_| unavailable())?;
+                let saved_generation = entity::Entity::find()
+                    .filter(entity::Column::Id.eq(id))
+                    .filter(sys_event_tenant_condition(txn.get_database_backend(), tenant_id))
+                    .select_only().column_as(Expr::cust("replay_generation"), "replay_generation")
+                    .into_model::<ReplayGeneration>().one(&txn).await.map_err(|_| unavailable())?;
+                if saved.as_ref() != Some(&expected)
+                    || saved_generation.map(|row| row.replay_generation) != generation.checked_add(1)
+                {
+                    return Err(unavailable());
+                }
+                Ok(())
+            }.await;
+            if settlement.is_err() {
+                txn.rollback().await.map_err(|_| unavailable())?;
+                let error = unavailable();
+                idempotency::release_retryable(db, lease, &error).await?;
+                return Err(error);
+            }
             txn.commit().await.map_err(|_| unavailable())?;
             tracing::info!(tenant_id = %tenant_id, event_id = %id, actor_id = %actor_id,
                 operation_id = %lease.operation_id, "DLQ replay committed");
@@ -280,7 +310,7 @@ async fn requeue_failed_event(
     tenant_id: Uuid,
     id: Uuid,
     generation: i64,
-) -> Result<()> {
+) -> Result<entity::Model> {
     let next_generation = generation.checked_add(1)
         .filter(|_| generation >= 0)
         .ok_or_else(|| Error::Conflict("DLQ replay generation exhausted or invalid".into()))?;
@@ -371,7 +401,7 @@ async fn requeue_failed_event(
         return Err(Error::InternalServerError);
     }
     txn.commit().await.map_err(Error::Database)?;
-    Ok(())
+    Ok(expected)
 }
 
 pub fn router() -> crate::routes::ServerRouter {
@@ -760,6 +790,65 @@ mod tests {
                 .status,
             SysEventStatus::Pending
         );
+    }
+
+    #[tokio::test]
+    async fn replay_audit_failure_rolls_back_requeue_and_allows_same_key_retry() {
+        use sea_orm::{ConnectionTrait, Statement};
+        let db = Database::connect("sqlite::memory:").await.expect("connect sqlite");
+        SysEventsMigration.up(&SchemaManager::new(&db)).await.expect("create sys_events");
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let client = Uuid::new_v4();
+        let key = Uuid::new_v4();
+        let id = seed_failed_event(
+            &db, Some(tenant), "sample.failed", serde_json::json!({"tenant_id": tenant}),
+        ).await;
+        let before = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER suppress_replay_audit BEFORE INSERT ON outbox_dlq_replay_audit
+             BEGIN SELECT RAISE(IGNORE); END",
+        ).await.unwrap();
+        assert!(super::replay_with_receipt(&db, tenant, actor, Some(client), id, key, 0).await.is_err());
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), Some(before));
+        db.execute_unprepared("DROP TRIGGER suppress_replay_audit").await.unwrap();
+        super::replay_with_receipt(&db, tenant, actor, Some(client), id, key, 0).await.unwrap();
+        super::replay_with_receipt(&db, tenant, actor, Some(client), id, key, 0).await.unwrap();
+        let rows = db.query_all_raw(Statement::from_string(
+            DbBackend::Sqlite, "SELECT * FROM outbox_dlq_replay_audit",
+        )).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].try_get::<String>("", "event_id").unwrap(), id.to_string());
+        assert_eq!(rows[0].try_get::<String>("", "tenant_id").unwrap(), tenant.to_string());
+        assert_eq!(rows[0].try_get::<String>("", "actor_id").unwrap(), actor.to_string());
+        assert_eq!(rows[0].try_get::<String>("", "client_id").unwrap(), client.to_string());
+        assert_eq!(rows[0].try_get::<i64>("", "replay_generation").unwrap(), 0);
+        for sql in [
+            "UPDATE outbox_dlq_replay_audit SET replay_generation = 99",
+            "DELETE FROM outbox_dlq_replay_audit",
+            "INSERT OR REPLACE INTO outbox_dlq_replay_audit SELECT * FROM outbox_dlq_replay_audit",
+        ] {
+            assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
+        }
+        let relay = OutboxRelay::new(db.clone(), Arc::new(OutboxTransport::new(db.clone())));
+        assert_eq!(relay.process_pending_once(Some(1)).await.unwrap(), 1);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let report = rustok_outbox::OutboxRetention::new(db.clone()).with_config(
+            rustok_outbox::OutboxRetentionConfig {
+                failed_retention: Some(chrono::Duration::milliseconds(1)),
+                receipt_retention: Some(chrono::Duration::milliseconds(1)),
+                ..Default::default()
+            },
+        ).prune_once().await.unwrap();
+        assert_eq!(report.pruned_failed, 1);
+        assert_eq!(report.pruned_receipts, 1);
+        assert!(entity::Entity::find_by_id(id).one(&db).await.unwrap().is_none());
+        let rows = db.query_all_raw(Statement::from_string(
+            DbBackend::Sqlite, "SELECT * FROM outbox_dlq_replay_audit",
+        )).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].try_get::<String>("", "event_id").unwrap(), id.to_string());
+        assert_eq!(rows[0].try_get::<String>("", "actor_id").unwrap(), actor.to_string());
     }
 
     #[tokio::test]

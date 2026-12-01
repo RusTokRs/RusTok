@@ -912,3 +912,28 @@ consumer acknowledgements and checkpoints remain unchanged. The PostgreSQL
 UUID reservation function delimiters are corrected in the shared installer.
 Regression sources cover stale generation without a matching receipt and
 direct SQL reset/skip attempts. Runtime and compilation checks remain pending.
+
+## Durable successful operator replay audit (source only)
+
+The canonical HTTP replay writes an append-only `outbox_dlq_replay_audit`
+record after the generation transition and before owner receipt completion,
+in the same outer transaction. The record carries operation, source, tenant,
+actor and optional OAuth client UUIDs, consumed generation and SQL time.
+It stores no raw idempotency key, payload, last error, or free-form reason.
+Exactly one record per source/generation and per operation is allowed;
+PostgreSQL and SQLite reject UPDATE/DELETE (also PostgreSQL TRUNCATE and
+SQLite duplicate REPLACE), and insertion requires a processing outbox
+receipt and the matching requeued source. Audit and final source readback
+are checked before commit; a suppressed write or settlement failure rolls
+back requeue and releases the receipt only after confirmed rollback.
+No foreign-key cascade or ordinary retention removes audit records.
+Replayed retained receipts do not append another audit record. This is
+successful HTTP operator-command evidence, not proof of every privileged
+direct SQL state transition, rejected command, or historical replay before
+installation. No historical evidence is fabricated. A separate bounded
+audit-read API, retention/privacy policy and operator reason codes remain
+follow-ups. Permanent audit stores pseudonymous identifiers; restricted
+database access and an explicit administrative data governance policy are
+required. Regression source covers suppressed audit insertion, same-key
+retry, mutation/REPLACE refusal, and survival after source/receipt pruning.
+Compilation and runtime checks remain pending.

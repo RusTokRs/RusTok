@@ -7,6 +7,7 @@ pub mod consumers;
 pub mod entity;
 pub mod idempotency;
 pub mod migration;
+pub mod replay_audit;
 pub mod transactional;
 pub mod transport;
 
