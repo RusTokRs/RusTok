@@ -812,11 +812,13 @@ async fn load_role_permissions_on<C: sea_orm::ConnectionTrait>(
         .await?;
     let mut permissions = Vec::with_capacity(rows.len());
     for row in rows {
-        let resource: String = row.try_get("", "resource")?;
-        let action: String = row.try_get("", "action")?;
-        let permission = format!("{resource}:{action}")
-            .parse::<rustok_api::Permission>()
-            .map_err(|_| RbacRolePersistenceError::InconsistentAuthority)?;
+        // Persisted resource and action are separate typed fields, not a
+        // transport permission string. Use the same decoder as runtime reads.
+        let permission = crate::services::relation_permission_resolver::decode_permission(&row)
+            .map_err(|error| match error {
+                sea_orm::DbErr::Type(_) => RbacRolePersistenceError::InconsistentAuthority,
+                other => RbacRolePersistenceError::Database(other),
+            })?;
         permissions.push(permission);
     }
     Ok(permissions)
@@ -1166,6 +1168,66 @@ pub async fn replace_persisted_user_role_by_slug_on(
 mod tests {
     use super::*;
     use rustok_events::{RBAC_EVENT_USER_ROLE_ASSIGNMENT_REPAIRED, RBAC_EVENT_USER_ROLE_REPLACED};
+
+    #[tokio::test]
+    async fn persisted_grant_validation_and_diagnostics_use_runtime_column_boundaries() {
+        use rustok_api::Permission;
+        use sea_orm::{ConnectionTrait, Database, TransactionTrait};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE users (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL);
+             CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, slug TEXT NOT NULL, is_system BOOLEAN NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+             CREATE TABLE user_roles (id BLOB PRIMARY KEY, user_id BLOB NOT NULL, role_id BLOB NOT NULL);
+             CREATE TABLE permissions (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, resource TEXT NOT NULL, action TEXT NOT NULL);
+             CREATE TABLE role_permissions (id BLOB PRIMARY KEY, role_id BLOB NOT NULL, permission_id BLOB NOT NULL);",
+        ).await.unwrap();
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let role = Uuid::new_v4();
+        let grant = Uuid::new_v4();
+        let tx = db.begin().await.unwrap();
+        for (sql, values) in [
+            ("INSERT INTO users VALUES (?, ?)", vec![user.into(), tenant.into()]),
+            ("INSERT INTO roles (id, tenant_id, slug, is_system) VALUES (?, ?, 'manager', TRUE)", vec![role.into(), tenant.into()]),
+            ("INSERT INTO user_roles VALUES (?, ?, ?)", vec![Uuid::new_v4().into(), user.into(), role.into()]),
+            ("INSERT INTO permissions VALUES (?, ?, 'ai:providers', '*')", vec![grant.into(), tenant.into()]),
+            ("INSERT INTO role_permissions VALUES (?, ?, ?)", vec![Uuid::new_v4().into(), role.into(), grant.into()]),
+        ] {
+            tx.execute_raw(role_statement(&tx, sql, values).unwrap()).await.unwrap();
+        }
+        let admitted = [Permission::AI_PROVIDERS_MANAGE];
+        assert_eq!(
+            crate::resolve_persisted_permissions_on(&tx, &tenant, &user).await.unwrap(),
+            admitted.to_vec()
+        );
+        assert_eq!(
+            validate_persisted_role_grant_on(&tx, tenant, &admitted, "manager").await.unwrap(),
+            "manager"
+        );
+        tx.commit().await.unwrap();
+        let valid = crate::load_consistency_stats(&db).await.unwrap();
+        assert_eq!(valid.system_roles_with_permission_drift_total, 0);
+        assert_eq!(valid.extra_system_role_permissions_total, 0);
+
+        let tx = db.begin().await.unwrap();
+        // This pair becomes a valid wire string if the column boundary is lost.
+        tx.execute_raw(role_statement(
+            &tx,
+            "UPDATE permissions SET resource = 'ai', action = 'providers:manage' WHERE id = ?",
+            vec![grant.into()],
+        ).unwrap()).await.unwrap();
+        assert!(crate::resolve_persisted_permissions_on(&tx, &tenant, &user).await.is_err());
+        assert!(matches!(
+            validate_persisted_role_grant_on(&tx, tenant, &admitted, "manager").await,
+            Err(RbacRolePersistenceError::InconsistentAuthority)
+        ));
+        tx.commit().await.unwrap();
+        let invalid = crate::load_consistency_stats(&db).await.unwrap();
+        assert_eq!(invalid.system_roles_with_permission_drift_total, 1);
+        assert_eq!(invalid.extra_system_role_permissions_total, 1);
+        assert_eq!(invalid.missing_system_role_permissions_total, 0);
+    }
 
     #[tokio::test]
     async fn artifact_user_management_checks_all_current_tenant_memberships() {
