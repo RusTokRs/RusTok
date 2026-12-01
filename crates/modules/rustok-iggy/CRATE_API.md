@@ -54,7 +54,7 @@
 - Decode failure kinds are limited to `Deserialize` and `SchemaValidation`, with stable codes `iggy.contract.decode_invalid` and `iggy.contract.schema_invalid`.
 - Connector metadata is validated before deserialization; a stream/topic mismatch remains a transport failure rather than poison policy.
 - A decode failure requires an exact source offset. Missing position is not converted into a synthetic terminal result.
-- The connector delivery UUIDv8 uses length-framed SHA-256 over a versioned domain, stream, topic, partition, offset, and exact payload.
+- The connector delivery UUIDv8 uses length-framed SHA-256 over the established raw-delivery domain, stream, topic, partition, offset, and exact payload. Root and contract readers derive the same identity for the same physical delivery.
 - Error kind, retry count, time, process identity, credentials, acknowledgement token, connector message id, and random values are excluded from that identity.
 - `to_dlq_entry()` uses the connector delivery UUID in the transport-required event-shaped field and as the explicit broker message ID. It does not claim that the UUID is a decoded domain event ID.
 - No tenant-scoped durable receipt can be selected before decoding establishes trusted tenant/event facts. Owners must choose a connector-level persistence/publication contract before acknowledging.

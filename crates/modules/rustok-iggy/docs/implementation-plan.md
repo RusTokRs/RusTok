@@ -23,7 +23,9 @@ typed result to a bounded validation error and leaves the offset uncommitted.
 `PersistentConsumerGroup::receive_delivery` provides the corresponding
 root-only poison path: it returns a validated root event or an exact-byte
 `ConsumedEventDecodeFailure` with the same source coordinates and cursor token.
-Its UUIDv8 uses a separate versioned domain from contract decode failures.
+Its UUIDv8 shares the established raw-delivery identity domain with contract
+decode failures, so one physical source delivery keeps one identity across
+root and contract reader APIs.
 Valid sealed contracts are rejected by the root-only API rather than
 misclassified as poison; use `PersistentContractConsumerGroup` for mixed
 root/sealed topics. The compatibility root `receive` method also returns a

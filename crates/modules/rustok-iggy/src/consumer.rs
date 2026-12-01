@@ -10,9 +10,6 @@ use uuid::Uuid;
 use crate::dlq::DlqEntry;
 use crate::serialization::EventSerializer;
 
-const ROOT_DECODE_FAILURE_ID_DOMAIN: &[u8] =
-    b"rustok.iggy.root.decode_failure.delivery_id.v1";
-
 /// Stable classification for a root-only cursor delivery that cannot become
 /// a validated root event. Exact source bytes and cursor coordinates are kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,15 +67,41 @@ impl ConsumedEventDecodeFailure {
         Ok(failure)
     }
 
-    pub fn stream(&self) -> &str { &self.stream }
-    pub fn topic(&self) -> &str { &self.topic }
-    pub const fn partition(&self) -> u32 { self.partition }
-    pub const fn offset(&self) -> u64 { self.source_offset }
-    pub const fn kind(&self) -> RootDecodeFailureKind { self.kind }
-    pub const fn stable_error_code(&self) -> &'static str { self.kind.stable_code() }
-    pub fn connector_metadata(&self) -> &SubscriberMessageMetadata { &self.connector_metadata }
-    pub fn ack_token(&self) -> Option<&str> { self.connector_metadata.ack_token.as_deref() }
-    pub fn raw_payload(&self) -> &[u8] { &self.raw_payload }
+    pub fn stream(&self) -> &str {
+        &self.stream
+    }
+
+    pub fn topic(&self) -> &str {
+        &self.topic
+    }
+
+    pub const fn partition(&self) -> u32 {
+        self.partition
+    }
+
+    pub const fn offset(&self) -> u64 {
+        self.source_offset
+    }
+
+    pub const fn kind(&self) -> RootDecodeFailureKind {
+        self.kind
+    }
+
+    pub const fn stable_error_code(&self) -> &'static str {
+        self.kind.stable_code()
+    }
+
+    pub fn connector_metadata(&self) -> &SubscriberMessageMetadata {
+        &self.connector_metadata
+    }
+
+    pub fn ack_token(&self) -> Option<&str> {
+        self.connector_metadata.ack_token.as_deref()
+    }
+
+    pub fn raw_payload(&self) -> &[u8] {
+        &self.raw_payload
+    }
 
     pub fn validate_connector_metadata(&self) -> Result<()> {
         if self.connector_metadata.stream != self.stream
@@ -106,7 +129,10 @@ impl ConsumedEventDecodeFailure {
     /// do not change the delivery identity.
     pub fn delivery_id(&self) -> Uuid {
         let mut hasher = Sha256::new();
-        hash_part(&mut hasher, ROOT_DECODE_FAILURE_ID_DOMAIN);
+        hash_part(
+            &mut hasher,
+            crate::contract_decode_failure::CONTRACT_DECODE_FAILURE_ID_DOMAIN,
+        );
         hash_part(&mut hasher, self.stream.as_bytes());
         hash_part(&mut hasher, self.topic.as_bytes());
         hash_part(&mut hasher, &self.partition.to_be_bytes());
@@ -488,6 +514,21 @@ mod tests {
         assert_eq!(failure.offset(), 42);
         assert_eq!(failure.raw_payload(), raw_payload);
         assert_eq!(failure.delivery_id().as_bytes()[6] >> 4, 8);
+        let contract_failure = crate::contract_decode_failure::ConsumedContractDecodeFailure::new(
+            "rustok".to_string(),
+            "domain".to_string(),
+            SubscriberMessageMetadata::new("rustok", "domain", 2)
+                .with_offset(42)
+                .with_ack_token("ack-42"),
+            raw_payload.clone(),
+            crate::contract_decode_failure::ContractDecodeFailureKind::Deserialize,
+        )
+        .expect("construct equivalent contract failure");
+        assert_eq!(
+            failure.delivery_id(),
+            contract_failure.delivery_id(),
+            "root and contract readers must share one identity for the same broker delivery"
+        );
 
         let dlq = failure.to_dlq_entry(0);
         assert_eq!(dlq.payload, raw_payload);
