@@ -688,7 +688,7 @@ impl TenantSettings {
 
 pub use rustok_build::BuildRuntimeMode as RuntimeHostMode;
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct RequestTrustSettings {
     #[serde(default)]
     pub forwarded_headers_mode: ForwardedHeadersMode,

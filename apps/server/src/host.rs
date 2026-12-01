@@ -297,7 +297,10 @@ pub async fn run() -> Result<()> {
     }
     tracing::info!(generation, "JWT keyring runtime initialized");
 
-    let runtime_ctx = ServerRuntimeContext::new(db, rustok_settings.clone());
+    let runtime_ctx = ServerRuntimeContext::new(db, rustok_settings);
+    // Bind the original validated host document before any consumer can
+    // construct an HTTP surface using a different snapshot.
+    runtime_ctx.bind_router_settings_snapshot(config.settings.clone())?;
     runtime_ctx.shared_insert(
         supervisor
             .publisher
@@ -317,16 +320,17 @@ pub async fn run() -> Result<()> {
             initialize_server_context(&runtime_ctx, &config.auth.jwt.mac_root, &database_uri)
                 .await?;
 
-            let router =
-                application_router(rustok_settings.runtime.host_mode, &rustok_settings).with_state(
-                    ServerAuthRuntime::new(runtime_ctx.clone(), auth_config.clone()),
-                );
+            let router = application_router(
+                runtime_ctx.settings().runtime.host_mode,
+                runtime_ctx.settings(),
+            )
+            .with_state(ServerAuthRuntime::new(runtime_ctx.clone(), auth_config.clone()));
             let router = bootstrap_application_router(
                 router,
                 runtime_ctx.clone(),
                 auth_config,
                 config.settings,
-                rustok_settings,
+                runtime_ctx.settings().clone(),
             )
             .await?;
 

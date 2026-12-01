@@ -65,8 +65,13 @@ Shutdown retains its bounded publication barrier and ordered worker drains.
 
 ## Context dimensions
 
-A context retains its original immutable settings and associated application
-service generation. Tenant, channel, locale, principal, policy, trace and
+A context retains its original immutable effective settings Arc and
+associated application service generation. Explicit router settings
+arguments assert consistency before startup rather than supplying a second
+authority. Authentication context and rate-limit trust policy must agree
+with the composing runtime. The raw host document is bound once per runtime
+for CORS and native adapter settings; environment override precedence is
+unchanged. Shared typed settings and context extractors reuse one Arc. Tenant, channel, locale, principal, policy, trace and
 other request context dimensions retain existing owner semantics.
 
 ## Events and projections
@@ -99,7 +104,8 @@ and cannot undo existing durable initialization effects.
 Focused regressions for phase replay, cancellation, independent contexts,
 and real registry-only repeated bootstrap preserving extension/schema
 identity, common deployment selection ordering and Profiles provider
-registration before host snapshots. Scoped build, tests and ADR
+registration before host snapshots, mismatched effective settings rejection,
+and stable raw snapshot/typed settings identity across clones. Scoped build, tests and ADR
 verification remain pending.
 
 ## Consequences

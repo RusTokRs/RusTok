@@ -273,7 +273,16 @@ back to embedded execution through the standalone entrypoint. The Profiles
 public-image port is selected while building the single extension registry,
 before capability factories, event listeners, module work and GraphQL or
 native API consumers capture it. GraphQL consumes the published registry
-without replacing it. Existing per-worker safe retry policies are unchanged.
+without replacing it. The context owns the effective settings Arc; the
+legacy explicit router settings argument is only a consistency assertion
+and conflicting input is rejected before top-level bootstrap claims a phase.
+Router composition rejects authentication context and rate-limit trust
+policy mismatches. The raw host document (including CORS and native
+adapter settings) is bound once per runtime and cannot be replaced by a
+later router call; the executable binds its original document before
+startup. CORS environment precedence is unchanged. The typed shared
+settings wrapper uses the same Arc as context extractors, not a copied
+configuration. Existing per-worker safe retry policies are unchanged.
 See the [bootstrap ADR](../../../DECISIONS/2026-12-01-runtime-bootstrap-single-generation.md).
 Focused regression sources are unrun.
 

@@ -180,7 +180,7 @@ pub(super) async fn bootstrap_app_runtime_inner(
     profile_media_result?;
 
     let cache_service = ensure_cache_service(&runtime_ctx);
-    runtime_ctx.shared_insert(SharedRustokSettings(Arc::new(settings.clone())));
+    runtime_ctx.shared_insert(SharedRustokSettings(runtime_ctx.settings_arc()));
     init_marketplace_catalog(&runtime_ctx)?;
 
     if !settings.runtime.is_registry_only() {
@@ -1547,6 +1547,10 @@ mod tests {
             .await
             .expect("registry-only runtime should bootstrap");
         let extensions = runtime_ctx.module_runtime_extensions();
+        let published_settings = runtime_ctx
+            .shared_get::<super::SharedRustokSettings>()
+            .expect("typed settings published during bootstrap");
+        assert!(std::sync::Arc::ptr_eq(&published_settings.0, &runtime_ctx.settings_arc()));
         let error = super::bootstrap_app_runtime(runtime_ctx.clone(), auth_config)
             .await
             .err()
