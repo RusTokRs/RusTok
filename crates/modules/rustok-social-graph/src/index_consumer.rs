@@ -898,6 +898,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn startup_backfill_reconciles_terminal_index_inbox_receipts_before_retention() {
+        let (db, projector, tenant_id) = projector_fixture(true).await;
+        let first = relation_event(tenant_id, Uuid::from_u128(890), true, 1);
+        let second = relation_event(tenant_id, Uuid::from_u128(891), true, 1);
+        publish_outbox_event(&db, &first).await;
+        publish_outbox_event(&db, &second).await;
+        projector.apply_envelope(&first).await.unwrap();
+        projector.apply_envelope(&second).await.unwrap();
+
+        db.execute_unprepared(&format!(
+            "DELETE FROM sys_event_consumer_receipts WHERE consumer_key = '{}' AND outbox_event_id = '{}'",
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+            first.id()
+        ))
+        .await
+        .unwrap();
+
+        let inserted = projector
+            .backfill_outbox_acknowledgements(&OutboxConsumer::new(db.clone()))
+            .await
+            .unwrap();
+        assert_eq!(inserted, 1);
+        assert_eq!(
+            scalar_i64(
+                &db,
+                &format!(
+                    "SELECT COUNT(*) AS value FROM sys_event_consumer_receipts WHERE consumer_key = '{}' AND outbox_event_id = '{}'",
+                    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                    first.id()
+                )
+            )
+            .await,
+            1,
+            "the durable Index inbox receipt must backfill its missing Outbox ACK"
+        );
+    }
+
+    #[tokio::test]
     async fn missing_outbox_ack_authority_rolls_back_index_effect() {
         let (db, projector, tenant_id) = projector_fixture(false).await;
         let envelope = relation_event(tenant_id, Uuid::from_u128(90), true, 1);
