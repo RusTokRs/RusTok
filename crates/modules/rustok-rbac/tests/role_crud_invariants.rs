@@ -250,7 +250,26 @@ async fn test_platform_permissions_query_returns_catalog() {
         "Platform permissions should contain dozens of resources and actions"
     );
 
-    // Verify key platform resources are represented
+    // Empty tenant: the GraphQL projection must match the published
+    // vocabulary exactly, without requiring bootstrap writes.
+    let expected: std::collections::BTreeSet<_> = Permission::CATALOG
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let actual: std::collections::BTreeSet<_> = permissions
+        .iter()
+        .map(|item| {
+            let id = item["id"].as_str().unwrap();
+            let permission: Permission = id.parse().unwrap();
+            assert_eq!(item["resource"], permission.resource.to_string());
+            assert_eq!(item["action"], permission.action.to_string());
+            id.to_string()
+        })
+        .collect();
+    assert_eq!(actual, expected);
+    assert_eq!(permissions.len(), expected.len());
+
+    // Verify key platform resources are represented.
     let ids: Vec<&str> = permissions
         .iter()
         .filter_map(|p| p["id"].as_str())

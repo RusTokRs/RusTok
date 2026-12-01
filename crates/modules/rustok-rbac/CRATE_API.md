@@ -5,7 +5,7 @@
 
 ## Platform Capability Bindings
 - **Core Module Registration**: Exposes `RbacModule` implementing `RusToKModule` (slug `"rbac"`, kind `ModuleKind::Core`, dependencies `["outbox"]`) and `MigrationSource`.
-- **Runtime Extensions**: Registers `SharedTenantRbacCatalog` providing builtin tenant RBAC catalogs.
+- **Runtime Extensions**: Registers `SharedTenantRbacCatalog` providing built-in role selection metadata and the canonical advertised static `Permission::CATALOG`; neither is live grant authority.
 - **Permission Decision Port**:
   - `RbacPermissionDecisionPort` (`rbac.permission_decision.v1`): Transport-neutral permission decision evaluator (`check_permissions`).
   - `RbacPermissionDecisionProvider` wrapping authoritative `PermissionResolver`.

@@ -99,7 +99,12 @@ watermark, not a complete raw-DML change feed.
   role overviews, mutation responses, dormant retention checks and the GraphQL
   catalog use the same typed decoder as authorization. Parseable aliases are
   projected canonically; malformed stored static grants fail closed. Catalog
-  collisions prefer metadata from the canonical stored spelling.
+  collisions prefer metadata from the canonical stored spelling. GraphQL's
+  base catalog and the generic tenant selection vocabulary both consume
+  `rustok_api::Permission::CATALOG`, generated from the named constants.
+  The static vocabulary is independent of seed grants and does not authorize
+  any operation. Persisted typed grants outside the advertised base remain
+  visible through the GraphQL tenant overlay.
 - The decision engine is the platform's own set-based evaluator over the
   resolved permission set (see
   `DECISIONS/2026-02-26-rbac-relation-source-of-truth-cutover.md`).

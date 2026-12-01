@@ -19,7 +19,7 @@ Deliberate public modules and exports:
   - `ChannelContext`, `ChannelResolutionOutcome`, `OptionalChannel`
   - `HostAuthorityContext`, `HostAuthority`
 - `permissions` — platform-wide authorization vocabulary:
-  - `Permission`, `Action`, `Resource`
+  - `Permission`, `Action`, `Resource`, `Permission::CATALOG` (advertised static selection vocabulary, not effective grants or every parseable pair)
   - `has_effective_permission`, `has_any_effective_permission`
 - `ports` — cross-boundary application port mechanics:
   - `PortContext`, `PortCallPolicy`, `PortError`, `PortErrorKind`, `PortOperationKind`

@@ -31,8 +31,11 @@ Accepted noncanonical spellings do not create extra catalog entries or hide
 module dormancy; grant replacements can retain an existing dormant alias.
 Malformed static rows return an error, not a misleading successful projection.
 The static catalog prefers canonical-row metadata on alias collisions and
-includes the built-in `messages:manage` grant. Regression sources are authored;
-execution is pending.
+includes the built-in `messages:manage` grant. The advertised base comes from
+`rustok_api::Permission::CATALOG`; the generic tenant catalog consumes the same
+vocabulary, independent of default-role grants. This does not change parsing,
+bootstrap grants, the authority ceiling, or the typed tenant overlay.
+Regression sources are authored; execution is pending.
 
 ## Transaction-bound management alternatives
 
