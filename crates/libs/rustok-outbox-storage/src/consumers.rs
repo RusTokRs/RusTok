@@ -902,6 +902,21 @@ mod tests {
             .register_required_event_types(key, std::slice::from_ref(&event_type))
             .await
             .expect("register exact event type");
+        let exact_payload = serde_json::to_value(&envelope).unwrap();
+        assert!(
+            !OutboxConsumer::new(db.clone())
+                .backfill_payload_acknowledgement(
+                    key,
+                    envelope.id(),
+                    tenant_id,
+                    &event_type,
+                    &exact_payload,
+                )
+                .await
+                .expect("terminal poison receipt may refer to an already-pruned source"),
+            "an absent source is a no-op only through the trusted backfill API"
+        );
+
         let txn = db.begin().await.expect("begin source write");
         OutboxTransport::new(db.clone())
             .write_contract_to_outbox(&txn, envelope.clone())
@@ -910,7 +925,7 @@ mod tests {
         txn.commit().await.expect("commit source");
 
         let mut wrong_payload = serde_json::to_value(&envelope).unwrap();
-        wrong_payload["payload"]["active"] = serde_json::json!(false);
+        wrong_payload["__terminal_backfill_mismatch"] = serde_json::json!(true);
         assert!(
             OutboxConsumer::new(db.clone())
                 .backfill_payload_acknowledgement(
