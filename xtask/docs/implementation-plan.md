@@ -235,6 +235,11 @@ Owner: platform tooling with server/distribution composition owners.
   and dual CLI previews produced identical bytes and passed `git apply --check`.
   Each reported SHA-256 matched its current registration file. The preview
   left source files and scaffold control state untouched.
+- Preview and apply now reject occupied native crate, Next Admin package and
+  mounted dashboard route directories and report missing parents. A dual draft
+  still allows an existing dashboard route because it generates no route files
+  there. The transaction rechecks directory prerequisites and claims directories
+  exclusively to protect changes made after planning.
 - [ ] Extend negative tests to every registration surface, name/path collision,
   malformed input, requested UI mode and `--skip-server-wire` behavior.
 

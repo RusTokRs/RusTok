@@ -91,6 +91,9 @@ source/registration plan before writing. `--dry-run` prints unified diffs for
 all planned files, including complete content for newly created files. Updates
 show the SHA-256 of the original bytes and creates require an absent path.
 The preview leaves workspace source and registration files untouched.
+Both preview and apply reject occupied directories for the native crate and any
+Next Admin package or dashboard route the selected profile creates. Each new
+directory requires an existing parent directory.
 TOML edits resolve exact keys and preserve existing comments, order, whitespace
 and line endings. Planning rejects occupied dependency and feature keys,
 conflicting module identities and excluded workspace paths.

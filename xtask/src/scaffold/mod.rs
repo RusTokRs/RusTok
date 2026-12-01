@@ -151,17 +151,7 @@ fn build_scaffold_plan(
             "Unknown platform Resource variant '{resource}'"
         );
     }
-    match fs::symlink_metadata(module_dir) {
-        Ok(_) => anyhow::bail!(
-            "Module crate directory already exists at {}",
-            module_dir.display()
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("Failed to inspect {}", module_dir.display()));
-        }
-    }
+    transaction::require_vacant_directory(module_dir)?;
 
     let mut plan = Vec::new();
     for (relative, content) in backend::render_backend(options, pascal_name)
@@ -433,6 +423,41 @@ mod tests {
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
             fs::copy(&source, &destination)
                 .unwrap_or_else(|error| panic!("failed to stage {relative}: {error}"));
+        }
+    }
+
+    fn copy_record_admin_inputs(root: &Path) {
+        use super::{next_admin, registration_toml::ADMIN_HOST};
+
+        copy_scaffold_inputs(root);
+        let workspace = crate::manifest_io::workspace_root();
+        for relative in [
+            "crates/libs/rustok-api/src/permissions.rs",
+            ADMIN_HOST,
+            next_admin::HOST_CONFIG,
+            next_admin::HOST_REGISTRY,
+        ]
+        .into_iter()
+        .chain(next_admin::CATALOGS)
+        {
+            let destination = root.join(relative);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::copy(workspace.join(relative), &destination)
+                .unwrap_or_else(|error| panic!("failed to stage {relative}: {error}"));
+        }
+        for path in [next_admin::PACKAGES, next_admin::DASHBOARD] {
+            fs::create_dir_all(root.join(path)).unwrap();
+        }
+    }
+
+    fn record_admin_options(ui: ScaffoldUi) -> ScaffoldOptions {
+        ScaffoldOptions {
+            ui,
+            with_db: true,
+            entity: Some("article".into()),
+            admin_resource: Some("Posts".into()),
+            skip_validate: true,
+            ..options()
         }
     }
 
@@ -720,60 +745,28 @@ mod tests {
     #[test]
     fn scaffold_transaction_recovers_module_packages_route_and_host_registrations() {
         let root = temp_root();
+        copy_record_admin_inputs(&root);
         let module_dir = root.join("crates/modules/rustok-example");
         let next_dir = root.join("apps/next-admin/packages/example");
-        let catalog = root.join("apps/next-admin/messages/en.ftl");
         let route = root.join("apps/next-admin/src/app/dashboard/example");
-        let host_config = root.join(super::next_admin::HOST_CONFIG);
-        for parent in [
-            module_dir.parent(),
-            next_dir.parent(),
-            catalog.parent(),
-            route.parent(),
-        ] {
-            fs::create_dir_all(parent.unwrap()).unwrap();
-        }
-        fs::write(&catalog, "original = Original\n").unwrap();
-        fs::write(&host_config, "{}\n").unwrap();
-        let plan = vec![
-            PlannedFile {
-                path: module_dir.join("src/lib.rs"),
-                content: "pub struct Example;".into(),
-                original: None,
-            },
-            PlannedFile {
-                path: next_dir.join("src/index.ts"),
-                content: "export const slug = 'example';".into(),
-                original: None,
-            },
-            PlannedFile {
-                path: catalog.clone(),
-                content: "original = Original\nexample-title = Example\n".into(),
-                original: Some(b"original = Original\n".to_vec()),
-            },
-            PlannedFile {
-                path: route.join("settings/page.tsx"),
-                original: None,
-                content: "export default function Page() { return null; }\n".into(),
-            },
-            PlannedFile {
-                path: host_config.clone(),
-                content: "{\"compilerOptions\":{\"paths\":{}}}\n".into(),
-                original: Some(b"{}\n".to_vec()),
-            },
-        ];
+        let request = record_admin_options(ScaffoldUi::Admin);
+        let plan = build_scaffold_plan(&root, &module_dir, &request, "Example").unwrap();
         let transaction = ScaffoldTransaction::apply(&root, &plan, &module_dir).unwrap();
+        assert!(module_dir.join("admin/src/lib.rs").is_file());
         assert!(next_dir.join("src/index.ts").is_file());
         assert!(route.join("settings/page.tsx").is_file());
+        for file in &plan {
+            assert_eq!(fs::read(&file.path).unwrap(), file.content.as_bytes());
+        }
         transaction.rollback().unwrap();
         assert!(!next_dir.exists());
         assert!(!module_dir.exists());
         assert!(!route.exists());
-        assert_eq!(fs::read_to_string(host_config).unwrap(), "{}\n");
-        assert_eq!(
-            fs::read_to_string(catalog).unwrap(),
-            "original = Original\n"
-        );
+        for file in &plan {
+            if let Some(original) = &file.original {
+                assert_eq!(&fs::read(&file.path).unwrap(), original);
+            }
+        }
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1220,6 +1213,90 @@ mod tests {
         let error = build_scaffold_plan(&root, &module_dir, &options(), "Example").unwrap_err();
         assert!(error.to_string().contains("already exists"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn occupied_next_admin_directories_fail_before_preview_or_apply() {
+        for (ui, relative) in [
+            (ScaffoldUi::Admin, "apps/next-admin/packages/example"),
+            (ScaffoldUi::Dual, "apps/next-admin/packages/example"),
+            (
+                ScaffoldUi::Admin,
+                "apps/next-admin/src/app/dashboard/example",
+            ),
+        ] {
+            let root = temp_root();
+            copy_record_admin_inputs(&root);
+            let occupied = root.join(relative);
+            fs::create_dir_all(&occupied).unwrap();
+            let foreign_file = occupied.join("foreign.txt");
+            fs::write(&foreign_file, "existing owner content").unwrap();
+            let manifest = root.join("modules.toml");
+            let original = fs::read(&manifest).unwrap();
+            let mut request = record_admin_options(ui);
+            for dry_run in [true, false] {
+                request.dry_run = dry_run;
+                let mut preview = Vec::new();
+                let outcome =
+                    super::scaffold_in_workspace(&root, &request, &mut preview, |_, _| {
+                        panic!("an occupied directory must fail before validation")
+                    });
+                assert!(
+                    outcome.is_err(),
+                    "accepted {relative} with dry_run={dry_run}"
+                );
+                let error = outcome.unwrap_err().to_string();
+                assert!(error.contains("already exists"), "{error}");
+                assert!(error.contains(&occupied.display().to_string()), "{error}");
+                assert!(preview.is_empty());
+                assert!(!root.join("crates/modules/rustok-example").exists());
+                assert!(!root.join(".rustok/scaffold/active").exists());
+                if dry_run {
+                    assert!(!root.join(".rustok").exists());
+                }
+                assert_eq!(fs::read(&manifest).unwrap(), original);
+                assert_eq!(
+                    fs::read_to_string(&foreign_file).unwrap(),
+                    "existing owner content"
+                );
+            }
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn draft_next_admin_package_does_not_claim_a_dashboard_route() {
+        let root = temp_root();
+        copy_record_admin_inputs(&root);
+        let route = root.join("apps/next-admin/src/app/dashboard/example");
+        fs::create_dir_all(&route).unwrap();
+        let module = root.join("crates/modules/rustok-example");
+        let request = record_admin_options(ScaffoldUi::Dual);
+        let plan = build_scaffold_plan(&root, &module, &request, "Example").unwrap();
+        assert!(plan
+            .iter()
+            .any(|file| file.path == root.join("apps/next-admin/packages/example/package.json")));
+        assert!(!plan.iter().any(|file| file.path.starts_with(&route)));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn next_admin_plan_requires_the_parents_it_will_use_to_claim_directories() {
+        for relative in [super::next_admin::PACKAGES, super::next_admin::DASHBOARD] {
+            let root = temp_root();
+            copy_record_admin_inputs(&root);
+            let parent = root.join(relative);
+            fs::remove_dir(&parent).unwrap();
+            let module = root.join("crates/modules/rustok-example");
+            let request = record_admin_options(ScaffoldUi::Admin);
+            let error = build_scaffold_plan(&root, &module, &request, "Example").unwrap_err();
+            let message = format!("{error:#}");
+            assert!(message.contains("Cannot inspect scaffold parent directory"), "{message}");
+            assert!(message.contains(&parent.display().to_string()), "{message}");
+            assert!(!parent.exists());
+            assert!(!module.exists());
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]

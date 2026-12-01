@@ -1802,6 +1802,23 @@ let category = self.taxonomy()?
   ```
 * **Detection:** Run `rg -ni 'DROP (DATABASE|ROLE) IF EXISTS|drop_postgres_database_if_exists' crates` and trace ownership on each cleanup path. Pre-create the fixture name and verify that the attempt fails while the original resource survives.
 
+### P-SCAFFOLD-DIRECTORY-PREFLIGHT — check the directories apply will claim
+
+* **Category:** Filesystem planning. **Dimensions:** Admission and concurrency.
+* **Problem:** Native scaffold preview checked individual file targets but
+  accepted occupied Next Admin package and dashboard directories when they held
+  only unrelated files. Apply requires exclusive ownership of those directories.
+* **Pattern solution:** Check the vacancy and parent of each directory that the
+  selected profile creates. Reuse the same check at apply and keep the exclusive
+  claim to handle a competing writer after planning.
+  ```rust
+  let package_root = root.join(PACKAGES).join(&route);
+  require_vacant_directory(&package_root)?;
+  ```
+* **Detection:** Run `rg -n 'claimed_roots|require_vacant_directory' xtask/src/scaffold`.
+  Exercise preview and apply with an occupied root containing an unrelated file
+  and verify that both preserve it.
+
 ### Pattern 27: Strongly-Typed Domain & Library Errors (`P-TYPED-DOMAIN-ERROR`)
 
 * **Category:** API design & error handling. **Dimension:** Branch completeness & anti-swallowing.

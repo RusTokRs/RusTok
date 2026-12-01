@@ -172,6 +172,8 @@ and rejects conflicting identities, occupied keys and excluded workspace paths.
 It also verifies each Markdown entry in its owning table or list and checks the
 feature-gated Rust registration in `rustok-distribution::build_registry`.
 Required registration postconditions run even when later validation is skipped.
+Both preview and apply require the native crate and any generated Next Admin
+package or dashboard route directory to be vacant and its parent to exist.
 Apply rejects changed originals,
 stages complete files and original backups, and claims its module directory and
 source files exclusively. Process interruption can be recovered using

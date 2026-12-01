@@ -47,7 +47,7 @@ impl Journal {
             .file_name()?
             .to_str()?
             .strip_prefix("rustok-")?;
-        let path = Path::new("apps/next-admin/packages").join(name);
+        let path = Path::new(super::next_admin::PACKAGES).join(name);
         self.files
             .iter()
             .any(|entry| entry.original.is_none() && entry.path.starts_with(&path))
@@ -56,7 +56,7 @@ impl Journal {
 
     fn next_admin_route(&self) -> Option<PathBuf> {
         let package = self.next_admin_dir()?;
-        let path = Path::new("apps/next-admin/src/app/dashboard").join(package.file_name()?);
+        let path = Path::new(super::next_admin::DASHBOARD).join(package.file_name()?);
         self.files
             .iter()
             .any(|entry| entry.original.is_none() && entry.path.starts_with(&path))
@@ -87,6 +87,24 @@ fn present(path: &Path) -> Result<bool> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error).with_context(|| format!("Cannot inspect {}", path.display())),
     }
+}
+
+pub(super) fn require_vacant_directory(path: &Path) -> Result<()> {
+    ensure!(
+        !present(path)?,
+        "Scaffold directory already exists: {}",
+        path.display()
+    );
+    let parent = path.parent().context("Scaffold directory has no parent")?;
+    let metadata = fs::symlink_metadata(parent).with_context(|| {
+        format!("Cannot inspect scaffold parent directory: {}", parent.display())
+    })?;
+    ensure!(
+        metadata.is_dir(),
+        "Scaffold parent is not a directory: {}",
+        parent.display()
+    );
+    Ok(())
 }
 
 fn read_regular(root: &Path, path: &Path) -> Result<Option<Vec<u8>>> {
@@ -446,11 +464,7 @@ impl ScaffoldWorkspace {
         };
         self.validate_journal(&journal)?;
         for (directory, _) in journal.claimed_roots() {
-            ensure!(
-                !present(&self.root.join(&directory))?,
-                "Scaffold directory already exists: {}",
-                directory.display()
-            );
+            require_vacant_directory(&self.root.join(directory))?;
         }
         for entry in plan {
             ensure!(

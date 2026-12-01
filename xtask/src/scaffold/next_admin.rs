@@ -2,8 +2,10 @@ use std::{fs, path::Path};
 
 use anyhow::{ensure, Context, Result};
 
-use super::{options::ScaffoldOptions, PlannedFile};
+use super::{options::ScaffoldOptions, transaction::require_vacant_directory, PlannedFile};
 
+pub(super) const PACKAGES: &str = "apps/next-admin/packages";
+pub(super) const DASHBOARD: &str = "apps/next-admin/src/app/dashboard";
 pub(super) const HOST_CONFIG: &str = "apps/next-admin/tsconfig.json";
 pub(super) const HOST_REGISTRY: &str = "apps/next-admin/src/modules/index.ts";
 pub(super) const CATALOGS: [&str; 2] = [
@@ -20,7 +22,8 @@ pub(super) fn render(
 ) -> Result<Vec<PlannedFile>> {
     let route = opts.kebab_name();
     let field = super::options::graphql_field_prefix(stem);
-    let package_root = root.join("apps/next-admin/packages").join(&route);
+    let package_root = root.join(PACKAGES).join(&route);
+    require_vacant_directory(&package_root)?;
     let source = |relative: &str| -> Result<&str> {
         let path = module_dir.join(relative);
         owner_files
@@ -220,7 +223,8 @@ fn render_mount(
 ) -> Result<Vec<PlannedFile>> {
     let package = format!("@rustok/{route}-admin");
     let package_register = format!("{package}/register");
-    let routes = root.join("apps/next-admin/src/app/dashboard").join(route);
+    let routes = root.join(DASHBOARD).join(route);
+    require_vacant_directory(&routes)?;
     let title = serde_json::to_string(&opts.title)?;
     let mut files = [
         (
