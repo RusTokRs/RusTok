@@ -154,6 +154,7 @@ mod tests {
         crate::m20261127_000006_fence_rbac_relation_parents::Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         crate::m20261127_000207_couple_static_relation_generation::Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
+        crate::m20261201_000216_fence_static_revision_write_modes::Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         let initial = crate::read_permission_invalidation_generation(&setup).await.unwrap();
         setup.commit().await.unwrap();
 
@@ -170,6 +171,58 @@ mod tests {
         }
         reject_busy(&db, &schema, &format!("SELECT id FROM users WHERE id = '{U}' FOR UPDATE"), &delete_role).await;
         reject_busy(&db, &schema, &format!("SELECT id FROM roles WHERE id = '{R}' FOR UPDATE"), &delete_permission).await;
+
+        // SHARE allows ROW SHARE but conflicts with ROW EXCLUSIVE. Each
+        // relation operation must reject before its AFTER revision UPDATE
+        // can wait for an implicit table lock upgrade.
+        let new_id = Uuid::new_v4();
+        for statement in [
+            format!("INSERT INTO user_roles VALUES ('{new_id}','{U}','{S}')"),
+            format!("UPDATE user_roles SET role_id = '{S}' WHERE id = '{M}'"),
+            format!("DELETE FROM user_roles WHERE id = '{M}'"),
+        ] {
+            reject_busy(&db, &schema, "LOCK TABLE users IN SHARE MODE", &statement).await;
+        }
+        for statement in [
+            format!("INSERT INTO role_permissions VALUES ('{new_id}','{R}','{Q}')"),
+            format!("UPDATE role_permissions SET permission_id = '{Q}' WHERE id = '{M}'"),
+            format!("DELETE FROM role_permissions WHERE id = '{M}'"),
+        ] {
+            reject_busy(&db, &schema, "LOCK TABLE roles IN SHARE MODE", &statement).await;
+        }
+
+        // Referenced read-only parents must not be over-fenced. A compatible
+        // SHARE lock on roles/permissions permits membership/grant writes.
+        for (lock, statement, revision_sql) in [
+            (
+                "LOCK TABLE roles IN SHARE MODE",
+                format!("UPDATE user_roles SET role_id = '{S}' WHERE id = '{M}'"),
+                format!("SELECT rbac_membership_revision AS value FROM users WHERE id = '{U}'"),
+            ),
+            (
+                "LOCK TABLE permissions IN SHARE MODE",
+                format!("UPDATE role_permissions SET permission_id = '{Q}' WHERE id = '{M}'"),
+                format!("SELECT grant_revision AS value FROM roles WHERE id = '{R}'"),
+            ),
+        ] {
+            let holder = tx(&db, &schema).await;
+            holder.execute_unprepared(lock).await.unwrap();
+            let writer = tx(&db, &schema).await;
+            assert_eq!(value(&writer, &revision_sql).await, 0);
+            tokio::time::timeout(Duration::from_secs(3), writer.execute_unprepared(&statement))
+                .await.expect("read-only parent table must remain compatible").unwrap();
+            assert_eq!(value(&writer, &revision_sql).await, 1);
+            assert_eq!(crate::flush_static_relation_invalidation_generation(&writer).await.unwrap(), initial + 1);
+            writer.rollback().await.unwrap();
+            holder.rollback().await.unwrap();
+        }
+        let verify = tx(&db, &schema).await;
+        assert_eq!(value(&verify, &format!("SELECT rbac_membership_revision AS value FROM users WHERE id = '{U}'")).await, 0);
+        assert_eq!(value(&verify, &format!("SELECT grant_revision AS value FROM roles WHERE id = '{R}'")).await, 0);
+        assert_eq!(crate::read_permission_invalidation_generation(&verify).await.unwrap(), initial);
+        assert_eq!(value(&verify, "SELECT COUNT(*) AS value FROM user_roles").await, 2);
+        assert_eq!(value(&verify, "SELECT COUNT(*) AS value FROM role_permissions").await, 2);
+        verify.rollback().await.unwrap();
 
         // A busy late watermark rolls back parent, children and revision.
         let holder = tx(&db, &schema).await;

@@ -596,3 +596,12 @@ writes. Artifact FK RESTRICT, permission and role lifecycle rules, and the
 absence of a public hard-delete workflow are unchanged. Other-owner and
 tenant-wide cascades, parent acquisition and event delivery remain outside
 this guarantee. PostgreSQL source regression unrun.
+
+Migration `m20261201_000216_fence_static_revision_write_modes` also reserves the revision owner's
+`ROW EXCLUSIVE NOWAIT` table mode in the membership/grant BEFORE guard,
+not just `ROW SHARE`. The AFTER revision UPDATE must not upgrade a table
+lock while holding relation rows. Read-only role/permission parents retain
+`ROW SHARE`; row modes, RLS checks, FK actions and generation coupling are
+unchanged. Cutover requires quiescent relation writers. Source regression
+covers INSERT/UPDATE/DELETE under conflicting SHARE locks, compatible
+read-only parent locks and rollback. PostgreSQL execution pending.

@@ -1,5 +1,16 @@
 # Implementation plan for `rustok-rbac`
 
+## Static revision table-lock hierarchy (verification pending; 2026-12-01)
+
+PostgreSQL static membership and grant BEFORE guards reserve the strongest
+mode used by the downstream revision UPDATE (`ROW EXCLUSIVE NOWAIT` on
+users or roles respectively). Read-only parents retain `ROW SHARE NOWAIT`.
+The append-only migration replaces only the two guard functions, retaining
+trigger order, row fences and durable generation coupling. Quiesce relation
+writers before applying. Source regressions cover SHARE contention for
+insert/update/delete, compatible FK reads and rollback; runtime evidence
+pending. Other cross-owner lock paths remain open.
+
 ## Locked credential verification continuity (verification pending; 2026-12-01)
 
 The shared host human administrative credential fence now rejects loss of

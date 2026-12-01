@@ -64,3 +64,13 @@ child tuple wait preceding row triggers for user, role and permission
 parents. It does not make cross-owner or tenant-wide cascades globally
 nonblocking. The deferred generation writer and native FK actions remain
 unchanged. Runtime evidence is pending.
+
+## Revision-owner relation write mode (2026-12-01)
+
+Migration `m20261201_000216_fence_static_revision_write_modes` strengthens the PostgreSQL BEFORE
+relation guard for the revision owner from `ROW SHARE` to `ROW EXCLUSIVE
+NOWAIT`, preserving read-only FK parent modes. The AFTER revision update
+cannot then wait on a conflicting table lock upgrade after acquiring a
+child row. Contention remains 55P03; retry the complete owner transaction.
+Existing row order, triggers, deferred generation and SQLite are unchanged.
+Quiesce relation writers for cutover. PostgreSQL source regression unrun.

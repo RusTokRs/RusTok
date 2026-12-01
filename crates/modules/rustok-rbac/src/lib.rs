@@ -33,6 +33,7 @@ mod m20261127_000206_preserve_artifact_operation_witnesses;
 mod m20261127_000207_couple_static_relation_generation;
 mod m20261127_000208_fence_static_relation_rowids;
 mod m20261128_000004_fence_rbac_static_parent_cascades;
+mod m20261201_000216_fence_static_revision_write_modes;
 mod membership_revision;
 pub mod module;
 pub mod ports;
