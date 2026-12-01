@@ -5082,7 +5082,15 @@ mod tests {
         assert_eq!(db.get_database_backend(), sea_orm::DatabaseBackend::Postgres);
         let schema = format!("auth_refresh_relation_{}", Uuid::new_v4().simple());
         db.execute_unprepared(&format!(
-            "CREATE SCHEMA {schema}; CREATE TABLE {schema}.sessions (id UUID PRIMARY KEY); \
+            "CREATE SCHEMA {schema};
+             CREATE TABLE {schema}.sessions (
+                id UUID PRIMARY KEY, tenant_id UUID NOT NULL, user_id UUID NOT NULL,
+                token_hash TEXT NOT NULL, ip_address TEXT, user_agent TEXT,
+                last_used_at TIMESTAMPTZ, expires_at TIMESTAMPTZ NOT NULL,
+                revoked_at TIMESTAMPTZ, previous_token_hash TEXT,
+                previous_token_revoked_at TIMESTAMPTZ, absolute_expires_at TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL
+             );
              CREATE TABLE {schema}.session_refresh_history (token_hash TEXT PRIMARY KEY)"
         )).await.expect("fixture schema");
 
@@ -5100,8 +5108,16 @@ mod tests {
             AuthLifecycleService::find_session_record_for_update_in_tx(
                 &session_tx, Uuid::new_v4(), Uuid::new_v4(), true,
             ),
-        ).await.expect("session admission must not wait");
-        assert!(denied.is_err());
+        ).await.expect("session admission must not wait").unwrap_err();
+        let AuthLifecycleError::Internal(Error::Database(error)) = denied else {
+            panic!("session relation contention must return a database conflict");
+        };
+        assert_eq!(
+            rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                sea_orm::DatabaseBackend::Postgres, &error,
+            ),
+            Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
+        );
         session_tx.rollback().await.expect("rollback denied session");
 
         let history_tx = db.begin().await.expect("history transaction");
@@ -5112,14 +5128,25 @@ mod tests {
         let denied = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             AuthLifecycleService::reserve_refresh_history_relation(&history_tx, true),
-        ).await.expect("history write admission must not wait");
-        assert!(denied.is_err());
+        ).await.expect("history write admission must not wait").unwrap_err();
+        let AuthLifecycleError::Internal(Error::Database(error)) = denied else {
+            panic!("history relation contention must return a database conflict");
+        };
+        assert_eq!(
+            rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                sea_orm::DatabaseBackend::Postgres, &error,
+            ),
+            Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
+        );
         history_tx.rollback().await.expect("rollback denied history");
         blocker.rollback().await.expect("release maintenance locks");
 
         let available = db.begin().await.expect("fresh transaction");
         available.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
             .await.expect("search path");
+        assert!(AuthLifecycleService::find_session_record_for_update_in_tx(
+            &available, Uuid::new_v4(), Uuid::new_v4(), true,
+        ).await.expect("fresh transaction can query sessions").is_none());
         AuthLifecycleService::reserve_refresh_history_relation(&available, true)
             .await.expect("fresh transaction can reserve history write");
         available.rollback().await.expect("release");
