@@ -848,6 +848,16 @@ read-only parent locks and rollback. PostgreSQL execution pending.
 
 ### Localized presentation write integrity
 
+GraphQL built-in role metadata updates delegate to the same transaction-local
+copy insertion, checked-revision CAS and exact readback primitives as the
+presentation store. Omitted fields preserve the exact locale copy, including
+an explicitly absent description; fallback metadata is used only when no copy
+exists. Exact copy replays do not advance the revision. Concurrent copy
+changes, exhausted revisions, suppressed or rewritten DML reject the enclosing
+role transaction. Creation also verifies persisted copy rather than trusting
+an INSERT result. The existing base role metadata contract is unchanged.
+Source regressions are authored, unrun; PostgreSQL contention remains unverified.
+
 Localized role/permission presentation writes are copy-only, tenant/resource/locale-bound operations. Creation relies on the persisted unique identity (duplicate creation returns `AlreadyExists`). Copy CAS checks a positive revision, advances it using checked integer arithmetic, and reads back the exact written copy within the same transaction before returning a committed result. An exact replay does not advance the revision; an exhausted revision rejects changed copy without mutation. Readback mismatches roll back the owner write. SQLite reserves the writer before observing the CAS revision. These checks do not change grant authority or the durable permission invalidation generation. Regression sources are present; runtime verification remains pending.
 
 ### Exact explicit generation successor

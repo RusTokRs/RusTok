@@ -1607,6 +1607,55 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
 }
 
 #[tokio::test]
+async fn system_role_copy_patch_preserves_null_and_rejects_bad_revision_effects() {
+    use sea_orm::{DbBackend, Statement};
+    let db = setup_test_db().await;
+    let tenant_id = Uuid::new_v4();
+    let schema = test_schema(
+        db.clone(), tenant_id, Uuid::new_v4(), vec![Permission::SETTINGS_MANAGE],
+    );
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO roles (id, tenant_id, name, slug, description, is_system) VALUES (?, ?, 'Manager', 'manager', 'Base description', 1)",
+        vec![Uuid::new_v4().into(), tenant_id.into()],
+    )).await.unwrap();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO rbac_localized_presentations (tenant_id, resource_kind, resource_key, locale, name, description, copy_revision) VALUES (?, 'role', 'manager', 'en', 'Manager', NULL, 7)",
+        vec![tenant_id.into()],
+    )).await.unwrap();
+
+    let read = || db.query_one_raw(Statement::from_string(
+        DbBackend::Sqlite,
+        "SELECT c.name, c.description, c.copy_revision, r.name AS role_name FROM rbac_localized_presentations c JOIN roles r ON r.tenant_id = c.tenant_id AND r.slug = c.resource_key",
+    ));
+    let rename = r#"mutation { updateRole(input: {slug: "manager", name: "Lead"}) { success } }"#;
+    for _ in 0..2 {
+        let response = schema.execute(rename).await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        let row = read().await.unwrap().unwrap();
+        assert_eq!(row.try_get::<String>("", "name").unwrap(), "Lead");
+        assert_eq!(row.try_get::<Option<String>>("", "description").unwrap(), None);
+        assert_eq!(row.try_get::<i64>("", "copy_revision").unwrap(), 8);
+    }
+
+    db.execute_unprepared(
+        "CREATE TRIGGER suppress_copy BEFORE UPDATE ON rbac_localized_presentations BEGIN SELECT RAISE(IGNORE); END",
+    ).await.unwrap();
+    let changed = r#"mutation { updateRole(input: {slug: "manager", name: "Rejected"}) { success } }"#;
+    assert!(!schema.execute(changed).await.errors.is_empty());
+    assert_eq!(read().await.unwrap().unwrap().try_get::<String>("", "role_name").unwrap(), "Lead");
+    db.execute_unprepared("DROP TRIGGER suppress_copy").await.unwrap();
+    db.execute_unprepared("UPDATE rbac_localized_presentations SET copy_revision = 9223372036854775807").await.unwrap();
+    assert!(schema.execute(rename).await.errors.is_empty());
+    assert!(!schema.execute(changed).await.errors.is_empty());
+    let row = read().await.unwrap().unwrap();
+    assert_eq!(row.try_get::<String>("", "role_name").unwrap(), "Lead");
+    assert_eq!(row.try_get::<i64>("", "copy_revision").unwrap(), i64::MAX);
+    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 0);
+}
+
+#[tokio::test]
 async fn load_tenant_roles_overview_on_resolves_custom_roles_inactive_perms_and_locales() {
     let db = setup_test_db().await;
     let tenant_id = Uuid::new_v4();
