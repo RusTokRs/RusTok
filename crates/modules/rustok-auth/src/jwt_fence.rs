@@ -604,18 +604,33 @@ impl JwtGenerationFence {
     }
 
     async fn execute_checked(&self, statement: Statement, revision: i64) -> Result<u64> {
-        match &self.witness {
-            Some(witness) => Ok(witness
-                .apply(self, statement, revision, false, true)
-                .await?
-                .0),
-            None => Ok(self
-                .db
-                .execute_raw(statement)
-                .await
-                .map_err(|_| unavailable())?
-                .rows_affected()),
+        let before = ClockSample::now();
+        if !self.clock.healthy_at(before) {
+            return Err(unavailable());
         }
+        // The entire CAS consumes one budget, including both pool/lock
+        // acquisitions and both commits. Witnessed cancellation during
+        // an uncertain commit is fenced by CommitOutcomeGuard.
+        let result = before
+            .read_with_deadline(async {
+                match &self.witness {
+                    Some(witness) => Ok(witness
+                        .apply(self, statement, revision, false, Some(before))
+                        .await?
+                        .0),
+                    None => Ok(self
+                        .db
+                        .execute_raw(statement)
+                        .await
+                        .map_err(|_| unavailable())?
+                        .rows_affected()),
+                }
+            })
+            .await;
+        if !self.clock.healthy_at(ClockSample::now()) {
+            return Err(unavailable());
+        }
+        result.ok_or_else(unavailable)?
     }
 
     async fn query_checked(
@@ -625,7 +640,7 @@ impl JwtGenerationFence {
     ) -> Result<Option<QueryResult>> {
         match &self.witness {
             Some(witness) => Ok(witness
-                .apply(self, statement, revision, true, false)
+                .apply(self, statement, revision, true, None)
                 .await?
                 .1),
             None => self

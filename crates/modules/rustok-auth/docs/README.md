@@ -926,8 +926,10 @@ late-polled future cannot provide admission evidence. The local clock is
 still checked after the wait; cancellation during an uncertain application
 or witnessed commit retains its sticky fault behavior. This is a caller-side
 deadline, not proof that a database statement was cancelled on the server.
-Other domain transaction phases, JWT authority mutations and emergency raw
-revocation are not covered by this deadline. Focused deadline cancellation
+Time-sensitive JWT authority CAS mutations have their own original
+one-second budget across pool acquisition, locks, fresh clock observation,
+CAS, checkpoint write and both commits. Other domain transaction phases
+and emergency raw revocation are not covered by this deadline. Focused deadline cancellation
 and exhausted application-pool regressions are authored, unrun.
 
 Committed application admission now persists host and database high-water
@@ -1363,8 +1365,16 @@ nonnegative authority DB millisecond floor. Checked authority reads
 commit its advance before returning; time-sensitive mutations recheck
 under both locks. Checked zero-row CAS operations retain the clock evidence
 without incrementing the ledger revision, while emergency key revocation preserves the floor
-without relying on clock health. The independent clock latch still
-fences installed leases. Stop old binaries and drain leases before
+without relying on clock health. A checked CAS starts its deadline before
+either pool or singleton lock, reuses that sample for the locked clock
+check, and rechecks the budget before a state-changing witness commit.
+Timeout before commit does not itself fence a healthy witness; interruption
+during an uncertain commit retains the existing shared witness fault
+latch and closes installed leases. Confirmed but late results are refused,
+and durable state is not rolled back merely because the caller timed out.
+The unwitnessed development CAS is also bounded but has no independent
+commit witness. The independent clock latch still fences installed leases.
+The exhausted-pool regression covers both pools and is authored, unrun. Stop old binaries and drain leases before
 first use of the extended checkpoint format. See the clock and witness
 ADRs for legacy enrollment, recovery and remaining limits. This does
 not persist every application or request-path observation. Source-only

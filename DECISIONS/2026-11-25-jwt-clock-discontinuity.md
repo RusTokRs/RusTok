@@ -40,9 +40,9 @@ Timeout is inconclusive, not itself proof of a clock jump; the post-wait
 local clock check still applies. If a checked witnessed read is cancelled
 during an uncertain commit, its existing commit-outcome guard fences the
 witness. Caller-side cancellation does not certify server-side SQL
-cancellation or bound unrelated domain transaction phases, JWT authority
-mutations or emergency raw revocation. The application clock's full
-observation budget is defined below. The same clock validation rules apply
+cancellation or bound unrelated domain transaction phases or emergency raw
+revocation. Time-sensitive JWT CAS and application clock observation
+budgets are defined below. The same clock validation rules apply
 to operational observation. A grant response is checked again before local
 installation. CAS predicates, registry and conservative drain semantics
 remain unchanged: a delayed mutation based on a previously valid sample
@@ -195,9 +195,20 @@ rows persists its newly observed floor through the same clock-only commit
 path, without advancing the ledger revision. The checkpoint field belongs
 to the independent witness, not to the restored authority row. Clock-only
 writes retain the ledger revision; domain CAS mutations still advance it.
-Time-sensitive mutations recheck time after both locks and carry the
-nondecreasing floor into the next authenticated checkpoint. An unconfirmed
-witness clock write uses the existing cancellation/commit outcome guard.
+Time-sensitive mutations have their own original one-second monotonic
+budget before either pool or singleton lock is acquired. The fresh sample
+after both locks is validated against that original start, and the budget
+covers CAS execution, checkpoint writes and both commits. The original
+sample is checked again before the state-changing witness commit; a late
+or timed-out result cannot authorize publication. A zero-row CAS still
+persists checked clock evidence without advancing the ledger revision.
+An unconfirmed witness clock or domain write uses the existing
+cancellation/commit outcome guard; a timeout before commit does not by
+itself establish corruption, and a confirmed but late result does not undo
+durable state. Unwitnessed development CAS uses the same caller deadline
+without an independent commit witness. These are caller-side deadlines,
+not server-side SQL cancellation guarantees. The exhausted-pool regression
+covers both authority and witness and is authored, unrun.
 Raw emergency revocation neither checks expiry nor changes the floor;
 offline ledger recovery preserves it exactly.
 
