@@ -266,6 +266,36 @@ pub(super) async fn verify_recovery_user_settlement(
     Ok(())
 }
 
+/// The existing target/role fences must already be held. This read-only
+/// postcondition checks physical membership, never a fallback projection.
+pub(super) async fn verify_exact_role_settlement(
+    tx: &DatabaseTransaction,
+    tenant_id: uuid::Uuid,
+    user_id: uuid::Uuid,
+    role_slug: &str,
+) -> Result<(), AuthLifecycleError> {
+    use crate::models::_entities::{roles, user_roles};
+
+    let memberships = user_roles::Entity::find()
+        .filter(user_roles::Column::UserId.eq(user_id))
+        .limit(2)
+        .all(tx)
+        .await?;
+    if memberships.len() != 1
+        || roles::Entity::find_by_id(memberships[0].role_id)
+            .filter(roles::Column::TenantId.eq(tenant_id))
+            .filter(roles::Column::Slug.eq(role_slug))
+            .one(tx)
+            .await?
+            .is_none()
+    {
+        return Err(AuthLifecycleError::Internal(Error::Message(
+            "Account role settlement did not retain the exact target membership".into(),
+        )));
+    }
+    Ok(())
+}
+
 /// Normalize only newly written timestamps to the database's precision.
 /// Previously read values retain exact equality.
 pub(super) fn recovery_persisted_timestamp(
@@ -397,8 +427,6 @@ impl PreparedNewUser {
         status: &rustok_core::UserStatus,
         role_slug: &str,
     ) -> Result<users::Model, AuthLifecycleError> {
-        use crate::models::_entities::{roles, user_roles};
-
         let mismatch = || AuthLifecycleError::Internal(Error::Message(
             "New account settlement did not retain the expected identity and role".into(),
         ));
@@ -419,21 +447,7 @@ impl PreparedNewUser {
         {
             return Err(mismatch());
         }
-        let memberships = user_roles::Entity::find()
-            .filter(user_roles::Column::UserId.eq(user_id))
-            .limit(2)
-            .all(tx)
-            .await?;
-        if memberships.len() != 1
-            || roles::Entity::find_by_id(memberships[0].role_id)
-                .filter(roles::Column::TenantId.eq(tenant_id))
-                .filter(roles::Column::Slug.eq(role_slug))
-                .one(tx)
-                .await?
-                .is_none()
-        {
-            return Err(mismatch());
-        }
+        verify_exact_role_settlement(tx, tenant_id, user_id, role_slug).await?;
         Ok(user)
     }
 }
@@ -2675,6 +2689,17 @@ impl AuthLifecycleService {
             query = query.filter(sessions::Column::Id.ne(session_id));
         }
         let result = query.exec(db).await.map_err(AuthLifecycleError::from)?;
+        Self::verify_session_revocation_settlement(db, tenant_id, user_id, except_session_id).await?;
+        Ok(result.rows_affected)
+    }
+
+    /// Recheck the previously fenced scope without taking more write locks.
+    pub(super) async fn verify_session_revocation_settlement(
+        db: &DatabaseTransaction,
+        tenant_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        except_session_id: Option<uuid::Uuid>,
+    ) -> Result<(), AuthLifecycleError> {
         let mut remaining = sessions::Entity::find()
             .filter(sessions::Column::TenantId.eq(tenant_id))
             .filter(sessions::Column::UserId.eq(user_id))
@@ -2689,7 +2714,7 @@ impl AuthLifecycleService {
                 "bulk session revocation left an unrevoked session".into(),
             )));
         }
-        Ok(result.rows_affected)
+        Ok(())
     }
 
     // Exercise the trusted owner bulk primitive from isolated tests; production

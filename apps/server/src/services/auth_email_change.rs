@@ -708,6 +708,15 @@ pub(crate) async fn delete_user_email_change_requests_in_tx(
         .exec(tx)
         .await?
         .rows_affected;
+    verify_email_change_cleanup_settlement(tx, tenant_id, user_id).await?;
+    Ok(removed)
+}
+
+pub(super) async fn verify_email_change_cleanup_settlement(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), sea_orm::DbErr> {
     if AuthEmailChangeRequests::find()
         .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
         .filter(auth_email_change_requests::Column::UserId.eq(user_id))
@@ -718,7 +727,7 @@ pub(crate) async fn delete_user_email_change_requests_in_tx(
             "email change cleanup left an outstanding request".into(),
         ));
     }
-    Ok(removed)
+    Ok(())
 }
 
 async fn lock_email_change_request(

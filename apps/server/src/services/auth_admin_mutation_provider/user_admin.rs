@@ -824,6 +824,23 @@ async fn revoke_active_sessions(
     Ok(())
 }
 
+/// All scopes have already been locked and invalidated by the owner.
+async fn verify_admin_revocation_settlement(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), AuthAdminMutationError> {
+    AuthLifecycleService::verify_session_revocation_settlement(tx, tenant_id, user_id, None)
+        .await.map_err(map_lifecycle_error)?;
+    crate::services::oauth_token_service::verify_user_delegated_revocation_settlement(
+        tx, tenant_id, user_id,
+    ).await.map_err(super::internal_admin_error)?;
+    crate::services::auth_email_change::verify_email_change_cleanup_settlement(
+        tx, tenant_id, user_id,
+    ).await.map_err(super::internal_admin_error)?;
+    Ok(())
+}
+
 async fn publish_committed_user_invalidation(
     cache_service: &CacheService,
     tenant_id: Uuid,
@@ -1464,7 +1481,8 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // A stale refresh token must not become usable again after a new
             // mailbox is verified. Revoke browser sessions and delegated OAuth
             // credentials in the same transaction as the identity change.
-            if password_changed || status_disables_user || email_changed {
+            let revokes_credentials = password_changed || status_disables_user || email_changed;
+            if revokes_credentials {
                 revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
                 crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
                     &tx,
@@ -1493,11 +1511,13 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // watermark. Only fresh outbox writes and the live deadline check
             // follow reservation; no new earlier-ranked domain identity may enter.
             let tenant_name = self.tenant_name(&tx, context.tenant_id).await?;
-            let final_role = match role_mutation_plan.as_ref() {
-                Some(RolePlan::Builtin(plan)) => plan.new_role().to_string(),
-                Some(RolePlan::Custom(_)) | None => {
-                    self.user_role_slug(&tx, context.tenant_id, user.id).await?
-                }
+            // Derive the expected target from the request, not the current
+            // projection, which can hide a missing or additional membership.
+            let expected_role = requested_role.as_ref().map(ToString::to_string)
+                .or_else(|| requested_custom_slug.clone());
+            let final_role = match expected_role.as_ref() {
+                Some(slug) => slug.clone(),
+                None => self.user_role_slug(&tx, context.tenant_id, user.id).await?,
             };
             let invalidates_authorization = role_mutation_plan.is_some() || status_changed;
             let durable_generation = if invalidates_authorization {
@@ -1588,6 +1608,14 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     .await
                     .map_err(map_lifecycle_error)?;
             }
+            if let Some(slug) = expected_role.as_deref() {
+                crate::services::auth_lifecycle::verify_exact_role_settlement(
+                    &tx, context.tenant_id, user.id, slug,
+                ).await.map_err(map_lifecycle_error)?;
+            }
+            if revokes_credentials {
+                verify_admin_revocation_settlement(&tx, context.tenant_id, user.id).await?;
+            }
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             let settlement =
@@ -1659,6 +1687,12 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             }
             ensure_active_super_admin_continuity(&tx, context.tenant_id, user.id, None, None, true)
                 .await?;
+            let mut expected = user.clone();
+            if expected.status != UserStatus::Inactive {
+                expected.status = UserStatus::Inactive;
+                expected.recovery_revision = expected.recovery_revision.checked_add(1)
+                    .ok_or_else(|| AuthAdminMutationError::Internal("Recovery revision exhausted".into()))?;
+            }
             AuthLifecycleService::deactivate_user_in_tx(&tx, context.tenant_id, user.id)
                 .await
                 .map_err(map_lifecycle_error)?;
@@ -1723,6 +1757,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     "durable user deletion invalidation is unavailable".to_string(),
                 ));
             }
+            crate::services::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected)
+                .await.map_err(map_lifecycle_error)?;
+            verify_admin_revocation_settlement(&tx, context.tenant_id, user.id).await?;
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             // Commit errors are never retried, including a lost commit response.

@@ -1132,8 +1132,17 @@ replacement verifies the expected credential authority after outbox writes,
 using the locked predecessor and one revision advance per compound write.
 The final check re-reads only the already locked target after any durable
 generation reservation. Lost-membership rollback and missing/changed receipt
-regressions are authored, unrun. Administrative role replacement and
-deactivation settlement beyond these account fields remain separate paths.
+regressions are authored, unrun. Administrative update verifies an explicitly
+requested role (including a no-op) against exactly one physical tenant role
+membership after outbox writes, not a hierarchy fallback. Account deactivation
+verifies the expected inactive account and exact revision (no bump on an
+already-inactive account). Both paths recheck revoked direct sessions,
+delegated OAuth tokens, unused authorization codes and pending email changes
+after outbox writes, using the existing owner fences and ordinary reads of
+previously accessed relations. No fresh row locks after durable generation
+reservation. The last-active-SuperAdmin admission guard remains unchanged;
+this slice does not certify every possible cross-user or deferred trigger
+side effect.
 
 
 Before dispatching a recovery email, the tracked host task independently

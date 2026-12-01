@@ -1367,7 +1367,17 @@ pub(crate) async fn revoke_user_delegated_tokens_in_tx(
         .filter(oauth_codes::Column::UsedAt.is_null())
         .exec(db)
         .await?;
-    // Keep the existing user and credential fences through the postcondition.
+    verify_user_delegated_revocation_settlement(db, tenant_id, user_id).await?;
+    Ok(revoked.rows_affected)
+}
+
+/// Re-observe the previously fenced scope after any later owner writes.
+/// No new mutation lock or credential clock dependency is introduced.
+pub(super) async fn verify_user_delegated_revocation_settlement(
+    db: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), sea_orm::DbErr> {
     let live_token = oauth_tokens::Entity::find()
         .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
         .filter(oauth_tokens::Column::UserId.eq(user_id))
@@ -1386,7 +1396,7 @@ pub(crate) async fn revoke_user_delegated_tokens_in_tx(
             "delegated credential revocation left an outstanding credential".into(),
         ));
     }
-    Ok(revoked.rows_affected)
+    Ok(())
 }
 
 async fn validate_active_subject_and_consent(
