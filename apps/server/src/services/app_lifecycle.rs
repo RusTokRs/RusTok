@@ -330,6 +330,53 @@ impl ServerBootstrapInitializationLock {
 #[derive(Clone, Default)]
 struct RuntimeShutdownDrainLock(std::sync::Arc<tokio::sync::Mutex<()>>);
 
+/// Monotonic process-local evidence: a subsequent drain cannot prove that
+/// work discarded by an earlier timeout or cancellation completed normally.
+#[derive(Clone, Default)]
+struct RuntimeShutdownFailures(std::sync::Arc<Mutex<std::collections::BTreeSet<&'static str>>>);
+
+impl RuntimeShutdownFailures {
+    fn ensure(ctx: &ServerRuntimeContext) -> Self {
+        ctx.shared_get_or_insert_with(Self::default)
+    }
+
+    fn record(&self, stage: &'static str) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(stage);
+    }
+
+    fn result(&self) -> Result<()> {
+        let failures = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Message(format!(
+                "Runtime shutdown incomplete: {}",
+                failures.iter().copied().collect::<Vec<_>>().join(", ")
+            )))
+        }
+    }
+}
+
+pub(crate) fn record_runtime_shutdown_failure(ctx: &ServerRuntimeContext, stage: &'static str) {
+    RuntimeShutdownFailures::ensure(ctx).record(stage);
+}
+
+struct RuntimeShutdownAttempt {
+    failures: RuntimeShutdownFailures,
+    finished: bool,
+}
+
+impl Drop for RuntimeShutdownAttempt {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.failures.record("runtime drain cancelled");
+        }
+    }
+}
+
 impl RuntimeShutdownDrainLock {
     fn ensure(ctx: &ServerRuntimeContext) -> Self {
         ctx.shared_get_or_insert_with(Self::default)
@@ -903,6 +950,7 @@ struct InstallerJobTaskRegistry {
 
 struct InstallerJobTaskRegistryState {
     closed: bool,
+    failed: bool,
     tasks: JoinSet<()>,
 }
 
@@ -911,6 +959,7 @@ impl Default for InstallerJobTaskRegistry {
         Self {
             state: Mutex::new(InstallerJobTaskRegistryState {
                 closed: false,
+                failed: false,
                 tasks: JoinSet::new(),
             }),
         }
@@ -933,41 +982,44 @@ impl InstallerJobTaskRegistry {
         // Reap completed jobs before admitting another one. The JoinSet keeps
         // ownership of every live task and makes panics observable.
         while let Some(result) = state.tasks.try_join_next() {
-            observe_installer_job_task_result(result);
+            if !observe_installer_job_task_result(result) {
+                state.failed = true;
+            }
         }
         let _abort_handle = state.tasks.spawn(task);
         true
     }
 
-    async fn drain(&self) {
+    async fn drain(&self) -> bool {
         self.drain_with_timeout(INSTALLER_JOB_SHUTDOWN_GRACE, INSTALLER_JOB_ABORT_JOIN_GRACE)
-            .await;
+            .await
     }
 
-    async fn drain_with_timeout(&self, grace: Duration, abort_join_grace: Duration) {
-        let mut tasks = {
+    async fn drain_with_timeout(&self, grace: Duration, abort_join_grace: Duration) -> bool {
+        let (mut tasks, mut completed) = {
             let mut state = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.closed = true;
-            std::mem::replace(&mut state.tasks, JoinSet::new())
+            (std::mem::replace(&mut state.tasks, JoinSet::new()), !state.failed)
         };
 
         if tasks.is_empty() {
-            return;
+            return completed;
         }
 
         let pending = tasks.len();
         tracing::info!(pending, "Draining accepted installer HTTP jobs");
         let drained = tokio::time::timeout(grace, async {
             while let Some(result) = tasks.join_next().await {
-                observe_installer_job_task_result(result);
+                completed &= observe_installer_job_task_result(result);
             }
         })
         .await;
 
         if drained.is_err() {
+            completed = false;
             let pending = tasks.len();
             tracing::error!(
                 pending,
@@ -976,7 +1028,7 @@ impl InstallerJobTaskRegistry {
             tasks.abort_all();
             let joined = tokio::time::timeout(abort_join_grace, async {
                 while let Some(result) = tasks.join_next().await {
-                    observe_installer_job_task_result(result);
+                    completed &= observe_installer_job_task_result(result);
                 }
             })
             .await;
@@ -987,10 +1039,14 @@ impl InstallerJobTaskRegistry {
                 );
             }
         }
+        if !completed {
+            self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).failed = true;
+        }
+        completed
     }
 }
 
-fn observe_installer_job_task_result(result: std::result::Result<(), JoinError>) {
+fn observe_installer_job_task_result(result: std::result::Result<(), JoinError>) -> bool {
     if let Err(error) = result {
         if error.is_cancelled() {
             tracing::warn!("Installer HTTP job task was cancelled during shutdown");
@@ -1000,6 +1056,9 @@ fn observe_installer_job_task_result(result: std::result::Result<(), JoinError>)
                 "Installer HTTP job task exited without completing normally"
             );
         }
+        false
+    } else {
+        true
     }
 }
 
@@ -1018,21 +1077,21 @@ where
 
 /// Close installer-job admission and join all accepted tasks before the event
 /// forwarder is drained.
-pub(crate) async fn drain_installer_job_tasks(ctx: &ServerRuntimeContext) {
+pub(crate) async fn drain_installer_job_tasks(ctx: &ServerRuntimeContext) -> bool {
     let registry =
         ctx.shared_get_or_insert_with(|| std::sync::Arc::new(InstallerJobTaskRegistry::default()));
     registry.drain().await
 }
 
 /// Stops all runtime workers that were registered during server bootstrap.
-pub async fn shutdown_runtime_workers(runtime_ctx: &ServerRuntimeContext) {
-    shutdown_runtime_workers_with_startup_barrier(runtime_ctx, Duration::from_secs(5)).await;
+pub async fn shutdown_runtime_workers(runtime_ctx: &ServerRuntimeContext) -> Result<()> {
+    shutdown_runtime_workers_with_startup_barrier(runtime_ctx, Duration::from_secs(5)).await
 }
 
 async fn shutdown_runtime_workers_with_startup_barrier(
     runtime_ctx: &ServerRuntimeContext,
     startup_barrier_timeout: Duration,
-) {
+) -> Result<()> {
     // Publish shutdown even when startup has not created a stop handle yet.
     // A concurrent initializer must not start workers after the drain.
     let http_shutdown = crate::services::stop_handle::HttpShutdown::ensure(runtime_ctx);
@@ -1046,12 +1105,18 @@ async fn shutdown_runtime_workers_with_startup_barrier(
     // The current drain retains exclusive ownership across all stages.
     let drain = RuntimeShutdownDrainLock::ensure(runtime_ctx);
     let _drain_guard = drain.0.lock().await;
+    let failures = RuntimeShutdownFailures::ensure(runtime_ctx);
+    let mut attempt = RuntimeShutdownAttempt {
+        failures: failures.clone(),
+        finished: false,
+    };
 
     // Upgraded connection futures outlive the HTTP upgrade response.
     if !http_shutdown.drain_websockets(Duration::from_secs(6)).await {
+        failures.record("WebSocket drain");
         tracing::warn!(
-            failure_code = "graphql_ws_shutdown_timeout",
-            "GraphQL WebSocket drain did not finish within the shutdown grace"
+            failure_code = "websocket_shutdown_timeout",
+            "WebSocket drain did not finish within the shutdown grace"
         );
     }
 
@@ -1071,6 +1136,7 @@ async fn shutdown_runtime_workers_with_startup_barrier(
     {
         Ok(guard) => Some(guard),
         Err(_) => {
+            failures.record("server bootstrap barrier");
             tracing::warn!(
                 "Server bootstrap did not quiesce within the shutdown startup barrier; continuing with per-worker stop fences"
             );
@@ -1086,9 +1152,10 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         );
     match tokio::time::timeout_at(startup_deadline, event_initialization.lock()).await {
         Ok(guard) => drop(guard),
-        Err(_) => tracing::warn!(
-            "Event runtime initialization did not quiesce within the shutdown startup barrier"
-        ),
+        Err(_) => {
+            failures.record("event runtime startup barrier");
+            tracing::warn!("Event runtime initialization did not quiesce within the shutdown startup barrier");
+        },
     }
 
     // Router bootstrap holds the lock above, but this public startup function
@@ -1097,9 +1164,10 @@ async fn shutdown_runtime_workers_with_startup_barrier(
     let worker_initialization = ModuleArtifactMaintenanceInitializationLock::ensure(runtime_ctx);
     match tokio::time::timeout_at(startup_deadline, worker_initialization.0.lock()).await {
         Ok(guard) => drop(guard),
-        Err(_) => tracing::warn!(
-            "Module artifact maintenance initialization did not quiesce within the shutdown startup barrier"
-        ),
+        Err(_) => {
+            failures.record("module artifact startup barrier");
+            tracing::warn!("Module artifact maintenance initialization did not quiesce within the shutdown startup barrier");
+        },
     }
 
     // Direct observer startup can bypass router bootstrap. Bound its
@@ -1109,9 +1177,10 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         let observer_initialization = SocialGraphObserverInitializationLock::ensure(runtime_ctx);
         match tokio::time::timeout_at(startup_deadline, observer_initialization.0.lock()).await {
             Ok(guard) => drop(guard),
-            Err(_) => tracing::warn!(
-                "Social Graph observer initialization did not quiesce within the shutdown startup barrier"
-            ),
+            Err(_) => {
+                failures.record("Social Graph observer startup barrier");
+                tracing::warn!("Social Graph observer initialization did not quiesce within the shutdown startup barrier");
+            },
         }
     }
 
@@ -1131,56 +1200,70 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             crate::middleware::rate_limit::RateLimitCleanupTaskRegistry::default,
         );
         let tasks = registry.close_and_take_tasks();
-        for task in &tasks {
-            task.abort();
+        if !await_cancelled_runtime_workers("Rate-limit cleanup", tasks, timeout_duration).await {
+            failures.record("Rate-limit cleanup");
         }
-        await_runtime_worker_shutdown_tasks_with_timeout(
-            "Rate-limit cleanup",
-            tasks,
-            timeout_duration,
-        )
-        .await;
     };
 
     let relay_drain = async {
         if let Some(worker) = runtime_ctx.shared_take::<OutboxRelayWorkerHandle>() {
-            await_runtime_worker_shutdown("Outbox relay worker", Some(worker.into_task())).await;
+            if !await_runtime_worker_shutdown("Outbox relay worker", Some(worker.into_task())).await {
+                failures.record("Outbox relay worker");
+            }
         }
     };
 
     let retention_drain = async {
         if let Some(worker) = runtime_ctx.shared_take::<OutboxRetentionWorkerHandle>() {
-            await_runtime_worker_shutdown("Outbox retention worker", Some(worker.into_task()))
-                .await;
+            if !await_runtime_worker_shutdown("Outbox retention worker", Some(worker.into_task()))
+                .await
+                {
+                failures.record("Outbox retention worker");
+            }
         }
     };
 
     let auth_retention_drain = async {
         if let Some(worker) = runtime_ctx.shared_take::<AuthRetentionWorkerHandle>() {
-            await_runtime_worker_shutdown("Auth retention worker", Some(worker.into_task())).await;
+            if !await_runtime_worker_shutdown("Auth retention worker", Some(worker.into_task())).await {
+                failures.record("Auth retention worker");
+            }
         }
     };
 
     // Auth sends are request-spawned, not startup-owned. Their registry retains
     // task ownership after HTTP callers discard JoinHandles, and closes new
     // admission while allowing a bounded grace period for accepted sends.
-    let auth_email_drain = crate::services::email::drain_auth_email_tasks(runtime_ctx);
-    let installer_job_drain = drain_installer_job_tasks(runtime_ctx);
+    let auth_email_drain = async {
+        if !crate::services::email::drain_auth_email_tasks(runtime_ctx).await {
+            failures.record("auth email drain");
+        }
+    };
+    let installer_job_drain = async {
+        if !drain_installer_job_tasks(runtime_ctx).await {
+            failures.record("installer job drain");
+        }
+    };
 
     let reaper_drain = async {
         if let Some(worker) = runtime_ctx.shared_take::<RemoteExecutorReaperHandle>() {
-            await_runtime_worker_shutdown(
+            if !await_runtime_worker_shutdown(
                 "Remote executor reaper worker",
                 Some(worker.into_task()),
             )
-            .await;
+            .await
+            {
+                failures.record("Remote executor reaper worker");
+            }
         }
     };
 
     #[cfg(feature = "mod-seo")]
     let seo_drain = async {
         if let Some(worker) = runtime_ctx.shared_take::<SeoBulkWorkerHandle>() {
-            await_runtime_worker_shutdown("SEO bulk worker", Some(worker.into_task())).await;
+            if !await_runtime_worker_shutdown("SEO bulk worker", Some(worker.into_task())).await {
+                failures.record("SEO bulk worker");
+            }
         }
     };
     #[cfg(not(feature = "mod-seo"))]
@@ -1192,17 +1275,21 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         let worker = match tokio::time::timeout_at(deadline, initialization.0.lock()).await {
             Ok(_guard) => runtime_ctx.shared_take::<ModuleWorkSchedulerHandle>(),
             Err(_) => {
+                failures.record("module work startup barrier");
                 tracing::warn!("Module work scheduler initialization did not stop within 5s");
                 return;
             }
         };
         if let Some(worker) = worker {
-            await_runtime_worker_shutdown_until(
+            if !await_runtime_worker_shutdown_until(
                 "Module work scheduler",
                 worker.into_task(),
                 deadline,
             )
-            .await;
+            .await
+            {
+                failures.record("Module work scheduler");
+            }
         }
     };
 
@@ -1213,17 +1300,21 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         let worker = match tokio::time::timeout_at(deadline, initialization.0.lock()).await {
             Ok(_guard) => runtime_ctx.shared_take::<WorkflowCronSchedulerHandle>(),
             Err(_) => {
+                failures.record("workflow startup barrier");
                 tracing::warn!("Workflow cron scheduler initialization did not stop within 5s");
                 return;
             }
         };
         if let Some(worker) = worker {
-            await_runtime_worker_shutdown_until(
+            if !await_runtime_worker_shutdown_until(
                 "Workflow cron scheduler",
                 worker.into_task(),
                 deadline,
             )
-            .await;
+            .await
+            {
+                failures.record("Workflow cron scheduler");
+            }
         }
     };
     #[cfg(not(feature = "mod-workflow"))]
@@ -1231,7 +1322,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
 
     let watchdog_drain = async {
         if let Some(worker) = runtime_ctx.shared_take::<crate::services::module_transition_watchdog::ModuleTransitionWatchdogHandle>() {
-            await_runtime_worker_shutdown("Module transition watchdog", Some(worker.into_task())).await;
+            if !await_runtime_worker_shutdown("Module transition watchdog", Some(worker.into_task())).await {
+                failures.record("Module transition watchdog");
+            }
         }
     };
 
@@ -1244,8 +1337,11 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             // Request a cooperative drain first; the bounded helper aborts and
             // joins the dispatcher if an in-flight handler exceeds the deadline.
             worker.request_stop();
-            await_runtime_worker_shutdown("Module event dispatcher", Some(worker.into_task()))
-                .await;
+            if !await_runtime_worker_shutdown("Module event dispatcher", Some(worker.into_task()))
+                .await
+                {
+                failures.record("Module event dispatcher");
+            }
         }
     };
 
@@ -1256,17 +1352,21 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             Ok(_guard) => runtime_ctx
                 .shared_take::<crate::services::module_artifact_maintenance::ModuleArtifactMaintenanceHandle>(),
             Err(_) => {
+                failures.record("module artifact startup barrier");
                 tracing::warn!("Module artifact maintenance initialization did not stop within 5s");
                 return;
             }
         };
         if let Some(worker) = worker {
-            await_runtime_worker_shutdown_until(
+            if !await_runtime_worker_shutdown_until(
                 "Module artifact maintenance",
                 worker.into_task(),
                 deadline,
             )
-            .await;
+            .await
+            {
+                failures.record("Module artifact maintenance");
+            }
         }
     };
 
@@ -1276,12 +1376,15 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             crate::services::comments_provider_runtime::CommentsTcpListenerTask,
         >(runtime_ctx)
         {
-            await_runtime_worker_shutdown_with_timeout(
+            if !await_runtime_worker_shutdown_with_timeout(
                 "Comments TCP listener",
                 Some(listener_task.task),
                 listener_task.shutdown_timeout,
             )
-            .await;
+            .await
+            {
+                failures.record("Comments TCP listener");
+            }
         }
         runtime_ctx
             .shared_remove::<crate::services::comments_provider_runtime::CommentsTcpListenerHandle>(
@@ -1295,11 +1398,14 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::comments_provider_runtime::CommentsTcpDelegationScheduleAuditHandoffWorkerHandle,
         >(runtime_ctx) {
-            await_runtime_worker_shutdown(
+            if !await_runtime_worker_shutdown(
                 "Comments schedule audit handoff",
                 worker.take_task(),
             )
-            .await;
+            .await
+            {
+                failures.record("Comments schedule audit handoff");
+            }
         }
     };
     #[cfg(not(feature = "mod-comments"))]
@@ -1312,7 +1418,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
                 crate::services::paid_order_label_worker::PaidOrderCreateLabelWorkerHandle,
             >(runtime_ctx)
         {
-            await_module_worker_shutdown("Paid-order label", worker.into_task()).await;
+            if !await_module_worker_shutdown("Paid-order label", worker.into_task()).await {
+                failures.record("Paid-order label");
+            }
         }
     };
     #[cfg(not(feature = "mod-commerce"))]
@@ -1325,7 +1433,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
                 crate::services::marketplace_financial_worker::MarketplaceFinancialWorkerHandle,
             >(runtime_ctx)
         {
-            await_module_worker_shutdown("Marketplace financial", worker.into_task()).await;
+            if !await_module_worker_shutdown("Marketplace financial", worker.into_task()).await {
+                failures.record("Marketplace financial");
+            }
         }
     };
     #[cfg(not(feature = "commerce-marketplace-financial"))]
@@ -1338,7 +1448,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
                 crate::services::payment_provider_event_worker::PaymentProviderEventWorkerHandle,
             >(runtime_ctx)
         {
-            await_module_worker_shutdown("Payment provider event", worker.into_task()).await;
+            if !await_module_worker_shutdown("Payment provider event", worker.into_task()).await {
+                failures.record("Payment provider event");
+            }
         }
     };
     #[cfg(not(feature = "mod-payment"))]
@@ -1351,7 +1463,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
                 crate::services::product_media_release_worker::ProductMediaReleaseWorkerHandle,
             >(runtime_ctx)
         {
-            await_module_worker_shutdown("Product media release", worker.into_task()).await;
+            if !await_module_worker_shutdown("Product media release", worker.into_task()).await {
+                failures.record("Product media release");
+            }
         }
     };
     #[cfg(not(feature = "mod-product"))]
@@ -1362,20 +1476,18 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             runtime_ctx,
         )
         .await;
-        for task in &tasks {
-            task.abort();
+        if !await_cancelled_runtime_workers("Channel cache invalidation", tasks, timeout_duration).await {
+            failures.record("Channel cache invalidation");
         }
-        await_runtime_worker_shutdown_tasks("Channel cache invalidation", tasks).await;
     };
 
     let rbac_cache_invalidation_drain = async {
         let tasks =
             crate::services::rbac_cache_invalidation::take_listener_tasks_for_shutdown(runtime_ctx)
                 .await;
-        for task in &tasks {
-            task.abort();
+        if !await_cancelled_runtime_workers("RBAC cache invalidation", tasks, timeout_duration).await {
+            failures.record("RBAC cache invalidation");
         }
-        await_runtime_worker_shutdown_tasks("RBAC cache invalidation", tasks).await;
     };
 
     let rbac_generation_watchdog_drain = async {
@@ -1385,9 +1497,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             )
             .await
         {
-            task.abort();
-            await_runtime_worker_shutdown("RBAC invalidation generation watchdog", Some(task))
-                .await;
+            if !await_cancelled_runtime_workers("RBAC invalidation generation watchdog", vec![task], timeout_duration).await {
+                failures.record("RBAC invalidation generation watchdog");
+            }
         }
     };
 
@@ -1395,12 +1507,15 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         if let Some(task) =
             crate::services::event_bus::take_forwarder_task_for_shutdown(runtime_ctx)
         {
-            await_runtime_worker_shutdown_with_timeout(
+            if !await_runtime_worker_shutdown_with_timeout(
                 "Event forwarder",
                 Some(task),
                 Duration::from_secs(30),
             )
-            .await;
+            .await
+            {
+                failures.record("Event forwarder");
+            }
         }
     };
 
@@ -1408,8 +1523,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         if let Some(task) =
             crate::services::cache_redis_status_monitor::take_task_for_shutdown(runtime_ctx).await
         {
-            task.abort();
-            await_runtime_worker_shutdown("Cache Redis status monitor", Some(task)).await;
+            if !await_cancelled_runtime_workers("Cache Redis status monitor", vec![task], timeout_duration).await {
+                failures.record("Cache Redis status monitor");
+            }
         }
     };
 
@@ -1419,8 +1535,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
                 runtime_ctx,
             )
         {
-            task.abort();
-            await_runtime_worker_shutdown("Field definition cache invalidation", Some(task)).await;
+            if !await_cancelled_runtime_workers("Field definition cache invalidation", vec![task], timeout_duration).await {
+                failures.record("Field definition cache invalidation");
+            }
         }
     };
 
@@ -1428,9 +1545,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         if let Some(task) =
             crate::services::field_definition_cache::take_task_for_shutdown(runtime_ctx)
         {
-            task.abort();
-            await_runtime_worker_shutdown("Field definition cache reconciliation", Some(task))
-                .await;
+            if !await_cancelled_runtime_workers("Field definition cache reconciliation", vec![task], timeout_duration).await {
+                failures.record("Field definition cache reconciliation");
+            }
         }
     };
 
@@ -1439,8 +1556,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         if let Some(task) =
             crate::services::seo_redirect_cache_reconciliation::take_task_for_shutdown(runtime_ctx)
         {
-            task.abort();
-            await_runtime_worker_shutdown("SEO redirect cache reconciliation", Some(task)).await;
+            if !await_cancelled_runtime_workers("SEO redirect cache reconciliation", vec![task], timeout_duration).await {
+                failures.record("SEO redirect cache reconciliation");
+            }
         }
     };
     #[cfg(not(feature = "mod-seo"))]
@@ -1451,31 +1569,32 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             runtime_ctx,
         )
         .await;
-        for task in &tasks {
-            task.abort();
+        if !await_cancelled_runtime_workers("Tenant locale generation listener", tasks, timeout_duration).await {
+            failures.record("Tenant locale generation listener");
         }
-        await_runtime_worker_shutdown_tasks("Tenant locale generation listener", tasks).await;
     };
 
     let tenant_cache_generation_drain = async {
         let tasks =
             crate::services::tenant_cache_generation::take_listener_tasks_for_shutdown(runtime_ctx)
                 .await;
-        for task in &tasks {
-            task.abort();
+        if !await_cancelled_runtime_workers("Tenant cache generation listener", tasks, timeout_duration).await {
+            failures.record("Tenant cache generation listener");
         }
-        await_runtime_worker_shutdown_tasks("Tenant cache generation listener", tasks).await;
     };
 
     let event_dlq_duplicate_alert_drain = async {
         if let Some(mut worker) = runtime_ctx
             .shared_take::<crate::services::event_dlq_duplicate_alert_observer::EventDlqDuplicateAlertObserverHandle>()
         {
-            await_runtime_worker_shutdown(
+            if !await_runtime_worker_shutdown(
                 "Event DLQ duplicate alert observer",
                 worker.take_task(),
             )
-            .await;
+            .await
+            {
+                failures.record("Event DLQ duplicate alert observer");
+            }
         }
     };
 
@@ -1483,11 +1602,14 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         if let Some(mut worker) = runtime_ctx
             .shared_take::<crate::services::event_dlq_duplicate_alert_observability::EventDlqDuplicateAlertObservabilityHandle>()
         {
-            await_runtime_worker_shutdown(
+            if !await_runtime_worker_shutdown(
                 "Event DLQ duplicate alert observability",
                 worker.take_task(),
             )
-            .await;
+            .await
+            {
+                failures.record("Event DLQ duplicate alert observability");
+            }
         }
     };
 
@@ -1495,11 +1617,14 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::search_product_channel_reconciliation::ProductChannelProjectionWorkerHandle,
         >(runtime_ctx) {
-            await_runtime_worker_shutdown(
+            if !await_runtime_worker_shutdown(
                 "Product channel projection reconciliation",
                 Some(worker.into_task()),
             )
-            .await;
+            .await
+            {
+                failures.record("Product channel projection reconciliation");
+            }
         }
     };
 
@@ -1510,7 +1635,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             crate::services::product_index_refresh_worker::ProductIndexRefreshWorkerHandle,
         >(runtime_ctx)
         {
-            await_runtime_worker_shutdown("Product index refresh", Some(worker.into_task())).await;
+            if !await_runtime_worker_shutdown("Product index refresh", Some(worker.into_task())).await {
+                failures.record("Product index refresh");
+            }
         }
     };
     #[cfg(not(feature = "mod-product"))]
@@ -1523,8 +1650,11 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             crate::services::social_graph_index_worker::SocialGraphIndexWorkerHandle,
         >(runtime_ctx)
         {
-            await_runtime_worker_shutdown("Social Graph Index consumer", Some(worker.into_task()))
-                .await;
+            if !await_runtime_worker_shutdown("Social Graph Index consumer", Some(worker.into_task()))
+                .await
+                {
+                failures.record("Social Graph Index consumer");
+            }
         }
     };
     #[cfg(not(feature = "mod-social_graph"))]
@@ -1536,11 +1666,14 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         if let Some(worker) = runtime_ctx
             .shared_take::<crate::services::social_graph_index_position_observer::SocialGraphIndexPositionObserverHandle>()
         {
-            await_runtime_worker_shutdown(
+            if !await_runtime_worker_shutdown(
                 "Social Graph Index position observer",
                 Some(worker.into_task()),
             )
-            .await;
+            .await
+            {
+                failures.record("Social Graph Index position observer");
+            }
         }
     };
     #[cfg(not(feature = "mod-social_graph"))]
@@ -1552,11 +1685,14 @@ async fn shutdown_runtime_workers_with_startup_barrier(
         if let Some(worker) = runtime_ctx
             .shared_take::<crate::services::social_graph_index_poison_observer::SocialGraphIndexPoisonObserverHandle>()
         {
-            await_runtime_worker_shutdown(
+            if !await_runtime_worker_shutdown(
                 "Social Graph Index poison observer",
                 Some(worker.into_task()),
             )
-            .await;
+            .await
+            {
+                failures.record("Social Graph Index poison observer");
+            }
         }
     };
     #[cfg(not(feature = "mod-social_graph"))]
@@ -1565,7 +1701,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
     #[cfg(feature = "mod-notifications")]
     let notification_outbox_drain = async {
         if let Some(worker) = take_direct_worker_for_shutdown::<crate::services::notification_outbox_intake_worker::NotificationOutboxIntakeWorkerHandle>(runtime_ctx) {
-            await_module_worker_shutdown("Notification outbox intake", worker.into_task()).await;
+            if !await_module_worker_shutdown("Notification outbox intake", worker.into_task()).await {
+                failures.record("Notification outbox intake");
+            }
         }
     };
     #[cfg(not(feature = "mod-notifications"))]
@@ -1577,7 +1715,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             crate::services::notification_candidate_worker::NotificationCandidateWorkerHandle,
         >(runtime_ctx)
         {
-            await_module_worker_shutdown("Notification candidate", worker.into_task()).await;
+            if !await_module_worker_shutdown("Notification candidate", worker.into_task()).await {
+                failures.record("Notification candidate");
+            }
         }
     };
     #[cfg(not(feature = "mod-notifications"))]
@@ -1589,7 +1729,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             crate::services::notification_fanout_worker::NotificationFanoutWorkerHandle,
         >(runtime_ctx)
         {
-            await_module_worker_shutdown("Notification fanout", worker.into_task()).await;
+            if !await_module_worker_shutdown("Notification fanout", worker.into_task()).await {
+                failures.record("Notification fanout");
+            }
         }
     };
     #[cfg(not(feature = "mod-notifications"))]
@@ -1601,7 +1743,9 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             crate::services::forum_search_inbox_worker::ForumSearchInboxWorkerHandle,
         >(runtime_ctx)
         {
-            await_module_worker_shutdown("Forum search inbox", worker.into_task()).await;
+            if !await_module_worker_shutdown("Forum search inbox", worker.into_task()).await {
+                failures.record("Forum search inbox");
+            }
         }
     };
     #[cfg(not(feature = "mod-forum"))]
@@ -1613,8 +1757,11 @@ async fn shutdown_runtime_workers_with_startup_barrier(
             crate::services::forum_search_inbox_worker::ForumSearchContractConsumerWorkerHandle,
         >(runtime_ctx)
         {
-            await_module_worker_shutdown("Forum Search contract consumer", worker.into_task())
-                .await;
+            if !await_module_worker_shutdown("Forum Search contract consumer", worker.into_task())
+                .await
+                {
+                failures.record("Forum Search contract consumer");
+            }
         }
     };
     #[cfg(not(feature = "mod-forum"))]
@@ -1672,6 +1819,8 @@ async fn shutdown_runtime_workers_with_startup_barrier(
     // handlers may enqueue final events while they finish, so only after
     // their join may the forwarder observe an empty queue and exit.
     event_forwarder_drain.await;
+    attempt.finished = true;
+    failures.result()
 }
 
 /// Guard a task handle so cancellation of the shutdown future always requests
@@ -1713,14 +1862,14 @@ impl Drop for ShutdownJoinHandle {
 fn await_runtime_worker_shutdown(
     worker: &'static str,
     task: Option<JoinHandle<()>>,
-) -> impl std::future::Future<Output = ()> {
+) -> impl std::future::Future<Output = bool> {
     await_runtime_worker_shutdown_tasks(worker, task.into_iter().collect())
 }
 
 fn await_runtime_worker_shutdown_tasks(
     worker: &'static str,
     tasks: Vec<JoinHandle<()>>,
-) -> impl std::future::Future<Output = ()> {
+) -> impl std::future::Future<Output = bool> {
     await_runtime_worker_shutdown_tasks_with_timeout(worker, tasks, Duration::from_secs(5))
 }
 
@@ -1728,7 +1877,7 @@ fn await_runtime_worker_shutdown_with_timeout(
     worker: &'static str,
     task: Option<JoinHandle<()>>,
     timeout_duration: Duration,
-) -> impl std::future::Future<Output = ()> {
+) -> impl std::future::Future<Output = bool> {
     await_runtime_worker_shutdown_tasks_with_timeout(
         worker,
         task.into_iter().collect(),
@@ -1772,15 +1921,18 @@ fn await_runtime_worker_shutdown_until(
     worker: &'static str,
     task: JoinHandle<()>,
     deadline: tokio::time::Instant,
-) -> impl std::future::Future<Output = ()> {
+) -> impl std::future::Future<Output = bool> {
     let mut task = ShutdownJoinHandle::new(task);
     async move {
         match tokio::time::timeout_at(deadline, task.handle_mut()).await {
-            Ok(Ok(())) => task.disarm(),
-            Ok(Err(error)) if error.is_cancelled() => task.disarm(),
+            Ok(Ok(())) => {
+                task.disarm();
+                true
+            }
             Ok(Err(error)) => {
                 task.disarm();
                 tracing::warn!(worker, ?error, "Runtime worker exited with error");
+                false
             }
             Err(_) => {
                 tracing::warn!(worker, "Runtime worker shutdown timed out; aborting");
@@ -1790,6 +1942,7 @@ fn await_runtime_worker_shutdown_until(
                     RUNTIME_WORKER_ABORT_JOIN_GRACE,
                 )
                 .await;
+                false
             }
         }
     }
@@ -1799,17 +1952,41 @@ fn await_runtime_worker_shutdown_tasks_with_timeout(
     worker: &'static str,
     tasks: Vec<JoinHandle<()>>,
     timeout_duration: Duration,
-) -> impl std::future::Future<Output = ()> {
+) -> impl std::future::Future<Output = bool> {
+    drain_runtime_worker_tasks(worker, tasks, timeout_duration, false)
+}
+
+/// Read-only listeners are deliberately cancelled instead of cooperatively
+/// drained; a successful cancellation join is normal for these tasks only.
+fn await_cancelled_runtime_workers(
+    worker: &'static str,
+    tasks: Vec<JoinHandle<()>>,
+    timeout_duration: Duration,
+) -> impl std::future::Future<Output = bool> {
+    for task in &tasks {
+        task.abort();
+    }
+    drain_runtime_worker_tasks(worker, tasks, timeout_duration, true)
+}
+
+fn drain_runtime_worker_tasks(
+    worker: &'static str,
+    tasks: Vec<JoinHandle<()>>,
+    timeout_duration: Duration,
+    cancellation_expected: bool,
+) -> impl std::future::Future<Output = bool> {
     let tasks: Vec<ShutdownJoinHandle> = tasks.into_iter().map(ShutdownJoinHandle::new).collect();
     async move {
         let deadline = tokio::time::Instant::now() + timeout_duration;
         let mut remaining = tasks.into_iter();
+        let mut completed = true;
         while let Some(mut task) = remaining.next() {
             match tokio::time::timeout_at(deadline, task.handle_mut()).await {
                 Ok(Ok(())) => task.disarm(),
-                Ok(Err(error)) if error.is_cancelled() => task.disarm(),
+                Ok(Err(error)) if cancellation_expected && error.is_cancelled() => task.disarm(),
                 Ok(Err(error)) => {
                     task.disarm();
+                    completed = false;
                     tracing::warn!(worker, ?error, "Runtime worker exited with error");
                 }
                 Err(_) => {
@@ -1829,11 +2006,14 @@ fn await_runtime_worker_shutdown_tasks_with_timeout(
                     for task in remaining {
                         join_shutdown_handle_until(worker, task, abort_join_deadline).await;
                     }
-                    return;
+                    return false;
                 }
             }
         }
-        tracing::info!(worker, "Runtime worker task drain completed");
+        if completed {
+            tracing::info!(worker, "Runtime worker task drain completed");
+        }
+        completed
     }
 }
 
@@ -1852,7 +2032,7 @@ fn await_runtime_worker_shutdown_tasks_with_timeout(
 fn await_module_worker_shutdown(
     worker: &'static str,
     task: JoinHandle<()>,
-) -> impl std::future::Future<Output = ()> {
+) -> impl std::future::Future<Output = bool> {
     await_module_worker_shutdown_with_timeout(worker, task, Duration::from_secs(5))
 }
 
@@ -1869,17 +2049,19 @@ fn await_module_worker_shutdown_with_timeout(
     worker: &'static str,
     task: JoinHandle<()>,
     timeout_duration: Duration,
-) -> impl std::future::Future<Output = ()> {
+) -> impl std::future::Future<Output = bool> {
     let mut task = ShutdownJoinHandle::new(task);
     async move {
         match tokio::time::timeout(timeout_duration, task.handle_mut()).await {
             Ok(Ok(())) => {
                 task.disarm();
                 tracing::info!(worker, "Module worker stopped gracefully");
+                true
             }
             Ok(Err(error)) => {
                 task.disarm();
                 tracing::warn!(worker, ?error, "Module worker exited with error");
+                false
             }
             Err(_) => {
                 tracing::warn!(worker, "Module worker shutdown timed out; aborting");
@@ -1889,6 +2071,7 @@ fn await_module_worker_shutdown_with_timeout(
                     RUNTIME_WORKER_ABORT_JOIN_GRACE,
                 )
                 .await;
+                false
             }
         }
     }
@@ -2316,7 +2499,7 @@ mod tests {
 
         let shutdown_ctx = ctx.clone();
         let shutdown = tokio::spawn(async move {
-            shutdown_runtime_workers(&shutdown_ctx).await;
+            shutdown_runtime_workers(&shutdown_ctx).await.expect("runtime drains cleanly");
         });
         let stop = super::StopHandle::ensure(&ctx);
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -2449,7 +2632,7 @@ mod tests {
         let (finished_tx, mut finished_rx) = tokio::sync::oneshot::channel();
         let shutdown_ctx = ctx.clone();
         let shutdown = tokio::spawn(async move {
-            shutdown_runtime_workers(&shutdown_ctx).await;
+            shutdown_runtime_workers(&shutdown_ctx).await.expect("runtime drains cleanly");
             let _ = finished_tx.send(());
         });
 
@@ -2481,7 +2664,7 @@ mod tests {
 
         let shutdown_ctx = ctx.clone();
         let shutdown = tokio::spawn(async move {
-            shutdown_runtime_workers(&shutdown_ctx).await;
+            shutdown_runtime_workers(&shutdown_ctx).await.expect("runtime drains cleanly");
         });
         let stop = super::StopHandle::ensure(&ctx);
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -2645,7 +2828,7 @@ mod tests {
             .expect("register cleanup task");
         ctx.shared_insert(registry.clone());
 
-        super::shutdown_runtime_workers(&ctx).await;
+        super::shutdown_runtime_workers(&ctx).await.expect("runtime drains cleanly");
 
         stopped_rx
             .await
@@ -2672,7 +2855,7 @@ mod tests {
         let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
         assert!(!ctx.shared_contains::<RateLimitCleanupTaskRegistry>());
 
-        super::shutdown_runtime_workers(&ctx).await;
+        super::shutdown_runtime_workers(&ctx).await.expect("runtime drains cleanly");
 
         let registry = ctx.shared_get_or_insert_with(RateLimitCleanupTaskRegistry::default);
         assert!(
@@ -2825,7 +3008,7 @@ mod tests {
             shutdown_timeout: Duration::from_secs(6),
         });
 
-        super::shutdown_runtime_workers(&ctx).await;
+        super::shutdown_runtime_workers(&ctx).await.expect("runtime drains cleanly");
 
         stopped_rx.await.expect("listener must receive shutdown");
         assert!(!ctx.shared_contains::<CommentsTcpListenerHandle>());
@@ -2844,7 +3027,7 @@ mod tests {
         ctx.shared_insert(forwarder);
 
         assert!(clone.is_running());
-        super::shutdown_runtime_workers(&ctx).await;
+        super::shutdown_runtime_workers(&ctx).await.expect("runtime drains cleanly");
 
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(!clone.is_running());
@@ -2949,7 +3132,7 @@ mod tests {
         }
 
         // Gracefully shut down and drain background workers to avoid hanging tests
-        super::shutdown_runtime_workers(&runtime_ctx).await;
+        super::shutdown_runtime_workers(&runtime_ctx).await.expect("runtime drains cleanly");
     }
 
     #[test]
@@ -3194,7 +3377,8 @@ mod tests {
             super::shutdown_runtime_workers(&runtime_ctx),
         )
         .await
-        .expect("payment recovery task must drain on shutdown");
+        .expect("payment recovery task must drain on shutdown")
+        .expect("payment recovery shutdown succeeds");
         assert!(stop.is_stopping());
         assert!(!runtime_ctx.shared_contains::<
             crate::services::payment_provider_event_worker::PaymentProviderEventWorkerHandle,
@@ -3233,7 +3417,7 @@ mod tests {
         assert_eq!(forwarder_snapshot.finished, Some(false));
         assert!(tasks.iter().all(|task| !task.is_finished()));
 
-        super::shutdown_runtime_workers(&ctx).await;
+        super::shutdown_runtime_workers(&ctx).await.expect("runtime drains cleanly");
         tokio::time::timeout(Duration::from_secs(2), async {
             while tasks.iter().any(|task| !task.is_finished()) {
                 tokio::task::yield_now().await;
@@ -3292,7 +3476,7 @@ mod tests {
             assert_eq!(snapshot.finished, Some(false), "{name} should be live");
         }
 
-        super::shutdown_runtime_workers(&ctx).await;
+        super::shutdown_runtime_workers(&ctx).await.expect("runtime drains cleanly");
         assert!(!ctx.shared_contains::<CommentsTcpListenerTask>());
         assert!(!ctx.shared_contains::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle>());
     }
@@ -3322,7 +3506,7 @@ mod tests {
 
         let shutdown_ctx = ctx.clone();
         let shutdown = tokio::spawn(async move {
-            shutdown_runtime_workers(&shutdown_ctx).await;
+            shutdown_runtime_workers(&shutdown_ctx).await.expect("runtime drains cleanly");
         });
         tokio::time::timeout(Duration::from_secs(2), started_rx)
             .await
@@ -3366,7 +3550,8 @@ mod tests {
         let barrier_timeout = Duration::from_millis(10);
         let first = tokio::spawn(async move {
             super::shutdown_runtime_workers_with_startup_barrier(&first_ctx, barrier_timeout)
-                .await;
+                .await
+                .expect_err("held bootstrap barrier makes shutdown incomplete")
         });
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
@@ -3395,15 +3580,66 @@ mod tests {
         );
 
         release_tx.send(()).expect("release producer");
-        tokio::time::timeout(Duration::from_secs(3), first)
+        let first_error = tokio::time::timeout(Duration::from_secs(3), first)
             .await
             .expect("first shutdown finishes")
             .expect("first shutdown task joins");
+        assert!(first_error.to_string().contains("server bootstrap barrier"));
         drop(bootstrap_guard);
-        tokio::time::timeout(Duration::from_secs(3), second)
+        let second_error = tokio::time::timeout(Duration::from_secs(3), second)
             .await
-            .expect("second shutdown finishes after the first");
+            .expect("second shutdown finishes after the first")
+            .expect_err("a second drain must preserve the first failure");
+        assert!(second_error.to_string().contains("server bootstrap barrier"));
         assert!(!ctx.shared_contains::<ModuleEventDispatcherHandle>());
+    }
+
+    #[tokio::test]
+    async fn shutdown_failure_remains_visible_after_repeated_drain() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        let worker = tokio::spawn(async { panic!("test worker failure") });
+        ctx.shared_insert(super::ModuleWorkSchedulerHandle::new(worker));
+        let error = super::shutdown_runtime_workers(&ctx)
+            .await
+            .expect_err("worker panic must fail shutdown");
+        assert!(error.to_string().contains("Module work scheduler"));
+        let repeated = super::shutdown_runtime_workers(&ctx)
+            .await
+            .expect_err("draining an empty registry must not erase the failure");
+        assert!(repeated.to_string().contains("Module work scheduler"));
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_owned_runtime_drain_preserves_failure_evidence() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        let bootstrap = ServerBootstrapInitializationLock::ensure(&ctx);
+        let guard = bootstrap.lock().await;
+        let mut drain = Box::pin(super::shutdown_runtime_workers(&ctx));
+        assert!(tokio::time::timeout(Duration::from_millis(10), drain.as_mut())
+            .await
+            .is_err());
+        drop(drain);
+        drop(guard);
+        let error = super::shutdown_runtime_workers(&ctx)
+            .await
+            .expect_err("cancelled drain must not later report clean shutdown");
+        assert!(error.to_string().contains("runtime drain cancelled"));
+    }
+
+    #[tokio::test]
+    async fn explicitly_cancelled_listener_is_not_a_shutdown_failure() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        assert!(super::await_cancelled_runtime_workers(
+            "test listener",
+            vec![task],
+            Duration::from_secs(1),
+        ).await);
     }
 
     #[tokio::test]
@@ -3424,7 +3660,7 @@ mod tests {
         runtime_ctx.shared_insert(worker_handle);
         assert!(runtime_ctx.shared_contains::<super::ModuleWorkSchedulerHandle>());
 
-        super::shutdown_runtime_workers(&runtime_ctx).await;
+        super::shutdown_runtime_workers(&runtime_ctx).await.expect("runtime drains cleanly");
 
         assert!(!runtime_ctx.shared_contains::<super::ModuleWorkSchedulerHandle>());
         assert!(super::StopHandle::ensure(&runtime_ctx).is_stopping());
@@ -3500,9 +3736,10 @@ mod installer_job_task_registry_tests {
         }));
         started_rx.await.expect("installer task started");
 
-        registry
+        assert!(!registry
             .drain_with_timeout(Duration::from_millis(5), Duration::from_secs(1))
-            .await;
+            .await);
+        assert!(!registry.drain().await, "forced drain remains a failure");
 
         assert!(
             dropped.load(Ordering::SeqCst),

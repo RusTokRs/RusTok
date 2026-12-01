@@ -411,9 +411,18 @@ async fn with_runtime_shutdown<T>(
 ) -> Result<T> {
     let mut shutdown_on_drop = RuntimeShutdownOnDrop::new(ctx.clone());
     let result = run.await;
-    shutdown_runtime_workers(ctx).await;
+    let drained = shutdown_runtime_workers(ctx).await;
     shutdown_on_drop.disarm();
-    result
+    if result.is_err() && drained.is_err() {
+        tracing::error!(
+            failure_code = "runtime_shutdown_secondary_failure",
+            "Runtime shutdown also failed after the host terminated with an error"
+        );
+    }
+    match result {
+        Ok(value) => drained.map(|()| value),
+        Err(error) => Err(error),
+    }
 }
 
 /// Schedules worker shutdown if the host lifecycle future is cancelled or unwinds.
@@ -445,7 +454,12 @@ impl Drop for RuntimeShutdownOnDrop {
                     tracing::warn!(
                         "Host lifecycle was cancelled or unwound; scheduling runtime worker shutdown"
                     );
-                    shutdown_runtime_workers(&ctx).await;
+                    if shutdown_runtime_workers(&ctx).await.is_err() {
+                        tracing::error!(
+                            failure_code = "runtime_shutdown_incomplete",
+                            "Runtime drain after lifecycle cancellation did not complete cleanly"
+                        );
+                    }
                 });
             }
             Err(_error) => tracing::error!(
@@ -1466,6 +1480,35 @@ mod tests {
                     assert_eq!(message, "original startup failure")
                 }
                 _ => panic!("host result was not preserved"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn host_reports_worker_shutdown_failure_without_replacing_primary_error() {
+        use crate::services::app_lifecycle::ModuleWorkSchedulerHandle;
+
+        for primary_failure in [false, true] {
+            let ctx = super::ServerRuntimeContext::new(
+                sea_orm::DatabaseConnection::default(),
+                Default::default(),
+            );
+            ctx.shared_insert(ModuleWorkSchedulerHandle::new(tokio::spawn(async {
+                panic!("test worker failure");
+            })));
+            let result = super::with_runtime_shutdown(&ctx, async {
+                if primary_failure {
+                    Err(crate::error::Error::Message("primary host failure".into()))
+                } else {
+                    Ok(())
+                }
+            })
+            .await
+            .expect_err("host must not report successful shutdown");
+            if primary_failure {
+                assert!(result.to_string().contains("primary host failure"));
+            } else {
+                assert!(result.to_string().contains("Module work scheduler"));
             }
         }
     }

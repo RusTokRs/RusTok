@@ -805,6 +805,7 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
         Ok(guard) => guard,
         Err(_) => {
             tracing::warn!("Timed out waiting for tenant cache generation startup during shutdown");
+            crate::services::app_lifecycle::record_runtime_shutdown_failure(ctx, "tenant cache startup barrier");
             return Vec::new();
         }
     };

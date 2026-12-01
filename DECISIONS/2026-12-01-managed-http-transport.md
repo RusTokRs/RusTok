@@ -38,7 +38,9 @@ A socket is accepted only with a permit; failed admission/accept and IO drop
 release it. Shutdown closes the listener before joining connections. The
 executor registry closes before its task snapshot and does not self-own.
 HTTP transport drain precedes worker teardown; a timeout cannot claim clean
-shutdown. Socket addresses never come from untrusted headers.
+shutdown. Runtime drain failures remain visible to the executable even
+after repeated drain calls; intentionally cancelled read-only listeners
+must be joined, and a forced cooperative-worker abort is not clean shutdown. Socket addresses never come from untrusted headers.
 
 ## Non-goals
 

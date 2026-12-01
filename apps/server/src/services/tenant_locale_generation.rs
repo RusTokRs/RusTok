@@ -510,6 +510,7 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
             tracing::warn!(
                 "Timed out waiting for tenant locale generation startup during shutdown"
             );
+            crate::services::app_lifecycle::record_runtime_shutdown_failure(ctx, "tenant locale startup barrier");
             return Vec::new();
         }
     };

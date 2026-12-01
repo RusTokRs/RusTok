@@ -542,13 +542,13 @@ async fn wait_for_auth_email_idle(active: &mut watch::Receiver<usize>) {
 
 /// Cooperatively waits for accepted auth sends after host shutdown. A bounded
 /// timeout aborts blocked sends; this is not durable delivery across crashes.
-pub(crate) async fn drain_auth_email_tasks(ctx: &ServerRuntimeContext) {
+pub(crate) async fn drain_auth_email_tasks(ctx: &ServerRuntimeContext) -> bool {
     let registry = ctx.shared_get_or_insert_with(|| Arc::new(AuthEmailTaskRegistry::new()));
     let mut active = registry.active_tasks.subscribe();
     registry.close();
     let pending = *active.borrow();
     if pending == 0 {
-        return;
+        return true;
     }
 
     tracing::info!(pending, "Waiting for in-flight auth email deliveries");
@@ -577,7 +577,9 @@ pub(crate) async fn drain_auth_email_tasks(ctx: &ServerRuntimeContext) {
                 "Some cancelled auth email tasks did not finish during shutdown"
             );
         }
+        return false;
     }
+    true
 }
 
 /// Dispatches a tracked best-effort email task. Return a normal Tokio join

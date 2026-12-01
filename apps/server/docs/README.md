@@ -332,6 +332,20 @@ durable recovery obligations as peer disconnect. No exactly-once guarantee
 is introduced; ordinary HTTP shutdown is bounded by the managed transport.
 Focused admission, readiness and cancellation regressions are unrun.
 
+## Runtime shutdown completion evidence
+
+The ordered runtime drain returns an error when a startup publication
+barrier or WebSocket drain expires, a cooperative worker fails or requires
+forced abort, or accepted installer/email work cannot finish within grace.
+Deliberately cancelled read-only listeners are successful only if their
+cancellation joins within the bound. A runtime-local failure set survives
+repeated drains, including cancellation of the drain itself; an empty
+registry cannot prove that discarded work completed. All downstream stages
+still run, including dispatcher and forwarder, and the executable returns
+the original host failure when one already exists. This is process-local
+completion evidence, not a proof of durable business success or a hard
+process-exit bound. Regression sources are unrun.
+
 ## Concurrent runtime shutdown ownership
 
 The runtime owns a dedicated async shutdown-drain lock, separate from the
