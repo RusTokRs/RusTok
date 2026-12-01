@@ -346,3 +346,15 @@ The state is connection-wide and its owner revokes captured callbacks on drop.
 Pre-init polls mask outer scope. This does not propagate task-locals through
 arbitrary detached tasks or revoke an already committed effect. Regression
 sources are unrun.
+
+## Request-owned lifetime for captured RBAC authority (2026-12-01)
+
+The ordinary task-local admission wrapper owns a non-cloneable RAII guard
+for handler execution. Returning, cancellation or unwind invalidates the
+shared state even if an isolated artifact callback still holds an Arc.
+Nested masking and independent nested admission preserve the outer owner.
+WebSocket owns the same guard for the connection and revokes before final
+transport cleanup, not between polls. Captures cannot extend the owner
+lifetime. No implicit task-local inheritance, streaming-body authority,
+transaction rollback or durable-job authorization is introduced. Source
+regressions are unrun.

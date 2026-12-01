@@ -1,5 +1,19 @@
 # Documentation: `apps/server`
 
+## Request-owned lifetime for captured RBAC authority
+
+The task-local admission wrapper now owns a non-cloneable RAII scope guard.
+Completion, cancellation or unwind of its handler future terminally revokes
+the shared state retained by captured artifact callbacks. Nested anonymous
+masking and independent nested admission do not revoke the outer owner.
+The WebSocket transport uses the same owner across stream polls, explicitly
+revoking it on exit before close-frame and forwarder cleanup. Captured
+callbacks only re-enter the existing state and never become its owner.
+This covers request execution, not arbitrary streaming body production
+after a handler returns or unmarked detached work. Already committed
+effects remain committed; durable jobs must retain their distinct owner
+authority, not a request capture. Focused regression sources are unrun.
+
 ## Connection-owned WebSocket RBAC validity
 
 GraphQL WebSocket creates one shared validity state at authenticated

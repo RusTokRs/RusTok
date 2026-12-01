@@ -198,20 +198,16 @@ where
 {
     // An explicit unauthenticated nested boundary must mask any outer
     // authenticated request. Never inherit its credential by accident.
-    CURRENT_RBAC_SCOPE
-        .scope(
-            scope.map(|scope| Arc::new(RbacRequestScopeState::new(scope))),
-            future,
-        )
-        .await
+    let owner = scope.map(OwnedRbacRequestScope::new);
+    with_owned_rbac_scope(owner.as_ref(), future).await
 }
 
-/// One terminally invalidatable state for the lifetime of an authenticated
-/// WebSocket. Re-entering a task-local around a cancelled stream poll must
-/// not construct a fresh validity flag from the same immutable snapshot.
-pub(crate) struct WebSocketRbacScope(Arc<RbacRequestScopeState>);
+/// The non-cloneable lifetime owner of an admitted request or connection.
+/// Captures may share the state, but cannot extend its owner's lifetime.
+/// HTTP owns this guard for handler execution; WebSocket owns it across polls.
+pub(crate) struct OwnedRbacRequestScope(Arc<RbacRequestScopeState>);
 
-impl WebSocketRbacScope {
+impl OwnedRbacRequestScope {
     pub(crate) fn new(scope: RbacRequestScope) -> Self {
         Self(Arc::new(RbacRequestScopeState::new(scope)))
     }
@@ -229,16 +225,16 @@ impl WebSocketRbacScope {
     }
 }
 
-impl Drop for WebSocketRbacScope {
+impl Drop for OwnedRbacRequestScope {
     fn drop(&mut self) {
-        // Captured artifact callbacks can hold a clone of the state after
-        // the connection ends. They must not extend the transport lease.
+        // Completion, cancellation and unwind revoke every captured clone.
+        // Never allow a detached callback to outlive the admitted owner.
         self.invalidate();
     }
 }
 
-pub(crate) async fn with_websocket_rbac_scope<F: Future>(
-    scope: Option<&WebSocketRbacScope>,
+pub(crate) async fn with_owned_rbac_scope<F: Future>(
+    scope: Option<&OwnedRbacRequestScope>,
     future: F,
 ) -> F::Output {
     CURRENT_RBAC_SCOPE
@@ -1037,6 +1033,77 @@ mod tests {
         .await;
     }
 
+    fn direct_capture_fixture() -> RbacRequestScope {
+        let mut scope = RbacRequestScope::new(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            vec![Permission::MODULES_MANAGE],
+            UserRole::Admin,
+        );
+        scope.credential = Some(RequestCredentialAuthority {
+            principal_kind: AuthPrincipalKind::DirectUser,
+            session_id: Uuid::new_v4(),
+            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            recovery_revision: 1,
+            oauth: None,
+        });
+        scope
+    }
+
+    #[tokio::test]
+    async fn completed_request_revokes_capture_without_invalidating_outer_scope() {
+        let outer = direct_capture_fixture();
+        let inner = direct_capture_fixture();
+        let (outer_tenant, outer_actor) = (outer.tenant_id, outer.actor_id);
+        let (tenant, actor) = (inner.tenant_id, inner.actor_id);
+
+        let outer_capture = with_rbac_request_scope(Some(outer), async {
+            let outer_capture = CapturedArtifactRequestScope::capture(outer_tenant, outer_actor)
+                .unwrap();
+            let capture = with_rbac_request_scope(Some(inner), async {
+                let capture = CapturedArtifactRequestScope::capture(tenant, actor).unwrap();
+                assert!(capture.is_valid());
+                with_rbac_request_scope(None, async {
+                    assert!(permissions_for(&tenant, &actor).is_none());
+                }).await;
+                assert!(capture.is_valid(), "anonymous masking must not revoke the owner");
+                capture
+            }).await;
+            assert!(!capture.is_valid());
+            capture.run(async {
+                assert!(checked_permissions_for(&tenant, &actor).is_err());
+            }).await;
+            assert!(outer_capture.is_valid());
+            assert!(permissions_for(&outer_tenant, &outer_actor).is_some());
+            outer_capture
+        }).await;
+        assert!(!outer_capture.is_valid());
+    }
+
+    #[tokio::test]
+    async fn cancelled_request_revokes_capture_in_detached_task() {
+        let scope = direct_capture_fixture();
+        let (tenant, actor) = (scope.tenant_id, scope.actor_id);
+        let (captured_tx, captured_rx) = tokio::sync::oneshot::channel();
+        let request = tokio::spawn(with_rbac_request_scope(Some(scope), async move {
+            let capture = CapturedArtifactRequestScope::capture(tenant, actor).unwrap();
+            assert!(captured_tx.send(capture).is_ok());
+            std::future::pending::<()>().await;
+        }));
+        let captured = captured_rx.await.unwrap();
+        assert!(captured.is_valid());
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(!captured.is_valid());
+        tokio::spawn(async move {
+            captured.run(async {
+                assert!(checked_permissions_for(&tenant, &actor).is_err());
+                assert!(ensure_scope_not_invalidated(&tenant, &actor).is_err());
+                assert!(CapturedArtifactRequestScope::capture(tenant, actor).is_none());
+            }).await;
+        }).await.unwrap();
+    }
+
     #[tokio::test]
     async fn websocket_scope_preserves_terminal_invalidation_across_cancelled_polls() {
         let tenant = Uuid::new_v4();
@@ -1051,8 +1118,8 @@ mod tests {
             recovery_revision: 1,
             oauth: None,
         });
-        let connection = WebSocketRbacScope::new(scope.clone());
-        let captured = with_websocket_rbac_scope(Some(&connection), async {
+        let connection = OwnedRbacRequestScope::new(scope.clone());
+        let captured = with_owned_rbac_scope(Some(&connection), async {
             assert!(permissions_for(&tenant, &actor).is_some());
             CapturedArtifactRequestScope::capture(tenant, actor).unwrap()
         }).await;
@@ -1062,7 +1129,7 @@ mod tests {
         // The stream's next() future can be cancelled by an interval tick
         // after a resolver has already invalidated the active snapshot.
         {
-            let poll = with_websocket_rbac_scope(Some(&connection), async {
+            let poll = with_owned_rbac_scope(Some(&connection), async {
                 invalidate_current_rbac_request_scope(&tenant, &actor);
                 std::future::pending::<()>().await;
             });
@@ -1071,7 +1138,7 @@ mod tests {
         }
         assert!(!connection.matches_valid(&scope));
         assert!(!captured.is_valid());
-        with_websocket_rbac_scope(Some(&connection), async {
+        with_owned_rbac_scope(Some(&connection), async {
             assert!(checked_permissions_for(&tenant, &actor).is_err());
             assert!(ensure_scope_not_invalidated(&tenant, &actor).is_err());
         }).await;
@@ -1092,8 +1159,8 @@ mod tests {
             recovery_revision: 1,
             oauth: None,
         });
-        let connection = WebSocketRbacScope::new(scope);
-        let captured = with_websocket_rbac_scope(Some(&connection), async {
+        let connection = OwnedRbacRequestScope::new(scope);
+        let captured = with_owned_rbac_scope(Some(&connection), async {
             CapturedArtifactRequestScope::capture(tenant, actor).unwrap()
         }).await;
         assert!(captured.is_valid());
