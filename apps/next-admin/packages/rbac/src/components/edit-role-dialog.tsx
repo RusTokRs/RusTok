@@ -30,6 +30,8 @@ interface EditRoleDialogProps {
   onUpdated?: (role: RoleInfo) => void;
   token?: string | null;
   tenantSlug?: string | null;
+  tenantId?: string | null;
+  expectedSessionId?: string | null;
 }
 
 export function EditRoleDialog({
@@ -39,7 +41,9 @@ export function EditRoleDialog({
   platformPermissions,
   onUpdated,
   token,
-  tenantSlug
+  tenantSlug,
+  tenantId,
+  expectedSessionId
 }: EditRoleDialogProps) {
   const t = useTranslations('rbac');
   const [name, setName] = React.useState('');
@@ -88,7 +92,7 @@ export function EditRoleDialog({
           description: description.trim() || null,
           permissions: permissionPatch
         },
-        { token, tenantSlug }
+        { token, tenantSlug, tenantId, expectedSessionId }
       );
 
       if (result.success && result.role) {

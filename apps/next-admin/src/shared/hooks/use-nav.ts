@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { useSession } from 'next-auth/react';
 import type { NavItem } from '@/types';
 import { useEnabledModules } from './use-enabled-modules';
+import { useRbacReadAccess } from '@/shared/lib/rbac-read-access';
 
 const ROLE_HIERARCHY: Record<string, number> = {
   customer: 0,
@@ -21,7 +22,8 @@ function hasMinRole(userRole: string | undefined, minRole: string): boolean {
 function canAccessItem(
   item: NavItem,
   role: string | undefined,
-  enabledModules: string[]
+  enabledModules: string[],
+  rbacReadAllowed: boolean
 ): boolean {
   if (item.moduleSlug && !enabledModules.includes(item.moduleSlug)) {
     return false;
@@ -29,6 +31,8 @@ function canAccessItem(
 
   if (!item.access) return true;
   if (item.access.requireOrg) return false;
+  if (item.access.capability &&
+      (item.access.capability !== 'rbac.read' || !rbacReadAllowed)) return false;
   if (item.access.role && !hasMinRole(role, item.access.role)) return false;
 
   return true;
@@ -37,15 +41,16 @@ function canAccessItem(
 function filterNavItem(
   item: NavItem,
   role: string | undefined,
-  enabledModules: string[]
+  enabledModules: string[],
+  rbacReadAllowed: boolean
 ): NavItem | null {
-  if (!canAccessItem(item, role, enabledModules)) {
+  if (!canAccessItem(item, role, enabledModules, rbacReadAllowed)) {
     return null;
   }
 
   const filteredChildren =
     item.items
-      ?.map((child) => filterNavItem(child, role, enabledModules))
+      ?.map((child) => filterNavItem(child, role, enabledModules, rbacReadAllowed))
       .filter((child): child is NavItem => Boolean(child)) ?? [];
 
   if (item.items?.length && filteredChildren.length === 0 && item.url === '#') {
@@ -62,10 +67,11 @@ export function useFilteredNavItems(items: NavItem[]) {
   const { data: session } = useSession();
   const role = session?.user?.role;
   const enabledModules = useEnabledModules();
+  const rbacReadAllowed = useRbacReadAccess().status === 'allowed';
 
   return useMemo(() => {
     return items
-      .map((item) => filterNavItem(item, role, enabledModules))
+      .map((item) => filterNavItem(item, role, enabledModules, rbacReadAllowed))
       .filter((item): item is NavItem => Boolean(item));
-  }, [enabledModules, items, role]);
+  }, [enabledModules, items, role, rbacReadAllowed]);
 }

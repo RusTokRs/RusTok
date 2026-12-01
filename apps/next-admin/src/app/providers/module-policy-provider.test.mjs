@@ -6,16 +6,12 @@ import * as jsx from 'react/jsx-runtime';
 
 async function providers(session, fetchEnabledModules) {
   const policyError = () => null;
-  const clientProvider = () => null;
   const notFound = () => {
     throw new Error('NOT_FOUND');
   };
   const mocks = {
     '@/auth': { auth: async () => session },
     '@/shared/api/modules': { fetchEnabledModules },
-    '@/shared/lib/enabled-modules-context': {
-      EnabledModulesClientProvider: clientProvider
-    },
     './module-policy-error': { ModulePolicyError: policyError },
     'next/navigation': { notFound },
     'react/jsx-runtime': jsx
@@ -47,10 +43,8 @@ async function providers(session, fetchEnabledModules) {
     return loaded.exports;
   }
   return {
-    ...(await load('enabled-modules-provider')),
     ...(await load('module-guard')),
-    policyError,
-    clientProvider
+    policyError
   };
 }
 
@@ -61,15 +55,11 @@ test('missing session scope produces unavailability instead of an empty policy o
     { user: { rustokToken: 'token', tenantSlug: null } }
   ]) {
     let calls = 0;
-    const { EnabledModulesProvider, ModuleGuard, policyError } =
+    const { ModuleGuard, policyError } =
       await providers(session, async () => {
         calls++;
         return [];
       });
-    assert.equal(
-      (await EnabledModulesProvider({ children: 'private' })).type,
-      policyError
-    );
     assert.equal(
       (await ModuleGuard({ slug: 'forum', children: 'private' })).type,
       policyError
@@ -84,19 +74,11 @@ test('failed policy read stays unavailable; only a successful policy decides acc
     throw new Error('offline');
   });
   assert.equal(
-    (await failed.EnabledModulesProvider({ children: 'private' })).type,
-    failed.policyError
-  );
-  assert.equal(
     (await failed.ModuleGuard({ slug: 'forum', children: 'private' })).type,
     failed.policyError
   );
 
   const allowed = await providers(session, async () => ['forum']);
-  assert.equal(
-    (await allowed.EnabledModulesProvider({ children: 'private' })).type,
-    allowed.clientProvider
-  );
   assert.equal(
     (await allowed.ModuleGuard({ slug: 'forum', children: 'private' })).props
       .children,
@@ -107,4 +89,16 @@ test('failed policy read stays unavailable; only a successful policy decides acc
     denied.ModuleGuard({ slug: 'forum', children: 'private' }),
     /NOT_FOUND/
   );
+});
+
+
+test('dashboard module policy is loaded through cookie BFF and cannot reuse a previous observation', async () => {
+  const wrapper = await readFile(new URL('./enabled-modules-provider.tsx', import.meta.url), 'utf8');
+  const source = await readFile(new URL('./enabled-modules-loader.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(wrapper, /rustokToken|fetchEnabledModules/);
+  assert.match(wrapper, /observationKey=\{crypto.randomUUID\(\)\}/);
+  assert.match(source, /expectedSessionId: request.scope.sessionId/);
+  assert.match(source, /observation\?\.request !== request/);
+  assert.match(source, /if \(observation.failed\) return <ModulePolicyError/);
+  assert.doesNotMatch(source, /initialModules=\{\[\]\}/);
 });

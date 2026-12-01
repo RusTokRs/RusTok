@@ -32,6 +32,8 @@ interface AssignRoleDialogProps {
   defaultUserId?: string;
   token?: string | null;
   tenantSlug?: string | null;
+  tenantId?: string | null;
+  expectedSessionId?: string | null;
   onSuccess?: () => void;
 }
 
@@ -46,12 +48,16 @@ export function AssignRoleDialog({
   defaultUserId = '',
   token,
   tenantSlug,
+  tenantId,
+  expectedSessionId,
   onSuccess
 }: AssignRoleDialogProps) {
   const t = useTranslations('rbac');
   const { data: session } = useSession();
-  const effectiveToken = token ?? session?.user?.rustokToken ?? null;
+  const effectiveToken = token ?? null;
   const effectiveTenantSlug = tenantSlug ?? session?.user?.tenantSlug ?? null;
+  const effectiveTenantId = tenantId ?? session?.user?.tenantId ?? null;
+  const effectiveSessionId = expectedSessionId ?? session?.user?.rustokSessionId ?? null;
 
   const [userId, setUserId] = React.useState(defaultUserId);
   const [roleSlug, setRoleSlug] = React.useState(
@@ -91,7 +97,8 @@ export function AssignRoleDialog({
     try {
       const result = await assignUserRole(
         { userId: trimmedId, roleSlug },
-        { token: effectiveToken, tenantSlug: effectiveTenantSlug }
+        { token: effectiveToken, tenantSlug: effectiveTenantSlug,
+          tenantId: effectiveTenantId, expectedSessionId: effectiveSessionId }
       );
       if (result.success) {
         toast.success(t('assign.toast.success'));

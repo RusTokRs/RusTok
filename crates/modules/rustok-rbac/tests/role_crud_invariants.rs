@@ -215,6 +215,67 @@ fn test_schema(
 }
 
 #[tokio::test]
+async fn rbac_navigation_hint_matches_read_admission_without_role_names() {
+    let db = setup_test_db().await;
+    for (permissions, expected) in [
+        (vec![Permission::USERS_READ], true),
+        (vec![Permission::SETTINGS_MANAGE], true),
+        (vec![Permission::USERS_MANAGE], true),
+        (vec![Permission::POSTS_MANAGE], false),
+        (vec![], false),
+    ] {
+        let schema = test_schema(db.clone(), Uuid::new_v4(), Uuid::new_v4(), permissions);
+        let response = schema.execute("{ rbacReadAllowed }").await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(response.data.into_json().unwrap()["rbacReadAllowed"], expected);
+        let roles = schema.execute("{ roles { slug } }").await;
+        assert_eq!(roles.errors.is_empty(), expected);
+    }
+    let schema = Schema::build(RbacQuery, RbacMutation, EmptySubscription).finish();
+    let response = schema.execute("{ rbacReadAllowed }").await;
+    assert!(response.errors.is_empty());
+    assert_eq!(response.data.into_json().unwrap()["rbacReadAllowed"], false);
+}
+
+#[tokio::test]
+async fn rbac_navigation_hint_denies_delegated_service_and_cross_tenant_principals() {
+    let tenant_id = Uuid::new_v4();
+    for (kind, routed_tenant_id) in [
+        (AuthPrincipalKind::DelegatedUser, tenant_id),
+        (AuthPrincipalKind::Service, tenant_id),
+        (AuthPrincipalKind::DirectUser, Uuid::new_v4()),
+    ] {
+        let auth = AuthContext {
+            user_id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            tenant_id,
+            permissions: vec![Permission::SETTINGS_MANAGE],
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".to_string(),
+        };
+        let tenant = TenantContext {
+            id: routed_tenant_id,
+            name: "Test Tenant".to_string(),
+            slug: "test-tenant".to_string(),
+            domain: None,
+            settings: serde_json::json!({}),
+            default_locale: "en".to_string(),
+            is_active: true,
+        };
+        let schema = Schema::build(RbacQuery, RbacMutation, EmptySubscription)
+            .data(auth)
+            .data(AuthPrincipalContext::new(kind))
+            .data(tenant)
+            .finish();
+        let response = schema.execute("{ rbacReadAllowed }").await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(response.data.into_json().unwrap()["rbacReadAllowed"], false);
+        assert!(!schema.execute("{ roles { slug } }").await.errors.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn test_platform_permissions_query_returns_catalog() {
     let db = setup_test_db().await;
     let tenant_id = Uuid::new_v4();

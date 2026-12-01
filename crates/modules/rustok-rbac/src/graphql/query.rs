@@ -24,6 +24,20 @@ pub struct RbacQuery;
 
 #[Object]
 impl RbacQuery {
+    /// Navigation hint for the admitted principal. This does not grant access
+    /// to any operation; the actual read/write resolvers recheck admission.
+    async fn rbac_read_allowed(&self, ctx: &Context<'_>) -> bool {
+        let (Some(auth), Some(principal), Some(tenant)) = (
+            ctx.data_opt::<AuthContext>(),
+            ctx.data_opt::<AuthPrincipalContext>(),
+            ctx.data_opt::<TenantContext>(),
+        ) else {
+            return false;
+        };
+        require_direct_control_plane_user(auth, *principal, tenant.id).is_ok()
+            && has_control_plane_read_permission(&auth.permissions)
+    }
+
     /// List all platform roles with their permission sets.
     /// Requires a direct, session-bound user principal with `settings:read` or `users:read`.
     async fn roles(&self, ctx: &Context<'_>) -> Result<Vec<RoleInfo>> {

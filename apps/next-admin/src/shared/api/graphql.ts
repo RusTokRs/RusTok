@@ -37,6 +37,8 @@ type ApolloExecutionResult<T> = {
 };
 
 export interface GraphqlRequestOptions {
+  /** Optional browser intent fence; the BFF validates the current Auth.js lineage. */
+  expectedSessionId?: string | null;
   /** Explicit frozen request locale; omitted callers retain host UI locale discovery. */
   locale?: string;
   graphqlUrl?: string;
@@ -52,6 +54,7 @@ export type AdminGraphqlExecutor = <V, T>(
 ) => Promise<T>;
 
 export interface GqlOpts {
+  expectedSessionId?: string | null;
   locale?: string;
   graphql?: AdminGraphqlExecutor;
   token?: string | null;
@@ -168,6 +171,10 @@ export async function graphqlRequest<V, T>(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json'
   };
+
+  if (!isServerRequest && options?.expectedSessionId != null) {
+    headers['x-rustok-expected-session-id'] = options.expectedSessionId;
+  }
 
   if (token && isServerRequest) {
     headers['Authorization'] = `Bearer ${token}`;

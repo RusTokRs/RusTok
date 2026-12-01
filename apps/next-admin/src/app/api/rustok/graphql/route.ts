@@ -5,7 +5,7 @@ import {
   refreshRustokSession,
   RustokSessionError
 } from '@/shared/api/auth-server';
-import { isCanonicalSessionId, isRustokAccessTokenExpiring, isSameOriginRequest, matchesRustokDirectSession } from '@/shared/api/auth-session';
+import { RUSTOK_EXPECTED_SESSION_ID_HEADER, isCanonicalSessionId, isRustokAccessTokenExpiring, isSameOriginRequest, matchesExpectedRustokSession, matchesRustokDirectSession } from '@/shared/api/auth-session';
 
 const API_BASE_URL = (
   process.env.RUSTOK_API_URL ??
@@ -109,6 +109,12 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const session = await auth();
+  if (!matchesExpectedRustokSession(
+    request.headers.get(RUSTOK_EXPECTED_SESSION_ID_HEADER),
+    session?.user?.rustokSessionId
+  )) {
+    return graphQLError('SESSION_LINEAGE_MISMATCH', 'Session identity does not match. Reopen the operation.', 409);
+  }
   const stored = await readRustokSessionCookies();
   if (stored.invalid) {
     return graphQLError(

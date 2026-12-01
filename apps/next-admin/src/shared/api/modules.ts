@@ -842,7 +842,8 @@ export async function fetchEnabledModules(
   const options = {
     locale: opts.locale,
     tenantId: opts.tenantId,
-    graphqlUrl: opts.graphqlUrl
+    graphqlUrl: opts.graphqlUrl,
+    ...(opts.expectedSessionId != null ? { expectedSessionId: opts.expectedSessionId } : {})
   };
   const data = await request<undefined, EnabledModulesResponse>(
     ENABLED_MODULES_QUERY,

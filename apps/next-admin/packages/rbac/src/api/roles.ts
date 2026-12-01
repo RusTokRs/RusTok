@@ -3,6 +3,8 @@ import { graphqlRequest } from '@/lib/graphql';
 export interface GqlOpts {
   token?: string | null;
   tenantSlug?: string | null;
+  tenantId?: string | null;
+  expectedSessionId?: string | null;
 }
 
 // ---------- Types ----------
@@ -67,9 +69,7 @@ export interface AssignUserRolePayload {
 
 // ---------- GraphQL ----------
 
-export const ROLES_QUERY = `
-query Roles {
-  roles {
+const ROLE_FIELDS = `
     id
     slug
     displayName
@@ -77,6 +77,20 @@ query Roles {
     isSystem
     permissions
     inactivePermissions
+`;
+const PERMISSION_FIELDS = `
+    id
+    resource
+    action
+    description
+    moduleSlug
+    moduleStatus
+`;
+
+export const ROLES_QUERY = `
+query Roles {
+  roles {
+    ${ROLE_FIELDS}
   }
 }
 `;
@@ -84,13 +98,15 @@ query Roles {
 export const PLATFORM_PERMISSIONS_QUERY = `
 query PlatformPermissions {
   platformPermissions {
-    id
-    resource
-    action
-    description
-    moduleSlug
-    moduleStatus
+    ${PERMISSION_FIELDS}
   }
+}
+`;
+
+export const RBAC_OVERVIEW_QUERY = `
+query RbacOverview {
+  roles { ${ROLE_FIELDS} }
+  platformPermissions { ${PERMISSION_FIELDS} }
 }
 `;
 
@@ -99,13 +115,7 @@ mutation CreateRole($input: CreateRoleInput!) {
   createRole(input: $input) {
     success
     role {
-      id
-      slug
-      displayName
-      description
-      isSystem
-      permissions
-      inactivePermissions
+      ${ROLE_FIELDS}
     }
   }
 }
@@ -116,13 +126,7 @@ mutation UpdateRole($input: UpdateRoleInput!) {
   updateRole(input: $input) {
     success
     role {
-      id
-      slug
-      displayName
-      description
-      isSystem
-      permissions
-      inactivePermissions
+      ${ROLE_FIELDS}
     }
   }
 }
@@ -157,6 +161,25 @@ interface PlatformPermissionsResponse {
   platformPermissions: PlatformPermissionItem[];
 }
 
+export interface RbacOverview {
+  roles: RoleInfo[];
+  platformPermissions: PlatformPermissionItem[];
+}
+
+export async function loadRbacOverview(opts: GqlOpts = {}): Promise<RbacOverview> {
+  const data = await graphqlRequest<undefined, RbacOverview>(
+    RBAC_OVERVIEW_QUERY,
+    undefined,
+    opts.token,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  );
+  if (!Array.isArray(data.roles) || !Array.isArray(data.platformPermissions)) {
+    throw new Error('Invalid RBAC overview');
+  }
+  return data;
+}
+
 interface CreateRoleResponse {
   createRole: RoleMutationPayload;
 }
@@ -178,7 +201,8 @@ export async function listRoles(opts: GqlOpts = {}): Promise<RoleInfo[]> {
     ROLES_QUERY,
     {},
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.roles;
 }
@@ -189,7 +213,8 @@ export async function listPlatformPermissions(
   const data = await graphqlRequest<
     Record<string, never>,
     PlatformPermissionsResponse
-  >(PLATFORM_PERMISSIONS_QUERY, {}, opts.token, opts.tenantSlug);
+  >(PLATFORM_PERMISSIONS_QUERY, {}, opts.token, opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.platformPermissions;
 }
 
@@ -218,7 +243,8 @@ export async function createRole(
   const data = await graphqlRequest<
     { input: CreateRoleInput },
     CreateRoleResponse
-  >(CREATE_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug);
+  >(CREATE_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.createRole;
 }
 
@@ -250,7 +276,8 @@ export async function updateRole(
   const data = await graphqlRequest<
     { input: UpdateRoleInput },
     UpdateRoleResponse
-  >(UPDATE_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug);
+  >(UPDATE_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.updateRole;
 }
 
@@ -269,7 +296,8 @@ export async function deleteRole(
     DELETE_ROLE_MUTATION,
     { slug: cleanSlug },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.deleteRole;
 }
@@ -298,6 +326,7 @@ export async function assignUserRole(
   const data = await graphqlRequest<
     { input: { userId: string; roleSlug: string } },
     AssignUserRoleResponse
-  >(ASSIGN_USER_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug);
+  >(ASSIGN_USER_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.assignUserRole;
 }

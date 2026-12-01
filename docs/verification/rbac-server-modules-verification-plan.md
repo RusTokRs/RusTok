@@ -51,6 +51,8 @@ Sources of truth for RBAC/server verification:
 - [ ] The advertised GraphQL base and generic selection catalog match `Permission::CATALOG` and contain all bootstrap grants; persisted typed overlays and authority decisions remain separate (regression sources, not executed).
 - [ ] Local docs and central docs do not diverge from the current permission model.
 
+- [ ] RBAC navigation and direct Next route use the owner read-admission hint rather than inferred role names; native link observes typed effective permissions; BFF reads and RBAC commands bind to the expected session identity. GraphQL and frontend regression sources authored, unrun.
+
 ### 2.2 Module ownership
 
 - [ ] Runtime modules with RBAC-managed functionality publish the current permission surface.

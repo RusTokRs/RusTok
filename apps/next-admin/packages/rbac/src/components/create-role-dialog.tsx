@@ -27,6 +27,8 @@ interface CreateRoleDialogProps {
   onCreated?: (role: RoleInfo) => void;
   token?: string | null;
   tenantSlug?: string | null;
+  tenantId?: string | null;
+  expectedSessionId?: string | null;
 }
 
 export function CreateRoleDialog({
@@ -35,7 +37,9 @@ export function CreateRoleDialog({
   platformPermissions,
   onCreated,
   token,
-  tenantSlug
+  tenantSlug,
+  tenantId,
+  expectedSessionId
 }: CreateRoleDialogProps) {
   const t = useTranslations('rbac');
   const [name, setName] = React.useState('');
@@ -108,7 +112,7 @@ export function CreateRoleDialog({
           description: description.trim() || undefined,
           permissions: selectedPermissions
         },
-        { token, tenantSlug }
+        { token, tenantSlug, tenantId, expectedSessionId }
       );
 
       if (result.success && result.role) {

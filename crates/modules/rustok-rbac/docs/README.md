@@ -37,6 +37,14 @@ vocabulary, independent of default-role grants. This does not change parsing,
 bootstrap grants, the authority ceiling, or the typed tenant overlay.
 Regression sources are authored; execution is pending.
 
+## RBAC navigation admission
+
+GraphQL `rbacReadAllowed` is a read-only hint derived from the same direct-principal,
+tenant and permission gate as the role/catalog resolvers. It is not a grant or
+an authorization substitute. Next.js observes this hint through the browser BFF;
+Leptos filters its RBAC link using the typed effective permission snapshot, not
+role labels. The actual owner reads independently enforce admission. Next.js loads the dashboard module policy through the BFF without the removed Auth.js bearer projection; the RBAC overview and mutations carry an explicit expected session identity. The BFF rejects mismatched lineage before forwarding the operation. Other shell routes retain their own policies; composed-host verification remains pending.
+
 ## Administrative read parity
 
 GraphQL and native Leptos share the owner catalog reader and read permission gate.
