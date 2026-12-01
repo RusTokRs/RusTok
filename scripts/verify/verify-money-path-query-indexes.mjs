@@ -46,18 +46,38 @@ requireText(
 );
 requireText(
   outboxRelay,
-  "entity::Column::ClaimedAt.lte(stale_before)",
-  "relay claim must bound the claim-liveness predicate",
+  "Self::claim_reclaimable_at(backend, stale_before)",
+  "relay claim must apply the bounded reclaimability predicate",
+);
+requireText(
+  outboxRelay,
+  "entity::Column::ClaimedAt.lte(cutoff)",
+  "reclaimability must admit only expired claims",
+);
+requireText(
+  outboxRelay,
+  "Self::claim_live_after(backend, live_cutoff)",
+  "relay capacity must count only live claims",
+);
+requireText(
+  outboxRelay,
+  "entity::Column::ClaimedAt.gt(cutoff)",
+  "live-claim predicate must exclude expired claims",
+);
+requireText(
+  outboxRelay,
+  "Self::retry_due_at(backend, eligible_at)",
+  "relay claim and update must respect the fixed pass horizon",
+);
+requireText(
+  outboxRelay,
+  "entity::Column::NextAttemptAt.lte(eligible_at)",
+  "retry schedule must be bounded by the relay pass horizon",
 );
 requireText(
   outboxRelay,
   "order_by_asc(entity::Column::CreatedAt)",
   "relay claim must keep created-at order",
-);
-requireText(
-  outboxRelay,
-  "entity::Column::NextAttemptAt.lte(now)",
-  "relay claim must respect the retry schedule",
 );
 
 const outboxMigration = readRepo("crates/libs/rustok-outbox-storage/src/migration.rs");
@@ -110,42 +130,98 @@ requireText(
 );
 
 // --- outbox delivered-event retention prune ---------------------------------
-// The prune selects delivered rows older than the window in dispatched-at order.
-// The liveness split matters: undelivered rows still owe a delivery and DLQ rows
-// are an operator queue, so the prune may only ever read `dispatched` rows with a
-// non-null `dispatched_at`.
+// The default prune selects delivered rows older than the window in dispatched-at
+// order. An explicit failed-retention policy may separately prune aged DLQ rows;
+// pending rows and failed rows without that opt-in remain outside the default path.
 const outboxRetention = readRepo("crates/modules/rustok-outbox/src/retention.rs");
-requireText(
-  outboxRetention,
-  "entity::Column::Status.eq(SysEventStatus::Dispatched)",
-  "retention prune must only select delivered rows",
+const defaultPrune = outboxRetention.slice(
+  outboxRetention.indexOf("pub async fn prune_once"),
+  outboxRetention.indexOf("async fn verify_event_retention_policy"),
 );
 requireText(
-  outboxRetention,
-  "entity::Column::DispatchedAt.is_not_null()",
-  "retention prune must skip delivered rows without a delivery timestamp",
+  defaultPrune,
+  "SysEventStatus::Dispatched",
+  "default retention prune must select delivered rows",
 );
 requireText(
-  outboxRetention,
-  "entity::Column::DispatchedAt.lte(cutoff)",
+  defaultPrune,
+  "entity::Column::DispatchedAt",
+  "default retention prune must age delivered rows by dispatch time",
+);
+if (
+  defaultPrune.includes("SysEventStatus::Pending") ||
+  defaultPrune.includes("SysEventStatus::Failed")
+) {
+  failures.push("default retention prune must not select pending or failed rows");
+}
+
+const pruneEvents = outboxRetention.slice(
+  outboxRetention.indexOf("async fn prune_events"),
+  outboxRetention.indexOf("async fn prune_secondary"),
+);
+requireText(
+  pruneEvents,
+  "entity::Column::Status.eq(status.clone())",
+  "retention prune must apply the caller's explicit status",
+);
+requireText(
+  pruneEvents,
+  "age_column.is_not_null()",
+  "retention prune must skip rows without a delivery/age timestamp",
+);
+requireText(
+  pruneEvents,
+  "retention_age_predicate(backend, age_column, cutoff)?",
   "retention prune must bound the retention window",
 );
 requireText(
-  outboxRetention,
-  "order_by_asc(entity::Column::DispatchedAt)",
-  "retention prune must read oldest delivered rows first",
+  pruneEvents,
+  "order_by_asc(age_column)",
+  "retention prune must read oldest eligible rows first",
 );
 requireText(
-  outboxRetention,
+  pruneEvents,
+  "order_by_asc(Expr::cust(retention_age_epoch(age_column)?))",
+  "SQLite retention order must use parsed instants",
+);
+requireText(
+  pruneEvents,
   "limit(self.config.batch_size)",
   "retention prune must stay bounded per run",
 );
-const outboxRetentionWrites = outboxRetention.slice(0, outboxRetention.indexOf("#[cfg(test)]"));
-for (const forbidden of ["SysEventStatus::Pending", "SysEventStatus::Failed"]) {
-  if (outboxRetentionWrites.includes(forbidden)) {
-    failures.push(`retention prune must never touch ${forbidden} rows`);
-  }
-}
+const retentionAge = outboxRetention.slice(
+  outboxRetention.indexOf("fn retention_age_epoch"),
+  outboxRetention.indexOf("fn no_open_dispatch_attempt_predicate"),
+);
+requireText(
+  retentionAge,
+  "entity::Column::DispatchedAt",
+  "retention age helper must support dispatch timestamps",
+);
+requireText(
+  retentionAge,
+  "column.lte(cutoff)",
+  "PostgreSQL retention age must use the indexed native comparison",
+);
+requireText(
+  retentionAge,
+  "retention_age_epoch(column)?",
+  "SQLite retention age must compare parsed timestamp instants",
+);
+const pruneSecondary = outboxRetention.slice(
+  outboxRetention.indexOf("async fn prune_secondary"),
+  outboxRetention.indexOf("fn retention_age_epoch"),
+);
+requireText(
+  pruneSecondary,
+  "let Some(retention) = self.config.failed_retention else",
+  "failed-event pruning must require explicit retention opt-in",
+);
+requireText(
+  pruneSecondary,
+  "SysEventStatus::Failed",
+  "explicit failed-event retention must select only the DLQ status",
+);
 requireText(
   outboxMigration,
   'name("idx_sys_events_dispatched_at")',
