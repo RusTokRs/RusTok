@@ -283,3 +283,18 @@ grant, receipt and any queued generation increment. Uncertain commits are not
 retried; callers must retain their existing idempotency key. This is not a
 proof of complete cross-owner lock order, nor does it introduce automatic
 artifact assignment retries. PostgreSQL regression source authored, unrun.
+
+## Scoped artifact projection admission (2026-12-01)
+
+Scoped projection now enters the same per-release admission gate before
+observing the seal and creating the installation identity. PostgreSQL uses
+READ COMMITTED regardless of the connection default. Admission and projection
+reserve the participating localization and scoped relation modes with NOWAIT
+before their writes and reject incomplete RLS visibility, including empty
+vocabularies. SQLite enters the same writer reservation before reading.
+Canonical localization replay and projection of the same release serialize;
+contention fails the whole operation rather than waiting on a late relation
+lock. No schema or permission grant changes. Direct SQL metadata writers and
+arbitrary scoped definition DML are not certified by this gate. A continuity
+preview is still not transfer authority: actual grant carry/reconciliation
+and guarded rollback remain unwired. Regression sources authored, unrun.

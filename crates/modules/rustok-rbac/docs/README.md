@@ -579,7 +579,15 @@ existing grants are not rewritten. Do not downgrade by deleting seals.
 Projection and continuity require the durable seal and compare it with the
 actual definitions; an unknown release is not an admitted empty release.
 Projection also verifies the exact scoped definition set before commit.
-Suppressed localization writes reject admission or projection.
+Canonical admission and scoped projection now share the per-release gate
+at READ COMMITTED (SQLite writer reservation), so release metadata replay
+cannot interleave with its canonical projection. Projection verifies the
+seal before creating the scoped identity. PostgreSQL reserves translation
+read/write and scoped installation/definition/translation write relation
+modes NOWAIT and rejects active RLS on these tables. Admission reserves
+its translation write mode before any vocabulary mutation. Suppressed
+localization writes reject admission or projection. Direct SQL metadata
+writers remain outside the canonical release-gate contract.
 Continuity observes the durable watermark and both seals/definitions in one
 snapshot (PostgreSQL repeatable read or SQLite transaction). Equal admitted
 empty sets may approve continuity without carrying any grants. The v2 receipt
