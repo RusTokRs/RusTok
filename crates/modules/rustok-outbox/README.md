@@ -872,3 +872,22 @@ that never reached durable admission. Operators must not reuse keys after
 receipt expiry. The existing read-only admin UI is unchanged. Regression
 sources cover success/refusal replay across later cycles and key conflict;
 compilation and runtime checks are pending.
+
+## Standalone primary acceptance continuity (source only)
+
+The standalone external-Iggy target uses the same durable primary acceptance
+helper as embedded fanout, with local_required=false, for root and sealed
+contract events. It reobserves the admitted broker topology even when a
+checkpoint skips the send. A committed primary checkpoint survives a failed
+final SQL acknowledgement and relay reconstruction; a compatible retry skips
+the broker send. Successful settlement checks that the checkpoint remains
+unchanged across event and attempt writes, rolling back on mismatch.
+Abandoned intents still consume the shared retry budget; an exhausted budget
+requires reviewed DLQ recovery. No new route format or database migration.
+A crash before checkpoint commit remains ambiguous. Broker ID deduplication
+is conditional on the deployed broker artifact, its active policy, cache
+capacity/expiry and restart continuity. The offline Iggy recovery-window
+assessment is not runtime admission evidence and cannot authorize safe
+redelivery or imply exactly-once. Do not infer delivery from a missing
+checkpoint. Regression sources exercise failed SQL ACK, claim recovery,
+checkpoint reuse and settlement rewrite rollback; tests remain unrun.

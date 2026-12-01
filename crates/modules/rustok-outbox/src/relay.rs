@@ -335,8 +335,8 @@ tokio::task_local! {
     static DELIVERY_SCOPE: DeliveryScope;
 }
 
-/// Execute the primary leg of acknowledged fanout. Only the current relay
-/// task can record/skip durable acceptance. Checkpoint-enabled callers
+/// Execute the primary leg of broker-only delivery or acknowledged fanout.
+/// Only the current relay task can record/skip durable acceptance. Checkpoint-enabled callers
 /// without that scope fail closed. Do not spawn this call into another task.
 pub async fn publish_primary_with_checkpoint<F>(
     event_id: Uuid,
@@ -1188,6 +1188,7 @@ impl OutboxRelay {
     async fn mark_dispatched(&self, model: &entity::Model, attempt: Uuid) -> Result<()> {
         let txn = self.db.begin().await?;
         self.lock_current_claim(&txn, model).await?;
+        let checkpoint_before = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
         let now = rustok_outbox_storage::database_now(&txn).await?;
         let result = entity::Entity::update_many()
             .filter(entity::Column::Id.eq(model.id))
@@ -1215,6 +1216,10 @@ impl OutboxRelay {
         expected.last_error = None;
         expected.next_attempt_at = None;
         Self::verify_event_state(&txn, &expected).await?;
+        let checkpoint_after = checkpoints::Entity::find_by_id(model.id).one(&txn).await?;
+        if checkpoint_after != checkpoint_before {
+            return Err(Error::External("outbox checkpoint changed during dispatch settlement".into()));
+        }
         txn.commit().await?;
         Ok(())
     }
@@ -1913,6 +1918,86 @@ mod tests {
             }).await.unwrap();
         }).await;
         restarted.mark_dispatched(&renewed, attempt_id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn broker_only_checkpoint_survives_failed_sql_ack_and_restart() {
+        let db = database().await;
+        let envelope = EventEnvelope::new(
+            Uuid::new_v4(), None,
+            rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() },
+        );
+        let id = envelope.id;
+        crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
+        let config = RelayConfig {
+            max_attempts: 3,
+            backoff_base: Duration::from_millis(1),
+            backoff_max: Duration::from_millis(1),
+            claim_ttl: Duration::from_secs(2),
+            publish_timeout: Duration::from_millis(500),
+            ..Default::default()
+        };
+        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
+            .with_config(config.clone()).with_delivery_route("standalone-broker");
+        let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
+        let claimed = relay.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
+        let renewed = relay.refresh_claim(&claimed).await.unwrap();
+        let AttemptAdmission::Ready(attempt_id) = relay.begin_dispatch_attempt(&renewed).await.unwrap() else { panic!("intent"); };
+        let calls = AtomicU64::new(0);
+        let scope = DeliveryScope { relay: relay.clone(), model: renewed.clone(), attempt_id, deadline: Instant::now() + Duration::from_millis(500) };
+        DELIVERY_SCOPE.scope(scope, async {
+            publish_primary_with_checkpoint(id, false, true, async {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            }).await.unwrap();
+        }).await;
+        let checkpoint = checkpoints::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        assert_eq!(checkpoint.local_required, Some(false));
+        assert!(checkpoint.primary_confirmed_at.is_some());
+        db.execute_unprepared(
+            "CREATE TRIGGER reject_broker_ack BEFORE UPDATE OF status ON sys_events WHEN NEW.status = 'dispatched' BEGIN SELECT RAISE(ABORT, 'simulated settlement failure'); END",
+        ).await.unwrap();
+        assert!(relay.mark_dispatched(&renewed, attempt_id).await.is_err());
+        assert_eq!(checkpoints::Entity::find_by_id(id).one(&db).await.unwrap(), Some(checkpoint.clone()));
+        assert_eq!(attempts::Entity::find_by_id(attempt_id).one(&db).await.unwrap().unwrap().state, attempts::OPEN);
+        db.execute_unprepared("DROP TRIGGER reject_broker_ack").await.unwrap();
+        drop(relay);
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let restarted = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
+            .with_config(config).with_delivery_route("standalone-broker");
+        // Recover the abandoned intent without any broker send.
+        assert_eq!(restarted.process_pending_once(None).await.unwrap(), 1);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
+        let claimed = restarted.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
+        let renewed = restarted.refresh_claim(&claimed).await.unwrap();
+        let AttemptAdmission::Ready(attempt_id) = restarted.begin_dispatch_attempt(&renewed).await.unwrap() else { panic!("intent"); };
+        let scope = DeliveryScope { relay: restarted.clone(), model: renewed.clone(), attempt_id, deadline: Instant::now() + Duration::from_millis(500) };
+        DELIVERY_SCOPE.scope(scope, async {
+            publish_primary_with_checkpoint(id, false, true, async {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Err(Error::External("must not send an accepted primary again".into()))
+            }).await.unwrap();
+        }).await;
+        // Independently verify that final SQL settlement cannot rewrite the
+        // already committed primary checkpoint.
+        db.execute_unprepared("DROP TRIGGER outbox_checkpoint_update_guard").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER rewrite_success_checkpoint AFTER UPDATE OF state ON outbox_dispatch_attempts
+             WHEN NEW.state = 'confirmed'
+             BEGIN UPDATE outbox_delivery_checkpoints SET primary_confirmed_at = NULL WHERE event_id = NEW.event_id; END",
+        ).await.unwrap();
+        assert!(restarted.mark_dispatched(&renewed, attempt_id).await.is_err());
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), Some(renewed.clone()));
+        assert_eq!(attempts::Entity::find_by_id(attempt_id).one(&db).await.unwrap().unwrap().state, attempts::OPEN);
+        assert_eq!(checkpoints::Entity::find_by_id(id).one(&db).await.unwrap(), Some(checkpoint.clone()));
+        db.execute_unprepared("DROP TRIGGER rewrite_success_checkpoint").await.unwrap();
+        restarted.mark_dispatched(&renewed, attempt_id).await.unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(checkpoints::Entity::find_by_id(id).one(&db).await.unwrap(), Some(checkpoint));
+        let row = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        assert_eq!(row.status, SysEventStatus::Dispatched);
+        assert_eq!(row.retry_count, 1);
     }
 
     #[tokio::test]
