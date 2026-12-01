@@ -37,7 +37,7 @@ RusToK uses a hybrid transport layer:
 
 ## API Surface Ownership
 
-- `apps/server` owns the common API host layer and the [managed HTTP transport lifecycle](../../DECISIONS/2026-12-01-managed-http-transport.md)
+- `apps/server` owns the common API host layer, the [managed HTTP transport lifecycle](../../DECISIONS/2026-12-01-managed-http-transport.md), and [single-generation runtime bootstrap](../../DECISIONS/2026-12-01-runtime-bootstrap-single-generation.md)
 - platform modules own domain contracts, resolvers, handlers and service layer
 - host applications and UI packages must not become canonical owner of API logic
 - module-owned HTTP/GraphQL surfaces must align with manifest wiring and local docs

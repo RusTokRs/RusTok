@@ -1,5 +1,25 @@
 # Documentation: `apps/server`
 
+## Single-generation runtime bootstrap
+
+Each ServerRuntimeContext admits at most one context initialization and one
+application bootstrap (standalone runtime or complete router). Both application
+entrypoints serialize with context initialization and shutdown using the
+existing bootstrap lock. The router calls the internal runtime operation
+under its own phase claim rather than recursively acquiring that lock.
+Repeated calls fail before service publication; errors and cancellation
+after a phase claim permanently fail the bootstrap generation. A fresh
+context is required for another attempt, and the original owner must drain
+its workers. Partial publication is not rolled back; durable side effects
+retain owner recovery rules. Readiness reports an observed incomplete or
+failed bootstrap as critical. Contexts constructed by lower-level callers
+without a bootstrap claim retain their existing readiness contract.
+
+Manifest validation runs before publishing application service identities
+or opening storage. Existing per-worker safe retry policies are unchanged.
+See the [bootstrap ADR](../../../DECISIONS/2026-12-01-runtime-bootstrap-single-generation.md).
+Focused regression sources are unrun.
+
 ## Managed HTTP transport
 
 The executable owns TCP connection tasks and Hyper HTTP/2 executor tasks in

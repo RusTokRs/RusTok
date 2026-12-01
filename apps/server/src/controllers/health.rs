@@ -498,6 +498,9 @@ async fn collect_readiness(
     // a shutdown requested during a slow probe must also clear readiness.
     // Registry-only hosts have no required background workers to reveal stop.
     checks.push(runtime_shutdown_check(&ctx));
+    if let Some(check) = runtime_bootstrap_check(&ctx) {
+        checks.push(check);
+    }
     // Sample the same monotonic gate used by JWT crypto, after the awaited
     // dependency checks so a lease expiring during the probe is not hidden.
     if let Some(check) = jwt_cluster_lease_check(&ctx) {
@@ -951,6 +954,18 @@ fn runtime_shutdown_check(ctx: &ServerRuntimeContext) -> ReadinessCheck {
         latency_ms: 0,
         reason: stopping.then(|| "host shutdown has been requested".to_string()),
     }
+}
+
+fn runtime_bootstrap_check(ctx: &ServerRuntimeContext) -> Option<ReadinessCheck> {
+    let reason = crate::services::server_bootstrap::bootstrap_readiness_failure(ctx)?;
+    Some(ReadinessCheck {
+        name: "runtime_bootstrap".to_string(),
+        kind: "runtime",
+        criticality: DependencyCriticality::Critical,
+        status: ReadinessStatus::Unhealthy,
+        latency_ms: 0,
+        reason: Some(reason.to_string()),
+    })
 }
 
 fn worker_host_mode_check() -> ReadinessCheck {

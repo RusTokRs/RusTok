@@ -9,7 +9,7 @@ use crate::services::app_lifecycle::{
     ServerBootstrapInitializationLock, connect_runtime_workers_with_runtime,
 };
 use crate::services::app_router::compose_application_router;
-use crate::services::app_runtime::bootstrap_app_runtime;
+use crate::services::app_runtime::bootstrap_app_runtime_inner;
 use crate::services::cache_runtime::ensure_cache_service;
 use crate::services::channel_cache_invalidation::start_channel_cache_invalidation_listener;
 use crate::services::product_catalog_deployment::configure_product_catalog_deployment;
@@ -20,6 +20,97 @@ use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_list
 use crate::services::rbac_invalidation_generation::start_rbac_invalidation_generation_watchdog;
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
 use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
+
+// The outer bootstrap mutex serializes phases, but does not itself make
+// replay safe. A failed or cancelled phase may have published services or
+// started workers; never construct a second generation in the same context.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum BootstrapStatus {
+    #[default]
+    Fresh,
+    Starting,
+    ContextReady,
+    RuntimeReady,
+    RouterReady,
+    Failed,
+}
+
+#[derive(Clone, Default)]
+struct BootstrapProgress(std::sync::Arc<std::sync::Mutex<BootstrapStatus>>);
+
+#[derive(Clone, Copy)]
+pub(super) enum BootstrapPhase {
+    Context,
+    Runtime,
+    Router,
+}
+
+pub(super) struct BootstrapAttempt {
+    progress: BootstrapProgress,
+    target: BootstrapStatus,
+    completed: bool,
+}
+
+impl BootstrapAttempt {
+    /// Call while holding ServerBootstrapInitializationLock. No async work
+    /// occurs under the progress mutex, including during cancellation.
+    pub(super) fn begin(ctx: &ServerRuntimeContext, phase: BootstrapPhase) -> Result<Self> {
+        let progress = ctx.shared_get_or_insert_with(BootstrapProgress::default);
+        let target = match phase {
+            BootstrapPhase::Context => BootstrapStatus::ContextReady,
+            BootstrapPhase::Runtime => BootstrapStatus::RuntimeReady,
+            BootstrapPhase::Router => BootstrapStatus::RouterReady,
+        };
+        {
+            let mut status = progress.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let allowed = match phase {
+                BootstrapPhase::Context => *status == BootstrapStatus::Fresh,
+                BootstrapPhase::Runtime | BootstrapPhase::Router => {
+                    matches!(*status, BootstrapStatus::Fresh | BootstrapStatus::ContextReady)
+                }
+            };
+            if !allowed {
+                return Err(crate::error::Error::Message(
+                    "runtime bootstrap has already started or completed; use a fresh runtime context"
+                        .to_string(),
+                ));
+            }
+            *status = BootstrapStatus::Starting;
+        }
+        Ok(Self {
+            progress,
+            target,
+            completed: false,
+        })
+    }
+
+    pub(super) fn complete(mut self) {
+        *self.progress.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = self.target;
+        self.completed = true;
+    }
+}
+
+impl Drop for BootstrapAttempt {
+    fn drop(&mut self) {
+        if !self.completed {
+            *self.progress.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                BootstrapStatus::Failed;
+        }
+    }
+}
+
+/// Standalone lower-level callers may construct contexts without host
+/// bootstrap. Only report an observed incomplete/failed bootstrap attempt.
+pub(crate) fn bootstrap_readiness_failure(ctx: &ServerRuntimeContext) -> Option<&'static str> {
+    let progress = ctx.shared_get::<BootstrapProgress>()?;
+    let status = *progress.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match status {
+        BootstrapStatus::Starting => Some("runtime bootstrap is in progress"),
+        BootstrapStatus::ContextReady => Some("application runtime bootstrap has not completed"),
+        BootstrapStatus::Failed => Some("runtime bootstrap failed or was cancelled; restart required"),
+        BootstrapStatus::Fresh | BootstrapStatus::RuntimeReady | BootstrapStatus::RouterReady => None,
+    }
+}
 
 /// Runs host-independent startup validation and one-time initialization.
 pub async fn initialize_server_context(
@@ -36,6 +127,7 @@ pub async fn initialize_server_context(
             "server shutdown started before runtime initialization".to_string(),
         ));
     };
+    let attempt = BootstrapAttempt::begin(runtime_ctx, BootstrapPhase::Context)?;
     check_production_environment(
         mac_root,
         database_uri,
@@ -69,6 +161,7 @@ pub async fn initialize_server_context(
             "server shutdown started during runtime initialization".to_string(),
         ));
     }
+    attempt.complete();
     Ok(())
 }
 
@@ -299,6 +392,7 @@ pub async fn bootstrap_application_router(
             "server shutdown started before application router bootstrap".to_string(),
         ));
     };
+    let attempt = BootstrapAttempt::begin(&runtime_ctx, BootstrapPhase::Router)?;
     tracing::info!("RusTok application bootstrap started");
 
     let Some(product_catalog_result) =
@@ -323,7 +417,7 @@ pub async fn bootstrap_application_router(
     };
     profile_media_result?;
 
-    let runtime = bootstrap_app_runtime(runtime_ctx.clone(), auth_config.clone()).await?;
+    let runtime = bootstrap_app_runtime_inner(runtime_ctx.clone(), auth_config.clone()).await?;
     if stop.is_stopping() {
         return Err(crate::error::Error::Message(
             "server shutdown started after application runtime bootstrap".to_string(),
@@ -425,6 +519,7 @@ pub async fn bootstrap_application_router(
         ));
     }
     tracing::info!("RusTok runtime workers connected");
+    attempt.complete();
     Ok(router)
 }
 
@@ -479,6 +574,57 @@ mod tests {
         "SEED_ADMIN_PASSWORD",
         "RUSTOK_DEV_SEED_PASSWORD",
     ];
+
+    #[test]
+    fn bootstrap_phase_replay_cannot_replace_published_runtime() {
+        use super::{BootstrapAttempt, BootstrapPhase, bootstrap_readiness_failure};
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            super::RustokSettings::default(),
+        );
+        let clone = ctx.clone();
+        let context = BootstrapAttempt::begin(&ctx, BootstrapPhase::Context).unwrap();
+        assert!(bootstrap_readiness_failure(&clone).is_some());
+        assert!(BootstrapAttempt::begin(&clone, BootstrapPhase::Router).is_err());
+        context.complete();
+        assert!(bootstrap_readiness_failure(&clone).is_some());
+        assert!(BootstrapAttempt::begin(&clone, BootstrapPhase::Context).is_err());
+        BootstrapAttempt::begin(&clone, BootstrapPhase::Router).unwrap().complete();
+        assert!(bootstrap_readiness_failure(&ctx).is_none());
+        for phase in [BootstrapPhase::Context, BootstrapPhase::Runtime, BootstrapPhase::Router] {
+            assert!(BootstrapAttempt::begin(&ctx, phase).is_err());
+        }
+        assert!(bootstrap_readiness_failure(&ctx).is_none(), "rejected replay must not poison the winner");
+    }
+
+    #[tokio::test]
+    async fn cancelled_bootstrap_is_terminal_for_all_entrypoints() {
+        use super::{BootstrapAttempt, BootstrapPhase, bootstrap_readiness_failure};
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            super::RustokSettings::default(),
+        );
+        let clone = ctx.clone();
+        let mut startup = Box::pin(async move {
+            let initialization = super::ServerBootstrapInitializationLock::ensure(&clone);
+            let _guard = initialization.lock().await;
+            let _attempt = BootstrapAttempt::begin(&clone, BootstrapPhase::Runtime).unwrap();
+            clone.shared_insert(17_u32);
+            std::future::pending::<()>().await;
+        });
+        assert!(futures_util::poll!(&mut startup).is_pending());
+        drop(startup);
+        assert!(bootstrap_readiness_failure(&ctx).unwrap().contains("cancelled"));
+        assert_eq!(ctx.shared_get::<u32>(), Some(17), "published state remains owned by shutdown");
+        for phase in [BootstrapPhase::Context, BootstrapPhase::Runtime, BootstrapPhase::Router] {
+            assert!(BootstrapAttempt::begin(&ctx, phase).is_err());
+        }
+        let fresh = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            super::RustokSettings::default(),
+        );
+        assert!(BootstrapAttempt::begin(&fresh, BootstrapPhase::Runtime).is_ok());
+    }
 
     #[tokio::test]
     async fn waiting_context_initialization_exits_on_stop_without_acquiring_lock() {

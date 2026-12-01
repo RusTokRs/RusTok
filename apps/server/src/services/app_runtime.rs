@@ -61,7 +61,35 @@ fn validate_compiled_surface_contract(
     Ok(())
 }
 
+/// Standalone application bootstrap also owns the outer lifecycle gate.
+/// Router bootstrap invokes the inner operation under its own phase claim.
 pub async fn bootstrap_app_runtime(
+    runtime_ctx: ServerRuntimeContext,
+    auth_config: AuthConfig,
+) -> Result<AppRuntimeBootstrap> {
+    use crate::services::app_lifecycle::ServerBootstrapInitializationLock;
+    use crate::services::server_bootstrap::{BootstrapAttempt, BootstrapPhase};
+    use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
+
+    let stop = StopHandle::ensure(&runtime_ctx);
+    let initialization = ServerBootstrapInitializationLock::ensure(&runtime_ctx);
+    let Some(_guard) = await_worker_startup_or_stop(&stop, initialization.lock()).await else {
+        return Err(Error::Message(
+            "server shutdown started before application runtime bootstrap".to_string(),
+        ));
+    };
+    let attempt = BootstrapAttempt::begin(&runtime_ctx, BootstrapPhase::Runtime)?;
+    let runtime = bootstrap_app_runtime_inner(runtime_ctx, auth_config).await?;
+    if stop.is_stopping() {
+        return Err(Error::Message(
+            "server shutdown started during application runtime bootstrap".to_string(),
+        ));
+    }
+    attempt.complete();
+    Ok(runtime)
+}
+
+pub(super) async fn bootstrap_app_runtime_inner(
     runtime_ctx: ServerRuntimeContext,
     auth_config: AuthConfig,
 ) -> Result<AppRuntimeBootstrap> {
@@ -74,13 +102,6 @@ pub async fn bootstrap_app_runtime(
         ));
     }
     let settings = runtime_ctx.settings().clone();
-    let cache_service = ensure_cache_service(&runtime_ctx);
-
-    // Cache parsed settings so per-request middleware avoids repeated JSON deserialization.
-    runtime_ctx.shared_insert(SharedRustokSettings(Arc::new(settings.clone())));
-
-    init_marketplace_catalog(&runtime_ctx)?;
-
     let manifest = if settings.runtime.is_registry_only() {
         ManifestManager::load().map_err(|error| {
             Error::BadRequest(format!("modules.toml validation failed: {error}"))
@@ -126,6 +147,16 @@ pub async fn bootstrap_app_runtime(
         cfg!(feature = "embed-storefront"),
     )?;
 
+    // Validate the complete manifest before publishing service identities or
+    // opening the storage backend. A rejected manifest is not a partial runtime.
+    let registry = modules::build_registry();
+    ManifestManager::validate(&manifest)
+        .and_then(|_| ManifestManager::validate_with_registry(&manifest, &registry))
+        .map_err(|error| Error::BadRequest(format!("modules.toml validation failed: {error}")))?;
+    let cache_service = ensure_cache_service(&runtime_ctx);
+    runtime_ctx.shared_insert(SharedRustokSettings(Arc::new(settings.clone())));
+    init_marketplace_catalog(&runtime_ctx)?;
+
     if !settings.runtime.is_registry_only() {
         let Some(storage_result) =
             await_worker_startup_or_stop(&stop, init_storage(&runtime_ctx)).await
@@ -137,7 +168,6 @@ pub async fn bootstrap_app_runtime(
         storage_result?;
     }
 
-    let registry = modules::build_registry();
     let runtime_extensions = build_shared_runtime_extensions_with_host_providers(
         &registry,
         &settings,
@@ -152,9 +182,6 @@ pub async fn bootstrap_app_runtime(
             registry.clone(),
         ),
     )));
-    ManifestManager::validate(&manifest)
-        .and_then(|_| ManifestManager::validate_with_registry(&manifest, &registry))
-        .map_err(|error| Error::BadRequest(format!("modules.toml validation failed: {error}")))?;
     if !settings.runtime.is_registry_only() {
         build_event_runtime(&runtime_ctx).await?;
         runtime_ctx.shared_insert(transactional_event_bus_from_context(&runtime_ctx));
@@ -1490,9 +1517,21 @@ mod tests {
         );
         let auth_config =
             crate::auth::test_auth_config("test-secret-must-be-at-least-32-bytes-long".to_string());
-        let runtime = super::bootstrap_app_runtime(runtime_ctx, auth_config)
+        let runtime = super::bootstrap_app_runtime(runtime_ctx.clone(), auth_config.clone())
             .await
             .expect("registry-only runtime should bootstrap");
+        let extensions = runtime_ctx.module_runtime_extensions();
+        let error = super::bootstrap_app_runtime(runtime_ctx.clone(), auth_config)
+            .await
+            .err()
+            .expect("repeat runtime bootstrap must be rejected");
+        assert!(error.to_string().contains("fresh runtime context"));
+        assert!(std::sync::Arc::ptr_eq(&extensions, &runtime_ctx.module_runtime_extensions()));
+        assert!(std::sync::Arc::ptr_eq(
+            &runtime.graphql_schema,
+            &runtime_ctx.shared_get::<crate::graphql::SharedGraphqlSchema>().unwrap().0,
+        ));
+        crate::services::app_lifecycle::shutdown_runtime_workers(&runtime_ctx).await;
 
         assert_eq!(
             runtime.deployment_surfaces.profile,
