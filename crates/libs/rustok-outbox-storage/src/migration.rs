@@ -53,10 +53,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_live_claim_integrity(manager).await?;
         create_outbox_ack_time_integrity(manager).await?;
         create_outbox_replay_audit_time_integrity(manager).await?;
+        create_outbox_trigger_schema_fence(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_trigger_schema_fence(manager).await?;
         drop_outbox_replay_audit_time_integrity(manager).await?;
         drop_outbox_ack_time_integrity(manager).await?;
         drop_outbox_live_claim_integrity(manager).await?;
@@ -5622,4 +5624,63 @@ pub async fn create_outbox_replay_audit_time_integrity(manager: &SchemaManager<'
 
 pub async fn drop_outbox_replay_audit_time_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     set_outbox_replay_audit_time_integrity(manager, false).await
+}
+
+// Older structural guards contain unqualified relation names. The newer
+// lock fences already use TG_TABLE_SCHEMA; pin the older functions to that
+// same owner schema, even when the DML caller changes its search_path.
+// Explicit pg_temp last prevents PostgreSQL's implicit temp-first lookup.
+async fn set_outbox_trigger_schema_fence(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
+    let db = manager.get_connection();
+    match db.get_database_backend() {
+        DbBackend::Postgres => {
+            let txn = db.begin().await?;
+            let action = if install {
+                "EXECUTE format('ALTER FUNCTION %I.%I() SET search_path TO pg_catalog, %I, pg_temp', owner_schema, guard_name, owner_schema);"
+            } else {
+                "EXECUTE format('ALTER FUNCTION %I.%I() RESET search_path', owner_schema, guard_name);"
+            };
+            // Only the owning schema's known trigger functions are altered.
+            // Fence their attached relations before replacing function
+            // settings; fail fast if an active writer or DDL owns them.
+            txn.execute_unprepared(&format!(r#"
+DO $outbox_schema_fence$
+DECLARE
+    owner_schema text := current_schema();
+    guard_name text;
+BEGIN
+    EXECUTE format('LOCK TABLE %I.sys_events, %I.outbox_dispatch_attempts, %I.outbox_delivery_checkpoints, %I.sys_event_consumers, %I.sys_event_consumer_receipts IN ACCESS EXCLUSIVE MODE NOWAIT',
+        owner_schema, owner_schema, owner_schema, owner_schema, owner_schema);
+    FOREACH guard_name IN ARRAY ARRAY[
+        'outbox_guard_dispatch_attempt',
+        'outbox_guard_delivery_checkpoint',
+        'outbox_guard_history_parent',
+        'outbox_guard_event_envelope',
+        'outbox_guard_event_state',
+        'outbox_guard_event_retention_age',
+        'outbox_guard_consumer_registry',
+        'outbox_guard_consumer_receipt'
+    ] LOOP
+        {action}
+    END LOOP;
+END $outbox_schema_fence$;
+"#)).await?;
+            txn.commit().await
+        }
+        DbBackend::Sqlite => Ok(()), // SQLite guards already use local tables.
+        _ => Err(DbErr::Migration(
+            "unsupported outbox trigger schema fence backend".into(),
+        )),
+    }
+}
+
+pub async fn create_outbox_trigger_schema_fence(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_trigger_schema_fence(manager, true).await
+}
+
+pub async fn drop_outbox_trigger_schema_fence(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_trigger_schema_fence(manager, false).await
 }

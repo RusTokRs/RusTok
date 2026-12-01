@@ -106,6 +106,7 @@ mod composition {
     mod m20261201_000231_fence_outbox_live_claims;
     mod m20261201_000232_fence_outbox_ack_time;
     mod m20261201_000233_fence_outbox_replay_audit_time;
+    mod m20261201_000234_fence_outbox_trigger_schema;
 
     #[cfg(test)]
     mod contract_tests;
@@ -648,6 +649,9 @@ mod composition {
         ));
         all.push(Box::new(
             m20261201_000233_fence_outbox_replay_audit_time::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000234_fence_outbox_trigger_schema::Migration,
         ));
         all
     }

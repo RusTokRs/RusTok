@@ -1703,6 +1703,77 @@ async fn postgres_reclaimed_attempt_requires_broker_only_checkpoint() -> TestRes
 }
 
 #[tokio::test]
+async fn postgres_trigger_schema_authority_ignores_shadow_tables() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
+
+    let schema = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT current_schema() AS schema_name",
+        ))
+        .await?
+        .expect("schema")
+        .try_get::<String>("", "schema_name")?;
+    assert!(schema.starts_with("rustok_outbox_test_"));
+    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+
+    // Exercise the standalone installation and the migration's reversible
+    // helper on the same isolated schema before the adversarial DML.
+    let manager = SchemaManager::new(&db);
+    rustok_outbox::migration::drop_outbox_trigger_schema_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_trigger_schema_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_trigger_schema_fence(&manager).await?;
+
+    let event = seed_event(&db).await?;
+    RelayConfig::default().verify_execution_admission(&db).await?;
+
+    let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))?;
+    let mut options = ConnectOptions::new(database_url);
+    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    let second = Database::connect(options).await?;
+    second.execute_unprepared(
+        "CREATE TEMP TABLE sys_events (id uuid PRIMARY KEY, status text, claimed_by text, claimed_at timestamptz)",
+    ).await?;
+    second.execute_unprepared(&format!(
+        r#"SET search_path TO pg_temp, "{schema}", public"#,
+    )).await?;
+    second.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "INSERT INTO pg_temp.sys_events VALUES ($1, 'pending', 'fake-worker', clock_timestamp())",
+        [event.id.into()],
+    )).await?;
+
+    let insert = format!(
+        r#"INSERT INTO "{schema}".outbox_delivery_checkpoints (event_id, route_key) VALUES ($1, 'schema-fence')"#,
+    );
+    let error = second.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres, insert.clone(), [event.id.into()],
+    )).await.expect_err("a shadow claim must not authorize a real checkpoint");
+    assert!(error.to_string().contains("outbox route requires a pending claim"), "{error}");
+
+    // The real row now owns a claim, while the shadow has no rows. The
+    // legitimate checkpoint must succeed despite the hostile search_path.
+    second.execute_unprepared("DELETE FROM pg_temp.sys_events").await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "UPDATE sys_events SET claimed_by = 'real-worker', claimed_at = clock_timestamp() WHERE id = $1",
+        [event.id.into()],
+    )).await?;
+    let inserted = second.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres, insert, [event.id.into()],
+    )).await?;
+    assert_eq!(inserted.rows_affected(), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn postgres_direct_child_writes_reject_late_relation_locks() -> TestResult<()> {
     let _guard = test_lock().lock().await;
     let Some(db) = setup_db().await? else {

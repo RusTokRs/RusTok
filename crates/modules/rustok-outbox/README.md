@@ -1412,3 +1412,21 @@ same guard. PostgreSQL and SQLite regression sources cover premature
 rotation, valid reclaim, successor refresh, unproven acceptance and
 interrupted settlement. Existing broker recovery fixture now waits for
 actual expiry. Compilation and execution pending.
+
+
+### PostgreSQL trigger schema authority (2026-12-01; source only)
+
+Append-only migration `m20261201_000234_fence_outbox_trigger_schema`
+pins the eight older structural guard functions that use unqualified
+relations to their owning schema, with `pg_catalog` first and
+`pg_temp` explicitly last. Their table and row checks must resolve the
+same source as the schema-qualified NOWAIT relation fences, regardless
+of the DML session's search path or temporary shadow tables. Newer
+guards already use `TG_TABLE_SCHEMA` explicitly. The migration changes
+function settings only, fences attached tables with NOWAIT, and is
+reversible; the standalone schema installs the same fence. SQLite is
+unchanged. This does not authorize arbitrary direct DML or protect
+against privileged DDL that removes the owner tables. PostgreSQL
+regression source covers a shadow claim that must not authorize a
+checkpoint and a real claim that must succeed despite an empty shadow.
+Stop/drain workers before migration. Compilation and execution pending.
