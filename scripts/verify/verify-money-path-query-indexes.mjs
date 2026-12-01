@@ -214,7 +214,7 @@ const pruneSecondary = outboxRetention.slice(
 );
 requireText(
   pruneSecondary,
-  "if let Some(failed_retention) = self.config.failed_retention",
+  "let Some(retention) = self.config.failed_retention else",
   "failed-event pruning must require explicit retention opt-in",
 );
 requireText(
