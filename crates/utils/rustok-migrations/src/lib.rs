@@ -109,6 +109,7 @@ mod composition {
     mod m20261201_000234_fence_outbox_trigger_schema;
     mod m20261201_000235_fence_outbox_settlement_locks;
     mod m20261201_000236_fence_outbox_receipt_admission_clock;
+    mod m20261201_000237_fence_outbox_event_clock;
 
     #[cfg(test)]
     mod contract_tests;
@@ -660,6 +661,9 @@ mod composition {
         ));
         all.push(Box::new(
             m20261201_000236_fence_outbox_receipt_admission_clock::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000237_fence_outbox_event_clock::Migration,
         ));
         all
     }

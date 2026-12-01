@@ -1161,3 +1161,25 @@ outer PostgreSQL transaction must use READ COMMITTED. No data rewrite
 or wire change. Stop/drain writers before migration. Regression sources
 cover valid writes and simulated clock regression on both backends;
 compilation and execution pending.
+
+
+### Source event temporal floor (2026-12-01; source only)
+
+Append-only migration `m20261201_000237_fence_outbox_event_clock`
+adds the same committed temporal floor to winning source INSERT and
+changed delivery/replay state UPDATE. It rejects missing or regressed
+clock authority and unparseable/nonfinite/future source creation time.
+Older finite creation times remain admissible; the migration does not
+rewrite or validate all historical rows. PostgreSQL requires READ
+COMMITTED and reserves the clock relation ACCESS SHARE NOWAIT without
+locking the earlier singleton row. SQLite uses its serialized writer
+and the existing SQL millisecond floor expression. Unchanged state
+updates and INSERT DO NOTHING without a physical insertion do not
+fire the new checks; canonical runtime publication still validates time
+before insertion. Claim, retry, retention, replay generation and
+attempt accounting guards remain installed. Owner transactions that
+insert Outbox events on PostgreSQL must now use READ COMMITTED.
+Stop/drain writers before migration. Regression sources cover valid
+and future creation, clock regression on insert, unclaimed ACK,
+unpublished release, no-intent failure and replay, and unchanged
+state updates. No wire or data rewrite. Compilation and execution pending.

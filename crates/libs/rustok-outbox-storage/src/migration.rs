@@ -56,10 +56,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_trigger_schema_fence(manager).await?;
         create_outbox_settlement_lock_fence(manager).await?;
         create_outbox_receipt_and_admission_clock_fence(manager).await?;
+        create_outbox_event_clock_fence(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_event_clock_fence(manager).await?;
         drop_outbox_receipt_and_admission_clock_fence(manager).await?;
         drop_outbox_settlement_lock_fence(manager).await?;
         drop_outbox_trigger_schema_fence(manager).await?;
@@ -5846,4 +5848,106 @@ pub async fn drop_outbox_receipt_and_admission_clock_fence(
     manager: &SchemaManager<'_>,
 ) -> Result<(), DbErr> {
     set_outbox_receipt_and_admission_clock_fence(manager, false).await
+}
+
+// Check winning source inserts rather than INSERT attempts that may resolve
+// to DO NOTHING. State updates need fresh clock authority even when no
+// dispatch attempt exists (unpublished release, legacy ACK, DLQ replay).
+const POSTGRES_EVENT_CLOCK_FENCE: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_event_clock() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    floor_ms bigint;
+    now_at timestamptz;
+BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox event clock requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('LOCK TABLE %I.outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT high_water_ms FROM %I.outbox_temporal_clock WHERE id = 1', TG_TABLE_SCHEMA)
+        INTO floor_ms;
+    now_at := clock_timestamp();
+    IF floor_ms IS NULL OR floor_ms < 0 OR floor(extract(epoch FROM now_at) * 1000) < floor_ms THEN
+        RAISE EXCEPTION 'outbox event clock is behind its durable floor' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.created_at IS NULL OR NOT isfinite(NEW.created_at) OR NEW.created_at > now_at THEN
+        RAISE EXCEPTION 'invalid outbox event creation time' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+CREATE TRIGGER outbox_zz_event_clock_insert AFTER INSERT ON sys_events
+FOR EACH ROW EXECUTE FUNCTION outbox_guard_event_clock();
+CREATE TRIGGER outbox_zz_event_clock_update BEFORE UPDATE ON sys_events
+FOR EACH ROW WHEN (ROW(NEW.status, NEW.retry_count, NEW.next_attempt_at, NEW.last_error,
+    NEW.claimed_by, NEW.claimed_at, NEW.dispatched_at, NEW.replay_generation)
+    IS DISTINCT FROM ROW(OLD.status, OLD.retry_count, OLD.next_attempt_at, OLD.last_error,
+    OLD.claimed_by, OLD.claimed_at, OLD.dispatched_at, OLD.replay_generation))
+EXECUTE FUNCTION outbox_guard_event_clock();
+"#;
+
+const SQLITE_EVENT_CLOCK_FENCE: &str = r#"
+CREATE TRIGGER outbox_zz_event_clock_insert AFTER INSERT ON sys_events
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM outbox_temporal_clock WHERE id = 1
+        AND typeof(high_water_ms) = 'integer' AND high_water_ms >= 0
+        AND high_water_ms <= CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+        THEN RAISE(ABORT, 'outbox event clock is behind its durable floor') END;
+    SELECT CASE WHEN julianday(NEW.created_at) IS NULL OR julianday(NEW.created_at) > julianday('now')
+        THEN RAISE(ABORT, 'invalid outbox event creation time') END;
+END;
+CREATE TRIGGER outbox_zz_event_clock_update BEFORE UPDATE ON sys_events
+WHEN NEW.status IS NOT OLD.status OR NEW.retry_count IS NOT OLD.retry_count
+    OR NEW.next_attempt_at IS NOT OLD.next_attempt_at OR NEW.last_error IS NOT OLD.last_error
+    OR NEW.claimed_by IS NOT OLD.claimed_by OR NEW.claimed_at IS NOT OLD.claimed_at
+    OR NEW.dispatched_at IS NOT OLD.dispatched_at OR NEW.replay_generation IS NOT OLD.replay_generation
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM outbox_temporal_clock WHERE id = 1
+        AND typeof(high_water_ms) = 'integer' AND high_water_ms >= 0
+        AND high_water_ms <= CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+        THEN RAISE(ABORT, 'outbox event clock is behind its durable floor') END;
+    SELECT CASE WHEN julianday(NEW.created_at) IS NULL OR julianday(NEW.created_at) > julianday('now')
+        THEN RAISE(ABORT, 'invalid outbox event creation time') END;
+END;
+"#;
+
+async fn set_outbox_event_clock_fence(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let backend = txn.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT")
+                .await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox event clock backend".into())),
+    }
+    for trigger in ["outbox_zz_event_clock_insert", "outbox_zz_event_clock_update"] {
+        let sql = match backend {
+            DbBackend::Postgres => format!("DROP TRIGGER IF EXISTS {trigger} ON sys_events"),
+            _ => format!("DROP TRIGGER IF EXISTS {trigger}"),
+        };
+        txn.execute_unprepared(&sql).await?;
+    }
+    match (backend, install) {
+        (DbBackend::Postgres, true) => txn.execute_unprepared(POSTGRES_EVENT_CLOCK_FENCE).await?,
+        (DbBackend::Postgres, false) => txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_event_clock()").await?,
+        (DbBackend::Sqlite, true) => txn.execute_unprepared(SQLITE_EVENT_CLOCK_FENCE).await?,
+        _ => return txn.commit().await,
+    };
+    txn.commit().await
+}
+
+pub async fn create_outbox_event_clock_fence(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_event_clock_fence(manager, true).await
+}
+
+pub async fn drop_outbox_event_clock_fence(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_event_clock_fence(manager, false).await
 }
