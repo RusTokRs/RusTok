@@ -547,3 +547,19 @@ numeric UUID modulo mapping (one-based connector number), with explicit
 zero-count rejection and fixed vectors. It is not changed to tenant routing.
 Source tests added; compilation, live Iggy tests and old/new deployment
 equivalence verification remain pending.
+
+## Tenant-scoped atomic DLQ replay admission (source only)
+
+The HTTP replay helper owns its transaction even for plain-connection callers.
+It takes the exact tenant-scoped source row under PostgreSQL NOWAIT (including
+the required relation mode), or the SQLite writer reservation, before checking
+failed/unclaimed status. The attempt-history relation is admitted NOWAIT on
+PostgreSQL; unresolved attempts prevent replay. The update repeats tenant and
+state predicates and verifies the entire expected event, not just reset fields,
+before commit. Missing or foreign events are not found. The existing history
+and consumer receipt guards remain authoritative; replay does not delete
+attempts or checkpoints. This is per-admission fencing, not a durable HTTP
+idempotency key across subsequent distinct DLQ cycles. Regression source
+checks rollback after a trigger rewrite even through a plain connection.
+The tenant/RBAC source gate tracks the current grouped native counters and
+transaction-bound replay. Compilation and runtime checks remain pending.

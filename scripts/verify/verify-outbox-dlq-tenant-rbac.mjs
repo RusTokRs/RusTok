@@ -29,8 +29,9 @@ requireMarkers(controller, [
   '.filter(entity::Column::Id.eq(id))',
   'sys_event_tenant_condition(',
   'tenant.id',
-  "CASE WHEN payload->'tenant_id' IS NOT NULL THEN payload->>'tenant_id' = $1 ELSE payload->'event'->>'tenant_id' = $1 END",
-  "CASE WHEN json_type(payload, '$.tenant_id') IS NOT NULL THEN json_extract(payload, '$.tenant_id') = ?1 ELSE json_extract(payload, '$.event.tenant_id') = ?1 END",
+  "CASE WHEN payload->'tenant_id' IS NOT NULL THEN payload->>'tenant_id' ELSE payload->'event'->>'tenant_id' END) = $1",
+  "CASE WHEN json_type(payload, '$.tenant_id') IS NOT NULL THEN json_extract(payload, '$.tenant_id') ELSE json_extract(payload, '$.event.tenant_id') END) = ?",
+  'replay_readback_mismatch_rolls_back_on_plain_connection',
   'dlq_replay_permission_is_manage_not_read',
   'tenant_condition_covers_current_and_legacy_envelope_shapes',
 ], controllerPath);
@@ -50,7 +51,18 @@ const replayRegion = replayStart >= 0
 if (replayRegion.includes('RequireLogsRead')) {
   fail('DLQ replay is still authorized by logs:read');
 }
-if (/find_by_id\(id\)/u.test(controller)) {
+const helperStart = controller.indexOf('async fn requeue_failed_event');
+const helperEnd = controller.indexOf('pub fn router()', helperStart);
+const helperRegion = controller.slice(helperStart, helperEnd);
+requireMarkers(helperRegion, [
+  'db.begin().await',
+  '.filter(entity::Column::Id.eq(id))',
+  '.filter(sys_event_tenant_condition(backend, tenant_id))',
+  'LockBehavior::Nowait',
+  'saved.as_ref() != Some(&expected)',
+  'txn.commit().await',
+], 'DLQ replay transaction');
+if (/find_by_id\(id\)/u.test(replayRegion + helperRegion)) {
   fail('DLQ replay performs an unqualified event lookup');
 }
 if (!controller.includes('.ok_or(Error::NotFound)?;')) {
@@ -60,15 +72,13 @@ if (!controller.includes('.ok_or(Error::NotFound)?;')) {
 requireMarkers(native, [
   'tenant context is required for outbox inspection',
   'tenant_slug: Some(tenant.slug)',
-  'query_status_count(&db, backend, tenant.id, "pending")',
-  'query_status_count(&db, backend, tenant.id, "dispatched")',
-  'query_status_count(&db, backend, tenant.id, "failed")',
-  'query_max_retry_count(&db, backend, tenant.id)',
-  'fn tenant_scoped_status_sql(',
-  'fn tenant_scoped_max_retry_sql(',
-  "CASE WHEN payload->'tenant_id' IS NOT NULL THEN payload->>'tenant_id' = $2 ELSE payload->'event'->>'tenant_id' = $2 END",
-  "CASE WHEN json_type(payload, '$.tenant_id') IS NOT NULL THEN json_extract(payload, '$.tenant_id') = ?2 ELSE json_extract(payload, '$.event.tenant_id') = ?2 END",
-  'operational_queries_prefer_canonical_tenant_over_legacy_fallback',
+  'require_outbox_admin_tenant_scope(auth.tenant_id, tenant.id)',
+  'query_counters(&db, backend, tenant.id)',
+  'fn tenant_scoped_counters_sql(',
+  'GROUP BY status',
+  "tenant_id = $1::uuid OR (tenant_id IS NULL AND (CASE WHEN payload->'tenant_id' IS NOT NULL THEN payload->>'tenant_id' = $1 ELSE payload->'event'->>'tenant_id' = $1 END))",
+  "tenant_id = ?1 OR (tenant_id IS NULL AND (CASE WHEN json_type(payload, '$.tenant_id') IS NOT NULL THEN json_extract(payload, '$.tenant_id') = ?1 ELSE json_extract(payload, '$.event.tenant_id') = ?1 END))",
+  'operational_queries_prefer_the_tenant_column_over_payload_fallback',
   'operational_counts_do_not_cross_canonical_tenant_boundary',
 ], nativePath);
 

@@ -9,7 +9,7 @@ use rustok_outbox::entity::{self, SysEventStatus};
 use rustok_telemetry::metrics;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::Expr,
+    QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::{Expr, LockBehavior, LockType},
 };
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -183,26 +183,7 @@ pub async fn replay_dlq_event(
         return Err(forbidden_error("Permission denied: logs:manage required"));
     }
 
-    let model = entity::Entity::find()
-        .filter(entity::Column::Id.eq(id))
-        .filter(sys_event_tenant_condition(
-            ctx.db().get_database_backend(),
-            tenant.id,
-        ))
-        .one(ctx.db())
-        .await
-        .map_err(Error::Database)?
-        .ok_or(Error::NotFound)?;
-
-    if model.status != SysEventStatus::Failed {
-        return Err(Error::BadRequest(
-            "Only failed (DLQ) events can be replayed".to_string(),
-        ));
-    }
-
-    let txn = ctx.db().begin().await.map_err(Error::Database)?;
-    requeue_failed_event(&txn, tenant.id, id).await?;
-    txn.commit().await.map_err(Error::Database)?;
+    requeue_failed_event(ctx.db(), tenant.id, id).await?;
 
     Ok(Json(DlqReplayResponse {
         id,
@@ -210,19 +191,56 @@ pub async fn replay_dlq_event(
     }))
 }
 
-async fn requeue_failed_event(db: &impl ConnectionTrait, tenant_id: Uuid, id: Uuid) -> Result<()> {
-    // Re-check the canonical envelope tenant in the atomic state transition.
-    // A prior tenant-scoped read is not a substitute for a tenant predicate
-    // on the write itself.
+async fn requeue_failed_event(
+    db: &(impl ConnectionTrait + TransactionTrait),
+    tenant_id: Uuid,
+    id: Uuid,
+) -> Result<()> {
+    // Own the transaction even for plain-connection callers.
+    let txn = db.begin().await.map_err(Error::Database)?;
+    let backend = txn.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE sys_events IN ROW EXCLUSIVE MODE NOWAIT")
+                .await.map_err(Error::Database)?;
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await.map_err(Error::Database)?;
+        }
+        _ => return Err(Error::InternalServerError),
+    }
+    let scoped = || entity::Entity::find()
+        .filter(entity::Column::Id.eq(id))
+        .filter(sys_event_tenant_condition(backend, tenant_id));
+    let model = if backend == DbBackend::Postgres {
+        scoped().lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+            .one(&txn).await
+    } else {
+        scoped().one(&txn).await
+    }.map_err(Error::Database)?.ok_or(Error::NotFound)?;
+
+    if model.status != SysEventStatus::Failed
+        || model.claimed_by.is_some() || model.claimed_at.is_some()
+    {
+        txn.rollback().await.map_err(Error::Database)?;
+        return Err(Error::BadRequest(
+            "Only failed (DLQ) events can be replayed".to_string(),
+        ));
+    }
+    if backend == DbBackend::Postgres {
+        // The state guard and explicit predicate read attempt history.
+        txn.execute_unprepared("LOCK TABLE outbox_dispatch_attempts IN ACCESS SHARE MODE NOWAIT")
+            .await.map_err(Error::Database)?;
+    }
+
     let result = entity::Entity::update_many()
         .filter(entity::Column::Id.eq(id))
-        .filter(sys_event_tenant_condition(
-            db.get_database_backend(),
-            tenant_id,
-        ))
+        .filter(sys_event_tenant_condition(backend, tenant_id))
         .filter(entity::Column::Status.eq(SysEventStatus::Failed))
         .filter(entity::Column::ClaimedBy.is_null())
         .filter(entity::Column::ClaimedAt.is_null())
+        .filter(Expr::cust("NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts WHERE event_id = sys_events.id AND state = 'open')"))
         .set(entity::ActiveModel {
             status: Set(SysEventStatus::Pending),
             retry_count: Set(0),
@@ -233,33 +251,31 @@ async fn requeue_failed_event(db: &impl ConnectionTrait, tenant_id: Uuid, id: Uu
             dispatched_at: Set(None),
             ..Default::default()
         })
-        .exec(db)
+        .exec(&txn)
         .await
         .map_err(Error::Database)?;
 
     if result.rows_affected != 1 {
+        txn.rollback().await.map_err(Error::Database)?;
         return Err(Error::BadRequest(
-            "Only failed (DLQ) events can be replayed".to_string(),
+            "Only failed (DLQ) events without unresolved attempts can be replayed".to_string(),
         ));
     }
 
-    let saved = entity::Entity::find_by_id(id)
-        .filter(sys_event_tenant_condition(db.get_database_backend(), tenant_id))
-        .one(db)
-        .await
-        .map_err(Error::Database)?
-        .ok_or(Error::NotFound)?;
-    if saved.status != SysEventStatus::Pending
-        || saved.retry_count != 0
-        || saved.next_attempt_at.is_some()
-        || saved.last_error.is_some()
-        || saved.claimed_by.is_some()
-        || saved.claimed_at.is_some()
-        || saved.dispatched_at.is_some()
-    {
+    let mut expected = model;
+    expected.status = SysEventStatus::Pending;
+    expected.retry_count = 0;
+    expected.next_attempt_at = None;
+    expected.last_error = None;
+    expected.claimed_by = None;
+    expected.claimed_at = None;
+    expected.dispatched_at = None;
+    let saved = scoped().one(&txn).await.map_err(Error::Database)?;
+    if saved.as_ref() != Some(&expected) {
+        txn.rollback().await.map_err(Error::Database)?;
         return Err(Error::InternalServerError);
     }
-
+    txn.commit().await.map_err(Error::Database)?;
     Ok(())
 }
 
@@ -472,6 +488,9 @@ mod tests {
         )
         .await
         .expect("create transaction-local outbox fixture");
+        txn.execute_unprepared(
+            "CREATE TEMP TABLE outbox_dispatch_attempts (event_id uuid NOT NULL, state text NOT NULL) ON COMMIT DROP",
+        ).await.expect("create transaction-local attempt fixture");
 
         let owner = Uuid::new_v4();
         let foreign = Uuid::new_v4();
@@ -646,6 +665,32 @@ mod tests {
                 .status,
             SysEventStatus::Pending
         );
+    }
+
+    #[tokio::test]
+    async fn replay_readback_mismatch_rolls_back_on_plain_connection() {
+        use sea_orm::ConnectionTrait;
+        let db = Database::connect("sqlite::memory:").await.expect("connect sqlite");
+        SysEventsMigration.up(&SchemaManager::new(&db)).await.expect("create sys_events");
+        let tenant_id = Uuid::new_v4();
+        let id = seed_failed_event(
+            &db, Some(tenant_id), "sample.failed", serde_json::json!({"tenant_id": tenant_id}),
+        ).await;
+        let before = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        // Isolate full-row readback from schema enforcement.
+        db.execute_unprepared("DROP TRIGGER outbox_event_envelope_guard").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER rewrite_replay AFTER UPDATE OF status ON sys_events
+             WHEN OLD.status = 'failed' AND NEW.status = 'pending'
+             BEGIN UPDATE sys_events SET event_type = 'unexpected.rewrite' WHERE id = NEW.id; END",
+        ).await.unwrap();
+        assert!(requeue_failed_event(&db, tenant_id, id).await.is_err());
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), Some(before));
+        db.execute_unprepared("DROP TRIGGER rewrite_replay").await.unwrap();
+        requeue_failed_event(&db, tenant_id, id).await.unwrap();
+        let saved = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        assert_eq!(saved.event_type, "sample.failed");
+        assert_eq!(saved.status, SysEventStatus::Pending);
     }
 
     #[tokio::test]
