@@ -390,8 +390,10 @@ impl RelayEnvelope {
 }
 
 /// A transport whose committed primary acceptance proves its entire delivery
-/// obligation, not just one leg of a fanout. Verify the same live route as
-/// publication without sending or performing local effects.
+/// obligation, not just one leg of a fanout. Both publish methods must use
+/// `publish_primary_with_checkpoint` with local_required=false and
+/// checkpoint_enabled=true. Verify the same live route as publication
+/// without sending or performing local effects.
 #[async_trait::async_trait]
 pub trait BrokerOnlyRecoveryTransport: EventTransport {
     async fn verify_recovery_route(&self, route: &str) -> Result<()>;
@@ -1563,6 +1565,11 @@ impl OutboxRelay {
         local_required: bool,
         checkpoint_enabled: bool,
     ) -> Result<bool> {
+        if self.broker_only_recovery.is_some() && (local_required || !checkpoint_enabled) {
+            return Err(Error::Validation(
+                "outbox broker-only delivery requires checkpointing and no local obligation".into(),
+            ));
+        }
         let txn = self.db.begin().await?;
         let (now, open_before) = self.lock_delivery_scope(&txn, scope).await?;
         let row = checkpoints::Entity::find_by_id(scope.model.id)
@@ -2123,6 +2130,25 @@ impl OutboxRelay {
         )
         .await?;
         let now = rustok_outbox_storage::database_now(&txn).await?;
+        // A broker-only target's Ok(()) is not an alternative to its
+        // durable acceptance contract. The exact current attempt or a
+        // validated prior closed attempt must own the persisted evidence.
+        // On refusal leave the open intent recoverable, just as on a
+        // failed SQL ACK. Generic/fanout targets retain their own contract.
+        if self.broker_only_recovery.is_some()
+            && (primary_before.is_none()
+                || !checkpoint_before.as_ref().is_some_and(|checkpoint| {
+                    checkpoint.route_key == self.delivery_route
+                        && checkpoint.local_required == Some(false)
+                        && checkpoint.primary_confirmed_at.is_some_and(|at| {
+                            at >= model.created_at && at <= now
+                        })
+                }))
+        {
+            return Err(Error::External(
+                "outbox broker-only success lacks durable primary acceptance".into(),
+            ));
+        }
         let result = entity::Entity::update_many()
             .filter(entity::Column::Id.eq(model.id))
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
@@ -4012,6 +4038,117 @@ mod tests {
                 }
             );
             read.commit().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn broker_only_success_requires_durable_primary_acceptance() {
+        struct Target {
+            // None simulates a target that returns success without calling
+            // the checkpoint wrapper. Some describes its chosen topology.
+            topology: Option<(bool, bool)>,
+            effects: AtomicU64,
+        }
+
+        #[async_trait::async_trait]
+        impl EventTransport for Target {
+            async fn publish(&self, envelope: EventEnvelope) -> Result<()> {
+                if let Some((local_required, checkpoint_enabled)) = self.topology {
+                    // Simulate a misbehaving adapter which swallows a
+                    // checkpoint error and nevertheless returns success.
+                    let _ = publish_primary_with_checkpoint(
+                        envelope.id,
+                        local_required,
+                        checkpoint_enabled,
+                        async {
+                            self.effects.fetch_add(1, Ordering::Relaxed);
+                            Ok(())
+                        },
+                    )
+                    .await;
+                }
+                Ok(())
+            }
+
+            fn reliability_level(&self) -> ReliabilityLevel {
+                ReliabilityLevel::Streaming
+            }
+
+            fn as_any(&self) -> &dyn Any {
+                self
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl BrokerOnlyRecoveryTransport for Target {
+            async fn verify_recovery_route(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        for (broker_only, topology, succeeds, effects) in [
+            (true, None, false, 0),
+            (true, Some((false, false)), false, 0),
+            (true, Some((true, true)), false, 0),
+            (true, Some((false, true)), true, 1),
+            (false, None, true, 0),
+            (false, Some((true, true)), true, 1),
+        ] {
+            let db = database().await;
+            let envelope = EventEnvelope::new(
+                Uuid::new_v4(),
+                None,
+                rustok_events::DomainEvent::UserLoggedIn {
+                    user_id: Uuid::new_v4(),
+                },
+            );
+            let id = envelope.id;
+            crate::OutboxTransport::new(db.clone())
+                .publish(envelope)
+                .await
+                .unwrap();
+            let target = Arc::new(Target {
+                topology,
+                effects: AtomicU64::new(0),
+            });
+            let relay = if broker_only {
+                OutboxRelay::new_broker_only(db.clone(), target.clone())
+            } else {
+                OutboxRelay::new(db.clone(), target.clone())
+            }
+            .with_delivery_route("broker-success-evidence");
+            let report = relay.process_pending_once_report(None).await;
+            let row = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+            let attempt = attempts::Entity::find()
+                .filter(attempts::Column::EventId.eq(id))
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(target.effects.load(Ordering::Relaxed), effects);
+            assert_eq!(row.retry_count, 0);
+            if succeeds {
+                assert_eq!(report.unwrap().success_total, 1);
+                assert_eq!(row.status, SysEventStatus::Dispatched);
+                assert_eq!(attempt.state, attempts::CONFIRMED);
+            } else {
+                assert!(matches!(
+                    report,
+                    Err(Error::External(message))
+                        if message.contains("broker-only success lacks durable primary acceptance")
+                ));
+                assert_eq!(row.status, SysEventStatus::Pending);
+                assert!(row.claimed_by.is_some());
+                assert_eq!(attempt.state, attempts::OPEN);
+                assert_eq!(relay.metrics().success_total, 0);
+                let checkpoint = checkpoints::Entity::find_by_id(id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(checkpoint.local_required.is_none());
+                assert!(checkpoint.primary_confirmed_at.is_none());
+            }
         }
     }
 

@@ -1449,3 +1449,22 @@ workers before migration; the standalone schema installs the same
 reversible fence. PostgreSQL regression source covers both relation
 and row contention, rollback, migration reinstallation and valid
 two-statement settlement. Compilation and execution pending.
+
+
+### Broker-only normal success evidence (2026-12-01; source only)
+
+A dedicated `new_broker_only` target must use primary checkpointing
+with no local obligation. Reject incompatible topology before invoking
+the primary effect. Normal successful settlement now also requires a
+matching route, broker-only topology, a valid durable confirmation time
+and exact persisted attempt attribution, not merely a target's
+`Ok(())`. Valid inherited checkpoint evidence from a prior closed
+attempt remains usable; interrupted-open-intent fast recovery still
+requires exact non-inferred attribution to that open attempt. Missing
+evidence leaves the original claim and intent recoverable, without
+reporting success or prematurely charging a retry. Generic and fanout
+targets retain their existing contract. This is a runtime boundary, not
+an independent proof of broker retention. SQLite regression source
+covers omitted checkpointing, swallowed topology errors, ordinary
+broker-only success and generic/fanout compatibility. No schema or
+wire change; compilation and execution pending.
