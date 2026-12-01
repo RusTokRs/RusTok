@@ -1469,6 +1469,14 @@ consent and no pending old credentials. Browser approval repeats the receipt
 check after code insertion, allowing only the separately verified new code.
 Standalone grants recheck the locked app and user. SQLite source regressions
 are unrun.
+OAuth application policy and lifecycle changes retire every outstanding
+access/refresh registration, pending authorization code and active consent
+under the app mutation fence. The revocation writer snapshots the exact
+tenant/app target rows, checks all affected counts and re-reads complete
+terminal rows in bounded batches; any suppressed, rewritten or deleted row
+aborts the enclosing policy/deactivation transaction. It also verifies that
+no live token, unused code or active consent remains. SQLite trigger regressions
+cover all three credential tables; authored, unrun.
 Stored authorization-code and consent scopes are decoded as complete JSON string
 arrays. A malformed element rejects the entire grant, including during locked
 token issuance and access-token consent admission. Consent lookups report an
