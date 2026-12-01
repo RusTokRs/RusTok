@@ -1360,8 +1360,12 @@ Migration and regressions are authored, unrun.
 
 Cookie-session login, registration and refresh use the remaining persisted
 refresh-session lifetime for cookie Max-Age. Login and registration finalize
-the lifetime after policy resolution and transactional event publication;
-rotation uses the persisted replacement row, and recovery retains its original
+the lifetime after policy resolution and transactional event publication.
+Login and registration verify the exact independently prepared session birth
+before issuance and after event persistence. Login also compares the expected
+account credential/lockout/login state and registration checks validated
+account data and exact Customer membership. Mismatch aborts the transaction.
+Rotation uses the verified replacement row, and recovery retains its original
 deadline. All three reject less than one whole second remaining before commit.
 This is a pre-commit lifetime snapshot, not a guarantee against later commit
 or network latency. Source regressions authored, unrun.

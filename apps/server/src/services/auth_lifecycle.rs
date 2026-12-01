@@ -996,12 +996,17 @@ impl AuthLifecycleService {
         let user = Self::create_user_in_tx(
             &tx,
             tenant_id,
-            prepared,
+            prepared.clone(),
             rustok_core::UserRole::Customer,
             None,
         )
         .await?;
-        let prepared_tokens =
+        // Do not issue from an INSERT result that disagrees with validated
+        // input or silently falls back to Customer when membership is absent.
+        let user = prepared.verify_creation_settlement(
+            &tx, tenant_id, user.id, &rustok_core::UserStatus::Active, "customer",
+        ).await?;
+        let (prepared_tokens, expected_session) =
             Self::create_session_and_tokens_in_tx(&tx, config, tenant_id, &user, None, None)
                 .await?;
 
@@ -1014,6 +1019,10 @@ impl AuthLifecycleService {
         )
         .await?;
 
+        let user = prepared.verify_creation_settlement(
+            &tx, tenant_id, user.id, &rustok_core::UserStatus::Active, "customer",
+        ).await?;
+        Self::verify_new_session_settlement(&tx, &expected_session).await?;
         prepared_tokens.ensure_live(Self::credential_now(&tx, config).await?)?;
         crate::services::auth_lifecycle::commit_auth_transaction(tx, "register_runtime")
             .await
@@ -1146,7 +1155,10 @@ impl AuthLifecycleService {
             .await?
             .ok_or(AuthLifecycleError::InvalidCredentials)?;
 
-        if locked_user.password_hash != user.password_hash {
+        if locked_user.id != user.id
+            || locked_user.recovery_revision != user.recovery_revision
+            || locked_user.password_hash != user.password_hash
+        {
             return Err(AuthLifecycleError::InvalidCredentials);
         }
         let now = Self::credential_now(&txn, config).await?;
@@ -1163,19 +1175,29 @@ impl AuthLifecycleService {
             return Err(AuthLifecycleError::EmailNotVerified);
         }
 
+        let mut expected_user = locked_user.clone();
         let mut user_active: users::ActiveModel = locked_user.into();
         if let Some(upgraded_password_hash) = upgraded_password_hash {
+            // The database advances recovery_revision for any changed hash,
+            // including transparent rehash, but not password_changed_at.
+            if expected_user.password_hash != upgraded_password_hash {
+                expected_user.recovery_revision = expected_user.recovery_revision.checked_add(1)
+                    .ok_or(AuthLifecycleError::Internal(Error::InternalServerError))?;
+            }
+            expected_user.password_hash = upgraded_password_hash.clone();
             user_active.password_hash = Set(upgraded_password_hash);
         }
-        user_active.last_login_at = Set(Some(now.into()));
+        let login_at = recovery_persisted_timestamp(&txn, now)?;
+        expected_user.last_login_at = Some(login_at);
+        expected_user.failed_login_count = 0;
+        expected_user.locked_until = None;
+        user_active.last_login_at = Set(Some(login_at));
         user_active.failed_login_count = Set(0);
         user_active.locked_until = Set(None);
-        let user = user_active
-            .update(&txn)
-            .await
-            .map_err(AuthLifecycleError::from)?;
+        user_active.update(&txn).await?;
+        let user = Self::verify_login_settlement(&txn, &expected_user).await?;
 
-        let prepared_tokens = Self::create_session_and_tokens_in_tx(
+        let (prepared_tokens, expected_session) = Self::create_session_and_tokens_in_tx(
             &txn, config, tenant_id, &user, ip_address, user_agent,
         )
         .await?;
@@ -1187,12 +1209,40 @@ impl AuthLifecycleService {
             DomainEvent::UserLoggedIn { user_id: user.id },
         )
         .await?;
+        let user = Self::verify_login_settlement(&txn, &expected_user).await?;
+        Self::verify_new_session_settlement(&txn, &expected_session).await?;
         prepared_tokens.ensure_live(Self::credential_now(&txn, config).await?)?;
         crate::services::auth_lifecycle::commit_auth_transaction(txn, "login_with_config")
             .await
             .map_err(AuthLifecycleError::from)?;
 
         Ok((user, prepared_tokens.finish_live(config)?))
+    }
+
+    async fn verify_login_settlement(
+        tx: &DatabaseTransaction,
+        expected: &users::Model,
+    ) -> Result<users::Model, AuthLifecycleError> {
+        let user = users::Entity::find_by_id(expected.id)
+            .filter(users::Column::TenantId.eq(expected.tenant_id))
+            .one(tx).await?;
+        let mismatch = || AuthLifecycleError::Internal(Error::Message(
+            "login account did not settle".into(),
+        ));
+        let user = user.ok_or_else(mismatch)?;
+        if !user.matches_recovery_identity(
+            expected.tenant_id, expected.id, &expected.email, expected.recovery_revision,
+        ) || user.status != expected.status
+            || user.password_hash != expected.password_hash
+            || user.password_changed_at != expected.password_changed_at
+            || user.email_verified_at != expected.email_verified_at
+            || user.failed_login_count != expected.failed_login_count
+            || user.locked_until != expected.locked_until
+            || user.last_login_at != expected.last_login_at
+        {
+            return Err(mismatch());
+        }
+        Ok(user)
     }
 
     #[cfg(test)]
@@ -2658,10 +2708,11 @@ impl AuthLifecycleService {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::TenantInactive);
         }
-        let prepared = Self::create_session_and_tokens_in_tx(
+        let (prepared, expected_session) = Self::create_session_and_tokens_in_tx(
             &tx, config, tenant_id, user, ip_address, user_agent,
         )
         .await?;
+        Self::verify_new_session_settlement(&tx, &expected_session).await?;
         prepared.ensure_live(Self::credential_now(&tx, config).await?)?;
         crate::services::auth_lifecycle::commit_auth_transaction(
             tx,
@@ -2672,17 +2723,14 @@ impl AuthLifecycleService {
         prepared.finish_live(config)
     }
 
-    async fn create_session_and_tokens_in_tx<C>(
-        db: &C,
+    async fn create_session_and_tokens_in_tx(
+        db: &DatabaseTransaction,
         config: &AuthConfig,
         tenant_id: uuid::Uuid,
         user: &users::Model,
         ip_address: Option<String>,
         user_agent: Option<String>,
-    ) -> std::result::Result<PreparedSessionTokens, AuthLifecycleError>
-    where
-        C: ConnectionTrait,
-    {
+    ) -> std::result::Result<(PreparedSessionTokens, sessions::Model), AuthLifecycleError> {
         let now = Self::credential_now(db, config).await?;
         let refresh_token = generate_refresh_token().map_err(AuthLifecycleError::from)?;
         let token_hash = hash_refresh_token(&refresh_token);
@@ -2693,20 +2741,50 @@ impl AuthLifecycleService {
         let expires_at =
             Self::session_expiration(now, config.refresh_expiration)?.min(absolute_deadline);
         Self::remaining_refresh_lifetime(expires_at, now)?;
-        let mut model = sessions::ActiveModel::new(
-            tenant_id, user.id, token_hash, expires_at, ip_address, user_agent,
-        );
-        // Keep creation and absolute cap on the same checked timeline,
-        // not the database default or a second unchecked wall sample.
-        model.created_at = Set(now.into());
-        model.updated_at = Set(now.into());
-        model.absolute_expires_at = Set(Some(absolute_deadline.into()));
-        let session = model.insert(db).await.map_err(AuthLifecycleError::from)?;
+        // Build the expected birth independently of INSERT RETURNING.
+        let created_at = recovery_persisted_timestamp(db, now)?;
+        let expires_at = recovery_persisted_timestamp(db, expires_at)?;
+        let absolute_expires_at = recovery_persisted_timestamp(db, absolute_deadline)?;
+        let expected = sessions::Model {
+            id: rustok_core::generate_id(),
+            tenant_id,
+            user_id: user.id,
+            token_hash,
+            ip_address,
+            user_agent,
+            last_used_at: None,
+            expires_at,
+            revoked_at: None,
+            previous_token_hash: None,
+            previous_token_revoked_at: None,
+            absolute_expires_at: Some(absolute_expires_at),
+            created_at,
+            updated_at: created_at,
+        };
+        // INSERT all authoritative fields, including the absent predecessor.
+        let model = sessions::ActiveModel {
+            id: Set(expected.id),
+            tenant_id: Set(expected.tenant_id),
+            user_id: Set(expected.user_id),
+            token_hash: Set(expected.token_hash.clone()),
+            ip_address: Set(expected.ip_address.clone()),
+            user_agent: Set(expected.user_agent.clone()),
+            last_used_at: Set(None),
+            expires_at: Set(expected.expires_at),
+            revoked_at: Set(None),
+            previous_token_hash: Set(None),
+            previous_token_revoked_at: Set(None),
+            absolute_expires_at: Set(expected.absolute_expires_at),
+            created_at: Set(expected.created_at),
+            updated_at: Set(expected.updated_at),
+        };
+        model.insert(db).await?;
+        Self::verify_new_session_settlement(db, &expected).await?;
 
         let effective_role = Self::resolve_effective_role(db, tenant_id, user.id).await?;
         let effective_permissions =
             Self::resolve_effective_permission_strings(db, tenant_id, user.id).await?;
-        let refresh_deadline = session.effective_expires_at();
+        let refresh_deadline = expected.effective_expires_at();
         Self::remaining_refresh_lifetime(
             refresh_deadline,
             Self::credential_now(db, config).await?,
@@ -2716,18 +2794,34 @@ impl AuthLifecycleService {
             user.id,
             tenant_id,
             effective_role.clone(),
-            session.id,
+            expected.id,
             Some(refresh_deadline),
         )?;
 
-        Ok(PreparedSessionTokens {
+        Ok((PreparedSessionTokens {
             access_token: issued.token,
             refresh_token,
             access_deadline: issued.expires_at,
             refresh_deadline,
             effective_role,
             permissions: effective_permissions,
-        })
+        }, expected))
+    }
+
+    async fn verify_new_session_settlement(
+        tx: &DatabaseTransaction,
+        expected: &sessions::Model,
+    ) -> Result<(), AuthLifecycleError> {
+        let actual = sessions::Entity::find_by_id(expected.id)
+            .filter(sessions::Column::TenantId.eq(expected.tenant_id))
+            .filter(sessions::Column::UserId.eq(expected.user_id))
+            .one(tx).await?;
+        if actual.as_ref() != Some(expected) {
+            return Err(AuthLifecycleError::Internal(Error::Message(
+                "new session did not settle".into(),
+            )));
+        }
+        Ok(())
     }
 
     fn remaining_refresh_lifetime(
@@ -4540,6 +4634,73 @@ mod tests {
             .await
             .expect("failed to inspect sessions");
         assert_eq!(session_count, 0);
+    }
+
+    #[tokio::test]
+    async fn login_and_register_reject_unexpected_session_birth_or_event_effects() {
+        use rustok_outbox::entity as sys_events;
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Issuance settlement", "issuance-settlement")
+            .insert(&db).await.unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        let config = test_auth_config("issuance-settlement-secret", 600, 3600);
+        let hash = hash_password("Password123!").unwrap();
+        let original = users::ActiveModel::new(tenant.id, "login-settlement@example.com", &hash)
+            .insert(&db).await.unwrap();
+        let events = || sys_events::Entity::find().filter(sys_events::Column::TenantId.eq(tenant.id));
+        let before = events().count(&db).await.unwrap();
+
+        for trigger in [
+            "CREATE TRIGGER issuance_fault AFTER INSERT ON sessions
+             BEGIN UPDATE sessions SET user_agent = 'unexpected' WHERE id = NEW.id; END;",
+            "CREATE TRIGGER issuance_fault AFTER INSERT ON sys_events
+             BEGIN UPDATE sessions SET user_agent = 'unexpected'; END;",
+            "CREATE TRIGGER issuance_fault AFTER INSERT ON sys_events
+             BEGIN UPDATE users SET last_login_at = NULL; END;",
+        ] {
+            db.execute_unprepared(trigger).await.unwrap();
+            let result = AuthLifecycleService::login_with_config(
+                &ctx, &config, tenant.id, &original.email, "Password123!",
+                None, None, false,
+            ).await;
+            assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
+            db.execute_unprepared("DROP TRIGGER issuance_fault").await.unwrap();
+            let stored = users::Entity::find_by_id(original.id).one(&db).await.unwrap().unwrap();
+            assert_eq!(stored.last_login_at, original.last_login_at);
+            assert_eq!(stored.password_hash, original.password_hash);
+            assert_eq!(stored.recovery_revision, original.recovery_revision);
+            assert_eq!(sessions::Entity::find().count(&db).await.unwrap(), 0);
+            assert_eq!(events().count(&db).await.unwrap(), before);
+        }
+        for trigger in [
+            "CREATE TRIGGER issuance_fault AFTER INSERT ON sessions
+             BEGIN UPDATE sessions SET user_agent = 'unexpected' WHERE id = NEW.id; END;",
+            "CREATE TRIGGER issuance_fault AFTER INSERT ON sys_events
+             BEGIN UPDATE users SET name = 'unexpected' WHERE email = 'register-settlement@example.com'; END;",
+            "CREATE TRIGGER issuance_fault AFTER INSERT ON sys_events
+             BEGIN DELETE FROM user_roles WHERE user_id IN
+                 (SELECT id FROM users WHERE email = 'register-settlement@example.com'); END;",
+        ] {
+            db.execute_unprepared(trigger).await.unwrap();
+            let result = AuthLifecycleService::register_runtime(
+                &ctx, &config, tenant.id, "register-settlement@example.com",
+                "Password123!", None,
+            ).await;
+            assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
+            db.execute_unprepared("DROP TRIGGER issuance_fault").await.unwrap();
+            assert!(users::Entity::find()
+                .filter(users::Column::Email.eq("register-settlement@example.com"))
+                .one(&db).await.unwrap().is_none());
+            assert_eq!(sessions::Entity::find().count(&db).await.unwrap(), 0);
+            assert_eq!(events().count(&db).await.unwrap(), before);
+        }
+        AuthLifecycleService::login_with_config(
+            &ctx, &config, tenant.id, &original.email, "Password123!", None, None, false,
+        ).await.expect("login after fault remediation");
+        AuthLifecycleService::register_runtime(
+            &ctx, &config, tenant.id, "register-settlement@example.com", "Password123!", None,
+        ).await.expect("registration after fault remediation");
+        assert_eq!(sessions::Entity::find().count(&db).await.unwrap(), 2);
     }
 
     #[tokio::test]

@@ -973,7 +973,17 @@ trigger a time-based replay revoke. New session timestamps share the checked
 host timeline. Direct access signing returns its exact NumericDate deadline,
 bounded by the persisted session expiry and absolute cap. New direct sessions
 also persist the earlier of the configured sliding TTL and the absolute cap,
-rather than storing a deadline that cannot be used. REST session lists and
+rather than storing a deadline that cannot be used. Login and registration
+construct the expected complete session birth from intended identity, digest,
+metadata and database-precision timestamps, independently of INSERT RETURNING.
+Re-read before signing and again after event persistence. Login binds the
+locked account to the originally verified user ID, hash and recovery revision;
+verify the expected credential state, login timestamp and lockout reset before
+issuance and after outbox writes, including the database-owned revision bump
+for rehash. Registration verifies validated new-account input and exactly one
+physical Customer membership at the same boundaries. A mismatch aborts the
+owner transaction; no new lock or deferred-trigger guarantee is introduced.
+SQLite fault regression source is unrun. REST session lists and
 login history, and the GraphQL/native lifecycle session projection, report
 that same effective expiry, including for existing rows with a longer stored
 sliding deadline. The shared session read path orders by creation instant
