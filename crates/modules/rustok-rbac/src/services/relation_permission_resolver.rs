@@ -302,6 +302,17 @@ impl RelationPermissionStore for SeaOrmRelationPermissionStore {
             .cached_grants_match(tenant_id, user_id, permissions, Some(revision))
             .await
     }
+
+    async fn cached_subject_absence_is_current(
+        &self,
+        tenant_id: &uuid::Uuid,
+        user_id: &uuid::Uuid,
+    ) -> Result<bool, Self::Error> {
+        let (revision, grants) = ConnectionRelationPermissionStore { db: &self.db }
+            .read_typed_grants_and_revision(tenant_id, user_id)
+            .await?;
+        Ok(revision.is_none() && grants.is_empty())
+    }
 }
 
 /// Resolve persisted grants using the supplied connection or transaction.
@@ -458,6 +469,17 @@ pub trait RelationPermissionStore {
         _user_id: &uuid::Uuid,
     ) -> Result<Option<StaticActorAuthorityRevision>, Self::Error> {
         Ok(None)
+    }
+
+    /// An unbound empty entry in a revision-aware cache is reusable only
+    /// when the subject is absent and its grant graph is empty in the same
+    /// observation. A store without this proof must not accept such entries.
+    async fn cached_subject_absence_is_current(
+        &self,
+        _tenant_id: &uuid::Uuid,
+        _user_id: &uuid::Uuid,
+    ) -> Result<bool, Self::Error> {
+        Ok(false)
     }
 
     /// A bound hit or fill needs both grant equivalence and the original
@@ -647,23 +669,11 @@ where
                 // legacy exact-set validation when its revision is missing.
                 // Refill through the same revision-bound path as a miss.
                 None if revision_aware && !permissions.is_empty() => Ok(false),
-                None if revision_aware => {
-                    // Only a genuinely absent subject may have a reusable
-                    // unbound empty entry. An existing subject needs a revision
-                    // even when it currently has no grants.
-                    if store
-                        .read_static_revision(tenant_id, user_id)
-                        .await
-                        .map_err(PermissionCacheResolutionError::Store)?
-                        .is_some()
-                    {
-                        Ok(false)
-                    } else {
-                        store
-                            .cached_permissions_are_current(tenant_id, user_id, &permissions)
-                            .await
-                    }
-                }
+                // A zero-grant existing subject still requires a revision.
+                // Do not compose absence and empty grants from separate reads.
+                None if revision_aware => store
+                    .cached_subject_absence_is_current(tenant_id, user_id)
+                    .await,
                 None => {
                     store
                         .cached_permissions_are_current(tenant_id, user_id, &permissions)
@@ -729,10 +739,9 @@ where
                     .map_err(PermissionCacheResolutionError::Store)?,
                 // Only an empty set reaches this revision-aware branch.
                 None if revision_aware => store
-                    .read_static_revision(tenant_id, user_id)
+                    .cached_subject_absence_is_current(tenant_id, user_id)
                     .await
-                    .map_err(PermissionCacheResolutionError::Store)?
-                    .is_none(),
+                    .map_err(PermissionCacheResolutionError::Store)?,
                 None => store
                     .cached_permissions_are_current(tenant_id, user_id, &resolved_permissions)
                     .await
@@ -1721,6 +1730,7 @@ mod tests {
         struct AbsentRevisionStore {
             reads: AtomicUsize,
             transient_reads: usize,
+            absence_confirmed: bool,
         }
 
         #[async_trait]
@@ -1746,6 +1756,14 @@ mod tests {
                 _: &uuid::Uuid,
             ) -> Result<Option<super::StaticActorAuthorityRevision>, Self::Error> {
                 Ok(None)
+            }
+
+            async fn cached_subject_absence_is_current(
+                &self,
+                _: &uuid::Uuid,
+                _: &uuid::Uuid,
+            ) -> Result<bool, Self::Error> {
+                Ok(self.absence_confirmed)
             }
         }
 
@@ -1781,6 +1799,7 @@ mod tests {
         let store = AbsentRevisionStore {
             reads: AtomicUsize::new(0),
             transient_reads: 1,
+            absence_confirmed: true,
         };
         let cache = RevisionAwareCache::default();
         let result = resolve_permissions_with_cache(&store, &cache, &tenant, &actor)
@@ -1796,6 +1815,7 @@ mod tests {
         let store = AbsentRevisionStore {
             reads: AtomicUsize::new(0),
             transient_reads: usize::MAX,
+            absence_confirmed: false,
         };
         let cache = RevisionAwareCache::default();
         assert!(matches!(
@@ -1813,6 +1833,7 @@ mod tests {
         let store = AbsentRevisionStore {
             reads: AtomicUsize::new(0),
             transient_reads: usize::MAX,
+            absence_confirmed: false,
         };
         let cache = RevisionAwareCache {
             unbound_candidate: Some(vec![Permission::USERS_MANAGE]),
@@ -1825,6 +1846,27 @@ mod tests {
         assert_eq!(cache.publications.load(Ordering::SeqCst), 0);
         assert_eq!(
             store.reads.load(Ordering::SeqCst),
+            super::MAX_PERMISSION_CACHE_RESOLUTION_ATTEMPTS
+        );
+        // Separate observations of an absent revision and empty grants
+        // cannot prove that the subject is absent at the grant observation.
+        // Neither a hit nor a newly accepted publication may return success
+        // until the store proves both facts coherently.
+        let store = AbsentRevisionStore {
+            reads: AtomicUsize::new(0),
+            transient_reads: 0,
+            absence_confirmed: false,
+        };
+        let cache = RevisionAwareCache {
+            unbound_candidate: Some(Vec::new()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            resolve_permissions_with_cache(&store, &cache, &tenant, &actor).await,
+            Err(PermissionCacheResolutionError::Invalidated)
+        ));
+        assert_eq!(
+            cache.publications.load(Ordering::SeqCst),
             super::MAX_PERMISSION_CACHE_RESOLUTION_ATTEMPTS
         );
     }
@@ -1908,6 +1950,11 @@ mod tests {
             let store = super::SeaOrmRelationPermissionStore::new(db.clone());
             let before = store.read_static_revision(&tenant, &user).await.unwrap();
             assert!(before.is_some());
+            assert!(!store.cached_subject_absence_is_current(&tenant, &user).await.unwrap());
+            assert!(store
+                .cached_subject_absence_is_current(&tenant, &uuid::Uuid::new_v4())
+                .await
+                .unwrap());
             assert_eq!(
                 store
                     .load_permissions_for_user(&tenant, &user)

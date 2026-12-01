@@ -675,7 +675,9 @@ unchanged revision falls back to a single typed grant/revision observation, usin
 the same permission parser as the normal reader. ABA is a miss; equal counters
 with different grants after database replacement are also rejected. In an
 opted-in cache, unbound nonempty candidates must refill; unbound empty hits
-require absent subject evidence and exact empty-grant validation. Adapters
+require absent subject evidence and exact empty-grant validation in the same
+owner statement, including after publication. An adapter without a coherent
+absence proof cannot accept a revision-aware unbound empty entry. Adapters
 without revision support also require a fresh exact grant observation after
 publication and a local token recheck; this does not add revision guarantees.
 A revision-aware miss with absent subject evidence may
