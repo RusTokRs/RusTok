@@ -13,6 +13,14 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
 - Provide `AuthModule` metadata for the runtime registry.
 - Own the shared browser/session FFA boundary in [`ui`](./ui/README.md), used by both hosts, and the admin pages in [`admin`](./admin/README.md).
 - Expose auth primitives used by `apps/server` transport adapters and lifecycle services.
+- Bound persisted Argon2 PHC verification before expensive work, for passwords
+  and OAuth client secrets: at most 512 encoded bytes, 64 MiB memory, six
+  iterations, four lanes and 256 MiB-passes of cumulative memory cost. The
+  same admission gate classifies malformed/over-budget hashes for existing
+  login timing equalization. Issuance defaults and admitted legacy rehash
+  behavior are unchanged. Over-budget stored credentials require reset or
+  secret rotation; do not lower their PHC parameters in storage. Source
+  regressions authored, unrun.
 - Publish the typed `users:*` RBAC surface through `AUTH_USER_PERMISSIONS` and `RusToKModule::permissions()`.
 - Own typed `AuthLifecyclePort`, `UserAdminMutationPort`, and `OAuthAdminPort` boundaries used by GraphQL and native adapters.
 - Own the auth lifecycle and OAuth GraphQL query, mutation, input, and output surfaces behind the

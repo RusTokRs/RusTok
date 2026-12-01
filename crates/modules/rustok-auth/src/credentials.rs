@@ -10,6 +10,30 @@ use crate::error::{AuthError, Result};
 /// Maximum allowed password length in bytes to prevent CPU exhaustion DoS on Argon2.
 pub const MAX_PASSWORD_LENGTH_BYTES: usize = 1024;
 
+// Verification is driven by persisted PHC parameters, not the Argon2
+// instance defaults. Bound both peak allocation and cumulative work before
+// invoking the library. These are admission ceilings, not issuance targets.
+const MAX_PASSWORD_HASH_LENGTH_BYTES: usize = 512;
+const MAX_ARGON2_VERIFY_MEMORY_KIB: u32 = 64 * 1024;
+const MAX_ARGON2_VERIFY_ITERATIONS: u32 = 6;
+const MAX_ARGON2_VERIFY_LANES: u32 = 4;
+const MAX_ARGON2_VERIFY_KIB_PASSES: u64 = 256 * 1024;
+
+const fn argon2_verification_cost_allowed(memory_kib: u32, iterations: u32, lanes: u32) -> bool {
+    memory_kib <= MAX_ARGON2_VERIFY_MEMORY_KIB
+        && iterations <= MAX_ARGON2_VERIFY_ITERATIONS
+        && lanes <= MAX_ARGON2_VERIFY_LANES
+        && (memory_kib as u64) * (iterations as u64) <= MAX_ARGON2_VERIFY_KIB_PASSES
+}
+
+// A dependency update must never silently issue credentials outside the
+// verifier's admission policy. Review the budget before raising the target.
+const _: () = assert!(argon2_verification_cost_allowed(
+    Params::DEFAULT_M_COST,
+    Params::DEFAULT_T_COST,
+    Params::DEFAULT_P_COST,
+));
+
 /// Absolute floor for the configurable minimum password length. Operators may
 /// raise the minimum through `AuthConfig`, but it can never be configured
 /// below the NIST SP 800-63B floor of 8 characters.
@@ -62,14 +86,36 @@ pub fn hash_password(password: &str) -> Result<String> {
         .map_err(|_| AuthError::PasswordHashFailed)
 }
 
-/// Verify a password against an Argon2 hash.
+/// Parse and admit the exact PHC representation passed to the verifier.
+/// No Argon2 work or cost-dependent allocation is performed here. Preserve
+/// supported legacy algorithms and versions within the same resource budget.
+fn parse_bounded_password_hash(password_hash: &str) -> Option<(PasswordHash, Params)> {
+    if password_hash.len() > MAX_PASSWORD_HASH_LENGTH_BYTES {
+        return None;
+    }
+    let parsed = PasswordHash::new(password_hash).ok()?;
+    if !matches!(parsed.algorithm.as_str(), "argon2id" | "argon2i" | "argon2d")
+        || !matches!(parsed.version, None | Some(0x10 | 0x13))
+        || parsed.salt.is_none()
+        || parsed.hash.is_none()
+    {
+        return None;
+    }
+    let params = Params::try_from(&parsed).ok()?;
+    if !argon2_verification_cost_allowed(params.m_cost(), params.t_cost(), params.p_cost()) {
+        return None;
+    }
+    Some((parsed, params))
+}
+
+/// Verify a password or generated client secret against a bounded Argon2 PHC hash.
+/// Malformed and over-budget credentials fail closed without expensive work.
 pub fn verify_password(password: &str, password_hash: &str) -> Result<bool> {
     if password.is_empty() || password.len() > MAX_PASSWORD_LENGTH_BYTES {
         return Ok(false);
     }
-    let parsed = match PasswordHash::new(password_hash) {
-        Ok(p) => p,
-        Err(_) => return Ok(false),
+    let Some((parsed, _)) = parse_bounded_password_hash(password_hash) else {
+        return Ok(false);
     };
     Ok(Argon2::default()
         .verify_password(password.as_bytes(), &parsed)
@@ -82,11 +128,11 @@ pub fn verify_password(password: &str, password_hash: &str) -> Result<bool> {
 /// Only a *weaker-than-current* hash counts: a future parameter raise then
 /// upgrades every active account on its next login without a mass reset, and
 /// hashes already at (or above) the target parameters are left untouched.
-/// Malformed hashes report `true` as well. They cannot be upgraded without
-/// a valid password, but failed-login paths use this signal to run dummy
-/// Argon2 work instead of making corrupt or legacy rows a timing oracle.
+/// Malformed, incomplete and over-budget hashes report `true` as well.
+/// They cannot pass verification or be transparently upgraded, but failed
+/// login paths use this signal to run fixed-cost dummy Argon2 work.
 pub fn password_hash_needs_rehash(password_hash: &str) -> bool {
-    let Ok(parsed) = PasswordHash::new(password_hash) else {
+    let Some((parsed, params)) = parse_bounded_password_hash(password_hash) else {
         return true;
     };
     if parsed.algorithm.as_str() != "argon2id" {
@@ -95,9 +141,6 @@ pub fn password_hash_needs_rehash(password_hash: &str) -> bool {
     if parsed.version != Some(0x13) {
         return true;
     }
-    let Ok(params) = Params::try_from(&parsed) else {
-        return true;
-    };
     params.m_cost() < Params::DEFAULT_M_COST
         || params.t_cost() < Params::DEFAULT_T_COST
         || params.p_cost() < Params::DEFAULT_P_COST
@@ -254,6 +297,76 @@ mod tests {
             .expect("weak hash")
             .to_string();
         assert!(password_hash_needs_rehash(&hash));
+        assert!(verify_password("correct horse battery staple", &hash).unwrap());
+    }
+
+    // Syntactically valid PHC fixtures; the dummy digest is not a credential.
+    // Probe the admission boundary directly so a regression cannot allocate
+    // gigabytes or execute billions of iterations in the test process.
+    fn cost_fixture(memory_kib: u32, iterations: u32, lanes: u32) -> String {
+        format!(
+            "$argon2id$v=19$m={memory_kib},t={iterations},p={lanes}$c29tZXNhbHQ${}",
+            "A".repeat(43),
+        )
+    }
+
+    #[test]
+    fn verification_cost_admission_covers_individual_and_combined_limits() {
+        for (m, t, p) in [
+            (64 * 1024, 4, 4),
+            (32 * 1024, 6, 1),
+            (Params::DEFAULT_M_COST, Params::DEFAULT_T_COST, Params::DEFAULT_P_COST),
+        ] {
+            assert!(parse_bounded_password_hash(&cost_fixture(m, t, p)).is_some());
+        }
+
+        for (m, t, p) in [
+            (64 * 1024 + 1, 1, 1),
+            (8, 7, 1),
+            (64, 1, 5),
+            (64 * 1024, 5, 1),
+            (u32::MAX, 1, 1),
+            (8, u32::MAX, 1),
+        ] {
+            let hash = cost_fixture(m, t, p);
+            assert!(PasswordHash::new(&hash).is_ok(), "fixture must be valid PHC");
+            assert!(parse_bounded_password_hash(&hash).is_none());
+            assert!(password_hash_needs_rehash(&hash));
+        }
+
+        // Exercise the real public verifier with a small, out-of-budget
+        // iteration count (not the extreme memory/CPU fixtures above).
+        assert!(!verify_password("candidate", &cost_fixture(8, 7, 1)).unwrap());
+    }
+
+    #[test]
+    fn incomplete_unsupported_and_oversized_phc_use_the_same_admission_gate() {
+        let missing_digest = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ";
+        let unsupported_version = cost_fixture(8, 1, 1).replace("v=19", "v=20");
+        let unsupported_algorithm = cost_fixture(8, 1, 1).replace("argon2id", "other");
+        let oversized = "x".repeat(MAX_PASSWORD_HASH_LENGTH_BYTES + 1);
+
+        for hash in [missing_digest, &unsupported_version, &unsupported_algorithm, &oversized] {
+            assert!(parse_bounded_password_hash(hash).is_none());
+            assert!(!verify_password("candidate", hash).unwrap());
+            assert!(password_hash_needs_rehash(hash));
+        }
+    }
+
+    #[test]
+    fn bounded_legacy_argon2_versions_remain_verifiable_and_upgradeable() {
+        use argon2::{Algorithm, Version};
+        for algorithm in [Algorithm::Argon2i, Algorithm::Argon2d, Algorithm::Argon2id] {
+            let argon = Argon2::new(
+                algorithm,
+                Version::V0x10,
+                Params::new(32, 1, 1, None).expect("legacy params"),
+            );
+            let hash = argon.hash_password(b"legacy password").unwrap().to_string();
+            assert!(verify_password("legacy password", &hash).unwrap());
+            assert!(!verify_password("wrong", &hash).unwrap());
+            assert!(password_hash_needs_rehash(&hash));
+        }
     }
 
     #[test]

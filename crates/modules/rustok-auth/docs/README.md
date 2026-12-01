@@ -18,6 +18,36 @@ invite/reset, email verification, profile/password, sessions, user list/detail, 
 authorize/consent, browser-session and revocation flows live in `rustok-auth::rest`; the server
 controller modules re-export or import those owner DTOs only for OpenAPI/route compatibility.
 
+## Argon2 verification resource admission
+
+Stored PHC parameters are inputs to Argon2 verification, not trusted
+issuance configuration. Before invoking Argon2, the shared credential
+owner rejects PHC strings longer than 512 bytes, unsupported algorithms or
+versions, absent salt/digest, invalid parameters, and costs outside these
+per-verification limits:
+
+- memory: 65,536 KiB (64 MiB);
+- iterations: 6;
+- lanes: 4;
+- memory × iterations: 262,144 KiB-passes (256 MiB-passes), computed in u64.
+
+These are fixed admission ceilings, not recommended issuance settings or a
+measured CPU-time guarantee. The current Argon2id defaults remain unchanged;
+a compile-time assertion keeps their cost inside the verifier budget.
+Supported legacy Argon2 variants and versions remain verifiable within the
+budget, with existing successful-login rehash behavior. The same parser
+feeds the login rehash/timing-mask decision: rejected hashes fail verification
+without Argon2 work and are eligible for the existing fixed-cost dummy check.
+This does not make all accepted legacy costs constant-time.
+
+Both account passwords and stored OAuth client-secret hashes use this
+boundary. Imported or manually provisioned hashes outside the budget must
+be replaced through the password-reset or client-secret rotation flow, not
+edited in place; no database or wire-format migration is needed. This bounds
+one verification, not aggregate concurrent Argon2 jobs. Source regressions
+cover individual/combined limits, malformed/incomplete hashes, legacy
+verification and host timing-mask classification; unrun.
+
 ## Purpose
 
 - keep auth domain logic outside `apps/server`;

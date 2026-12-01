@@ -75,7 +75,11 @@
 
 ### Domain Invariants
 
-- Password hashing must use Argon2 with salt and configured cost parameters.
+- Password hashing uses Argon2id with random salt and the current owner defaults.
+  Stored PHC verification admits only supported complete hashes within the
+  fixed 512-byte, 64 MiB, six-iteration, four-lane and 256 MiB-pass ceilings
+  described in [Auth documentation](docs/README.md#argon2-verification-resource-admission).
+  Over-budget hashes fail closed; reset or rotate the affected credential.
 - Multi-tenant tenant boundary checks are mandatory on all user lookups and mutations.
 - Refresh tokens must be hashed before persistence. `AuthRefreshRetryKey` and `REFRESH_RETRY_KEY_HEADER` define optional proof-bound direct-session recovery: the same current successor may be returned again during grace only after the host revalidates the exact operation, tenant, subject, session and history. Never log the key or credential.
 - Expired or revoked tokens must fail verification closed.

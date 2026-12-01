@@ -2845,6 +2845,17 @@ mod tests {
             "candidate",
             "malformed-hash",
         ));
+        let incomplete = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ";
+        let over_budget = format!(
+            "$argon2id$v=19$m=65537,t=2,p=1$c29tZXNhbHQ${}",
+            "A".repeat(43),
+        );
+        for rejected in [incomplete, over_budget.as_str()] {
+            assert!(AuthLifecycleService::requires_password_timing_mask(
+                "candidate",
+                rejected,
+            ));
+        }
         assert!(!AuthLifecycleService::requires_password_timing_mask(
             "candidate",
             &current_hash,
