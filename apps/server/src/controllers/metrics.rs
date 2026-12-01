@@ -485,8 +485,6 @@ rustok_outbox_relay_latency_samples {processed_total}\n",
 }
 
 fn render_runtime_worker_metrics(ctx: &ServerRuntimeContext) -> String {
-    let settings = ctx.settings();
-    let local_workers = settings.runtime.runs_background_workers();
     let stop_requested = ctx
         .shared_map::<StopHandle, _>(StopHandle::is_stopping)
         .unwrap_or(false);
@@ -505,38 +503,6 @@ fn render_runtime_worker_metrics(ctx: &ServerRuntimeContext) -> String {
     ));
     payload.push_str(&format_outbox_retention_failure_metrics(
         outbox_retention_supervisor_metrics_snapshot(),
-    ));
-
-    #[cfg(feature = "mod-seo")]
-    let seo_worker_finished = ctx
-        .shared_map::<crate::services::app_lifecycle::SeoBulkWorkerHandle, _>(
-            crate::services::app_lifecycle::SeoBulkWorkerHandle::is_finished,
-        );
-    #[cfg(not(feature = "mod-seo"))]
-    let seo_worker_finished: Option<bool> = None;
-    payload.push_str(&format_runtime_worker_state(
-        "seo_bulk",
-        local_workers
-            && cfg!(feature = "mod-seo")
-            && settings.runtime.background_workers.seo_bulk_enabled,
-        seo_worker_finished,
-        stop_requested,
-    ));
-    payload.push_str(&format_runtime_worker_state(
-        "seo_sitemap",
-        local_workers
-            && cfg!(feature = "mod-seo")
-            && settings.runtime.background_workers.seo_sitemap_enabled,
-        seo_worker_finished,
-        stop_requested,
-    ));
-    payload.push_str(&format_runtime_worker_state(
-        "seo_index_repair",
-        local_workers
-            && cfg!(feature = "mod-seo")
-            && settings.runtime.background_workers.seo_index_repair_enabled,
-        seo_worker_finished,
-        stop_requested,
     ));
 
     payload
@@ -925,6 +891,23 @@ mod tests {
             has_exact_line,
             "labeled metric line `{prefix}` not found in payload: {payload}"
         );
+    }
+
+    #[cfg(feature = "mod-product")]
+    #[test]
+    fn elected_product_consumer_without_handle_is_not_disabled_in_metrics() {
+        use crate::common::settings::{RuntimeHostMode, RustokSettings};
+        use crate::services::product_index_refresh_worker::ProductIndexRefreshWorkerHandle;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = RuntimeHostMode::Worker;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        assert!(super::render_runtime_worker_metrics(&ctx)
+            .contains("rustok_runtime_worker_state{worker=\"product_index_refresh\"} 0\n"));
+        ctx.require_runtime_worker::<ProductIndexRefreshWorkerHandle>();
+        let payload = super::render_runtime_worker_metrics(&ctx);
+        assert!(payload.contains("rustok_runtime_worker_state{worker=\"product_index_refresh\"} -1\n"));
+        assert!(payload.contains("rustok_runtime_worker_lifecycle_state{worker=\"product_index_refresh\",state=\"starting\"} 1\n"));
     }
 
     #[tokio::test]

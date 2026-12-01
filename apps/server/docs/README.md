@@ -1492,15 +1492,23 @@ tests for long chains and context-sensitive cycles are present but unrun.
   recheck the signaled stop channel before task admission. These are
   process-local publication protections, not a process-crash shutdown
   guarantee.
-- Once started, the opt-in Product Index, Social Graph Index, and Forum Search
-  contract consumers are required readiness workers. Their durable broker
-  offsets remain uncommitted on terminal delivery failure; the readiness probe
-  therefore turns unhealthy if a consumer exits instead of leaving the HTTP
-  host green while its projection queue is stalled.
-- Forum Search inbox reconciliation and the opt-in Notification outbox-intake,
-  fanout, and candidate workers are also required readiness workers once started.
-  A dead queue/reconciliation task cannot leave the HTTP host green while its
-  durable work remains unprocessed.
+- The opt-in Product Index, Social Graph Index, and Forum Search contract
+  consumers become required readiness workers when their starter elects them,
+  before dependency preparation or task publication. Their durable broker
+  offsets remain uncommitted on terminal delivery failure; missing and exited
+  elected tasks keep readiness unhealthy.
+- Forum Search inbox reconciliation (when its source and PostgreSQL backend
+  support it) and opted-in Notification outbox-intake, fanout, and candidate
+  workers publish the same monotonic requirement independently of their
+  handles. Enabled fanout without a materialized source and enabled candidate
+  without required relation ports remain unready rather than appearing disabled.
+  Requirement decisions survive missing, cancelled, or drained task handles;
+  a fresh runtime is needed to change the composition decision.
+- SEO bulk, sitemap, and index-repair readiness and Prometheus use the same
+  inventory and a single observation of their shared task. Disabled or
+  noncompiled SEO legs retain disabled metrics and noncritical readiness
+  entries. Finite Product Search channel repair is not classified as a
+  permanent worker merely because its task has completed.
 - Notification Outbox intake advances a bounded owner-provided chronological
   keyset cursor after successful selection, even if every selected event fails.
   A selection error preserves the cursor; end-of-scan wraps to pending work.

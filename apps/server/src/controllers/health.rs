@@ -986,7 +986,7 @@ fn check_runtime_workers(ctx: &ServerRuntimeContext) -> Vec<ReadinessCheck> {
     let stop_requested = ctx
         .shared_map::<StopHandle, _>(StopHandle::is_stopping)
         .unwrap_or(false);
-    let checks: Vec<_> = runtime_worker_snapshots(ctx)
+    runtime_worker_snapshots(ctx)
         .into_iter()
         .map(|worker| {
             runtime_worker_check(
@@ -996,39 +996,7 @@ fn check_runtime_workers(ctx: &ServerRuntimeContext) -> Vec<ReadinessCheck> {
                 stop_requested,
             )
         })
-        .collect();
-
-    #[cfg(feature = "mod-seo")]
-    let checks = {
-        let settings = ctx.settings();
-        let local = settings.runtime.runs_background_workers();
-        let mut checks = checks;
-        let seo_worker_finished = ctx
-            .shared_map::<crate::services::app_lifecycle::SeoBulkWorkerHandle, _>(
-                crate::services::app_lifecycle::SeoBulkWorkerHandle::is_finished,
-            );
-        checks.push(runtime_worker_check(
-            "worker:seo_bulk",
-            local && settings.runtime.background_workers.seo_bulk_enabled,
-            seo_worker_finished,
-            stop_requested,
-        ));
-        checks.push(runtime_worker_check(
-            "worker:seo_sitemap",
-            local && settings.runtime.background_workers.seo_sitemap_enabled,
-            seo_worker_finished,
-            stop_requested,
-        ));
-        checks.push(runtime_worker_check(
-            "worker:seo_index_repair",
-            local && settings.runtime.background_workers.seo_index_repair_enabled,
-            seo_worker_finished,
-            stop_requested,
-        ));
-        checks
-    };
-
-    checks
+        .collect()
 }
 
 fn check_cache_reconciliation_workers(ctx: &ServerRuntimeContext) -> Vec<ReadinessCheck> {
@@ -1529,6 +1497,23 @@ mod tests {
                 "SEO readiness must use the configured canonical worker checks"
             );
         }
+    }
+
+    #[cfg(feature = "mod-product")]
+    #[test]
+    fn elected_product_consumer_without_handle_is_critical() {
+        use crate::services::product_index_refresh_worker::ProductIndexRefreshWorkerHandle;
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = crate::common::settings::RuntimeHostMode::Worker;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let check = || check_runtime_workers(&ctx).into_iter()
+            .find(|check| check.name == "worker:product_index_refresh").unwrap();
+        assert_eq!(check().criticality, DependencyCriticality::NonCritical);
+        ctx.require_runtime_worker::<ProductIndexRefreshWorkerHandle>();
+        let required = check();
+        assert_eq!(required.criticality, DependencyCriticality::Critical);
+        assert_eq!(required.status, ReadinessStatus::Unhealthy);
+        assert!(required.reason.as_deref().is_some_and(|reason| reason.contains("missing")));
     }
 
     #[test]

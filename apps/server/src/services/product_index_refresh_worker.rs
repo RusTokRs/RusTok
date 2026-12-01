@@ -192,6 +192,8 @@ pub async fn start_product_index_refresh_worker_if_enabled(
         );
     }
 
+    ctx.require_runtime_worker::<ProductIndexRefreshWorkerHandle>();
+
     let event_runtime = ctx
         .shared_get::<Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime is unavailable".to_string()))?;

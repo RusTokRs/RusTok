@@ -164,6 +164,8 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         );
     }
 
+    ctx.require_runtime_worker::<SocialGraphIndexWorkerHandle>();
+
     let event_runtime = ctx
         .shared_get::<Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime is unavailable".to_string()))?;

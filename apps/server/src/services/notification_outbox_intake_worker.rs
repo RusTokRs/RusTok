@@ -212,6 +212,7 @@ pub async fn start_notification_outbox_intake_if_enabled(ctx: &ServerRuntimeCont
         return Ok(());
     }
 
+    ctx.require_runtime_worker::<NotificationOutboxIntakeWorkerHandle>();
     let stop = StopHandle::ensure(ctx);
     ensure_intake_bootstrap_not_stopping(&stop)?;
     let Some(reservation) =

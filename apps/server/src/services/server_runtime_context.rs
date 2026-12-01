@@ -137,6 +137,11 @@ pub struct ServerRuntimeContext {
 #[derive(Clone)]
 struct RouterSettingsSnapshot(Arc<serde_json::Value>);
 
+/// A composition decision is independent of task ownership. Once elected,
+/// a durable worker remains required for this runtime generation even if
+/// startup fails, its task exits, or shutdown takes its handle.
+struct RequiredRuntimeWorker<T>(PhantomData<fn() -> T>);
+
 /// A single-process worker startup claim. It is held across all fallible
 /// preparation (including async database bootstrap), and released automatically
 /// if the startup future is cancelled or returns an error. Once a handle is
@@ -277,6 +282,14 @@ impl ServerRuntimeContext {
             ));
         }
         Ok(snapshot.0)
+    }
+
+    pub(crate) fn require_runtime_worker<T: 'static>(&self) {
+        self.shared_insert_if_absent(RequiredRuntimeWorker::<T>(PhantomData));
+    }
+
+    pub(crate) fn runtime_worker_required<T: 'static>(&self) -> bool {
+        self.shared_contains::<RequiredRuntimeWorker<T>>()
     }
 
     pub fn shared_get<T>(&self) -> Option<T>
