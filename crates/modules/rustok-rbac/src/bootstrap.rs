@@ -874,6 +874,30 @@ mod tests {
             .await
             .unwrap();
         retry.rollback().await.unwrap();
+
+        // FOR UPDATE NOWAIT does not prevent an implicit relation-lock
+        // wait. Reject ACCESS EXCLUSIVE before attempting the row query.
+        let holder = db.begin().await.unwrap();
+        holder.execute_unprepared(&format!("LOCK TABLE {schema}.roles IN ACCESS EXCLUSIVE MODE"))
+            .await.unwrap();
+        let contender = db.begin().await.unwrap();
+        contender.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; SET LOCAL lock_timeout = '8s'"))
+            .await.unwrap();
+        let writer = ConnectionRoleAssignmentWriter { db: &contender };
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            writer.lock_assignment_role(tenant, &UserRole::Admin, role),
+        ).await.expect("late assignment table fence must not wait").unwrap_err();
+        let RbacRoleAssignmentError::Statement(error) = error else {
+            panic!("driver failure must retain its original type");
+        };
+        assert_eq!(
+            PostgresTransactionConflict::classify(DbBackend::Postgres, &error),
+            Some(PostgresTransactionConflict::LockUnavailable)
+        );
+        contender.rollback().await.unwrap();
+        holder.rollback().await.unwrap();
+
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();
