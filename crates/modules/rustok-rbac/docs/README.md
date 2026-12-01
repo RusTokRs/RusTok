@@ -83,6 +83,16 @@ current admitted authority, and each commit checks the credential deadline.
 Operational drain, legal holds and global lock-order execution evidence are
 separate gates.
 
+## Exact role-replacement effects
+
+Built-in and slug-based replacement verify that the persisted tenant membership
+set contains exactly the requested role before reporting success. A suppressed
+insert or delete cannot be acknowledged as a successful replacement or reach
+the host's role event and invalidation generation publication. The existing
+transaction owner must roll back on error; no additional identity locks or
+generation writes are introduced. SQLite regression sources exercise ignored
+inserts and deletes with rollback for both writers. Execution is pending.
+
 ## Standalone role lock ordering
 
 PostgreSQL standalone replacement takes the target user fence, then the

@@ -1161,6 +1161,14 @@ pub async fn replace_persisted_user_role_by_slug_on(
         vec![rustok_core::generate_id().into(), user_id.into(), role_id.into()],
     )?)
     .await?;
+    // Verify the exact locked destination and absence of old memberships
+    // before the host publishes a role event or acknowledges a generation.
+    let final_memberships = load_tenant_role_memberships_on(db, tenant_id, user_id).await?;
+    if final_memberships.len() != 1 || final_memberships[0].0 != role_id {
+        return Err(crate::RbacRoleAssignmentError::MissingPersistedRecord(
+            "exact tenant role assignment",
+        ).into());
+    }
     Ok(true)
 }
 
@@ -1960,6 +1968,38 @@ mod tests {
                 .unwrap(),
             "content_editor"
         );
+
+        // A SQL trigger may suppress either side of the replacement while
+        // returning success to the driver. Both writers must reject that
+        // incomplete effect before the transaction owner publishes an event.
+        for operation in ["INSERT", "DELETE"] {
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER suppress_membership BEFORE {operation} ON user_roles BEGIN SELECT RAISE(IGNORE); END;"
+            )).await.unwrap();
+
+            let tx = db.begin().await.unwrap();
+            assert!(matches!(
+                replace_persisted_user_role_on(&tx, tenant, target, UserRole::Manager).await,
+                Err(RbacRolePersistenceError::Assignment(
+                    crate::RbacRoleAssignmentError::MissingPersistedRecord("exact tenant role assignment")
+                ))
+            ));
+            tx.rollback().await.unwrap();
+
+            let tx = db.begin().await.unwrap();
+            assert!(matches!(
+                replace_persisted_user_role_by_slug_on(&tx, tenant, target, "manager").await,
+                Err(RbacRolePersistenceError::Assignment(
+                    crate::RbacRoleAssignmentError::MissingPersistedRecord("exact tenant role assignment")
+                ))
+            ));
+            tx.rollback().await.unwrap();
+            db.execute_unprepared("DROP TRIGGER suppress_membership").await.unwrap();
+            assert_eq!(
+                load_tenant_role_memberships_on(&db, tenant, target).await.unwrap(),
+                vec![(role_id, "content_editor".to_string())],
+            );
+        }
 
         // Built-in slugs are tenant records too: an edited persisted Manager
         // role must not be assignable by an actor who lacks its added grant.
