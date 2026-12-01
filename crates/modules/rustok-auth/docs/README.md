@@ -1325,7 +1325,14 @@ earlier locks. PostgreSQL regressions cover row and relation contention,
 scope isolation and repeat revocation. RFC 7009 family revocation, refresh
 replay and authorization-code replay also share an exact-scope token writer:
 its live-row predicate is identical for ordered PostgreSQL NOWAIT admission
-and UPDATE. Unrelated token families are not locked. Consent grant/re-grant (including
+and UPDATE. Unrelated token families are not locked.
+PostgreSQL session revocation and exact/bulk OAuth credential revocation
+set transaction-local `row_security = off` before their scope probes. This
+rejects RLS-filtered statements instead of silently leaving hidden credentials
+live; it does not bypass RLS. Owner transactions must roll back on denial.
+Source regressions are unrun; FORCE RLS cases require a non-superuser role
+without BYPASSRLS.
+ Consent grant/re-grant (including
 browser approval) also reserves the exact tenant/app/user intersection in
 token, code, consent order before any invalidation. Late row or relation
 contention preserves the typed database error and rejects the transaction;

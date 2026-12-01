@@ -2046,6 +2046,8 @@ impl AuthLifecycleService {
         // Reserve UPDATE's table mode before locking the proving session,
         // rather than upgrading a relation lock while holding session rows.
         if tx.get_database_backend() == DatabaseBackend::Postgres {
+            // Never report successful revocation of a policy-filtered scope.
+            tx.execute_unprepared("SET LOCAL row_security = off").await?;
             tx.execute_unprepared("LOCK TABLE sessions IN ROW EXCLUSIVE MODE NOWAIT")
                 .await?;
         }
@@ -2248,6 +2250,9 @@ impl AuthLifecycleService {
     ) -> std::result::Result<u64, AuthLifecycleError> {
         match db.get_database_backend() {
             DatabaseBackend::Postgres => {
+                // An owner credential change cannot leave hidden sessions
+                // alive. Reject policy-filtered reads and writes in this tx.
+                db.execute_unprepared("SET LOCAL row_security = off").await?;
                 // Reserve the table mode needed by UPDATE before the row
                 // probe: row NOWAIT does not cover implicit relation locks.
                 db.execute_unprepared("LOCK TABLE sessions IN ROW EXCLUSIVE MODE NOWAIT")
@@ -5220,6 +5225,28 @@ mod tests {
                  ('{target}', '{tenant}', '{user}', NULL, NULL),
                  ('{excluded}', '{tenant}', '{user}', NULL, NULL),
                  ('{unrelated}', '{tenant}', '{other_user}', NULL, NULL)"
+        )).await.unwrap();
+
+        db.execute_unprepared(&format!(
+            "ALTER TABLE {schema}.sessions ENABLE ROW LEVEL SECURITY;
+             ALTER TABLE {schema}.sessions FORCE ROW LEVEL SECURITY;
+             CREATE POLICY hidden_session ON {schema}.sessions USING (id <> '{target}')"
+        )).await.unwrap();
+        let active = db.query_one_raw(sea_orm::Statement::from_string(
+            DatabaseBackend::Postgres,
+            format!("SELECT row_security_active('{schema}.sessions'::regclass) AS active"),
+        )).await.unwrap().unwrap().try_get::<bool>("", "active").unwrap();
+        if active {
+            let writer = db.begin().await.unwrap();
+            writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            assert!(AuthLifecycleService::revoke_user_sessions_db_with_connection(
+                &writer, tenant, user, Some(excluded),
+            ).await.is_err());
+            writer.rollback().await.unwrap();
+        }
+        db.execute_unprepared(&format!(
+            "ALTER TABLE {schema}.sessions DISABLE ROW LEVEL SECURITY;
+             DROP POLICY hidden_session ON {schema}.sessions"
         )).await.unwrap();
 
         for lock in [

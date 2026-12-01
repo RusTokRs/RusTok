@@ -370,6 +370,13 @@ Bulk session and OAuth revocation reject late PostgreSQL relation and row
 contention with ROW EXCLUSIVE NOWAIT and UUID-ordered FOR UPDATE NOWAIT.
 Session revocation remains tenant/user scoped and excludes the proving session
 when requested. Source regressions cover contention and idempotent retry; unrun.
+PostgreSQL session revocation and exact/bulk OAuth credential revocation
+set transaction-local `row_security = off` before their scope probes. This
+rejects RLS-filtered statements instead of silently leaving hidden credentials
+live; it does not bypass RLS. Owner transactions must roll back on denial.
+Source regressions are unrun; FORCE RLS cases require a non-superuser role
+without BYPASSRLS.
+
 
 PostgreSQL session retention also fences the exact session refresh history
 before parent deletion, using a fresh READ COMMITTED snapshot after pinning

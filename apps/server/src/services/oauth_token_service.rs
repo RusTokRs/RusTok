@@ -1161,6 +1161,9 @@ pub(crate) async fn revoke_oauth_token_scope_in_tx(
     let live = scope.add(oauth_tokens::Column::RevokedAt.is_null());
     match tx.get_database_backend() {
         DbBackend::Postgres => {
+            // A filtered family is not a successful revocation. This setting
+            // denies RLS-filtered statements; it does not bypass policies.
+            tx.execute_unprepared("SET LOCAL row_security = off").await?;
             tx.execute_unprepared("LOCK TABLE oauth_tokens IN ROW EXCLUSIVE MODE NOWAIT")
                 .await?;
             let query = OAuthTokens::find()
@@ -1203,6 +1206,10 @@ pub(crate) async fn lock_bulk_oauth_credentials<C: ConnectionTrait>(
         DbBackend::Postgres => {}
         _ => return Err(sea_orm::DbErr::Custom("unsupported OAuth bulk revocation database".into())),
     }
+    // The owner transaction must observe the complete token/code/consent
+    // scope, including rows hidden by a SELECT or UPDATE policy. The local
+    // setting survives until transaction end and makes filtering an error.
+    db.execute_unprepared("SET LOCAL row_security = off").await?;
     let (scope_predicate, values, token_filter, include_consents): (&str, Vec<sea_orm::Value>, &str, bool) = match scope {
         BulkOAuthRevocationScope::Application(id) => ("app_id = $2", vec![tenant_id.into(), id.into()], "", true),
         BulkOAuthRevocationScope::User(id) => ("user_id = $2", vec![tenant_id.into(), id.into()], " AND grant_type = 'authorization_code'", false),
@@ -3328,6 +3335,43 @@ mod tests {
         )).await.unwrap();
         setup.commit().await.unwrap();
 
+        // A nonprivileged owner subject to FORCE RLS must not commit a
+        // partial revocation, even if an earlier relation was visible.
+        for (table, id) in [("oauth_tokens", token), ("oauth_authorization_codes", code), ("oauth_consents", consent)] {
+            let policy = db.begin().await.unwrap();
+            policy.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            policy.execute_unprepared(&format!(
+                "ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;
+                 ALTER TABLE {table} FORCE ROW LEVEL SECURITY;
+                 CREATE POLICY hidden_credential ON {table} USING (id <> '{id}')"
+            )).await.unwrap();
+            let active = policy.query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                format!("SELECT row_security_active('{table}'::regclass) AS active"),
+            )).await.unwrap().unwrap().try_get::<bool>("", "active").unwrap();
+            policy.commit().await.unwrap();
+            if active {
+                let writer = db.begin().await.unwrap();
+                writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+                assert!(super::lock_bulk_oauth_credentials(
+                    &writer, tenant, super::BulkOAuthRevocationScope::Application(app),
+                ).await.is_err(), "{table}");
+                writer.rollback().await.unwrap();
+                if table != "oauth_consents" {
+                    let writer = db.begin().await.unwrap();
+                    writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+                    assert!(super::revoke_user_delegated_tokens_in_tx(
+                        &writer, tenant, user, chrono::Utc::now(),
+                    ).await.is_err(), "{table}");
+                    writer.rollback().await.unwrap();
+                }
+            }
+            db.execute_unprepared(&format!(
+                "ALTER TABLE {schema}.{table} DISABLE ROW LEVEL SECURITY;
+                 DROP POLICY hidden_credential ON {schema}.{table}"
+            )).await.unwrap();
+        }
+
         for (table, id) in [("oauth_tokens", token), ("oauth_authorization_codes", code), ("oauth_consents", consent)] {
           for lock in [
             format!("SELECT id FROM {table} WHERE id = '{id}' FOR UPDATE"),
@@ -3458,6 +3502,26 @@ mod tests {
             .add(oauth_tokens::Column::AppId.eq(app))
             .add(oauth_tokens::Column::UserId.eq(subject))
             .add(oauth_tokens::Column::FamilyId.eq(family));
+
+        db.execute_unprepared(&format!(
+            "ALTER TABLE {schema}.oauth_tokens ENABLE ROW LEVEL SECURITY;
+             ALTER TABLE {schema}.oauth_tokens FORCE ROW LEVEL SECURITY;
+             CREATE POLICY hidden_family ON {schema}.oauth_tokens USING (id <> '{target}')"
+        )).await.unwrap();
+        let active = db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!("SELECT row_security_active('{schema}.oauth_tokens'::regclass) AS active"),
+        )).await.unwrap().unwrap().try_get::<bool>("", "active").unwrap();
+        if active {
+            let writer = db.begin().await.unwrap();
+            writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            assert!(super::revoke_oauth_token_scope_in_tx(&writer, scope(), Utc::now()).await.is_err());
+            writer.rollback().await.unwrap();
+        }
+        db.execute_unprepared(&format!(
+            "ALTER TABLE {schema}.oauth_tokens DISABLE ROW LEVEL SECURITY;
+             DROP POLICY hidden_family ON {schema}.oauth_tokens"
+        )).await.unwrap();
 
         for lock in [
             format!("SELECT id FROM {schema}.oauth_tokens WHERE id = '{target}' FOR UPDATE"),
