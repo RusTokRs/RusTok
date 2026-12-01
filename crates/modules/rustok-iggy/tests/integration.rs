@@ -206,7 +206,7 @@ mod serialization_tests {
 }
 
 mod partitioning_tests {
-    use rustok_iggy::partitioning::{calculate_partition, partition_key};
+    use rustok_iggy::partitioning::{tenant_partition_index, partition_key};
     use uuid::Uuid;
 
     #[test]
@@ -220,8 +220,8 @@ mod partitioning_tests {
     #[test]
     fn partition_calculation_is_deterministic() {
         let key = "tenant-123";
-        let p1 = calculate_partition(key, 8);
-        let p2 = calculate_partition(key, 8);
+        let p1 = tenant_partition_index(key, 8);
+        let p2 = tenant_partition_index(key, 8);
 
         assert_eq!(p1, p2);
     }
@@ -230,7 +230,7 @@ mod partitioning_tests {
     fn partition_is_within_range() {
         for i in 0..1000 {
             let key = format!("tenant-{}", i);
-            let partition = calculate_partition(&key, 16);
+            let partition = tenant_partition_index(&key, 16).unwrap();
             assert!(partition < 16, "Partition {} out of range", partition);
         }
     }

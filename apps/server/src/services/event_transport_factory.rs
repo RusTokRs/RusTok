@@ -189,7 +189,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                         Arc::new(LocalEventDeliveryTransport { local }) as Arc<dyn EventTransport>,
                         listener_bus,
                         None,
-                        "server-local-v1".to_owned(),
+                        "server-local".to_owned(),
                     )
                 }
                 EventDeliveryProfile::OutboxIggy => {
@@ -212,7 +212,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     // process on the same ports and split lifecycle ownership. Register it only
                     // after the rest of event-runtime construction succeeds.
                     iggy_transport_handle = Some(Arc::clone(&iggy_transport));
-                    let route = format!("server-iggy-fanout-v3:{}", iggy_transport.admitted_route_fingerprint());
+                    let route = format!("server-iggy-fanout:{}", iggy_transport.admitted_route_fingerprint());
                     let transport: Arc<dyn EventTransport> = iggy_transport.clone();
                     let checkpoint_enabled = iggy_config.mode == rustok_iggy::config::IggyMode::External;
                     let (transport, listener_bus) =
@@ -1117,7 +1117,7 @@ mod tests {
         };
         let relay = OutboxRelay::new(db.clone(), transport)
             .with_config(config.clone())
-            .with_delivery_route("server-external-test-v1");
+            .with_delivery_route("server-external-test");
         assert_eq!(relay.process_pending_once(None).await.unwrap(), 1);
         assert_eq!(primary_receiver.try_recv().unwrap().id, envelope.id);
         let pending = entity::Entity::find_by_id(envelope.id).one(&db).await.unwrap().unwrap();
@@ -1133,7 +1133,7 @@ mod tests {
         let running = listen_root(listener_bus, handled.clone(), Arc::new(AtomicBool::new(false)));
         let restarted = OutboxRelay::new(db.clone(), transport)
             .with_config(config)
-            .with_delivery_route("server-external-test-v1");
+            .with_delivery_route("server-external-test");
         assert_eq!(restarted.process_pending_once(None).await.unwrap(), 1);
         let delivered = entity::Entity::find_by_id(envelope.id).one(&db).await.unwrap().unwrap();
         assert_eq!(delivered.status, entity::SysEventStatus::Dispatched);

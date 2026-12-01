@@ -134,7 +134,7 @@ pub use dlq_duplicate_rolling_window::{
     DlqDuplicateRollingWindowSnapshot,
 };
 pub use health::{HealthCheckResult, HealthStatus, health_check};
-pub use partitioning::{calculate_partition, partition_key};
+pub use partitioning::{partition_key, tenant_partition_index};
 #[cfg(feature = "iggy")]
 pub use position::{
     ConsumerPartitionPosition, ConsumerPositionError, ConsumerPositionSnapshot,

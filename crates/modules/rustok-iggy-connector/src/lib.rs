@@ -1783,8 +1783,9 @@ pub fn connector_partition_number(broker_id: u32) -> Option<u32> {
     broker_id.checked_add(1)
 }
 
-/// Versioned wire routing contract for ordinary tenant-keyed messages.
-pub const TENANT_PARTITION_ROUTING_VERSION: &str = "siphash13-zero-utf8-ff-mod-v1";
+/// Actual routing algorithm, included in the delivery identity rather than
+/// an artificial route revision.
+pub const TENANT_PARTITION_ALGORITHM: &str = "siphash13-zero-utf8-ff-mod";
 
 /// Stable zero-based partition index. SipHash-1-3 with zero keys over
 /// UTF-8 bytes followed by 0xff preserves the historical Rust str hashing

@@ -243,7 +243,6 @@ impl IggyConfig {
             }),
         };
         let route = serde_json::json!({
-            "version": 1,
             "mode": self.mode,
             "serialization": self.serialization,
             "stream": self.topology.stream_name,

@@ -37,7 +37,7 @@ async fn main() -> Result<()> {
                 anyhow!("Outbox could not initialize the configured Iggy transport")
             })?,
     );
-    let delivery_route = format!("standalone-iggy-v3:{}", broker.admitted_route_fingerprint());
+    let delivery_route = format!("standalone-iggy:{}", broker.admitted_route_fingerprint());
     let relay = OutboxRelay::new(database, broker.clone()).with_config(relay_config).with_delivery_route(delivery_route);
     tracing::info!("Outbox relay started");
     let result = run_until_shutdown(&relay).await;

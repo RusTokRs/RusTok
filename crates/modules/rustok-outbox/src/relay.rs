@@ -377,7 +377,7 @@ impl OutboxRelay {
             config: RelayConfig::default(),
             metrics: Arc::new(RelayMetrics::default()),
             pass_lock: Arc::new(tokio::sync::Mutex::new(())),
-            delivery_route: "unclassified-v1".into(),
+            delivery_route: "unclassified".into(),
         }
     }
 
@@ -1868,7 +1868,7 @@ mod tests {
         let event_id = envelope.id;
         crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
         let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
-            .with_delivery_route("external-fanout-v1")
+            .with_delivery_route("external-fanout")
             .with_config(RelayConfig {
                 backoff_base: Duration::from_millis(1),
                 backoff_max: Duration::from_millis(1),
@@ -1896,12 +1896,12 @@ mod tests {
 
         // A freshly constructed relay reuses only the committed primary checkpoint.
         let restarted = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
-            .with_delivery_route("external-fanout-v1")
+            .with_delivery_route("external-fanout")
             .with_config(relay.config.clone());
         let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
         let claimed = restarted.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
         let renewed = restarted.refresh_claim(&claimed).await.unwrap();
-        let changed = restarted.clone().with_delivery_route("local-only-v1");
+        let changed = restarted.clone().with_delivery_route("local-only");
         assert!(matches!(changed.begin_dispatch_attempt(&renewed).await.unwrap(), AttemptAdmission::RouteConflict));
         let AttemptAdmission::Ready(attempt_id) = restarted.begin_dispatch_attempt(&renewed).await.unwrap() else { panic!("intent"); };
         let scope = DeliveryScope { relay: restarted.clone(), model: renewed.clone(), attempt_id, deadline: Instant::now() + Duration::from_secs(30) };
@@ -1925,7 +1925,7 @@ mod tests {
         let event_id = envelope.id;
         crate::OutboxTransport::new(db.clone()).publish(envelope).await.unwrap();
         let original = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
-            .with_delivery_route("original-v1");
+            .with_delivery_route("original");
         let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
         let claimed = original.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
         let renewed = original.refresh_claim(&claimed).await.unwrap();
@@ -1937,7 +1937,7 @@ mod tests {
 
         let target = Arc::new(CountUnexpectedPublish::default());
         let changed = OutboxRelay::new(db.clone(), target.clone())
-            .with_delivery_route("incompatible-v1");
+            .with_delivery_route("incompatible");
         // Default budget is five: this must not attempt an illegal pending
         // retry, wait for lease expiry, or consume the whole retry budget.
         let report = changed.process_pending_once_report(None).await.unwrap();
