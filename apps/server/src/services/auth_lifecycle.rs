@@ -14,7 +14,7 @@ use crate::auth::{
     hash_refresh_token, normalize_display_name, normalize_email, password_hash_needs_rehash,
     validate_password_policy, verify_password_async,
 };
-use crate::models::{_entities::session_refresh_history, sessions, tenants, users};
+use crate::models::{_entities::{session_refresh_history, tenants}, sessions, users};
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use std::sync::atomic::{AtomicU64, Ordering};
