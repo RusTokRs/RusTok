@@ -42,6 +42,7 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_relation_lock_fences(manager).await?;
         create_outbox_policy_relation_lock_fences(manager).await?;
         create_outbox_attempt_settlement_integrity(manager).await?;
+        create_outbox_broker_recovery_integrity(manager).await?;
         txn.commit().await
     }
 
@@ -1919,6 +1920,7 @@ DECLARE
     open_attempt_token TEXT;
     open_attempt_started_at TIMESTAMPTZ;
     now_at TIMESTAMPTZ;
+    broker_only_confirmed boolean := false;
 BEGIN
     IF TG_OP = 'INSERT' THEN
         IF NEW.status <> 'pending' OR NEW.retry_count <> 0
@@ -1947,6 +1949,7 @@ BEGIN
       FROM outbox_dispatch_attempts
      WHERE event_id = OLD.id AND state = 'open';
     now_at := clock_timestamp();
+    /* BROKER_RECOVERY_PREFLIGHT */
     IF OLD.status = 'pending' AND NEW.status = 'pending' THEN
         -- Claim acquisition, renewal/reclaim, and pre-publication release.
         IF NEW.retry_count = OLD.retry_count
@@ -2014,7 +2017,7 @@ BEGIN
        AND (
             (OLD.claimed_by IS NOT NULL AND OLD.claimed_at IS NOT NULL
              AND open_attempt_count = 1
-             AND open_attempt_token = OLD.claimed_by
+             AND (open_attempt_token = OLD.claimed_by OR broker_only_confirmed)
              AND open_attempt_started_at <= NEW.dispatched_at)
             OR
             (OLD.claimed_by IS NULL AND OLD.claimed_at IS NULL
@@ -2180,7 +2183,7 @@ WHEN NOT (
               WHERE a.event_id = OLD.id AND a.state = 'open') = 1
          AND EXISTS (SELECT 1 FROM outbox_dispatch_attempts a
                      WHERE a.event_id = OLD.id AND a.state = 'open'
-                       AND a.claim_token = OLD.claimed_by
+                       AND (a.claim_token = OLD.claimed_by /* BROKER_RECOVERY_PREDICATE */)
                        AND julianday(a.started_at) <= julianday(NEW.dispatched_at)))
         OR
         (OLD.claimed_by IS NULL AND OLD.claimed_at IS NULL
@@ -2231,23 +2234,64 @@ pub async fn create_outbox_event_envelope_integrity(manager: &SchemaManager<'_>)
 
 /// Enforces the canonical pending -> claimed -> delivered/retry/DLQ state graph.
 pub async fn create_outbox_event_state_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    install_outbox_event_state_integrity(manager, false).await
+}
+
+/// Allow a reclaimed broker-only attempt to settle from durable primary
+/// acceptance predating the new claim. Route admission remains runtime-owned.
+pub async fn create_outbox_broker_recovery_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    install_outbox_event_state_integrity(manager, true).await
+}
+
+pub async fn drop_outbox_broker_recovery_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    install_outbox_event_state_integrity(manager, false).await
+}
+
+const POSTGRES_BROKER_RECOVERY_PREFLIGHT: &str = r#"
+    IF OLD.status = 'pending' AND NEW.status = 'dispatched'
+       AND OLD.claimed_by IS NOT NULL AND OLD.claimed_at IS NOT NULL
+       AND open_attempt_count = 1 AND open_attempt_token IS DISTINCT FROM OLD.claimed_by THEN
+        EXECUTE format('LOCK TABLE %I.outbox_delivery_checkpoints IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+        SELECT EXISTS (
+            SELECT 1 FROM outbox_delivery_checkpoints c WHERE c.event_id = OLD.id
+              AND c.local_required = false AND c.primary_confirmed_at >= OLD.created_at
+              AND c.primary_confirmed_at >= open_attempt_started_at
+              AND c.primary_confirmed_at <= OLD.claimed_at
+              AND c.primary_confirmed_at <= NEW.dispatched_at
+        ) INTO broker_only_confirmed;
+    END IF;
+"#;
+
+const SQLITE_BROKER_RECOVERY_PREDICATE: &str = r#"
+    OR EXISTS (SELECT 1 FROM outbox_delivery_checkpoints c WHERE c.event_id = OLD.id
+        AND c.local_required IS 0 AND julianday(c.primary_confirmed_at) >= julianday(OLD.created_at)
+        AND julianday(c.primary_confirmed_at) >= julianday(a.started_at)
+        AND julianday(c.primary_confirmed_at) <= julianday(OLD.claimed_at)
+        AND julianday(c.primary_confirmed_at) <= julianday(NEW.dispatched_at))
+"#;
+
+async fn install_outbox_event_state_integrity(manager: &SchemaManager<'_>, broker_recovery: bool) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let nested = SchemaManager::new(&txn);
     let manager = &nested;
     let db = manager.get_connection();
     match manager.get_database_backend() {
         DbBackend::Postgres => {
-            // Event writers own the parent before reading or closing attempt
-            // history. Drain them without waiting in a reverse lock order.
-            db.execute_unprepared("LOCK TABLE sys_events IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+            // Replacing a trigger requires ACCESS EXCLUSIVE. Reserve it
+            // explicitly rather than waiting on a later relation upgrade.
+            db.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
             drop_outbox_event_state_integrity(manager).await?;
-            db.execute_unprepared(POSTGRES_EVENT_STATE_GUARD).await?;
+            let sql = POSTGRES_EVENT_STATE_GUARD.replace("/* BROKER_RECOVERY_PREFLIGHT */",
+                if broker_recovery { POSTGRES_BROKER_RECOVERY_PREFLIGHT } else { "" });
+            db.execute_unprepared(&sql).await?;
             db.execute_unprepared("CREATE TRIGGER outbox_event_state_guard BEFORE INSERT OR UPDATE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_event_state()").await?;
         }
         DbBackend::Sqlite => {
             db.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
             drop_outbox_event_state_integrity(manager).await?;
-            db.execute_unprepared(SQLITE_EVENT_STATE_GUARDS).await?;
+            let sql = SQLITE_EVENT_STATE_GUARDS.replace("/* BROKER_RECOVERY_PREDICATE */",
+                if broker_recovery { SQLITE_BROKER_RECOVERY_PREDICATE } else { "" });
+            db.execute_unprepared(&sql).await?;
         }
         _ => return Err(DbErr::Migration("unsupported outbox event state backend".into())),
     }

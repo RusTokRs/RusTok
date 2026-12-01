@@ -761,6 +761,51 @@ async fn postgres_attempt_settlement_requires_atomic_event_and_attempt_update() 
     Ok(())
 }
 
+
+#[tokio::test]
+async fn postgres_reclaimed_attempt_requires_broker_only_checkpoint() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else { return Ok(()) };
+    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()) }
+    RelayConfig::default().verify_execution_admission(&db).await?;
+    let event = seed_event(&db).await?;
+    let attempt = Uuid::new_v4();
+    db.execute_unprepared(&format!(
+        "UPDATE sys_events SET claimed_by = 'original-worker', claimed_at = clock_timestamp() WHERE id = '{}'", event.id,
+    )).await?;
+    db.execute_unprepared(&format!(
+        "INSERT INTO outbox_delivery_checkpoints (event_id, route_key) VALUES ('{}', 'raw-broker')", event.id,
+    )).await?;
+    db.execute_unprepared(&format!(
+        "INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) VALUES ('{attempt}', '{}', 'original-worker', clock_timestamp(), 'open')", event.id,
+    )).await?;
+    let claim = format!("UPDATE sys_events SET claimed_by = 'recovery-worker', claimed_at = clock_timestamp() WHERE id = '{}'", event.id);
+    let dispatch = format!("UPDATE sys_events SET status = 'dispatched', dispatched_at = clock_timestamp(), claimed_by = NULL, claimed_at = NULL WHERE id = '{}'", event.id);
+    // Without a checkpoint, even a claimed event cannot confirm the old token.
+    let txn = db.begin().await?;
+    txn.execute_unprepared(&claim).await?;
+    assert!(txn.execute_unprepared(&dispatch).await.is_err());
+    txn.rollback().await?;
+    // Record a primary confirmation under the original intent.
+    db.execute_unprepared(&format!(
+        "UPDATE outbox_delivery_checkpoints SET local_required = false WHERE event_id = '{}'", event.id,
+    )).await?;
+    db.execute_unprepared(&format!(
+        "UPDATE outbox_delivery_checkpoints SET primary_confirmed_at = clock_timestamp() WHERE event_id = '{}'", event.id,
+    )).await?;
+    db.execute_unprepared(&claim).await?;
+    let txn = db.begin().await?;
+    assert_eq!(txn.execute_unprepared(&dispatch).await?.rows_affected(), 1);
+    assert_eq!(txn.execute_unprepared(&format!(
+        "UPDATE outbox_dispatch_attempts SET state = 'confirmed', finished_at = clock_timestamp() WHERE id = '{attempt}'",
+    )).await?.rows_affected(), 1);
+    txn.commit().await?;
+    let after = entity::Entity::find_by_id(event.id).one(&db).await?.expect("event");
+    assert_eq!(after.status, SysEventStatus::Dispatched);
+    assert_eq!(after.retry_count, 0);
+    Ok(())
+}
+
 #[tokio::test]
 async fn postgres_direct_child_writes_reject_late_relation_locks() -> TestResult<()> {
     let _guard = test_lock().lock().await;

@@ -1065,3 +1065,25 @@ settlement before committing on either backend. Drain writers before upgrade;
 reconcile inconsistent legacy rows offline rather than automatically closing
 unconfirmed evidence. Regression sources added; compilation and database
 execution remain pending.
+
+## Broker-only recovery from committed acceptance (2026-12-01; source only)
+
+The standalone Iggy relay uses `OutboxRelay::new_broker_only` with the same
+concrete target implementing `BrokerOnlyRecoveryTransport`. A checkpoint
+alone is not sufficient: generic and server fanout transports may still owe
+local projections, even when the primary wrapper recorded local_required=false.
+For an interrupted open intent, the dedicated broker-only path requires the
+same route, no local obligation, and a committed confirmation between the
+original intent start and the reclaimed claim timestamp. It releases SQL locks,
+revalidates the live broker route under a bounded timeout, then reacquires the
+exact claim and checks its lease, attempt and checkpoint before atomically
+settling the original attempt as confirmed and the event as dispatched. No
+new publication, attempt or retry charge is made; success metrics follow commit.
+Failed route verification leaves the claim and open intent for later recovery.
+Older inherited confirmations and generic targets retain the conservative path.
+Migration `m20261201_000222_allow_outbox_broker_recovery` permits this narrow
+reclaimed-token transition on PostgreSQL and SQLite, preserving ordinary ACK,
+replay and deferred settlement checks. The SQL guard verifies structural
+evidence, not real broker truth or live route identity. This is not exactly-once
+or proof of message retention. Drain old writers before upgrading. SQLite and
+PostgreSQL regression sources are authored; compilation and execution unrun.
