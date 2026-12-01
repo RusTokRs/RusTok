@@ -651,7 +651,8 @@ async fn role_mutation_write_mode_rejects_late_table_upgrade() {
 
         // Delegation checks read grants after locking the destination role.
         // Protect against table locks as well as late row contention.
-        let grants = rustok_core::Rbac::permissions_for_role(&UserRole::SuperAdmin);
+        let grants: Vec<_> = rustok_core::Rbac::permissions_for_role(&UserRole::SuperAdmin)
+            .iter().copied().collect();
         for relation in ["roles", "role_permissions", "permissions"] {
             let holder = db_a.begin().await?;
             holder.execute_unprepared(&format!("LOCK TABLE {relation} IN ACCESS EXCLUSIVE MODE")).await?;
@@ -659,7 +660,7 @@ async fn role_mutation_write_mode_rejects_late_table_upgrade() {
             tx.execute_unprepared("SET LOCAL lock_timeout = '8s'").await?;
             let result = tokio::time::timeout(
                 Duration::from_secs(2),
-                rustok_rbac::validate_persisted_role_grant_on(&tx, tenant, grants, "super_admin"),
+                rustok_rbac::validate_persisted_role_grant_on(&tx, tenant, &grants, "super_admin"),
             ).await;
             tx.rollback().await?;
             holder.rollback().await?;
@@ -675,7 +676,7 @@ async fn role_mutation_write_mode_rejects_late_table_upgrade() {
         tx.execute_unprepared("SET LOCAL lock_timeout = '8s'").await?;
         let result = tokio::time::timeout(
             Duration::from_secs(2),
-            rustok_rbac::validate_persisted_role_grant_on(&tx, tenant, grants, "super_admin"),
+            rustok_rbac::validate_persisted_role_grant_on(&tx, tenant, &grants, "super_admin"),
         ).await;
         tx.rollback().await?;
         holder.rollback().await?;
@@ -689,7 +690,7 @@ async fn role_mutation_write_mode_rejects_late_table_upgrade() {
         // coordinator write fence; a logical no-op does not advance grants.
         let tx = db_b.begin().await?;
         assert_eq!(rustok_rbac::count_remaining_active_super_admins_on(&tx, tenant, first).await?, 1);
-        assert_eq!(rustok_rbac::validate_persisted_role_grant_on(&tx, tenant, grants, "super_admin").await?, "super_admin");
+        assert_eq!(rustok_rbac::validate_persisted_role_grant_on(&tx, tenant, &grants, "super_admin").await?, "super_admin");
         tx.commit().await?;
         assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db_a).await?, generation);
         Ok(())
