@@ -3164,6 +3164,85 @@ mod tests {
         assert_eq!(transport.0.load(Ordering::SeqCst), 2);
     }
 
+    #[tokio::test]
+    async fn admin_deactivation_rolls_back_if_outbox_write_restores_session() {
+        use crate::models::{sessions, tenants, users};
+        use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_api::{AuthPrincipalKind, Permission};
+        use rustok_auth::{AuthAdminMutationContext, UserAdminMutationPort};
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_outbox::entity as sys_events;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
+            QueryFilter, TransactionTrait};
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Tenant", "admin-revocation-settlement")
+            .insert(&db).await.unwrap();
+        let actor = users::ActiveModel::new(tenant.id, "actor@example.test", "hash")
+            .insert(&db).await.unwrap();
+        let target = users::ActiveModel::new(tenant.id, "target@example.test", "hash")
+            .insert(&db).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        for (id, role) in [(actor.id, UserRole::Admin), (target.id, UserRole::Customer)] {
+            rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(&tx, tenant.id, id, role)
+                .await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        let session = sessions::ActiveModel::new(
+            tenant.id, target.id, "admin-revocation-settlement-digest".into(),
+            Utc::now() + chrono::Duration::hours(1), None, None,
+        ).insert(&db).await.unwrap();
+        let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
+        let provider = super::ServerAuthAdminMutationProvider::new(
+            &runtime, crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
+        );
+        let context = AuthAdminMutationContext {
+            actor_id: actor.id, tenant_id: tenant.id, request_id: None, locale: Some("en".into()),
+            principal_kind: Some(AuthPrincipalKind::DirectUser),
+            credential_authority: rustok_auth::CredentialAuthority::TrustedInternal,
+        };
+        let scope = || RbacRequestScope::new(
+            tenant.id, actor.id, vec![Permission::USERS_MANAGE], UserRole::Admin,
+        );
+        let generation = rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap();
+        // Fault after the initial revocation postcondition and durable
+        // generation reservation, during the transactional event write.
+        db.execute_unprepared(
+            "CREATE TRIGGER admin_revoke_settlement_fault AFTER INSERT ON sys_events
+             WHEN NEW.event_type = 'user.deleted'
+             BEGIN UPDATE sessions SET revoked_at = NULL
+             WHERE token_hash = 'admin-revocation-settlement-digest'; END"
+        ).await.unwrap();
+        let failed = with_rbac_request_scope(Some(scope()), provider.delete_user(&context, target.id))
+            .await;
+        assert!(matches!(failed, Err(AuthAdminMutationError::Internal(_))));
+        let retained = users::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(retained.status, target.status);
+        assert_eq!(retained.recovery_revision, target.recovery_revision);
+        assert!(sessions::Entity::find_by_id(session.id).one(&db).await.unwrap().unwrap()
+            .revoked_at.is_none());
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation);
+        assert_eq!(sys_events::Entity::find()
+            .filter(sys_events::Column::TenantId.eq(tenant.id))
+            .filter(sys_events::Column::EventType.eq("user.deleted"))
+            .count(&db).await.unwrap(), 0);
+
+        db.execute_unprepared("DROP TRIGGER admin_revoke_settlement_fault").await.unwrap();
+        with_rbac_request_scope(Some(scope()), provider.delete_user(&context, target.id))
+            .await.expect("deactivation after rollback");
+        let retained = users::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(retained.status, UserStatus::Inactive);
+        assert_eq!(retained.recovery_revision, target.recovery_revision + 1);
+        assert!(sessions::Entity::find_by_id(session.id).one(&db).await.unwrap().unwrap()
+            .revoked_at.is_some());
+        assert_eq!(sys_events::Entity::find()
+            .filter(sys_events::Column::TenantId.eq(tenant.id))
+            .filter(sys_events::Column::EventType.eq("user.deleted"))
+            .count(&db).await.unwrap(), 1);
+    }
+
     #[test]
     fn localized_custom_field_only_updates_emit_user_mutation() {
         assert!(super::user_row_update_requested(

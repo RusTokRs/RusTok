@@ -1142,7 +1142,9 @@ after outbox writes, using the existing owner fences and ordinary reads of
 previously accessed relations. No fresh row locks after durable generation
 reservation. The last-active-SuperAdmin admission guard remains unchanged;
 this slice does not certify every possible cross-user or deferred trigger
-side effect.
+side effect. An SQLite outbox-trigger regression for restored session state
+checks rollback of account deactivation, durable generation and event, then
+successful retry after removing the injected fault; authored, unrun.
 
 
 Before dispatching a recovery email, the tracked host task independently
