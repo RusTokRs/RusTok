@@ -26,6 +26,11 @@ use crate::services::server_runtime_context::ServerAuthRuntime;
 const PAGES_AUTHORING_CACHE_CONTROL: &str = "private, no-store";
 const PAGES_AUTHORING_ROBOTS_POLICY: &str = "noindex, nofollow, noarchive";
 
+/// Evidence of the exact HTTP middleware admission. GraphQL must use the
+/// original task-local scope, not replace it with a second JWT resolution.
+#[derive(Clone)]
+pub(crate) struct AdmittedHttpRbacScope(pub(crate) RbacRequestScope);
+
 pub async fn resolve_optional(
     State(ctx): State<ServerAuthRuntime>,
     req: Request<axum::body::Body>,
@@ -196,10 +201,12 @@ pub async fn resolve_optional(
                 return auth_error_response(StatusCode::FORBIDDEN, message);
             }
 
-            rbac_scope = Some(RbacRequestScope::authenticated(
+            let scope = RbacRequestScope::authenticated(
                 &current_user,
                 current_user.access_token_expires_at,
-            ));
+            );
+            parts.extensions.insert(AdmittedHttpRbacScope(scope.clone()));
+            rbac_scope = Some(scope);
             let principal_context = AuthPrincipalContext::new(current_user.principal_kind);
             parts
                 .extensions

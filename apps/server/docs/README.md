@@ -1,5 +1,21 @@
 # Documentation: `apps/server`
 
+## HTTP GraphQL original admission binding
+
+The optional auth middleware publishes an internal marker containing the
+same credential-bearing RBAC snapshot it installs task-locally. HTTP GraphQL
+uses the admitted AuthContext, principal kind and marker, rather than
+re-resolving the bearer and constructing a replacement scope. It requires
+the exact original permission snapshot and valid matching task-local state
+before expanding GraphQL permission implications; tenant mismatch and missing
+or partial admission fail closed. Authenticated execution retains the original
+scope state (including terminal invalidation); anonymous execution explicitly
+masks any outer scope. Standalone authenticated GraphQL HTTP callers must
+install the canonical middleware, not just inject public context extensions.
+WebSocket revalidation and independent REST CurrentUser extraction are unchanged.
+Existing durable root admission remains in force; this is not a transaction
+fence. Focused regression sources are unrun.
+
 ## Canonical network identity and forwarded authority
 
 IPv4-mapped IPv6 peer and forwarding hop addresses normalize to IPv4 before

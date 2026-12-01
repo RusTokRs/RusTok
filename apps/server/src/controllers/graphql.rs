@@ -31,15 +31,17 @@ use crate::common::RequestContext;
 use rustok_web::CspNonce;
 use crate::context::{AuthContext, TenantContext};
 use crate::extractors::auth::{
-    OptionalCurrentUser, WebSocketAuthLease, resolve_current_user_from_access_token,
+    WebSocketAuthLease, resolve_current_user_from_access_token,
 };
 use crate::graphql::AppSchema;
 use crate::graphql::persisted::is_cataloged_admin_hash;
 use crate::middleware::rate_limit::{
     RateLimitCheckError, RateLimiter, SharedApiRateLimiter, rate_limit_ip_key,
 };
+use crate::middleware::auth_context::AdmittedHttpRbacScope;
 use crate::middleware::tenant;
-use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
+use rustok_api::context::{AuthContextExtension, AuthPrincipalContextExtension};
+use crate::services::rbac_request_scope::{RbacRequestScope, ensure_http_graphql_scope_binding, with_rbac_request_scope};
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
 use rustok_core::ModuleRegistry;
 
@@ -101,7 +103,9 @@ async fn graphql_handler(
     Extension(schema): Extension<Arc<AppSchema>>,
     tenant_ctx: TenantContext,
     request_context: RequestContext,
-    OptionalCurrentUser(current_user): OptionalCurrentUser,
+    admitted: Option<Extension<AdmittedHttpRbacScope>>,
+    auth: Option<Extension<AuthContextExtension>>,
+    principal: Option<Extension<AuthPrincipalContextExtension>>,
     OptionalChannel(channel): OptionalChannel,
     headers: HeaderMap,
     json_request: Result<Json<async_graphql::Request>, JsonRejection>,
@@ -111,11 +115,28 @@ async fn graphql_handler(
         Err(rejection) => return graphql_json_rejection_response(rejection),
     };
 
+    let admission = match bind_http_graphql_admission(
+        tenant_ctx.id,
+        headers.contains_key(header::AUTHORIZATION),
+        admitted.map(|Extension(value)| value),
+        auth.map(|Extension(value)| value.0),
+        principal.map(|Extension(value)| value.0),
+    ) {
+        Ok(admission) => admission,
+        Err(status) => {
+            return rustok_web::HttpError::new(
+                status,
+                "graphql_authority_unavailable",
+                "GraphQL request authority is unavailable",
+            ).into_response();
+        }
+    };
+
     let p_hash = persisted_query_hash(&req);
     tracing::debug!(
         tenant_id = %tenant_ctx.id,
         locale = %request_context.locale,
-        user_id = ?current_user.as_ref().map(|u| u.user.id),
+        user_id = ?admission.as_ref().map(|(auth, _, _)| auth.user_id),
         persisted_query_hash = ?p_hash,
         "Handling GraphQL HTTP request"
     );
@@ -142,29 +163,39 @@ async fn graphql_handler(
         request = request.data(channel);
     }
 
-    let rbac_scope = current_user.as_ref().map(|current_user| {
-        RbacRequestScope::authenticated(current_user, current_user.access_token_expires_at)
-    });
-
-    if let Some(current_user) = current_user {
-        let principal_context = AuthPrincipalContext::new(current_user.principal_kind);
-        let auth_ctx = AuthContext {
-            user_id: current_user.user.id,
-            session_id: current_user.session_id,
-            tenant_id: current_user.user.tenant_id,
-            permissions: graphql_permissions(current_user.permissions),
-            client_id: current_user.client_id,
-            scopes: current_user.scopes,
-            grant_type: current_user.grant_type,
-        };
-        request = request.data(auth_ctx).data(principal_context);
-        if let Some(scope) = rbac_scope.as_ref() {
-            request = request.data(scope.clone());
-        }
-    }
-
-    let response = with_rbac_request_scope(rbac_scope, schema.execute(request)).await;
+    let response = if let Some((mut auth, principal, scope)) = admission {
+        auth.permissions = graphql_permissions(auth.permissions);
+        request = request.data(auth).data(principal).data(scope);
+        // Keep the original middleware task-local state, including its
+        // terminal invalidation bit and original credential ceiling.
+        schema.execute(request).await
+    } else {
+        with_rbac_request_scope(None, schema.execute(request)).await
+    };
     graphql_http_response(response)
+}
+
+fn bind_http_graphql_admission(
+    tenant_id: uuid::Uuid,
+    presented_credentials: bool,
+    admitted: Option<AdmittedHttpRbacScope>,
+    auth: Option<AuthContext>,
+    principal: Option<AuthPrincipalContext>,
+) -> Result<Option<(AuthContext, AuthPrincipalContext, RbacRequestScope)>, StatusCode> {
+    match (presented_credentials, admitted, auth, principal) {
+        (false, None, None, None) => Ok(None),
+        (true, Some(AdmittedHttpRbacScope(scope)), Some(auth), Some(principal)) => {
+            if auth.tenant_id != tenant_id || scope.tenant_id != tenant_id {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            ensure_http_graphql_scope_binding(&scope, &auth, principal.kind)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            Ok(Some((auth, principal, scope)))
+        }
+        // A bearer without middleware admission, or a partial/injected
+        // context, must never be treated as anonymous or re-authenticated.
+        _ => Err(StatusCode::UNAUTHORIZED),
+    }
 }
 
 fn graphql_json_rejection_message(status: StatusCode) -> &'static str {
@@ -1181,6 +1212,35 @@ mod tests {
     use rustok_migrations::SqliteTestMigrator as Migrator;
     use sea_orm::{ActiveModelTrait, Set};
     use serial_test::serial;
+
+    #[test]
+    fn graphql_http_admission_rejects_missing_or_partial_authority() {
+        let tenant = uuid::Uuid::new_v4();
+        let auth = super::AuthContext {
+            user_id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::new_v4(),
+            tenant_id: tenant,
+            permissions: vec![Permission::USERS_READ],
+            client_id: None,
+            scopes: vec![],
+            grant_type: "direct".into(),
+        };
+        let principal = super::AuthPrincipalContext::new(rustok_api::AuthPrincipalKind::DirectUser);
+        assert!(super::bind_http_graphql_admission(tenant, false, None, None, None)
+            .unwrap().is_none());
+        assert_eq!(super::bind_http_graphql_admission(tenant, true, None, None, None)
+            .unwrap_err(), StatusCode::UNAUTHORIZED);
+        assert_eq!(super::bind_http_graphql_admission(
+            tenant, false, None, Some(auth.clone()), Some(principal),
+        ).unwrap_err(), StatusCode::UNAUTHORIZED);
+        let scope = super::RbacRequestScope::new(
+            tenant, auth.user_id, auth.permissions.clone(), rustok_core::UserRole::Admin,
+        );
+        assert_eq!(super::bind_http_graphql_admission(
+            uuid::Uuid::new_v4(), true, Some(super::AdmittedHttpRbacScope(scope)),
+            Some(auth), Some(principal),
+        ).unwrap_err(), StatusCode::FORBIDDEN);
+    }
 
     #[test]
     fn graphql_playground_html_nonces_inline_bootstrap_and_uses_https_cdn() {

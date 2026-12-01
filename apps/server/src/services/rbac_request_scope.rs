@@ -427,6 +427,23 @@ pub(crate) fn ensure_graphql_scope_binding(
     Ok(())
 }
 
+/// HTTP GraphQL may only bind the credential-bearing scope published by
+/// the middleware, not a grant-only trusted internal scope. Check the
+/// exact original permission snapshot before GraphQL expands implications.
+pub(crate) fn ensure_http_graphql_scope_binding(
+    expected: &RbacRequestScope,
+    auth: &rustok_api::AuthContext,
+    principal: AuthPrincipalKind,
+) -> crate::error::Result<()> {
+    let mut permissions = auth.permissions.clone();
+    permissions.sort_by_cached_key(|permission| permission.to_string());
+    permissions.dedup();
+    if expected.credential.is_none() || permissions != expected.permissions {
+        return Err(invalidated_scope_error());
+    }
+    ensure_graphql_scope_binding(expected, Some(auth), Some(principal))
+}
+
 /// Reject unscoped fallback for an invalidated or expired matching request snapshot.
 ///
 /// Absence of a scope, or a scope for a different tenant/actor, retains the
@@ -775,6 +792,52 @@ mod tests {
         })
         .await;
         assert!(ensure_scope_not_invalidated(&tenant_id, &actor_id).is_ok());
+    }
+
+    #[tokio::test]
+    async fn http_graphql_admission_reuses_original_validity_and_rejects_substitution() {
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let session = Uuid::new_v4();
+        let principal = AuthPrincipalKind::DirectUser;
+        let mut scope = RbacRequestScope::new(
+            tenant, actor, vec![Permission::USERS_MANAGE], UserRole::Admin,
+        );
+        let grant_only = scope.clone();
+        scope.credential = Some(RequestCredentialAuthority {
+            principal_kind: principal,
+            session_id: session,
+            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            recovery_revision: 1,
+            oauth: None,
+        });
+        let auth = rustok_api::AuthContext {
+            user_id: actor,
+            tenant_id: tenant,
+            session_id: session,
+            permissions: scope.permissions.clone(),
+            client_id: None,
+            scopes: vec![],
+            grant_type: "direct".into(),
+        };
+        assert!(ensure_http_graphql_scope_binding(&scope, &auth, principal).is_err());
+        with_rbac_request_scope(Some(grant_only.clone()), async {
+            assert!(ensure_http_graphql_scope_binding(&grant_only, &auth, principal).is_err());
+        }).await;
+        with_rbac_request_scope(Some(scope.clone()), async {
+            assert!(ensure_http_graphql_scope_binding(&scope, &auth, principal).is_ok());
+            let mut changed = auth.clone();
+            changed.session_id = Uuid::new_v4();
+            assert!(ensure_http_graphql_scope_binding(&scope, &changed, principal).is_err());
+            changed = auth.clone();
+            changed.permissions = vec![Permission::USERS_READ];
+            assert!(ensure_http_graphql_scope_binding(&scope, &changed, principal).is_err());
+            assert!(ensure_http_graphql_scope_binding(&scope, &auth, AuthPrincipalKind::Service).is_err());
+            invalidate_current_rbac_request_scope(&tenant, &actor);
+            // Equal evidence must not revive the original invalidated state.
+            assert!(ensure_http_graphql_scope_binding(&scope, &auth, principal).is_err());
+            assert!(ensure_scope_not_invalidated(&tenant, &actor).is_err());
+        }).await;
     }
 
     #[tokio::test]
