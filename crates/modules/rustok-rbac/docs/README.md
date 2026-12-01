@@ -140,6 +140,20 @@ proof of rollback or immediate cross-process revocation. Regression sources
 cover the local settlement fence and GraphQL host hook, not a real lost
 PostgreSQL commit acknowledgement. Execution is pending.
 
+### Administrative scalar update replays
+
+Auth user administration compares normalized email and optional display name
+against the locked user row, and prepared shared metadata against persisted
+metadata. An exact scalar replay does not update the row or emit UserUpdated
+unless another actual role/status/password/Flex effect requires it. Explicit
+blank-name clearing is distinct from omission. Live authorization and
+settlement checks remain mandatory. Password replacements and localized Flex
+writes retain their existing semantics; this is not a request-id receipt.
+Account deactivation cannot use Inactive status alone as a completion witness:
+credential cleanup, profile redaction and downstream deletion invalidation
+may still be required. Durable deactivation receipts remain separate work.
+Source regression with an event-transport spy is authored, unrun.
+
 ## Standalone role lock ordering
 
 PostgreSQL standalone replacement takes the target user fence, then the
