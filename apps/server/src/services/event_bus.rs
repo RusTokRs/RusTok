@@ -5,7 +5,7 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use rustok_core::events::{
     BackpressureConfig, BackpressureController, BackpressureOwnership, EventEnvelope,
-    EventTransport,
+    EventTransport, PrimaryEventReceiver,
 };
 use rustok_core::{EventBus, EventConsumerRuntime};
 use rustok_outbox::TransactionalEventBus;
@@ -178,11 +178,17 @@ fn ensure_event_forwarder(ctx: &ServerRuntimeContext, bus: Arc<EventBus>) {
     // Subscribe before returning the bus to publishers. Spawning a task and
     // subscribing inside it leaves a startup window where broadcast::send
     // reports no receivers and the first accepted domain event is rejected.
-    let initial_receiver = EventForwarderReceiver::new_primary(
-        bus.subscribe(),
-        &bus,
-        RuntimeShutdownFailures::ensure(ctx),
-    );
+    let initial_receiver = match bus.subscribe_primary() {
+        Ok(receiver) => EventForwarderReceiver::new_primary(
+            receiver,
+            RuntimeShutdownFailures::ensure(ctx),
+        ),
+        Err(error) => {
+            tracing::error!(%error, "Cannot install primary event forwarder");
+            record_runtime_shutdown_failure(ctx, "Event forwarder primary admission failed");
+            return;
+        }
+    };
     let task = tokio::spawn(supervise_event_forwarder(
         bus,
         transport,
@@ -292,19 +298,18 @@ async fn wait_for_forwarder_restart(stop_rx: &mut watch::Receiver<bool>, delay: 
 ///
 /// A publish acquires one slot per bus, but every broadcast subscriber sees a
 /// copy. Only the primary owner (this forwarder, after durable persistence)
-/// releases slots; a receiver whose primary claim failed releases nothing.
+/// releases slots; a failed primary claim refuses startup.
 #[derive(Clone)]
 enum SlotRelease {
     None,
     Legacy(Arc<BackpressureController>),
     Owned(Arc<BackpressureOwnership>),
-    Suppressed,
 }
 
 impl SlotRelease {
     fn release_slots(&self, count: usize) {
         match self {
-            SlotRelease::None | SlotRelease::Suppressed => {}
+            SlotRelease::None => {}
             SlotRelease::Legacy(backpressure) => {
                 for _ in 0..count {
                     backpressure.release();
@@ -315,19 +320,26 @@ impl SlotRelease {
     }
 }
 
+enum ForwarderSubscription {
+    Primary(PrimaryEventReceiver),
+    #[cfg(test)]
+    Test(broadcast::Receiver<EventEnvelope>),
+}
+
 struct EventForwarderReceiver {
-    receiver: broadcast::Receiver<EventEnvelope>,
+    receiver: ForwarderSubscription,
     slot_release: SlotRelease,
     failures: RuntimeShutdownFailures,
 }
 
 impl EventForwarderReceiver {
+    #[cfg(test)]
     fn new(
         receiver: broadcast::Receiver<EventEnvelope>,
         backpressure: Option<Arc<BackpressureController>>,
     ) -> Self {
         Self {
-            receiver,
+            receiver: ForwarderSubscription::Test(receiver),
             slot_release: match backpressure {
                 Some(backpressure) => SlotRelease::Legacy(backpressure),
                 None => SlotRelease::None,
@@ -336,22 +348,21 @@ impl EventForwarderReceiver {
         }
     }
 
-    /// Production receiver: claims primary backpressure ownership of the bus
-    /// so this durable gate is the only consumer releasing slots, whatever
-    /// order consumers started in. If another primary owner already exists,
-    /// this receiver persists events without releasing foreign slots.
-    fn new_primary(
-        receiver: broadcast::Receiver<EventEnvelope>,
-        bus: &EventBus,
-        failures: RuntimeShutdownFailures,
-    ) -> Self {
+    /// Production receiver owns the canonical primary admission gate.
+    fn new_primary(receiver: PrimaryEventReceiver, failures: RuntimeShutdownFailures) -> Self {
+        let slot_release = SlotRelease::Owned(receiver.ownership());
         Self {
-            receiver,
-            slot_release: match bus.claim_primary_backpressure_ownership() {
-                Some(ownership) => SlotRelease::Owned(Arc::new(ownership)),
-                None => SlotRelease::Suppressed,
-            },
+            receiver: ForwarderSubscription::Primary(receiver),
+            slot_release,
             failures,
+        }
+    }
+
+    fn close_admission(&self) {
+        match &self.receiver {
+            ForwarderSubscription::Primary(receiver) => receiver.close_admission(),
+            #[cfg(test)]
+            ForwarderSubscription::Test(_) => {}
         }
     }
 
@@ -365,17 +376,37 @@ impl EventForwarderReceiver {
     }
 
     async fn recv(&mut self) -> std::result::Result<EventEnvelope, broadcast::error::RecvError> {
-        self.receiver.recv().await
+        match &mut self.receiver {
+            ForwarderSubscription::Primary(receiver) => receiver.recv().await,
+            #[cfg(test)]
+            ForwarderSubscription::Test(receiver) => receiver.recv().await,
+        }
     }
 
     fn try_recv(&mut self) -> std::result::Result<EventEnvelope, broadcast::error::TryRecvError> {
-        self.receiver.try_recv()
+        match &mut self.receiver {
+            ForwarderSubscription::Primary(receiver) => receiver.try_recv(),
+            #[cfg(test)]
+            ForwarderSubscription::Test(receiver) => receiver.try_recv(),
+        }
     }
 }
 
 impl Drop for EventForwarderReceiver {
     fn drop(&mut self) {
-        self.slot_release.release_slots(self.receiver.len());
+        match &self.receiver {
+            ForwarderSubscription::Primary(receiver) => {
+                receiver.close_admission();
+                if receiver.unread_len() != 0 {
+                    self.failures.record("Event forwarder unread queue discarded");
+                }
+                // PrimaryEventReceiver owns unread slot cleanup.
+            }
+            #[cfg(test)]
+            ForwarderSubscription::Test(receiver) => {
+                self.slot_release.release_slots(receiver.len());
+            }
+        }
     }
 }
 
@@ -460,6 +491,9 @@ async fn run_event_forwarder_with_receiver(
 
     loop {
         if stopping {
+            // Fence publication before observing an empty tail. Observers
+            // and retained publisher clones cannot admit work after this.
+            receiver.close_admission();
             match receiver.try_recv() {
                 Ok(envelope) => {
                     publish_event_with_retry(
@@ -585,7 +619,7 @@ fn build_event_bus(ctx: &ServerRuntimeContext, settings: Option<&RustokSettings>
         "Building bounded EventBus from runtime context"
     );
 
-    EventBus::with_backpressure(
+    EventBus::with_required_primary(
         channel_capacity,
         BackpressureController::new(BackpressureConfig::new(
             max_queue_depth,
@@ -725,7 +759,7 @@ mod tests {
         settings.events.channel_capacity = 2;
         let ctx = ServerRuntimeContext::new(db, settings);
         let bus = super::build_event_bus(&ctx, Some(ctx.settings()));
-        let mut receiver = bus.subscribe();
+        let mut receiver = bus.subscribe_primary().unwrap();
 
         let first_tenant = Uuid::new_v4();
         let first = EventEnvelope::new(
@@ -766,6 +800,43 @@ mod tests {
                 .current_depth(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn primary_forwarder_closes_admission_before_draining_and_releases_unread_tail() {
+        use rustok_events::{DomainEvent, EventEnvelope};
+        use uuid::Uuid;
+
+        let bus = EventBus::with_required_primary(
+            4,
+            BackpressureController::new(BackpressureConfig::new(4, 0.5, 1.0)),
+        );
+        let _observer = bus.subscribe();
+        let tenant_id = Uuid::new_v4();
+        let event = || EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        assert!(bus.publish_envelope(event()).is_err());
+        let failures = super::RuntimeShutdownFailures::default();
+        let mut receiver = EventForwarderReceiver::new_primary(
+            bus.subscribe_primary().unwrap(), failures,
+        );
+        bus.publish_envelope(event()).unwrap();
+        bus.publish_envelope(event()).unwrap();
+        let _admitted = receiver.recv().await.unwrap();
+        let slot = super::BackpressureSlotGuard(receiver.slot_release.clone());
+        receiver.close_admission();
+        assert!(bus.publish_envelope(event()).is_err());
+        assert!(bus.subscribe_primary().is_err());
+        drop(receiver);
+        assert_eq!(bus.backpressure().unwrap().current_depth(), 1);
+        assert!(bus.subscribe_primary().is_err(), "old in-flight slot still owns its claim");
+        drop(slot);
+        assert_eq!(bus.backpressure().unwrap().current_depth(), 0);
+        let mut successor = bus.subscribe_primary().unwrap();
+        let next = event();
+        bus.publish_envelope(next.clone()).unwrap();
+        assert_eq!(successor.recv().await.unwrap().id, next.id);
+        successor.ownership().release();
+        assert_eq!(bus.backpressure().unwrap().current_depth(), 0);
     }
 
     #[tokio::test]

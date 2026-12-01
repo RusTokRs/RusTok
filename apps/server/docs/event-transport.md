@@ -167,7 +167,14 @@ Core serializes owner-checked slot release with primary/fallback ownership
 changes; a stale consumer cannot decrement depth after the successor claims
 ownership. Batched lag release uses one saturating atomic update. This is
 release-authority fencing, not a replay or per-envelope handoff protocol.
-Source regressions unrun.
+The outbound bus additionally requires a primary subscription from construction.
+The listener bus remains separate and best-effort broadcast semantics are unchanged.
+Primary subscription and send admission share a synchronous gate; observers alone
+cannot accept a publication. The forwarder closes that gate before checking its
+shutdown tail, and teardown records unread loss and releases exactly that tail.
+Replacement is refused until the previous claim and its in-flight slot guards
+are gone. A new receiver begins at a clean subscription boundary rather than
+inheriting historical reservations. Source regressions unrun.
 A defensive lag observation records monotonic runtime shutdown failure evidence
 before releasing permits. Successfully persisting the remaining tail does not
 erase the lost prefix. Unexpected supervisor unwinds outside the per-envelope

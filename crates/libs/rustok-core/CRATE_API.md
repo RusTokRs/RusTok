@@ -167,6 +167,12 @@ fence; claim identity uses a distinct Arc token rather than a packed wrapping co
 A batch release is one saturating atomic depth update, while concurrent publishers retain
 atomic admission. This fences stale release operations, not historical per-envelope ownership
 transfer across subscriptions; the broadcast API remains best-effort.
+The server outbound bus uses `EventBus::with_required_primary` and `subscribe_primary`:
+a primary subscription opens send admission atomically, raw observers cannot admit sends,
+and closing admission fences subsequent sends before the unread tail is released.
+Replacement requires the old ownership token (including in-flight slots) to be dropped.
+This avoids historical reservation transfer on the outbound bridge; it does not replay
+discarded envelopes. Generic broadcast buses retain their existing contract.
 The dispatcher retains child panic evidence and rethrows the original unwind after draining peers
 and direct deliveries. Exhausted root-handler retries are counted once at the common retry boundary;
 ordinary broadcast handler errors remain best-effort, not durable acknowledgement failures.
