@@ -1042,6 +1042,11 @@ impl OAuthAppService {
         authenticated_app: Option<&oauth_apps::Model>,
     ) -> Result<()> {
         let tx = db.begin().await.map_err(|_| Error::InternalServerError)?;
+        // A hidden token is not an unknown token. Apply the same deny-filtering
+        // policy as the family writer before the RFC 7009 target lookup.
+        if tx.get_database_backend() == DbBackend::Postgres {
+            tx.execute_unprepared("SET LOCAL row_security = off").await?;
+        }
         // Acquire the same app-row fence as refresh rotation and token issuance
         // BEFORE reading the revocation target. Otherwise a refresh can commit
         // its replacement after this lookup but before the family update.

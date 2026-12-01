@@ -1493,7 +1493,14 @@ earlier locks. PostgreSQL regressions cover row and relation contention,
 scope isolation and repeat revocation. RFC 7009 family revocation, refresh
 replay and authorization-code replay also share an exact-scope token writer:
 its live-row predicate is identical for ordered PostgreSQL NOWAIT admission
-and UPDATE. Unrelated token families are not locked. Both authorization-code
+and UPDATE. The writer retains the admitted IDs, verifies the affected
+count, reads back their exact revocation/update markers in bounded batches,
+and rejects any remaining unrevoked row in the same scope before commit.
+A suppressed write, changed marker or missing admitted row is an error,
+not successful revocation; unrelated token families are not locked.
+RFC 7009 also denies RLS-filtered reads before resolving the presented token,
+so a hidden registration cannot be mistaken for an unknown token.
+SQLite settlement fault regressions are authored, unrun. Both authorization-code
 replay entry paths use the corroborated application/credential clock under the
 app fence before the token write and again before commit, matching refresh replay.
 An unavailable clock aborts the transaction instead of recording an unchecked

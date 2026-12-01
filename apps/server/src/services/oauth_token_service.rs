@@ -1182,15 +1182,21 @@ async fn revoke_authorization_code_family_in_tx(
 }
 
 /// Revoke an exact token scope while holding the canonical app mutation
-/// fence. Use one predicate for admission and mutation, including the live
-/// row filter, so unrelated families never participate in late row locking.
+/// fence. Admit and update the same live rows, then verify the terminal
+/// markers of those exact identities. An affected-row count alone cannot
+/// establish the effect of a statement with triggers.
 pub(crate) async fn revoke_oauth_token_scope_in_tx(
     tx: &sea_orm::DatabaseTransaction,
     scope: sea_orm::Condition,
     now: chrono::DateTime<Utc>,
 ) -> Result<u64, sea_orm::DbErr> {
-    let live = scope.add(oauth_tokens::Column::RevokedAt.is_null());
-    match tx.get_database_backend() {
+    let live = scope.clone().add(oauth_tokens::Column::RevokedAt.is_null());
+    let query = OAuthTokens::find()
+        .select_only()
+        .column(oauth_tokens::Column::Id)
+        .filter(live.clone())
+        .order_by_asc(oauth_tokens::Column::Id);
+    let admitted: Vec<Uuid> = match tx.get_database_backend() {
         DbBackend::Postgres => {
             // A filtered family is not a successful revocation. This setting
             // denies RLS-filtered statements; it does not bypass policies.
@@ -1198,27 +1204,64 @@ pub(crate) async fn revoke_oauth_token_scope_in_tx(
                 .await?;
             tx.execute_unprepared("LOCK TABLE oauth_tokens IN ROW EXCLUSIVE MODE NOWAIT")
                 .await?;
-            let query = OAuthTokens::find()
-                .select_only()
-                .column(oauth_tokens::Column::Id)
-                .filter(live.clone())
-                .order_by_asc(oauth_tokens::Column::Id)
-                .lock_with_behavior(LockType::Update, LockBehavior::Nowait);
-            tx.query_all_raw(query.build(DbBackend::Postgres)).await?;
+            query
+                .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+                .into_tuple::<Uuid>()
+                .all(tx)
+                .await?
         }
-        DbBackend::Sqlite => {}
+        DbBackend::Sqlite => {
+            // The caller has already reserved the SQLite owner write fence.
+            query.into_tuple::<Uuid>().all(tx).await?
+        }
         _ => {
             return Err(sea_orm::DbErr::Custom(
                 "unsupported OAuth token revocation database".into(),
             ));
         }
-    }
+    };
     let result = OAuthTokens::update_many()
         .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(now))
         .col_expr(oauth_tokens::Column::UpdatedAt, Expr::value(now))
-        .filter(live)
+        .filter(live.clone())
         .exec(tx)
         .await?;
+    let inconsistent = || sea_orm::DbErr::Custom(
+        "OAuth token revocation did not settle the admitted scope".into(),
+    );
+    if result.rows_affected != admitted.len() as u64 {
+        return Err(inconsistent());
+    }
+    // Read back bounded batches, avoiding an unbounded IN parameter list.
+    // Use the same timestamp bindings as the write, including the driver's
+    // PostgreSQL timestamp precision. IDs are unique primary keys.
+    for batch in admitted.chunks(256) {
+        let settled = OAuthTokens::find()
+            .select_only()
+            .column(oauth_tokens::Column::Id)
+            .filter(scope.clone())
+            .filter(oauth_tokens::Column::Id.is_in(batch.iter().copied()))
+            .filter(oauth_tokens::Column::RevokedAt.eq(now))
+            .filter(oauth_tokens::Column::UpdatedAt.eq(now))
+            .into_tuple::<Uuid>()
+            .all(tx)
+            .await?;
+        if settled.len() != batch.len() {
+            return Err(inconsistent());
+        }
+    }
+    // Also reject an unexpected surviving or newly introduced live row.
+    if OAuthTokens::find()
+        .select_only()
+        .column(oauth_tokens::Column::Id)
+        .filter(live)
+        .into_tuple::<Uuid>()
+        .one(tx)
+        .await?
+        .is_some()
+    {
+        return Err(inconsistent());
+    }
     Ok(result.rows_affected)
 }
 
@@ -3861,6 +3904,95 @@ mod tests {
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn exact_oauth_revocation_rejects_incomplete_settlement() {
+        use sea_orm::QuerySelect;
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let family = Uuid::new_v4();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let unrelated = Uuid::new_v4();
+        db.execute_unprepared(&format!(
+            "CREATE TABLE oauth_tokens (
+                id TEXT PRIMARY KEY NOT NULL, family_id TEXT NOT NULL,
+                revoked_at TEXT, updated_at TEXT);
+             INSERT INTO oauth_tokens VALUES
+                ('{first}', '{family}', NULL, NULL),
+                ('{second}', '{family}', NULL, NULL),
+                ('{unrelated}', '{unrelated}', NULL, NULL);"
+        ))
+        .await
+        .unwrap();
+        let scope = || sea_orm::Condition::all()
+            .add(oauth_tokens::Column::FamilyId.eq(family));
+        let now = chrono::DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
+        for (timing, effect) in [
+            ("BEFORE", "SELECT RAISE(IGNORE)".to_string()),
+            ("AFTER", format!("UPDATE oauth_tokens SET revoked_at = NULL WHERE id = '{second}'")),
+            ("AFTER", format!("UPDATE oauth_tokens SET updated_at = NULL WHERE id = '{second}'")),
+            ("AFTER", format!("DELETE FROM oauth_tokens WHERE id = '{second}'")),
+        ] {
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER alter_revocation {timing} UPDATE OF revoked_at ON oauth_tokens
+                 WHEN OLD.id = '{second}' AND OLD.revoked_at IS NULL
+                 BEGIN {effect}; END;"
+            ))
+            .await
+            .unwrap();
+            let tx = db.begin().await.unwrap();
+            tx.execute_unprepared("UPDATE oauth_tokens SET updated_at = updated_at WHERE 0")
+                .await
+                .unwrap();
+            let error = super::revoke_oauth_token_scope_in_tx(&tx, scope(), now)
+                .await
+                .expect_err("incomplete revocation must fail");
+            assert!(error.to_string().contains("did not settle"));
+            tx.rollback().await.unwrap();
+            let remaining = oauth_tokens::Entity::find()
+                .select_only()
+                .column(oauth_tokens::Column::Id)
+                .filter(oauth_tokens::Column::RevokedAt.is_null())
+                .into_tuple::<Uuid>()
+                .all(&db)
+                .await
+                .unwrap();
+            assert_eq!(remaining.len(), 3);
+            assert!(remaining.contains(&first));
+            assert!(remaining.contains(&second));
+            assert!(remaining.contains(&unrelated));
+            db.execute_unprepared("DROP TRIGGER alter_revocation")
+                .await
+                .unwrap();
+        }
+        let tx = db.begin().await.unwrap();
+        tx.execute_unprepared("UPDATE oauth_tokens SET updated_at = updated_at WHERE 0")
+            .await
+            .unwrap();
+        assert_eq!(
+            super::revoke_oauth_token_scope_in_tx(&tx, scope(), now)
+                .await
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            super::revoke_oauth_token_scope_in_tx(&tx, scope(), now + chrono::Duration::seconds(1))
+                .await
+                .unwrap(),
+            0
+        );
+        tx.commit().await.unwrap();
+        let remaining = oauth_tokens::Entity::find()
+            .select_only()
+            .column(oauth_tokens::Column::Id)
+            .filter(oauth_tokens::Column::RevokedAt.is_null())
+            .into_tuple::<Uuid>()
+            .all(&db)
+            .await
+            .unwrap();
+        assert_eq!(remaining, vec![unrelated]);
     }
 
     #[tokio::test]
