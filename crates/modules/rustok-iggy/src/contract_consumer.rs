@@ -109,6 +109,7 @@ impl PersistentContractConsumerGroup {
             )?
             .with_candidate_envelope_identity(
                 envelope.id(),
+                envelope.tenant_id(),
                 envelope.event_type().to_string(),
                 candidate_payload,
             );

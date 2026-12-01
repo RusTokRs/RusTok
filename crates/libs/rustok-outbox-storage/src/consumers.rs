@@ -218,7 +218,7 @@ impl OutboxConsumer {
         }
 
         let txn = self.db.begin().await?;
-        Self::acknowledge_on(&txn, consumer_key, outbox_event_id, None, None).await?;
+        Self::acknowledge_on(&txn, consumer_key, outbox_event_id, None, None, None).await?;
         txn.commit().await?;
         Ok(())
     }
@@ -316,6 +316,7 @@ impl OutboxConsumer {
             txn,
             consumer_key,
             envelope.id(),
+            envelope.tenant_id(),
             envelope.event_type(),
             &payload,
         )
@@ -331,6 +332,7 @@ impl OutboxConsumer {
         txn: &DatabaseTransaction,
         consumer_key: &str,
         outbox_event_id: Uuid,
+        tenant_id: Uuid,
         event_type: &str,
         payload: &serde_json::Value,
     ) -> std::result::Result<(), sea_orm::DbErr> {
@@ -339,6 +341,7 @@ impl OutboxConsumer {
             || consumer_key.trim() != consumer_key
             || consumer_key.len() > 128
             || outbox_event_id.is_nil()
+            || tenant_id.is_nil()
             || event_type.contains('\0')
             || event_type.trim().is_empty()
             || event_type.trim() != event_type
@@ -353,6 +356,7 @@ impl OutboxConsumer {
             consumer_key,
             outbox_event_id,
             Some(event_type),
+            Some(tenant_id),
             Some(payload),
         )
         .await
@@ -384,7 +388,7 @@ impl OutboxConsumer {
                 "invalid outbox consumer effect identity".into(),
             ));
         }
-        Self::acknowledge_on(txn, consumer_key, outbox_event_id, Some(event_type), None).await
+        Self::acknowledge_on(txn, consumer_key, outbox_event_id, Some(event_type), None, None).await
     }
 
     // Only trusted startup backfill of terminal receipts may accept a
@@ -394,6 +398,7 @@ impl OutboxConsumer {
         consumer_key: &str,
         outbox_event_id: Uuid,
         expected_event_type: Option<&str>,
+        expected_tenant_id: Option<Uuid>,
         expected_payload: Option<&serde_json::Value>,
     ) -> std::result::Result<bool, sea_orm::DbErr> {
         let backend = txn.get_database_backend();
@@ -455,6 +460,11 @@ impl OutboxConsumer {
         if event.event_type != event_type {
             return Err(sea_orm::DbErr::Custom(
                 "outbox consumer acknowledgement event type mismatch".to_string(),
+            ));
+        }
+        if expected_tenant_id.is_some_and(|expected| event.tenant_id != Some(expected)) {
+            return Err(sea_orm::DbErr::Custom(
+                "outbox consumer acknowledgement tenant mismatch".to_string(),
             ));
         }
         if expected_payload.is_some_and(|expected| &event.payload != expected) {
@@ -699,6 +709,7 @@ mod tests {
                 &txn,
                 key,
                 envelope.id(),
+                envelope.tenant_id(),
                 envelope.event_type(),
                 &tampered,
             )
@@ -707,6 +718,22 @@ mod tests {
             "a matching UUID and event type must not acknowledge different payload bytes"
         );
         txn.rollback().await.expect("rollback mismatched ack");
+
+        let txn = db.begin().await.expect("begin mismatched tenant ack");
+        assert!(
+            OutboxConsumer::acknowledge_payload_in_transaction(
+                &txn,
+                key,
+                envelope.id(),
+                Uuid::new_v4(),
+                envelope.event_type(),
+                &serde_json::to_value(&envelope).expect("serialize exact envelope"),
+            )
+            .await
+            .is_err(),
+            "a source UUID and payload must not cross tenant boundaries"
+        );
+        txn.rollback().await.expect("rollback mismatched tenant ack");
 
         let txn = db.begin().await.expect("begin exact ack");
         OutboxConsumer::acknowledge_contract_envelope_in_transaction(

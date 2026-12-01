@@ -224,6 +224,7 @@ impl SocialGraphIndexProjector {
     async fn acknowledge_outbox_payload_in_transaction(
         transaction: &DatabaseTransaction,
         event_id: Uuid,
+        tenant_id: Uuid,
         event_type: &str,
         payload: &serde_json::Value,
     ) -> Result<(), SocialGraphIndexConsumerError> {
@@ -234,6 +235,7 @@ impl SocialGraphIndexProjector {
             transaction,
             SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
             event_id,
+            tenant_id,
             event_type,
             payload,
         )
@@ -274,6 +276,7 @@ impl SocialGraphIndexProjector {
     async fn acknowledge_outbox_payload(
         &self,
         event_id: Uuid,
+        tenant_id: Uuid,
         event_type: &str,
         payload: &serde_json::Value,
     ) -> Result<(), SocialGraphIndexConsumerError> {
@@ -288,6 +291,7 @@ impl SocialGraphIndexProjector {
         if let Err(error) = Self::acknowledge_outbox_payload_in_transaction(
             &transaction,
             event_id,
+            tenant_id,
             event_type,
             payload,
         )
@@ -452,9 +456,11 @@ impl SocialGraphIndexConsumer {
     ) -> Result<(), SocialGraphIndexConsumerError> {
         // Only schema-validation failures retain a candidate envelope. Its
         // exact payload is checked against sys_events before releasing retention.
-        if let Some((event_id, event_type, payload)) = consumed.candidate_envelope_identity() {
+        if let Some((event_id, tenant_id, event_type, payload)) =
+            consumed.candidate_envelope_identity()
+        {
             self.projector
-                .acknowledge_outbox_payload(event_id, event_type, payload)
+                .acknowledge_outbox_payload(event_id, tenant_id, event_type, payload)
                 .await?;
         }
         self.group

@@ -46,6 +46,7 @@ pub struct ConsumedContractDecodeFailure {
     raw_payload: Vec<u8>,
     kind: ContractDecodeFailureKind,
     candidate_event_id: Option<Uuid>,
+    candidate_tenant_id: Option<Uuid>,
     candidate_event_type: Option<String>,
     candidate_envelope_payload: Option<serde_json::Value>,
 }
@@ -72,6 +73,7 @@ impl ConsumedContractDecodeFailure {
             raw_payload,
             kind,
             candidate_event_id: None,
+            candidate_tenant_id: None,
             candidate_event_type: None,
             candidate_envelope_payload: None,
         };
@@ -117,13 +119,15 @@ impl ConsumedContractDecodeFailure {
 
     /// Attach the candidate identity and canonical JSON payload of an envelope
     /// that decoded successfully but failed registered-schema validation.
-    pub fn with_candidate_envelope_identity(
+    pub(crate) fn with_candidate_envelope_identity(
         mut self,
         event_id: Uuid,
+        tenant_id: Uuid,
         event_type: impl Into<String>,
         payload: serde_json::Value,
     ) -> Self {
         self.candidate_event_id = Some(event_id);
+        self.candidate_tenant_id = Some(tenant_id);
         self.candidate_event_type = Some(event_type.into());
         self.candidate_envelope_payload = Some(payload);
         self
@@ -133,9 +137,10 @@ impl ConsumedContractDecodeFailure {
     /// them against the canonical source before treating the delivery as terminal.
     pub fn candidate_envelope_identity(
         &self,
-    ) -> Option<(Uuid, &str, &serde_json::Value)> {
+    ) -> Option<(Uuid, Uuid, &str, &serde_json::Value)> {
         Some((
             self.candidate_event_id?,
+            self.candidate_tenant_id?,
             self.candidate_event_type.as_deref()?,
             self.candidate_envelope_payload.as_ref()?,
         ))
@@ -269,14 +274,16 @@ mod tests {
         let event_id = Uuid::from_u128(7);
         let event_type = "social_graph.relation.state_changed";
         let payload = serde_json::json!({"event_type": event_type, "id": event_id});
+        let tenant_id = Uuid::from_u128(8);
         let candidate = plain
             .clone()
-            .with_candidate_envelope_identity(event_id, event_type, payload.clone());
+            .with_candidate_envelope_identity(event_id, tenant_id, event_type, payload.clone());
 
-        let (stored_id, stored_type, stored_payload) = candidate
+        let (stored_id, stored_tenant_id, stored_type, stored_payload) = candidate
             .candidate_envelope_identity()
             .expect("schema failure retains candidate envelope");
         assert_eq!(stored_id, event_id);
+        assert_eq!(stored_tenant_id, tenant_id);
         assert_eq!(stored_type, event_type);
         assert_eq!(stored_payload, &payload);
         assert_eq!(candidate.delivery_id(), plain.delivery_id());

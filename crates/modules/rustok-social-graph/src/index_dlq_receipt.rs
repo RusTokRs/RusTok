@@ -359,7 +359,10 @@ impl SocialGraphIndexDlqReceiptStore {
         envelope: &ContractEventEnvelope,
         consumer_key: &str,
     ) -> Result<(), SocialGraphIndexDlqReceiptError> {
-        if envelope.id() != identity.event_id || envelope.tenant_id() != identity.tenant_id {
+        if envelope.id() != identity.event_id
+            || envelope.tenant_id() != identity.tenant_id
+            || identity.consumer_group != consumer_key
+        {
             return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
         }
         let backend = self.db.get_database_backend();
