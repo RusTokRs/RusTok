@@ -232,9 +232,10 @@ The harness and source guard are source-complete; no PostgreSQL run has been exe
    Profiles privacy remains on authoritative owner ports.
 8. Define decoded/raw receipt retention and reconciliation before deletion; retain
    cleanup CLI dry-run/live evidence, including the raw-deserialization Outbox hold.
-9. Define operator reconciliation or trusted startup backfill for pre-registration
-   broker backlog whose Outbox source rows were already pruned; live ACK must remain
-   fail-closed when the canonical source row is absent.
+9. Define operator reconciliation for pre-registration broker backlog whose Outbox
+   source rows were pruned without a terminal owner receipt; startup backfill now
+   covers applied Index inbox and published/acknowledged DLQ receipts, while cursor
+   retries may backfill only after verifying an exact terminal owner receipt.
 10. Review every other remote consumer that reads Outbox-published topics and decide
     whether it requires source retention; register and bridge only those that do.
 11. Retain receipt/event concurrency, replay-window, rollback, telemetry, storefront,
