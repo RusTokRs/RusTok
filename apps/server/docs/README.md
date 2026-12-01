@@ -2729,3 +2729,20 @@ rollback and cursor ABA without notification; execution is pending.
 ### Static intent physical change witness (2026-11-27)
 
 Migration `m20261127_000105_static_intent_authority_generation` installs a permanent per-tenant generation maintained transactionally by `tenant_modules` DML triggers. It complements, rather than changes, the lifecycle event cursor: INSERT/DELETE and changed enablement advance the witness; settings-only updates do not. SQLite additionally advances on override ID changes and rejects cross-tenant implicit REPLACE, including rowid conflicts. PostgreSQL forbids TRUNCATE of intent or witness history; both backends reject witness reset, deletion, identity replacement and overflow. Zero is the cutover baseline, not reconstructed history. No tenant FK removes witness history on deletion. RBAC uncached observations bracket policy evaluation with this owner-issued generation in addition to the lifecycle cursor and composition identity. A completed raw-DML ABA invalidates admitted scope and WebSocket leases, without event delivery. The witness is not a policy engine or event producer. DDL/privileged trigger bypass, database restore, composition raw-DML ABA and commit-time authorization fences remain distinct boundaries. Deployment must apply migrations before the new auth reader. Regression sources authored, not executed.
+
+### DLQ replay refusal versus persistence failure (source only)
+
+Under the tenant-scoped source lock, the HTTP replay helper explicitly checks
+for an unresolved dispatch attempt before its conditional FAILED-to-PENDING
+write. Only confirmed missing, stale-generation or ineligible source evidence
+is a terminal command refusal. The UPDATE retains its eligibility predicates;
+a zero or unexpected affected-row count after admission is a persistence
+failure, including a suppressed trigger write, and must not finalize a
+terminal error receipt. Roll back the source transaction, release the exact
+processing receipt for retry only after confirmed outer rollback, and return
+temporary unavailability. Reuse the same Idempotency-Key and generation for
+that retry. The original source, generation and audit remain unchanged until
+a successful atomic requeue/audit/receipt commit. Existing terminal refusals
+are not rewritten; no schema or public API change. SQLite receipt-path and
+PostgreSQL helper regression sources cover suppressed writes and true refusal;
+compilation and runtime verification remain pending.

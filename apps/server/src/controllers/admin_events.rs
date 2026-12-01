@@ -364,6 +364,19 @@ async fn requeue_failed_event(
             .await.map_err(Error::Database)?;
     }
 
+    // Classify a business refusal using locked source/history evidence,
+    // not the affected-row count of a write that a trigger may suppress.
+    // Canonical attempt mutations require the source lock.
+    if scoped()
+        .filter(Expr::cust("EXISTS (SELECT 1 FROM outbox_dispatch_attempts WHERE event_id = sys_events.id AND state = 'open')"))
+        .one(&txn).await.map_err(Error::Database)?.is_some()
+    {
+        txn.rollback().await.map_err(Error::Database)?;
+        return Err(Error::BadRequest(
+            "Only failed (DLQ) events without unresolved attempts can be replayed".to_string(),
+        ));
+    }
+
     // The generation column belongs only to replay admission, not ordinary
     // event writers. Update it in the same SQL statement as the state edge.
     let sql = match backend {
@@ -376,10 +389,11 @@ async fn requeue_failed_event(
     )).await.map_err(Error::Database)?;
 
     if result.rows_affected() != 1 {
+        // Eligibility was established under the source lock. A suppressed
+        // or otherwise unexpected write is a retryable persistence failure,
+        // never a terminal command refusal cached under the idempotency key.
         txn.rollback().await.map_err(Error::Database)?;
-        return Err(Error::BadRequest(
-            "Only failed (DLQ) events without unresolved attempts can be replayed".to_string(),
-        ));
+        return Err(Error::InternalServerError);
     }
 
     let mut expected = model;
@@ -464,7 +478,7 @@ mod tests {
     use std::sync::Arc;
     use uuid::Uuid;
 
-    use super::{requeue_failed_event, sys_event_tenant_sql};
+    use super::{Error, requeue_failed_event, sys_event_tenant_sql};
 
     async fn seed_failed_event(
         db: &DatabaseConnection,
@@ -590,7 +604,7 @@ mod tests {
     #[ignore = "requires a PostgreSQL connection via RUSTOK_MIGRATION_SMOKE_ADMIN_URL"]
     async fn postgres_dlq_scope_uses_independently_typed_binds_and_atomic_requeue() {
         use sea_orm::{
-            ColumnTrait, ConnectionTrait, PaginatorTrait, QueryFilter, TransactionTrait,
+            ColumnTrait, ConnectionTrait, PaginatorTrait, QueryFilter, Statement, TransactionTrait,
         };
 
         let url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")
@@ -671,6 +685,22 @@ mod tests {
         for id in &ids {
             assert!(requeue_failed_event(&txn, foreign, *id, 0).await.is_err());
         }
+        // A genuine unresolved attempt is a terminal validation refusal.
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO outbox_dispatch_attempts (event_id, state) VALUES ($1, 'open')",
+            [ids[0].into()],
+        )).await.unwrap();
+        assert!(matches!(requeue_failed_event(&txn, owner, ids[0], 0).await, Err(Error::BadRequest(_))));
+        txn.execute_unprepared("DELETE FROM outbox_dispatch_attempts").await.unwrap();
+        // Suppression is not proof of an ineligible event.
+        txn.execute_unprepared(
+            "CREATE FUNCTION pg_temp.suppress_requeue() RETURNS trigger LANGUAGE plpgsql AS $requeue$ BEGIN RETURN NULL; END $requeue$;
+             CREATE TRIGGER suppress_requeue BEFORE UPDATE ON sys_events
+             FOR EACH ROW EXECUTE FUNCTION pg_temp.suppress_requeue()"
+        ).await.unwrap();
+        assert!(matches!(requeue_failed_event(&txn, owner, ids[0], 0).await, Err(Error::InternalServerError)));
+        txn.execute_unprepared("DROP TRIGGER suppress_requeue ON sys_events").await.unwrap();
         for id in &ids[..3] {
             requeue_failed_event(&txn, owner, *id, 0)
                 .await
@@ -790,6 +820,52 @@ mod tests {
                 .status,
             SysEventStatus::Pending
         );
+    }
+
+    #[tokio::test]
+    async fn suppressed_requeue_is_retryable_and_does_not_poison_receipt() {
+        use sea_orm::{ConnectionTrait, Statement};
+        let db = Database::connect("sqlite::memory:").await.expect("connect sqlite");
+        SysEventsMigration.up(&SchemaManager::new(&db)).await.expect("create sys_events");
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let key = Uuid::new_v4();
+        let id = seed_failed_event(
+            &db, Some(tenant), "sample.failed", serde_json::json!({"tenant_id": tenant}),
+        ).await;
+        let before = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER suppress_requeue BEFORE UPDATE OF status ON sys_events
+             WHEN OLD.status = 'failed' AND NEW.status = 'pending'
+             BEGIN SELECT RAISE(IGNORE); END",
+        ).await.unwrap();
+        for _ in 0..2 {
+            let error = super::replay_with_receipt(&db, tenant, actor, None, id, key, 0).await.unwrap_err();
+            assert!(error.retryable, "suppressed write must not become a terminal refusal");
+            assert_eq!(error.code, "outbox.dlq_replay_unavailable");
+            assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap().as_ref(), Some(&before));
+            let generation = db.query_one_raw(Statement::from_string(
+                DbBackend::Sqlite, "SELECT replay_generation FROM sys_events",
+            )).await.unwrap().unwrap().try_get::<i64>("", "replay_generation").unwrap();
+            assert_eq!(generation, 0);
+            let audit = db.query_all_raw(Statement::from_string(
+                DbBackend::Sqlite, "SELECT * FROM outbox_dlq_replay_audit",
+            )).await.unwrap();
+            assert!(audit.is_empty());
+        }
+        db.execute_unprepared("DROP TRIGGER suppress_requeue").await.unwrap();
+        super::replay_with_receipt(&db, tenant, actor, None, id, key, 0).await.unwrap();
+        super::replay_with_receipt(&db, tenant, actor, None, id, key, 0).await.unwrap();
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap().status, SysEventStatus::Pending);
+        let generation = db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite, "SELECT replay_generation FROM sys_events",
+        )).await.unwrap().unwrap().try_get::<i64>("", "replay_generation").unwrap();
+        assert_eq!(generation, 1);
+        let audit = db.query_all_raw(Statement::from_string(
+            DbBackend::Sqlite, "SELECT * FROM outbox_dlq_replay_audit",
+        )).await.unwrap();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0].try_get::<i64>("", "replay_generation").unwrap(), 0);
     }
 
     #[tokio::test]

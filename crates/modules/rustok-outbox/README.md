@@ -994,3 +994,20 @@ or all unique-index waits. SQLite is unchanged. Drain writers before migration;
 rollback removes only these additive triggers. PostgreSQL regression source
 covers direct inserts, updates, deletes, retirement, source insertion rollback,
 reinstallation and successful retry; execution evidence remains pending.
+
+### DLQ replay refusal versus persistence failure (source only)
+
+Under the tenant-scoped source lock, the HTTP replay helper explicitly checks
+for an unresolved dispatch attempt before its conditional FAILED-to-PENDING
+write. Only confirmed missing, stale-generation or ineligible source evidence
+is a terminal command refusal. The UPDATE retains its eligibility predicates;
+a zero or unexpected affected-row count after admission is a persistence
+failure, including a suppressed trigger write, and must not finalize a
+terminal error receipt. Roll back the source transaction, release the exact
+processing receipt for retry only after confirmed outer rollback, and return
+temporary unavailability. Reuse the same Idempotency-Key and generation for
+that retry. The original source, generation and audit remain unchanged until
+a successful atomic requeue/audit/receipt commit. Existing terminal refusals
+are not rewritten; no schema or public API change. SQLite receipt-path and
+PostgreSQL helper regression sources cover suppressed writes and true refusal;
+compilation and runtime verification remain pending.
