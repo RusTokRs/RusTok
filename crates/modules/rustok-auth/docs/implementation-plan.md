@@ -817,8 +817,17 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   and session are fenced in that order; the original deadline is rechecked
   after the transactional event. Unchanged/omitted names produce no profile
   update or event. Source regressions authored, unrun; PostgreSQL contention
-  and mounted transport evidence remain pending. Password and other
-  self-service mutation boundaries require separate review.
+  and mounted transport evidence remain pending.
+
+- Password change now shares the same typed direct authority and locked
+  session deadline checks as profile updates. Hashing stays outside domain
+  locks, durable clock admission precedes tenant -> user -> session, and
+  the locked hash/recovery revision must match the admitted state. The final
+  deadline check covers password replacement and all existing transactional
+  revocation, challenge deletion and outbox effects. Source regressions cover
+  an expired access deadline, status ABA, inactive tenant and successful
+  replacement preserving the proving session. Compilation/runtime unrun;
+  mounted transport and PostgreSQL contention evidence remain pending.
 
 - Direct-session tenant admission error parity: the host lifecycle adapter
   now handles the tenant-inactive service error exhaustively and preserves

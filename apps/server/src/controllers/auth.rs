@@ -979,6 +979,7 @@ async fn change_password(
     Json(params): Json<ChangePasswordParams>,
 ) -> Result<Response> {
     tracing::debug!(user_id = %current.user.id, "auth::change_password entry");
+    let authority = direct_self_service_authority(&current, tenant.id)?;
     let runtime_ctx = ctx.runtime_ctx();
     let config = ctx
         .auth_config()
@@ -988,7 +989,7 @@ async fn change_password(
         runtime_ctx,
         tenant.id,
         current.user.id,
-        current.session_id,
+        authority,
         &params.current_password,
         &params.new_password,
         config.min_password_length,
@@ -997,6 +998,23 @@ async fn change_password(
     .map_err(|e: AuthLifecycleError| Error::from(e))?;
 
     Ok(json_response(GenericStatusResponse { status: "ok" }))
+}
+
+/// Bind self-service commands to the direct credential admitted by the extractor.
+fn direct_self_service_authority(
+    current: &CurrentUser,
+    tenant_id: uuid::Uuid,
+) -> Result<rustok_auth::CredentialAuthority> {
+    if current.principal_kind != rustok_api::AuthPrincipalKind::DirectUser
+        || current.user.tenant_id != tenant_id
+    {
+        return Err(Error::from(AuthLifecycleError::InvalidCredentials));
+    }
+    Ok(rustok_auth::CredentialAuthority::DirectSession {
+        session_id: current.session_id,
+        expires_at: current.access_token_expires_at,
+        recovery_revision: current.user.recovery_revision,
+    })
 }
 
 #[utoipa::path(post, path = "/api/auth/profile", tag = "auth", security(("bearer_auth" = [])), request_body = UpdateProfileParams,
@@ -1008,16 +1026,7 @@ async fn update_profile(
     Json(params): Json<UpdateProfileParams>,
 ) -> Result<Response> {
     tracing::debug!(user_id = %current.user.id, "auth::update_profile entry");
-    if current.principal_kind != rustok_api::AuthPrincipalKind::DirectUser
-        || current.user.tenant_id != tenant.id
-    {
-        return Err(Error::from(AuthLifecycleError::InvalidCredentials));
-    }
-    let authority = rustok_auth::CredentialAuthority::DirectSession {
-        session_id: current.session_id,
-        expires_at: current.access_token_expires_at,
-        recovery_revision: current.user.recovery_revision,
-    };
+    let authority = direct_self_service_authority(&current, tenant.id)?;
     let runtime_ctx = ctx.runtime_ctx();
     let user = AuthLifecycleService::update_profile_runtime(
         runtime_ctx,

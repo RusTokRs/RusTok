@@ -659,18 +659,9 @@ impl AuthLifecycleService {
         if user.recovery_revision != recovery_revision {
             return Err(AuthLifecycleError::InvalidCredentials);
         }
-        let session = Self::find_current_session_for_password_change_in_tx(
-            &tx, tenant_id, user_id, session_id,
-        )
-        .await?
-        .ok_or(AuthLifecycleError::SessionExpired)?;
-        let now = rustok_auth::application_clock::verified_now(&tx).await?;
-        if now >= expires_at
-            || !session.is_active_at(now)
-            || session.effective_expires_at() < expires_at
-        {
-            return Err(AuthLifecycleError::SessionExpired);
-        }
+        let (session, _) = Self::lock_admitted_direct_session_in_tx(
+            &tx, tenant_id, user_id, session_id, expires_at,
+        ).await?;
 
         // Omitted and unchanged names do not produce a profile update or event.
         // A blank supplied name still explicitly clears the stored value.
@@ -694,9 +685,7 @@ impl AuthLifecycleService {
         // Include time spent persisting the profile and transactional event
         // in the original credential's exclusive admission deadline.
         let final_now = rustok_auth::application_clock::verified_now(&tx).await?;
-        if final_now >= expires_at || !session.is_active_at(final_now) {
-            return Err(AuthLifecycleError::SessionExpired);
-        }
+        Self::ensure_admitted_session_live_at(&session, expires_at, final_now)?;
         tx.commit().await.map_err(AuthLifecycleError::from)?;
         Ok(updated)
     }
@@ -1530,7 +1519,7 @@ impl AuthLifecycleService {
         ctx: &ServerRuntimeContext,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
-        current_session_id: uuid::Uuid,
+        authority: CredentialAuthority,
         current_password: &str,
         new_password: &str,
         min_password_length: usize,
@@ -1539,7 +1528,7 @@ impl AuthLifecycleService {
             ctx,
             tenant_id,
             user_id,
-            current_session_id,
+            authority,
             current_password,
             new_password,
             min_password_length,
@@ -1614,18 +1603,64 @@ impl AuthLifecycleService {
         Ok(session.filter(|session| session.is_active_at(validated_now)))
     }
 
+    /// Revalidate the original access ceiling, not just the sliding refresh
+    /// lifetime. The caller must already hold the tenant and user fences.
+    async fn lock_admitted_direct_session_in_tx(
+        txn: &DatabaseTransaction,
+        tenant_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        session_id: uuid::Uuid,
+        expires_at: chrono::DateTime<Utc>,
+    ) -> Result<(sessions::Model, chrono::DateTime<Utc>), AuthLifecycleError> {
+        let session = Self::find_current_session_for_password_change_in_tx(
+            txn, tenant_id, user_id, session_id,
+        )
+        .await?
+        .ok_or(AuthLifecycleError::SessionExpired)?;
+        let now = rustok_auth::application_clock::verified_now(txn).await?;
+        Self::ensure_admitted_session_live_at(&session, expires_at, now)?;
+        Ok((session, now))
+    }
+
+    fn ensure_admitted_session_live_at(
+        session: &sessions::Model,
+        expires_at: chrono::DateTime<Utc>,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<(), AuthLifecycleError> {
+        if now >= expires_at
+            || !session.is_active_at(now)
+            || session.effective_expires_at() < expires_at
+        {
+            return Err(AuthLifecycleError::SessionExpired);
+        }
+        Ok(())
+    }
+
     async fn change_password_db(
         ctx: &ServerRuntimeContext,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
-        current_session_id: uuid::Uuid,
+        authority: CredentialAuthority,
         current_password: &str,
         new_password: &str,
         min_password_length: usize,
     ) -> std::result::Result<(), AuthLifecycleError> {
+        let CredentialAuthority::DirectSession {
+            session_id: current_session_id,
+            expires_at,
+            recovery_revision,
+        } = authority else {
+            return Err(AuthLifecycleError::InvalidCredentials);
+        };
+        if current_session_id.is_nil() || recovery_revision < 0 {
+            return Err(AuthLifecycleError::InvalidCredentials);
+        }
         let db = ctx.db();
         validate_password_policy(new_password, min_password_length)
             .map_err(AuthLifecycleError::from)?;
+        if rustok_auth::application_clock::verified_now(db).await? >= expires_at {
+            return Err(AuthLifecycleError::SessionExpired);
+        }
 
         let initial_user = users::Entity::find_by_id(user_id)
             .filter(users::Column::TenantId.eq(tenant_id))
@@ -1634,6 +1669,12 @@ impl AuthLifecycleService {
             .map_err(AuthLifecycleError::from)?
             .ok_or(AuthLifecycleError::InvalidCredentials)?;
 
+        if !initial_user.is_active() {
+            return Err(AuthLifecycleError::UserInactive);
+        }
+        if initial_user.recovery_revision != recovery_revision {
+            return Err(AuthLifecycleError::InvalidCredentials);
+        }
         if !verify_password_async(
             current_password.to_string(),
             initial_user.password_hash.clone(),
@@ -1648,31 +1689,31 @@ impl AuthLifecycleService {
             .await
             .map_err(AuthLifecycleError::from)?;
 
+        // Password verification and hashing deliberately precede domain locks.
+        // Persist clock admission after that work, before acquiring the tenant.
+        if rustok_auth::application_clock::admit_now(db).await? >= expires_at {
+            return Err(AuthLifecycleError::SessionExpired);
+        }
         let txn = db.begin().await.map_err(AuthLifecycleError::from)?;
+        if !crate::services::auth_invite::lock_active_auth_tenant(&txn, tenant_id).await? {
+            return Err(AuthLifecycleError::TenantInactive);
+        }
         let user = Self::find_user_for_update_in_tx(&txn, tenant_id, user_id)
             .await?
             .ok_or(AuthLifecycleError::InvalidCredentials)?;
 
-        if user.password_hash != initial_user.password_hash {
+        if user.password_hash != initial_user.password_hash
+            || user.recovery_revision != recovery_revision
+        {
             return Err(AuthLifecycleError::InvalidCredentials);
         }
         if !user.is_active() {
             return Err(AuthLifecycleError::UserInactive);
         }
 
-        let session = Self::find_current_session_for_password_change_in_tx(
-            &txn,
-            tenant_id,
-            user_id,
-            current_session_id,
-        )
-        .await?
-        .ok_or(AuthLifecycleError::SessionExpired)?;
-
-        let now = rustok_auth::application_clock::verified_now(&txn).await?;
-        if !session.is_active_at(now) {
-            return Err(AuthLifecycleError::SessionExpired);
-        }
+        let (session, now) = Self::lock_admitted_direct_session_in_tx(
+            &txn, tenant_id, user_id, current_session_id, expires_at,
+        ).await?;
         let mut user_active: users::ActiveModel = user.into();
         user_active.set_replacement_password(new_password_hash, now);
         user_active
@@ -1708,9 +1749,9 @@ impl AuthLifecycleService {
         )
         .await?;
         let final_now = rustok_auth::application_clock::verified_now(&txn).await?;
-        if !session.is_active_at(final_now) {
-            return Err(AuthLifecycleError::SessionExpired);
-        }
+        // The password replacement itself advances recovery_revision; do not
+        // reject our own write by comparing that successor to the old revision.
+        Self::ensure_admitted_session_live_at(&session, expires_at, final_now)?;
         txn.commit().await.map_err(AuthLifecycleError::from)?;
         AUTH_CHANGE_PASSWORD_SESSIONS_REVOKED_TOTAL.fetch_add(revoked_sessions, Ordering::Relaxed);
 
@@ -3724,7 +3765,11 @@ mod tests {
             &ServerRuntimeContext::new(db.clone(), Default::default()),
             tenant.id,
             user.id,
-            session.id,
+            rustok_auth::CredentialAuthority::DirectSession {
+                session_id: session.id,
+                expires_at: Utc::now() + Duration::minutes(5),
+                recovery_revision: user.recovery_revision,
+            },
             "OldPassword123!",
             "NewPassword123!",
             8,
@@ -3782,7 +3827,11 @@ mod tests {
             &ServerRuntimeContext::new(db.clone(), Default::default()),
             tenant.id,
             user.id,
-            session.id,
+            rustok_auth::CredentialAuthority::DirectSession {
+                session_id: session.id,
+                expires_at: Utc::now() + Duration::minutes(5),
+                recovery_revision: user.recovery_revision,
+            },
             "OldPassword123!",
             "NewPassword123!",
             rustok_auth::MIN_PASSWORD_LENGTH_FLOOR_CHARS,
@@ -3790,6 +3839,89 @@ mod tests {
         .await;
 
         assert!(matches!(result, Err(AuthLifecycleError::SessionExpired)));
+    }
+
+    #[tokio::test]
+    async fn change_password_requires_original_access_authority_and_active_tenant() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Password authority", "password-authority")
+            .insert(&db).await.expect("tenant");
+        let old_hash = hash_password("OldPassword123!").expect("hash");
+        let user = users::ActiveModel::new(tenant.id, "password-authority@example.com", &old_hash)
+            .insert(&db).await.expect("user");
+        let authority = profile_authority(&db, &user).await;
+        let rustok_auth::CredentialAuthority::DirectSession {
+            session_id, expires_at, recovery_revision,
+        } = authority.clone() else { panic!("direct session fixture") };
+        let other = sessions::ActiveModel::new(
+            tenant.id, user.id, hash_refresh_token("other-password-session"),
+            Utc::now() + Duration::hours(1), None, None,
+        ).insert(&db).await.expect("other session");
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+
+        let expired = AuthLifecycleService::change_password_db(
+            &ctx, tenant.id, user.id,
+            rustok_auth::CredentialAuthority::DirectSession {
+                session_id, expires_at: Utc::now() - Duration::seconds(1), recovery_revision,
+            },
+            "OldPassword123!", "NewPassword123!", 8,
+        ).await;
+        assert!(matches!(expired, Err(AuthLifecycleError::SessionExpired)));
+
+        // A status ABA changes the DB-owned revision without changing the
+        // password hash. The originally admitted request must still fail.
+        let mut inactive: users::ActiveModel = user.clone().into();
+        inactive.status = Set(UserStatus::Inactive);
+        let inactive = inactive.update(&db).await.expect("deactivate");
+        let mut active: users::ActiveModel = inactive.into();
+        active.status = Set(UserStatus::Active);
+        active.update(&db).await.expect("reactivate");
+        let current = users::Entity::find_by_id(user.id)
+            .one(&db).await.expect("read user").expect("user");
+        assert!(current.recovery_revision > recovery_revision);
+        assert_eq!(current.password_hash, old_hash);
+        let stale = AuthLifecycleService::change_password_db(
+            &ctx, tenant.id, user.id, authority,
+            "OldPassword123!", "NewPassword123!", 8,
+        ).await;
+        assert!(matches!(stale, Err(AuthLifecycleError::InvalidCredentials)));
+
+        let fresh = rustok_auth::CredentialAuthority::DirectSession {
+            session_id, expires_at, recovery_revision: current.recovery_revision,
+        };
+        let mut inactive_tenant: tenants::ActiveModel = tenant.clone().into();
+        inactive_tenant.is_active = Set(false);
+        inactive_tenant.update(&db).await.expect("deactivate tenant");
+        let denied = AuthLifecycleService::change_password_db(
+            &ctx, tenant.id, user.id, fresh.clone(),
+            "OldPassword123!", "NewPassword123!", 8,
+        ).await;
+        assert!(matches!(denied, Err(AuthLifecycleError::TenantInactive)));
+        let unchanged = users::Entity::find_by_id(user.id)
+            .one(&db).await.expect("read user").expect("user");
+        assert_eq!(unchanged.password_hash, old_hash);
+        assert_eq!(unchanged.recovery_revision, current.recovery_revision);
+        let still_live = sessions::Entity::find_by_id(other.id)
+            .one(&db).await.expect("read other session").expect("other session");
+        assert!(still_live.revoked_at.is_none());
+
+        let mut active_tenant: tenants::ActiveModel = tenant.into();
+        active_tenant.is_active = Set(true);
+        active_tenant.update(&db).await.expect("reactivate tenant");
+        AuthLifecycleService::change_password_db(
+            &ctx, unchanged.tenant_id, user.id, fresh,
+            "OldPassword123!", "NewPassword123!", 8,
+        ).await.expect("valid authority can change password");
+        let changed = users::Entity::find_by_id(user.id)
+            .one(&db).await.expect("read changed user").expect("user");
+        assert_ne!(changed.password_hash, old_hash);
+        assert!(changed.recovery_revision > current.recovery_revision);
+        let other = sessions::Entity::find_by_id(other.id)
+            .one(&db).await.expect("read other session").expect("other session");
+        assert!(other.revoked_at.is_some());
+        let proving = sessions::Entity::find_by_id(session_id)
+            .one(&db).await.expect("read proving session").expect("proving session");
+        assert!(proving.is_active_at(Utc::now()));
     }
 
     #[tokio::test]

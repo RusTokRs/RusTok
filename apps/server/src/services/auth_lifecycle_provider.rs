@@ -151,6 +151,25 @@ impl ServerAuthLifecycleProvider {
         Self::require_session_id(context)
     }
 
+    fn require_direct_authority(
+        context: &AuthLifecycleContext,
+    ) -> Result<(uuid::Uuid, rustok_auth::CredentialAuthority), AuthLifecycleMutationError> {
+        let user_id = Self::require_direct_user_id(context)?;
+        let session_id = Self::require_direct_session_id(context)?;
+        let authority = crate::services::rbac_request_scope::credential_for(
+            &context.tenant_id, &user_id,
+        )
+        .flatten()
+        .and_then(|evidence| evidence.typed())
+        .filter(|authority| matches!(
+            authority,
+            rustok_auth::CredentialAuthority::DirectSession { session_id: admitted, .. }
+                if *admitted == session_id
+        ))
+        .ok_or(AuthLifecycleMutationError::Unauthorized)?;
+        Ok((user_id, authority))
+    }
+
     fn require_user_id(
         context: &AuthLifecycleContext,
     ) -> Result<uuid::Uuid, AuthLifecycleMutationError> {
@@ -323,19 +342,7 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         context: &AuthLifecycleContext,
         name: Option<String>,
     ) -> Result<AuthUserRecord, AuthLifecycleMutationError> {
-        let user_id = Self::require_direct_user_id(context)?;
-        let session_id = Self::require_direct_session_id(context)?;
-        let authority = crate::services::rbac_request_scope::credential_for(
-            &context.tenant_id, &user_id,
-        )
-        .flatten()
-        .and_then(|evidence| evidence.typed())
-        .filter(|authority| matches!(
-            authority,
-            rustok_auth::CredentialAuthority::DirectSession { session_id: admitted, .. }
-                if *admitted == session_id
-        ))
-        .ok_or(AuthLifecycleMutationError::Unauthorized)?;
+        let (user_id, authority) = Self::require_direct_authority(context)?;
         let updated = AuthLifecycleService::update_profile_runtime(
             &self.runtime_ctx,
             context.tenant_id,
@@ -416,11 +423,12 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         current_password: String,
         new_password: String,
     ) -> Result<(), AuthLifecycleMutationError> {
+        let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::change_password_runtime(
             &self.runtime_ctx,
             context.tenant_id,
-            Self::require_direct_user_id(context)?,
-            Self::require_direct_session_id(context)?,
+            user_id,
+            authority,
             &current_password,
             &new_password,
             self.auth_config.min_password_length,
@@ -560,6 +568,11 @@ mod tests {
         let direct = context(Some(AuthPrincipalKind::DirectUser));
         assert!(ServerAuthLifecycleProvider::require_direct_user_id(&direct).is_ok());
         assert!(ServerAuthLifecycleProvider::require_direct_session_id(&direct).is_ok());
+        // A principal label and two UUIDs are not admitted credential evidence.
+        assert!(matches!(
+            ServerAuthLifecycleProvider::require_direct_authority(&direct),
+            Err(AuthLifecycleMutationError::Unauthorized)
+        ));
 
         for kind in [
             None,

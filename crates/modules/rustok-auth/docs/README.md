@@ -745,8 +745,15 @@ from the exact authenticated request scope. The profile transaction fences
 active tenant, user and current session in that order, rejects stale or
 expired evidence, and rechecks the deadline after the transactional event.
 Omitted and unchanged names cause no profile update or event; a supplied
-blank name clears the name. This is a profile effect fence, not global
-cancellation of admitted requests. Source regressions are authored, unrun.
+blank name clears the name. Password changes share that same direct-session binding and deadline check.
+Password verification/hashing occurs before the independently persisted clock
+admission and tenant -> user -> session locks. The locked hash and original
+recovery revision must both still match. The original access ceiling is
+checked after password replacement, revocation of other sessions and delegated
+OAuth credentials/codes, mailbox challenge deletion and outbox persistence;
+the password write itself advances the revision and preserves the proving
+session. This is a self-service effect fence, not global cancellation of
+admitted requests. Source regressions are authored, unrun.
 
 Direct registration, login and refresh preserve final tenant-admission denial
 across transports: REST returns not found; the lifecycle port returns
