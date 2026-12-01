@@ -35,6 +35,9 @@ use crate::extractors::auth::{
 };
 use crate::graphql::AppSchema;
 use crate::graphql::persisted::is_cataloged_admin_hash;
+use crate::middleware::rate_limit::{
+    RateLimitCheckError, RateLimiter, SharedApiRateLimiter, rate_limit_ip_key,
+};
 use crate::middleware::tenant;
 use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
@@ -60,6 +63,8 @@ const WS_CLOSE_INVALID_OPERATION: u16 = 4400;
 const WS_DUPLICATE_OPERATION_REASON: &str = "Subscriber for this operation id already exists";
 const WS_TOO_MANY_OPERATIONS_REASON: &str = "Too many active GraphQL operations";
 const WS_INVALID_OPERATION_REASON: &str = "Invalid GraphQL operation id";
+const WS_RATE_LIMIT_REASON: &str = "GraphQL operation rate limit exceeded";
+const WS_RATE_LIMIT_UNAVAILABLE_REASON: &str = "GraphQL operation rate limiter unavailable";
 
 /// Normalize canonical RBAC implications for GraphQL policies that inspect an
 /// immutable permission vector directly.
@@ -317,6 +322,17 @@ async fn graphql_ws_handler(
     let headers = request.headers().clone();
     let query = request.uri().query().map(str::to_owned);
     let peer_ip = crate::common::peer_ip_from_extensions(request.extensions());
+    // Resolve the limiter before issuing 101. An enabled ingress policy must
+    // not silently disappear because runtime composition omitted its handle.
+    let rate_limiter = runtime_ctx.shared_get::<SharedApiRateLimiter>().map(|shared| shared.0);
+    if runtime_ctx.settings().rate_limit.enabled && rate_limiter.is_none() {
+        rustok_telemetry::metrics::record_rate_limit_backend_unavailable("api");
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let operation_budget = WsOperationBudget {
+        limiter: rate_limiter,
+        key: rate_limit_ip_key(&headers, peer_ip, &runtime_ctx.settings().runtime.request_trust),
+    };
 
     let shutdown = crate::services::stop_handle::HttpShutdown::ensure(&runtime_ctx);
     let Some(admission) = shutdown.admit_websocket() else {
@@ -335,6 +351,7 @@ async fn graphql_ws_handler(
             headers,
             query,
             peer_ip,
+            operation_budget,
         )
         .await;
     })
@@ -350,6 +367,7 @@ async fn handle_graphql_ws(
     headers: HeaderMap,
     query: Option<String>,
     peer_ip: Option<IpAddr>,
+    operation_budget: WsOperationBudget,
 ) {
     let shutdown = crate::services::stop_handle::HttpShutdown::ensure(&runtime_ctx);
     let (mut sink, mut source) = socket.split();
@@ -360,6 +378,7 @@ async fn handle_graphql_ws(
     let operations = Arc::new(std::sync::Mutex::new(WsOperationTracker::default()));
     let (close_tx, mut close_rx) = tokio::sync::mpsc::channel::<WsCloseReason>(1);
     let _close_tx_keepalive = close_tx.clone();
+    let budget_close_tx = close_tx.clone();
 
     let schema_for_stream = schema.as_ref().clone();
     let runtime_ctx_for_init = runtime_ctx.clone();
@@ -408,6 +427,13 @@ async fn handle_graphql_ws(
                 Err(_) => break,
             };
 
+            // Charge each attempted operation before it reaches the
+            // protocol engine or the bounded admission queue. Reconnecting,
+            // changing operation IDs or cancelling cannot refund a charge.
+            if let Err(reason) = operation_budget.admit(&text).await {
+                let _ = budget_close_tx.try_send(reason);
+                break;
+            }
             if incoming_tx.send(text).await.is_err() {
                 break;
             }
@@ -661,6 +687,47 @@ where
 struct WsCloseReason {
     code: u16,
     message: &'static str,
+}
+
+/// The upgrade spends the Auth IP budget; subsequent operation starts
+/// spend the shared API IP-only budget. Do not partition the connection
+/// budget by selectors or credentials embedded in protocol messages.
+struct WsOperationBudget {
+    limiter: Option<Arc<RateLimiter>>,
+    key: String,
+}
+
+impl WsOperationBudget {
+    async fn admit(&self, text: &str) -> Result<(), WsCloseReason> {
+        let Some(limiter) = self.limiter.as_ref() else { return Ok(()) };
+        if !limiter.enabled() {
+            return Ok(());
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+            // The protocol engine owns malformed-message handling.
+            return Ok(());
+        };
+        if !matches!(value.get("type").and_then(serde_json::Value::as_str), Some("start" | "subscribe")) {
+            return Ok(());
+        }
+        match limiter.check_rate_limit(&self.key).await {
+            Ok(_) => Ok(()),
+            Err(RateLimitCheckError::Exceeded(_)) => {
+                rustok_telemetry::metrics::record_rate_limit_exceeded(limiter.namespace());
+                Err(WsCloseReason {
+                    code: WS_CLOSE_TOO_MANY_OPERATIONS,
+                    message: WS_RATE_LIMIT_REASON,
+                })
+            }
+            Err(RateLimitCheckError::BackendUnavailable(_)) => {
+                rustok_telemetry::metrics::record_rate_limit_backend_unavailable(limiter.namespace());
+                Err(WsCloseReason {
+                    code: 1011,
+                    message: WS_RATE_LIMIT_UNAVAILABLE_REASON,
+                })
+            }
+        }
+    }
 }
 
 /// Admits operations only as the protocol engine consumes the bounded input
@@ -1236,6 +1303,45 @@ mod tests {
         db.execute_unprepared("DELETE FROM channel_resolution_invalidation_state")
             .await.unwrap();
         assert!(super::require_ws_channel_generation(&db, 9, budget).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn websocket_operations_share_ip_budget_across_connections_and_protocols() {
+        use crate::middleware::rate_limit::{RateLimitConfig, RateLimiter};
+        use std::sync::Arc;
+        let limiter = Arc::new(RateLimiter::new_with_namespace(RateLimitConfig::new(3, 60), "api"));
+        let key = "ip:192.0.2.1".to_string();
+        let first = super::WsOperationBudget { limiter: Some(limiter.clone()), key: key.clone() };
+        let second = super::WsOperationBudget { limiter: Some(limiter.clone()), key: key.clone() };
+
+        // One ordinary IP-only HTTP API request consumes the same counter.
+        limiter.check_rate_limit(&key).await.unwrap();
+        first.admit(r#"{"type":"subscribe","id":"a"}"#).await.unwrap();
+        first.admit(r#"{"type":"complete","id":"a"}"#).await.unwrap();
+        second.admit(r#"{"type":"start","id":"b"}"#).await.unwrap();
+        let denied = second.admit(r#"{"type":"subscribe","id":"c"}"#).await.unwrap_err();
+        assert_eq!(denied.code, super::WS_CLOSE_TOO_MANY_OPERATIONS);
+        assert_eq!(denied.message, super::WS_RATE_LIMIT_REASON);
+        first.admit(r#"{"type":"stop","id":"b"}"#).await.unwrap();
+        first.admit(r#"{"type":"ping"}"#).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn websocket_operation_budget_ignores_spoofed_identity_and_honors_disabled_policy() {
+        use crate::middleware::rate_limit::{RateLimitConfig, RateLimiter, rate_limit_ip_key};
+        use std::sync::Arc;
+        let mut headers = HeaderMap::new();
+        headers.insert("x-rustok-trusted-client-ip", "203.0.113.1".parse().unwrap());
+        headers.insert("x-forwarded-for", "203.0.113.2".parse().unwrap());
+        let key = rate_limit_ip_key(&headers, Some("192.0.2.1".parse().unwrap()), &Default::default());
+        assert_eq!(key, "ip:192.0.2.1");
+        let budget = super::WsOperationBudget {
+            limiter: Some(Arc::new(RateLimiter::new_with_namespace(RateLimitConfig::disabled(), "api"))),
+            key,
+        };
+        for _ in 0..4 {
+            budget.admit(r#"{"type":"start","id":"a"}"#).await.unwrap();
+        }
     }
 
     #[test]

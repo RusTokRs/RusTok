@@ -120,7 +120,7 @@ selector. See [FBA scope](../backend/module-backend-architecture.md#fba-contract
 | :--- | :--- | :--- | :--- |
 | `settings.rustok.rate_limit.enabled` | `RATE_LIMIT_ENABLED` | `true` | Global toggle for ingress rate limiting. |
 | `settings.rustok.rate_limit.backend` | `RATE_LIMIT_BACKEND` | `memory` | Rate limit storage backend: `memory` (in-process) or `redis`. |
-| `settings.rustok.rate_limit.requests_per_minute` | — | `60` | General API request quota per tenant/IP window. |
+| `settings.rustok.rate_limit.requests_per_minute` | — | `60` | General API request quota per IP (optionally verified tenant/app) window; GraphQL WebSocket operation starts share its IP-only bucket. |
 | `settings.rustok.rate_limit.burst` | — | `10` | Allowable burst capacity for standard requests. |
 | `settings.rustok.rate_limit.auth_requests_per_minute` | — | `20` | Shared IP-only quota for REST and GraphQL credential operations (including password change and logout), verification, reset, invite, and GraphQL WebSocket authentication endpoints. Trusted bearer dimensions do not partition this budget. |
 | `settings.rustok.rate_limit.oauth_requests_per_minute` | — | `30` | Quota for OAuth token, authorization, consent, revocation, and browser-session flows. |

@@ -1,5 +1,22 @@
 # Documentation: `apps/server`
 
+## GraphQL WebSocket operation rate limiting
+
+The upgrade retains its existing shared Auth IP-only quota. Before a
+`start` or `subscribe` message enters the protocol queue, the inbound
+forwarder charges the runtime's shared API limiter using the same canonical
+IP-only key as HTTP. A reconnect, tenant/channel selector or operation ID
+does not reset that counter. HTTP's optional verified tenant/app dimensions
+remain unchanged; WebSocket operation admission deliberately uses the
+unpartitioned IP bucket, also used by IP-only HTTP requests. Disabled rate
+limiting stays disabled; missing API limiter with enabled policy rejects
+upgrade. Exceeded quota closes with 4429 and backend failure with 1011;
+neither reaches the engine. Stop/complete and ping/pong do not spend this
+operation-start quota. This is operation admission, not a subscription
+event/output quota or distributed authorization fence. Memory storage is
+process-local and Redis remains the configured cross-replica backend.
+Focused regression sources are unrun.
+
 ## Durable GraphQL WebSocket channel snapshot
 
 Connection initialization resolves Channel directly through its owner between

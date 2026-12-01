@@ -650,13 +650,23 @@ fn extract_client_id_for_request(
     request: &Request,
     request_trust: &RequestTrustSettings,
 ) -> String {
-    extract_effective_client_ip(
+    rate_limit_ip_key(
         headers,
         peer_ip_from_extensions(request.extensions()),
         request_trust,
     )
-    .map(|ip| format!("ip:{ip}"))
-    .unwrap_or_else(|| "ip:unknown".to_string())
+}
+
+/// Canonical IP-only budget key for HTTP and deferred transports. Never
+/// consume a client-provided internal header or an untrusted forwarding hop.
+pub(crate) fn rate_limit_ip_key(
+    headers: &HeaderMap,
+    peer_ip: Option<IpAddr>,
+    request_trust: &RequestTrustSettings,
+) -> String {
+    extract_effective_client_ip(headers, peer_ip, request_trust)
+        .map(|ip| format!("ip:{ip}"))
+        .unwrap_or_else(|| "ip:unknown".to_string())
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
