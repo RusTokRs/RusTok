@@ -344,7 +344,8 @@ The native adapter uses `HostRuntimeContext` and trusted request extractors.
 The GraphQL adapter uses the same operation documents as other headless clients.
 The Next Admin package uses the host GraphQL client, Fluent catalogs and
 `DataTableShell`. The scaffold installs both host bindings for `--ui admin`
-and declares `admin_only`. Profiles with a draft storefront use `future_ui`.
+and declares `admin_only`. The persisted dual profile declares `dual_surface`
+and adds mounted public pages. Identity-only draft packages use `future_ui`.
 The generated source places the Leptos route dispatcher, record workspace
 and table binding in separate files. The manifest and the relevant source
 files include commented examples for adding a sidebar page, a display column

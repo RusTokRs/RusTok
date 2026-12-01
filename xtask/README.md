@@ -69,11 +69,11 @@ review, remaining production blockers, owners and ordered acceptance gates.
 `cargo xtask scaffold <slug>` (or `cargo xtask module new <slug>`) **improves the existing native module scaffolding**. The default creates a draft native runtime identity, not a production-ready FBA/FFA implementation. The target contract is in [Backend Module Implementation Guide](../docs/backend/module-backend-implementation.md#scaffold-profiles-and-generation-contract).
 
 The command:
-- By default creates a **headless, no-DB native runtime identity**. Select the localized record contract with `--with-db --entity <name>`. `--ui admin|storefront|dual` selects module-owned UI packages. `--ui admin` together with an explicit `--admin-resource` mounts the persisted record workspace in both admin hosts. Profiles with draft surfaces use `future_ui`. Use `--dry-run` to preview without writing.
+- By default creates a **headless, no-DB native runtime identity**. Select the localized record contract with `--with-db --entity <name>`. `--ui admin|storefront|dual` selects module-owned surfaces in both frameworks. Admin needs an explicit `--admin-resource`. Identity-only UI drafts use `future_ui`. Use `--dry-run` to preview without writing.
 - Accepts `--profile native` (default); `--profile support` and `--profile wasi` fail explicitly because support crates and standalone Component Model guests have different owners and templates.
 - Rejects unknown or repeated CLI options, missing option values and conflicting `--title`/`--name` aliases before writing anything. Free-form title, description and category metadata must be single-line text without control characters or Markdown table `|` delimiters, since the generator publishes them in module documentation and the central registry.
 - Generates the baseline backend facade, runtime registration, and contract tests. The localized record additionally ships tenant-scoped migrations, locale-aware reads and revision-checked writes, and a migrated integration fixture.
-- The `admin/` and `storefront/` templates contain `core/mod.rs`, `model.rs`, a dual-path `transport/` facade, the `ui/leptos/mod.rs` render adapter, a thin `lib.rs`, i18n bundles, contract docs and tests. Both transport adapters report an unavailable owner contract until they are bound to real operations. Next.js packages are owned by their hosts.
+- The `admin/` and `storefront/` templates contain `core/mod.rs`, `model.rs`, a dual-path `transport/` facade, the `ui/leptos/mod.rs` render adapter, a thin `lib.rs`, i18n bundles, contract docs and tests. Identity-only draft adapters report an unavailable owner contract. Persisted profiles supply live operations and corresponding Next.js packages in the host.
 - Includes docs.rs metadata (`[package.metadata.docs.rs]` with `all-features = true`) and crate doc headers.
 - Automatically registers the new module in:
   - `Cargo.toml` (`[workspace.dependencies]` and any members not already covered by workspace paths or globs);
@@ -92,7 +92,7 @@ all planned files, including complete content for newly created files. Updates
 show the SHA-256 of the original bytes and creates require an absent path.
 The preview leaves workspace source and registration files untouched.
 Both preview and apply reject occupied directories for the native crate and any
-Next Admin package or dashboard route the selected profile creates. Each new
+Next package or route the selected profile creates. Each new
 directory requires an existing parent directory.
 TOML edits resolve exact keys and preserve existing comments, order, whitespace
 and line endings. Planning rejects occupied dependency and feature keys,

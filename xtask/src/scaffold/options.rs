@@ -337,9 +337,9 @@ pub fn print_scaffold_usage() {
         "  --admin-resource <Variant>  Generate authenticated admin GraphQL operations for that platform permission resource"
     );
     println!(
-        "  --ui <mode>              none (default), admin, storefront, dual; creates unmounted Leptos FFA crates"
+        "  --ui <mode>              none (default), admin, storefront, dual; mounts implemented record surfaces"
     );
-    println!("  --with-ui                Alias for --ui dual; draft crates are created unmounted");
+    println!("  --with-ui                Alias for --ui dual; persisted dual requires --admin-resource");
     println!("  --no-ui                  Explicit headless module (same as default)");
     println!("  --skip-server-wire       Leave server and distribution wiring unchanged");
     println!("  --skip-validate          Skip post-scaffold contract validation");
