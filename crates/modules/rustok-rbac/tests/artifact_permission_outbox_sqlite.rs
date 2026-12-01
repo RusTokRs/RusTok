@@ -569,6 +569,52 @@ async fn suppressed_grant_and_revoke_do_not_consume_operation_key() {
 }
 
 #[tokio::test]
+async fn suppressed_operation_witness_rolls_back_receipt_and_grant() {
+    let db = setup_database().await;
+    let tenant = Uuid::new_v4();
+    let role = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let installation = Uuid::new_v4();
+    let key = "sample.events.handle";
+    insert_role_and_actor(&db, tenant, role, actor).await;
+    insert_definition(&db, &format!("tenant:{tenant}"), installation, key).await;
+    let service = RbacArtifactPermissionAssignmentService::new(
+        db.clone(), Arc::new(SqliteArtifactPermissionEventPublisher { fail: false }),
+    );
+    let request = command(
+        tenant, role, ArtifactPermissionAssignmentScope::Tenant, installation,
+        key, actor, true, "suppressed-witness",
+    );
+    let initial = rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap();
+    db.execute_unprepared(
+        "CREATE TRIGGER suppress_operation_witness BEFORE INSERT ON rbac_artifact_operation_witnesses
+         BEGIN SELECT RAISE(IGNORE); END",
+    ).await.unwrap();
+    let error = service.assign(request.clone()).await.unwrap_err();
+    assert!(error.to_string().contains("no permanent witness"), "{error}");
+    for table in [
+        "rbac_artifact_role_permissions", "rbac_artifact_role_permission_operations",
+        "rbac_artifact_operation_witnesses", "rbac_artifact_permission_events",
+    ] {
+        assert_eq!(table_count(&db, table).await, 0, "{table}");
+    }
+    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), initial);
+    db.execute_unprepared("DROP TRIGGER suppress_operation_witness").await.unwrap();
+    assert!(service.assign(request.clone()).await.unwrap().applied);
+    assert!(!service.assign(request.clone()).await.unwrap().applied);
+    // Model damaged storage after privileged maintenance. A receipt without
+    // its permanent witness is not an authoritative completed replay.
+    db.execute_unprepared(
+        "DROP TRIGGER rbac_artifact_operation_witness_no_delete;
+         DELETE FROM rbac_artifact_operation_witnesses",
+    ).await.unwrap();
+    let error = service.assign(request).await.unwrap_err();
+    assert!(error.to_string().contains("no permanent witness"), "{error}");
+    assert_eq!(table_count(&db, "rbac_artifact_permission_events").await, 1);
+    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), initial + 1);
+}
+
+#[tokio::test]
 async fn missing_generation_rolls_back_artifact_grant_and_receipt() {
     let db = setup_database().await;
     let tenant_id = Uuid::new_v4();

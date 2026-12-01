@@ -163,8 +163,9 @@ impl RbacArtifactPermissionAssignmentService {
             resolve_artifact_permission_identity(transaction, &command).await?;
 
         lock_operation_key(transaction, &command).await?;
+        reserve_operation_visibility(transaction).await?;
         if let Some(existing) = find_operation(transaction, &command).await? {
-            return match_operation(existing, &artifact_permission, &command);
+            return confirm_operation_replay(transaction, existing, &artifact_permission, &command).await;
         }
 
         if operation_key_consumed(transaction, &command).await? {
@@ -189,9 +190,18 @@ impl RbacArtifactPermissionAssignmentService {
                                 .to_string(),
                         )
                     })?;
-                return match_operation(existing, &artifact_permission, &command);
+                return confirm_operation_replay(transaction, existing, &artifact_permission, &command).await;
             }
         };
+
+        // A successful INSERT row count does not establish a durable receipt
+        // or permanent key claim. Check both before any grant effect/Outbox.
+        let stored = find_operation(transaction, &command).await?
+            .ok_or_else(|| database_error("artifact operation receipt was not persisted"))?;
+        if stored.id != operation_id {
+            return Err(database_error("artifact operation receipt identity mismatch"));
+        }
+        confirm_operation_replay(transaction, stored, &artifact_permission, &command).await?;
 
         let changed = previously_granted != command.granted;
         if changed {
@@ -409,6 +419,7 @@ struct ArtifactPermissionIdentity {
 
 #[derive(Debug)]
 struct StoredOperation {
+    id: Uuid,
     role_id: Uuid,
     artifact_permission_id: Uuid,
     permission_scope_key: String,
@@ -529,6 +540,43 @@ async fn lock_operation_key(
     Ok(())
 }
 
+/// Replay and creation both require current, unfiltered receipt authority.
+async fn reserve_operation_visibility(
+    tx: &DatabaseTransaction,
+) -> Result<(), ArtifactPermissionAssignmentError> {
+    if tx.get_database_backend() == DbBackend::Postgres {
+        // The claim trigger inserts into witnesses. Reserve its write mode
+        // before any receipt read instead of upgrading below the key fence.
+        tx.execute_unprepared(
+            "LOCK TABLE rbac_artifact_operation_witnesses IN ROW EXCLUSIVE MODE NOWAIT",
+        ).await.map_err(database_error)?;
+        let row = tx.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_setting('transaction_isolation') = 'read committed'
+              AND NOT row_security_active('rbac_artifact_role_permission_operations'::regclass)
+              AND NOT row_security_active('rbac_artifact_operation_witnesses'::regclass) AS complete",
+        )).await.map_err(database_error)?
+            .ok_or_else(|| database_error("artifact operation visibility unavailable"))?;
+        if !row.try_get::<bool>("", "complete").map_err(database_error)? {
+            return Err(database_error("artifact operation requires current and complete receipt visibility"));
+        }
+    }
+    Ok(())
+}
+
+async fn confirm_operation_replay(
+    tx: &DatabaseTransaction,
+    existing: StoredOperation,
+    artifact_permission: &ArtifactPermissionIdentity,
+    command: &ArtifactRolePermissionAssignmentCommand,
+) -> Result<ArtifactRolePermissionAssignmentResult, ArtifactPermissionAssignmentError> {
+    let result = match_operation(existing, artifact_permission, command)?;
+    if !operation_key_consumed(tx, command).await? {
+        return Err(database_error("artifact operation receipt has no permanent witness"));
+    }
+    Ok(result)
+}
+
 async fn operation_key_consumed(
     tx: &DatabaseTransaction,
     command: &ArtifactRolePermissionAssignmentCommand,
@@ -561,7 +609,7 @@ async fn find_operation(
     let backend = transaction.get_database_backend();
     let sql = placeholders(
         backend,
-        "SELECT role_id, artifact_permission_id, permission_scope_key, actor_id, granted FROM rbac_artifact_role_permission_operations WHERE tenant_id = {tenant_id} AND idempotency_key = {idempotency_key} LIMIT 1",
+        "SELECT id, role_id, artifact_permission_id, permission_scope_key, actor_id, granted FROM rbac_artifact_role_permission_operations WHERE tenant_id = {tenant_id} AND idempotency_key = {idempotency_key} LIMIT 1",
     );
     transaction
         .query_one_raw(Statement::from_sql_and_values(
@@ -576,6 +624,7 @@ async fn find_operation(
         .map_err(database_error)?
         .map(|row| {
             Ok(StoredOperation {
+                id: uuid_from_row(backend, &row, "id")?,
                 role_id: uuid_from_row(backend, &row, "role_id")?,
                 artifact_permission_id: uuid_from_row(backend, &row, "artifact_permission_id")?,
                 permission_scope_key: row
@@ -632,7 +681,11 @@ async fn insert_operation(
         ))
         .await
         .map_err(database_error)?;
-    Ok((result.rows_affected() == 1).then_some(operation_id))
+    match result.rows_affected() {
+        0 => Ok(None),
+        1 => Ok(Some(operation_id)),
+        _ => Err(database_error("unexpected artifact operation insert row count")),
+    }
 }
 
 // Protect actor identity before roles on PostgreSQL, including owner-only
@@ -642,11 +695,15 @@ async fn lock_assignment_actor(
     command: &ArtifactRolePermissionAssignmentCommand,
 ) -> Result<(), ArtifactPermissionAssignmentError> {
     let backend = transaction.get_database_backend();
+    if backend == DbBackend::Postgres {
+        transaction.execute_unprepared("LOCK TABLE users IN ROW SHARE MODE NOWAIT")
+            .await.map_err(database_error)?;
+    }
     let sql = placeholders(
         backend,
         match backend {
             DbBackend::Postgres => {
-                "SELECT 1 FROM users WHERE id = {actor_id} AND tenant_id = {tenant_id} FOR KEY SHARE"
+                "SELECT 1 FROM users WHERE id = {actor_id} AND tenant_id = {tenant_id} FOR KEY SHARE NOWAIT"
             }
             _ => "SELECT 1 FROM users WHERE id = {actor_id} AND tenant_id = {tenant_id}",
         },
@@ -677,11 +734,15 @@ async fn role_exists(
 ) -> Result<bool, ArtifactPermissionAssignmentError> {
     let backend = transaction.get_database_backend();
     // Serialize against role deletion even for trusted owner-only callers.
+    if backend == DbBackend::Postgres {
+        transaction.execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
+            .await.map_err(database_error)?;
+    }
     let sql = placeholders(
         backend,
         match backend {
             sea_orm::DbBackend::Postgres => {
-                "SELECT 1 FROM roles WHERE id = {role_id} AND tenant_id = {tenant_id} FOR UPDATE"
+                "SELECT 1 FROM roles WHERE id = {role_id} AND tenant_id = {tenant_id} FOR UPDATE NOWAIT"
             }
             _ => {
                 "UPDATE roles SET id = id WHERE id = {role_id} AND tenant_id = {tenant_id} RETURNING id"
@@ -1133,6 +1194,7 @@ mod tests {
         };
         let result = match_operation(
             StoredOperation {
+                id: Uuid::new_v4(),
                 role_id: command.role_id,
                 artifact_permission_id: artifact_permission.id,
                 permission_scope_key: artifact_permission.scope_key.clone(),
