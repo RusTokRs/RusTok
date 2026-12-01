@@ -98,6 +98,12 @@ fn map_outbox_error(error: rustok_core::Error) -> PortError {
         rustok_core::Error::Validation(message) => {
             PortError::validation("outbox.relay_validation_failed", message)
         }
+        rustok_core::Error::NotFound(message) => {
+            PortError::not_found("outbox.relay_resource_not_found", message)
+        }
+        rustok_core::Error::Forbidden(message) => {
+            PortError::forbidden("outbox.relay_forbidden", message)
+        }
         other => PortError::unavailable("outbox.relay_failed", other.to_string()),
     }
 }
@@ -151,6 +157,19 @@ mod tests {
         let mapped_internal = map_outbox_error(err_internal);
         assert_eq!(mapped_internal.kind, PortErrorKind::Unavailable);
         assert_eq!(mapped_internal.code, "outbox.relay_failed");
+    }
+
+    #[test]
+    fn map_outbox_error_preserves_not_found_and_forbidden_semantics() {
+        let not_found = map_outbox_error(rustok_core::Error::NotFound("event missing".into()));
+        assert_eq!(not_found.kind, PortErrorKind::NotFound);
+        assert_eq!(not_found.code, "outbox.relay_resource_not_found");
+        assert!(!not_found.retryable);
+
+        let forbidden = map_outbox_error(rustok_core::Error::Forbidden("access denied".into()));
+        assert_eq!(forbidden.kind, PortErrorKind::Forbidden);
+        assert_eq!(forbidden.code, "outbox.relay_forbidden");
+        assert!(!forbidden.retryable);
     }
 
     #[test]
