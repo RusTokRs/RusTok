@@ -66,6 +66,9 @@ At the per-job memory ceiling this admits up to 256 MiB of Argon2 working
 memory, excluding runtime/allocator overhead. Synchronous helpers fail fast;
 async helpers admit at most 32 additional waiters for up to two seconds,
 then submit work to the blocking pool only after acquiring a running slot.
+A ready acquisition observed at or after the original monotonic queue
+deadline is rejected even if the semaphore future wins over the timeout.
+Both permits are released in this case, and no blocking work is submitted.
 The waiting permit is dropped on timeout or cancellation. The running
 permit is moved into the blocking closure and survives cancellation of
 the awaiting request until the closure exits, including unwind. Admission

@@ -24,7 +24,9 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
 - Share one process-wide Argon2 work budget across hashing and verification
   (including dummy verification, OAuth and bootstrap). Four admitted jobs,
   32 asynchronous waiters and a two-second admission deadline bound the
-  queue before spawn_blocking; synchronous callers fail fast on saturation.
+  queue before spawn_blocking; a permit observed at or after the queue
+  deadline is released without starting work. Synchronous callers fail fast
+  on saturation.
   The blocking worker owns its permit until exit, including request
   cancellation. Overload is a typed owner failure, not a bad password.
   Direct REST lifecycle maps it to 503 and OAuth to temporarily_unavailable;

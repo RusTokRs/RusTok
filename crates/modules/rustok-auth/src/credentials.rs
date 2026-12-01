@@ -72,10 +72,17 @@ impl CredentialWorkBudget {
             .waiting
             .try_acquire()
             .map_err(|_| AuthError::CredentialWorkUnavailable)?;
-        tokio::time::timeout(self.wait_timeout, Arc::clone(&self.running).acquire_owned())
+        let deadline = tokio::time::Instant::now() + self.wait_timeout;
+        let permit = tokio::time::timeout_at(deadline, Arc::clone(&self.running).acquire_owned())
             .await
             .map_err(|_| AuthError::CredentialWorkUnavailable)?
-            .map_err(|_| AuthError::CredentialWorkUnavailable)
+            .map_err(|_| AuthError::CredentialWorkUnavailable)?;
+        // A ready acquisition can win over the timeout after a delayed poll.
+        // Do not admit work at or beyond the original queue deadline.
+        if tokio::time::Instant::now() >= deadline {
+            return Err(AuthError::CredentialWorkUnavailable);
+        }
+        Ok(permit)
     }
 
     async fn run<T, F>(&self, work: F) -> Result<T>
@@ -312,6 +319,37 @@ mod tests {
         assert_eq!(budget.waiting.available_permits(), 1);
         drop(running);
         assert!(budget.reserve().await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn credential_admission_rejects_ready_permits_at_or_after_deadline() {
+        for elapsed in [
+            Duration::from_millis(1_999),
+            Duration::from_secs(2),
+            Duration::from_millis(2_001),
+        ] {
+            let budget = CredentialWorkBudget::new(1, 1, Duration::from_secs(2));
+            let running = budget.try_reserve().unwrap();
+            let mut queued = Box::pin(budget.reserve());
+            tokio::select! {
+                biased;
+                _ = &mut queued => panic!("a saturated budget must wait"),
+                _ = tokio::task::yield_now() => {}
+            }
+            // Advance while the waiter is not being polled, then make both
+            // the permit and the timer ready before polling it again.
+            tokio::time::advance(elapsed).await;
+            drop(running);
+            let result = queued.await;
+            if elapsed < Duration::from_secs(2) {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(result, Err(AuthError::CredentialWorkUnavailable)));
+            }
+            drop(result);
+            assert_eq!(budget.waiting.available_permits(), 1);
+            assert_eq!(budget.running.available_permits(), 1);
+        }
     }
 
     #[tokio::test]
