@@ -999,8 +999,15 @@ async fn role_grant_edit_commits_generation_and_notifies_after_commit() {
     ).data(writer.clone())).await;
     assert!(duplicate.errors.is_empty(), "{:?}", duplicate.errors);
     assert_eq!(*observations.lock().unwrap(), vec![(4, 4)]);
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 4);
-    db.execute_unprepared("DROP TRIGGER reject_replay_insert; DROP TRIGGER reject_replay_delete").await.unwrap();
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        4
+    );
+    db.execute_unprepared("DROP TRIGGER reject_replay_insert; DROP TRIGGER reject_replay_delete")
+        .await
+        .unwrap();
 
     let clear = "mutation { updateRole(input: {slug: \"editor\", permissions: []}) { success } }";
     for _ in 0..2 {
@@ -1010,7 +1017,12 @@ async fn role_grant_edit_commits_generation_and_notifies_after_commit() {
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         assert!(editor_state(&db).await.1.is_empty());
         assert_eq!(*observations.lock().unwrap(), vec![(4, 4), (5, 5)]);
-        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 5);
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            5
+        );
     }
 }
 

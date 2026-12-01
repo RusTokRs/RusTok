@@ -671,9 +671,11 @@ where
                 None if revision_aware && !permissions.is_empty() => Ok(false),
                 // A zero-grant existing subject still requires a revision.
                 // Do not compose absence and empty grants from separate reads.
-                None if revision_aware => store
-                    .cached_subject_absence_is_current(tenant_id, user_id)
-                    .await,
+                None if revision_aware => {
+                    store
+                        .cached_subject_absence_is_current(tenant_id, user_id)
+                        .await
+                }
                 None => {
                     store
                         .cached_permissions_are_current(tenant_id, user_id, &permissions)
@@ -1950,11 +1952,18 @@ mod tests {
             let store = super::SeaOrmRelationPermissionStore::new(db.clone());
             let before = store.read_static_revision(&tenant, &user).await.unwrap();
             assert!(before.is_some());
-            assert!(!store.cached_subject_absence_is_current(&tenant, &user).await.unwrap());
-            assert!(store
-                .cached_subject_absence_is_current(&tenant, &uuid::Uuid::new_v4())
-                .await
-                .unwrap());
+            assert!(
+                !store
+                    .cached_subject_absence_is_current(&tenant, &user)
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                store
+                    .cached_subject_absence_is_current(&tenant, &uuid::Uuid::new_v4())
+                    .await
+                    .unwrap()
+            );
             assert_eq!(
                 store
                     .load_permissions_for_user(&tenant, &user)

@@ -1926,37 +1926,60 @@ async fn postgres_checkpoint_outcome_preserves_accepted_interval() -> TestResult
     assert_checkpoint_outcome_integrity(&db).await
 }
 
-
 async fn assert_live_claim_integrity(db: &DatabaseConnection) -> TestResult<()> {
     RelayConfig {
         claim_ttl: std::time::Duration::from_secs(2),
         publish_timeout: std::time::Duration::from_millis(200),
         ..Default::default()
-    }.verify_execution_admission(db).await?;
+    }
+    .verify_execution_admission(db)
+    .await?;
     let event = seed_event(db).await?;
     let stamp = match db.get_database_backend() {
         DatabaseBackend::Postgres => "clock_timestamp()",
         DatabaseBackend::Sqlite => "strftime('%Y-%m-%d %H:%M:%f+00:00','now')",
         _ => unreachable!(),
     };
-    let claim = |token: &str| format!(
-        "UPDATE sys_events SET claimed_by = '{token}', claimed_at = {stamp} WHERE id = '{}'", event.id
-    );
+    let claim = |token: &str| {
+        format!(
+            "UPDATE sys_events SET claimed_by = '{token}', claimed_at = {stamp} WHERE id = '{}'",
+            event.id
+        )
+    };
     db.execute_unprepared(&claim("initial-worker")).await?;
     db.execute_unprepared(&claim("original-worker")).await?;
     db.execute_unprepared("INSERT INTO outbox_delivery_checkpoints (event_id, route_key) SELECT id, 'live-claim-route' FROM sys_events").await?;
     db.execute_unprepared("INSERT INTO outbox_dispatch_attempts (id, event_id, claim_token, started_at, state) SELECT id, id, claimed_by, claimed_at, 'open' FROM sys_events").await?;
-    let before = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
-    let error = db.execute_unprepared(&claim("premature-successor")).await.expect_err("cannot detach live intent");
-    assert!(error.to_string().contains("live dispatch intent cannot rotate"), "{error}");
-    assert_eq!(entity::Entity::find_by_id(event.id).one(db).await?, Some(before));
+    let before = entity::Entity::find_by_id(event.id)
+        .one(db)
+        .await?
+        .expect("event");
+    let error = db
+        .execute_unprepared(&claim("premature-successor"))
+        .await
+        .expect_err("cannot detach live intent");
+    assert!(
+        error
+            .to_string()
+            .contains("live dispatch intent cannot rotate"),
+        "{error}"
+    );
+    assert_eq!(
+        entity::Entity::find_by_id(event.id).one(db).await?,
+        Some(before)
+    );
 
     tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
     db.execute_unprepared(&claim("reclaimed-worker")).await?;
     // Older unresolved evidence does not belong to the successor.
     db.execute_unprepared(&claim("refreshed-successor")).await?;
-    let row = db.query_one_raw(Statement::from_string(db.get_database_backend(),
-        "SELECT claim_token, state FROM outbox_dispatch_attempts")).await?.expect("attempt");
+    let row = db
+        .query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT claim_token, state FROM outbox_dispatch_attempts",
+        ))
+        .await?
+        .expect("attempt");
     assert_eq!(row.try_get::<String>("", "claim_token")?, "original-worker");
     assert_eq!(row.try_get::<String>("", "state")?, "open");
     assert!(db.execute_unprepared(&format!(
@@ -1982,8 +2005,12 @@ async fn sqlite_live_intent_claim_rotation_requires_expiry() -> TestResult<()> {
 #[tokio::test]
 async fn postgres_live_intent_claim_rotation_requires_expiry() -> TestResult<()> {
     let _guard = test_lock().lock().await;
-    let Some(db) = setup_db().await? else { return Ok(()); };
-    if db.get_database_backend() != DatabaseBackend::Postgres { return Ok(()); }
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
     assert_live_claim_integrity(&db).await
 }
 
@@ -2000,7 +2027,9 @@ async fn postgres_reclaimed_attempt_requires_broker_only_checkpoint() -> TestRes
         claim_ttl: std::time::Duration::from_secs(2),
         publish_timeout: std::time::Duration::from_millis(200),
         ..Default::default()
-    }.verify_execution_admission(&db).await?;
+    }
+    .verify_execution_admission(&db)
+    .await?;
     let event = seed_event(&db).await?;
     let attempt = Uuid::new_v4();
     db.execute_unprepared(&format!(

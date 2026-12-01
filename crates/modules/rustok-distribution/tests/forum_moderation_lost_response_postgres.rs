@@ -43,9 +43,12 @@ struct TestDatabase {
 impl TestDatabase {
     async fn setup() -> TestResult<Option<Self>> {
         let Some(database_url) = database_url() else {
-            eprintln!(
-                "neither {FORUM_DATABASE_ENV} nor {MODERATION_DATABASE_ENV} is set to a PostgreSQL URL; skipping Forum/Moderation lost-response contract"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "neither {FORUM_DATABASE_ENV} nor {MODERATION_DATABASE_ENV} is set to a PostgreSQL URL; skipping Forum/Moderation lost-response contract"
+                );
+            }
             return Ok(None);
         };
 
@@ -90,9 +93,13 @@ impl TestDatabase {
         .await;
 
         if let Err(error) = migration_result {
-            let _ = control
-                .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#))
-                .await;
+            drop(
+                control
+                    .execute_unprepared(&format!(
+                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
+                    ))
+                    .await,
+            );
             return Err(error.into());
         }
 

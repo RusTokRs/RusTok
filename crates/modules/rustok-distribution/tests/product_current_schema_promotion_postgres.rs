@@ -53,9 +53,12 @@ struct TestDatabase {
 impl TestDatabase {
     async fn setup() -> TestResult<Option<Self>> {
         let Some(database_url) = database_url() else {
-            eprintln!(
-                "{DATABASE_ENV} (or RUSTOK_INDEX_TEST_DATABASE_URL / DATABASE_URL) is not set to a PostgreSQL URL; skipping Product key4 promotion packet"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{DATABASE_ENV} (or RUSTOK_INDEX_TEST_DATABASE_URL / DATABASE_URL) is not set to a PostgreSQL URL; skipping Product key4 promotion packet"
+                );
+            }
             return Ok(None);
         };
 

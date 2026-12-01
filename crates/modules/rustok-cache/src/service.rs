@@ -1515,7 +1515,7 @@ mod tests {
             tokio::spawn(async move {
                 coordinator
                     .load_or_fill(backend, "first".to_string(), None, move || async move {
-                        let _ = started_tx.send(());
+                        drop(started_tx.send(()));
                         std::future::pending::<rustok_core::Result<Vec<u8>>>().await
                     })
                     .await
@@ -1532,7 +1532,7 @@ mod tests {
         assert!(error.to_string().contains("saturated"));
 
         first.abort();
-        let _ = first.await;
+        drop(first.await);
         tokio::task::yield_now().await;
         assert_eq!(coordinator.in_flight(), 0);
     }
@@ -1591,19 +1591,21 @@ mod tests {
         let task = {
             let service = service.clone();
             tokio::spawn(async move {
-                let _ = service
-                    .load_or_fill(backend, "cancelled", None, move || async move {
-                        let _ = started_tx.send(());
-                        std::future::pending::<rustok_core::Result<Vec<u8>>>().await
-                    })
-                    .await;
+                drop(
+                    service
+                        .load_or_fill(backend, "cancelled", None, move || async move {
+                            drop(started_tx.send(()));
+                            std::future::pending::<rustok_core::Result<Vec<u8>>>().await
+                        })
+                        .await,
+                );
             })
         };
 
         started_rx.await.unwrap();
         assert_eq!(service.in_flight_loads().await, 1);
         task.abort();
-        let _ = task.await;
+        drop(task.await);
         tokio::task::yield_now().await;
 
         assert_eq!(service.in_flight_loads().await, 0);
@@ -1992,9 +1994,12 @@ mod tests {
     #[ignore = "requires a live Redis instance; set RUSTOK_CACHE_REAL_REDIS_URL"]
     async fn real_redis_publish_and_subscription_share_validated_channel_contract() {
         let Ok(redis_url) = std::env::var("RUSTOK_CACHE_REAL_REDIS_URL") else {
-            eprintln!(
-                "skipping real Redis cache invalidation test: RUSTOK_CACHE_REAL_REDIS_URL is not set"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "skipping real Redis cache invalidation test: RUSTOK_CACHE_REAL_REDIS_URL is not set"
+                );
+            }
             return;
         };
         let service = CacheService::from_url(Some(&redis_url));
@@ -2016,12 +2021,12 @@ mod tests {
                 .consume_subscription_with_ready(
                     &listener_channel,
                     move || async move {
-                        let _ = ready_tx.send(());
+                        drop(ready_tx.send(()));
                     },
                     move |message| {
                         let message_tx = message_tx.clone();
                         async move {
-                            let _ = message_tx.send(message);
+                            drop(message_tx.send(message));
                         }
                     },
                 )

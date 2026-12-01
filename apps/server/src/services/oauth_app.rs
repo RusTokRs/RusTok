@@ -836,7 +836,10 @@ impl OAuthAppService {
         let updated = match updated {
             Ok(updated) => updated,
             Err(_) => {
-                usage.rollback().await.map_err(|_| Error::InternalServerError)?;
+                usage
+                    .rollback()
+                    .await
+                    .map_err(|_| Error::InternalServerError)?;
                 tracing::warn!(app_id = %app.id, tenant_id = %app.tenant_id, "OAuth exchange usage update rolled back");
                 return Ok(());
             }
@@ -848,7 +851,10 @@ impl OAuthAppService {
             .one(&usage)
             .await;
         if updated.rows_affected != 1 || !matches!(stored, Ok(Some(row)) if row == expected) {
-            usage.rollback().await.map_err(|_| Error::InternalServerError)?;
+            usage
+                .rollback()
+                .await
+                .map_err(|_| Error::InternalServerError)?;
             return Err(Error::InternalServerError);
         }
         // Releasing the savepoint does not publish the telemetry; the

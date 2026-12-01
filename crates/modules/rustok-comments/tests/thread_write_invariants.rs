@@ -242,9 +242,12 @@ struct PostgresCommentsTestDb {
 impl PostgresCommentsTestDb {
     async fn setup(prefix: &str) -> TestResult<Option<Self>> {
         let Some(database_url) = postgres_database_url() else {
-            eprintln!(
-                "{COMMENTS_TEST_DATABASE_ENV} is not set to a PostgreSQL URL; skipping comments thread concurrency test"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{COMMENTS_TEST_DATABASE_ENV} is not set to a PostgreSQL URL; skipping comments thread concurrency test"
+                );
+            }
             return Ok(None);
         };
 
@@ -276,11 +279,13 @@ impl PostgresCommentsTestDb {
                 schema_name,
             })),
             Err(error) => {
-                let _ = control
-                    .execute_unprepared(&format!(
-                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
-                    ))
-                    .await;
+                drop(
+                    control
+                        .execute_unprepared(&format!(
+                            r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
+                        ))
+                        .await,
+                );
                 Err(error)
             }
         }

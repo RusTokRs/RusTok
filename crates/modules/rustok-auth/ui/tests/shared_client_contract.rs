@@ -19,8 +19,8 @@ fn owner_model_is_the_single_framework_neutral_session_contract() {
         permissions: vec![],
     };
     // Assigning across package boundaries would fail if Auth had forked the model.
-    let _: rustok_ui_auth::AuthSession = session.clone();
-    let _: rustok_ui_auth::AuthUser = user.clone();
+    let _session: rustok_ui_auth::AuthSession = session.clone();
+    let _user: rustok_ui_auth::AuthUser = user.clone();
     let snapshot = ServerAuthSnapshot {
         session: Some(session),
         user: Some(user),

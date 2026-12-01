@@ -75,12 +75,13 @@ pub struct PreviewToken {
 /// The plaintext token exists only in the create response and in the caller's
 /// hands; a database leak therefore does not leak usable preview credentials.
 fn preview_token_digest(token: &str) -> String {
-    use std::fmt::Write as _;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
 
     let digest = rustok_api::sha256_digest(&[token.as_bytes()]);
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
-        let _ = write!(&mut hex, "{byte:02x}");
+        hex.push(HEX[(byte >> 4) as usize] as char);
+        hex.push(HEX[(byte & 0x0f) as usize] as char);
     }
     hex
 }

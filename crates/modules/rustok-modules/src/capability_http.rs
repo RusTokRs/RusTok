@@ -385,8 +385,15 @@ impl ArtifactHttpCapabilityBroker {
                 ],
             ))
             .await;
-        if result.is_ok() {
-            let _ = commit_artifact_capability_effect(transaction, guard, &call.capability).await;
+        if result.is_ok()
+            && let Err(error) =
+                commit_artifact_capability_effect(transaction, guard, &call.capability).await
+        {
+            tracing::warn!(
+                %error,
+                capability = %call.capability,
+                "failed to commit ambiguous HTTP capability effect receipt"
+            );
         }
     }
 }

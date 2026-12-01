@@ -58,9 +58,12 @@ struct TestDatabase {
 impl TestDatabase {
     async fn setup() -> TestResult<Option<Self>> {
         let Some(database_url) = database_url() else {
-            eprintln!(
-                "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping linked-target availability equivalence harness"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping linked-target availability equivalence harness"
+                );
+            }
             return Ok(None);
         };
         let control = connect(&database_url).await?;

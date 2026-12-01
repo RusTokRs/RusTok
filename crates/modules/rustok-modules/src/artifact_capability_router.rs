@@ -287,7 +287,13 @@ pub(crate) async fn commit_artifact_capability_effect(
     capability: &CapabilityName,
 ) -> SandboxResult<()> {
     if guard.check_before_commit(&transaction).await.is_err() {
-        let _ = transaction.rollback().await;
+        if let Err(error) = transaction.rollback().await {
+            tracing::warn!(
+                %error,
+                capability = %capability,
+                "failed to roll back denied capability transaction"
+            );
+        }
         return Err(SandboxError::CapabilityDenied(capability.clone()));
     }
     transaction

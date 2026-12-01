@@ -4787,7 +4787,7 @@ mod tests {
             2,
         );
         drop(restarted);
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -4879,7 +4879,7 @@ mod tests {
         );
         drop(first_store);
         drop(second_store);
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -5148,7 +5148,7 @@ mod tests {
             Err(SsrDraftSessionError::PageMismatch { .. })
         ));
 
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -5162,7 +5162,7 @@ mod tests {
             store.load("token with spaces!", "home", None).unwrap(),
             None
         );
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -5195,7 +5195,7 @@ mod tests {
                 actual: 1
             })
         ));
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -5275,7 +5275,7 @@ mod tests {
                 .is_none()
         );
 
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -5553,7 +5553,7 @@ mod tests {
         for token in &tokens[tokens.len() - MAX_DRAFT_SESSIONS_PER_OWNER..] {
             assert!(store.load(token, "home", Some(&alice)).unwrap().is_some());
         }
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -5587,7 +5587,7 @@ mod tests {
                     .is_some()
             );
         }
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
 
         let driver = Arc::new(MemoryKvDriver::new());
         let kv_store = DurableSsrDraftSessionStore::distributed(
@@ -5649,7 +5649,7 @@ mod tests {
             created,
             Err(SsrDraftSessionError::RecordTooLarge { .. })
         ));
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -5746,7 +5746,7 @@ mod tests {
             })
             .count();
         assert_eq!(lock_files, 0);
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -6490,7 +6490,7 @@ mod tests {
         // `prune` leaves it too, whatever its expiry says.
         let _ = store.prune().expect("prune");
         assert!(path.exists());
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -6632,7 +6632,7 @@ mod tests {
             .expect("record");
         assert_eq!(stored.generation, 2);
         assert!(stored.owner.is_none());
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
     }
 
     fn temp_store_dir() -> PathBuf {
@@ -6696,14 +6696,14 @@ mod tests {
 
         let file_dir = temp_store_dir();
         assert_commit_preserves_runtime_context(&file_store(&file_dir));
-        let _ = fs::remove_dir_all(&file_dir);
+        drop(fs::remove_dir_all(&file_dir));
 
         let durable_dir = temp_store_dir();
         assert_commit_preserves_runtime_context(&DurableSsrDraftSessionStore::new(
             InMemorySsrDraftSessionStore::new(Duration::from_secs(3600), 100),
             file_store(&durable_dir),
         ));
-        let _ = fs::remove_dir_all(&durable_dir);
+        drop(fs::remove_dir_all(&durable_dir));
 
         assert_commit_preserves_runtime_context(&DurableSsrDraftSessionStore::distributed(
             InMemorySsrDraftSessionStore::new(Duration::from_secs(3600), 100),
@@ -6948,7 +6948,7 @@ mod tests {
             store.load(&acme.token, "home", Some(&alice)).expect("load"),
             None
         );
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7028,7 +7028,7 @@ mod tests {
             .expect("unattributed load")
             .expect("legacy session");
         assert_eq!(retained.runtime_context["kept"], true);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7079,7 +7079,7 @@ mod tests {
                 .join(format!("{}.json", created.token))
                 .exists()
         );
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[cfg(unix)]
@@ -7129,7 +7129,7 @@ mod tests {
         })
         .expect("lock");
         assert_eq!(mode(&dir.join(LOCKS_DIR).join(LOCKS_DIR_GUARD_FILE)), 0o600);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[cfg(unix)]
@@ -7151,7 +7151,7 @@ mod tests {
         // A root the process cannot write to is not usable, hence refused.
         let missing = dir.join("absent");
         assert!(ensure_owned_by_process(&missing).is_err());
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7182,7 +7182,7 @@ mod tests {
         drop(holder);
         contender.try_lock().expect("drop releases OS lock");
         drop(contender);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7221,7 +7221,7 @@ mod tests {
         waiter.join().expect("waiter thread").expect("waiter lock");
         store.prune().expect("reap idle token lock");
         assert!(!lock_path.exists(), "idle token lock is safely reaped");
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7240,7 +7240,7 @@ mod tests {
 
         with_token_lock(&dir, "tokPANIC01", || Ok(()))
             .expect("unwinding drops the lock descriptor");
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[cfg(unix)]
@@ -7267,9 +7267,9 @@ mod tests {
         ));
         assert_eq!(fs::read_dir(&real).expect("read dir").count(), 0);
 
-        let _ = fs::remove_file(&link);
-        let _ = fs::remove_dir_all(&real);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_file(&link));
+        drop(fs::remove_dir_all(&real));
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7357,7 +7357,7 @@ mod tests {
 
         // A failed write (the target's directory is gone) reports the error.
         assert!(atomic_write_file(&dir.join("missing").join("record.json"), b"x").is_err());
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7405,7 +7405,7 @@ mod tests {
             .expect("session");
         assert_eq!(loaded.generation, 1);
         assert!(expires(&store) >= current_unix_secs() + 3590);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7445,7 +7445,7 @@ mod tests {
             .expect("load")
             .expect("record");
         assert!(refreshed.expires_at_unix_secs >= current_unix_secs() + 3590);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7579,7 +7579,7 @@ mod tests {
             })
             .count();
         assert_eq!(live_records, MAX_DRAFT_SESSIONS_PER_OWNER);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7590,7 +7590,7 @@ mod tests {
             record_age(&missing, current_unix_secs()).expect("age lookup"),
             None
         );
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7640,7 +7640,7 @@ mod tests {
                 .generation,
             updated.generation
         );
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7687,7 +7687,7 @@ mod tests {
         assert_eq!(store.prune().expect("prune abandoned"), 1);
         assert!(!in_flight.exists());
         assert!(!lock.exists());
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     fn backdate(path: &Path, age: Duration) {
@@ -7740,7 +7740,7 @@ mod tests {
             .expect("commit after expiry");
         assert_ne!(fresh.token, created.token);
         assert_eq!(fresh.generation, 1);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7766,7 +7766,7 @@ mod tests {
             Err(SsrDraftSessionError::Io(_))
         ));
         assert!(file.is_file(), "a read failure must not delete the record");
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7811,7 +7811,7 @@ mod tests {
         commit.join().expect("commit thread");
         assert_eq!(loaded.generation, 2);
         assert!(file.is_file());
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7863,7 +7863,7 @@ mod tests {
             )
             .expect("commit after the TTL");
         assert_ne!(fresh.token, created.token);
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     #[test]
@@ -7894,7 +7894,7 @@ mod tests {
                 .expect("load")
                 .is_some()
         );
-        let _ = fs::remove_dir_all(&dir);
+        drop(fs::remove_dir_all(&dir));
     }
 
     /// Key-value driver that simulates an ambiguous failure while deleting an

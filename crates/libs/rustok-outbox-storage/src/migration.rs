@@ -5085,7 +5085,6 @@ pub async fn drop_outbox_admission_waiters(manager: &SchemaManager<'_>) -> Resul
     Ok(())
 }
 
-
 // A raw writer already owns an implicit queue relation lock. It must not
 // wait for the earlier execution-policy authority. Reserve both before
 // any row-level mutation; READ COMMITTED is required for fresh queue reads.
@@ -5191,47 +5190,75 @@ BEGIN SELECT RAISE(ABORT, 'outbox execution policy is missing or unbound'); END;
 
 /// Install only after stopping/draining old workers. Refuse malformed
 /// preexisting tickets rather than silently resetting the queue.
-pub async fn create_outbox_admission_waiter_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_admission_waiter_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     let nested = SchemaManager::new(&txn);
     let backend = txn.get_database_backend();
     let invalid = match backend {
         DbBackend::Postgres => {
-            txn.execute_unprepared("LOCK TABLE outbox_execution_policy IN ROW SHARE MODE NOWAIT").await?;
-            txn.query_one_raw(Statement::from_string(backend, "SELECT id FROM outbox_execution_policy WHERE id = 1 FOR UPDATE NOWAIT")).await?
-                .ok_or_else(|| DbErr::Migration("outbox execution policy missing".into()))?;
-            txn.execute_unprepared("LOCK TABLE outbox_admission_waiters IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared("LOCK TABLE outbox_execution_policy IN ROW SHARE MODE NOWAIT")
+                .await?;
+            txn.query_one_raw(Statement::from_string(
+                backend,
+                "SELECT id FROM outbox_execution_policy WHERE id = 1 FOR UPDATE NOWAIT",
+            ))
+            .await?
+            .ok_or_else(|| DbErr::Migration("outbox execution policy missing".into()))?;
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_admission_waiters IN ACCESS EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
             "ticket <= 0 OR incarnation !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR incarnation = '00000000-0000-0000-0000-000000000000' OR expires_at_ms < 0 OR expires_at_ms > floor(extract(epoch from clock_timestamp()) * 1000)::bigint + 5000"
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = max_in_flight WHERE 1 = 0").await?;
+            txn.execute_unprepared(
+                "UPDATE outbox_execution_policy SET max_in_flight = max_in_flight WHERE 1 = 0",
+            )
+            .await?;
             "typeof(ticket) <> 'integer' OR ticket <= 0 OR typeof(incarnation) <> 'text' OR length(incarnation) <> 36 OR length(CAST(incarnation AS BLOB)) <> 36 OR substr(incarnation,9,1) <> '-' OR substr(incarnation,14,1) <> '-' OR substr(incarnation,19,1) <> '-' OR substr(incarnation,24,1) <> '-' OR length(replace(incarnation,'-','')) <> 32 OR replace(incarnation,'-','') GLOB '*[^0-9a-f]*' OR incarnation = '00000000-0000-0000-0000-000000000000' OR typeof(expires_at_ms) <> 'integer' OR expires_at_ms < 0 OR expires_at_ms > CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) + 5000"
         }
-        _ => return Err(DbErr::Migration("unsupported outbox admission backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox admission backend".into(),
+            ));
+        }
     };
     let row = txn.query_one_raw(Statement::from_string(backend, format!(
         "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN {invalid} THEN 1 ELSE 0 END), 0) AS invalid FROM outbox_admission_waiters"
     ))).await?.ok_or_else(|| DbErr::Migration("outbox admission queue validation missing".into()))?;
     if row.try_get::<i64>("", "total")? > 1024 || row.try_get::<i64>("", "invalid")? != 0 {
-        return Err(DbErr::Migration("invalid existing outbox admission queue; offline recovery required".into()));
+        return Err(DbErr::Migration(
+            "invalid existing outbox admission queue; offline recovery required".into(),
+        ));
     }
     drop_outbox_admission_waiter_integrity(&nested).await?;
     match backend {
         DbBackend::Postgres => {
-            txn.execute_unprepared(POSTGRES_ADMISSION_WAITER_FENCE).await?;
-            txn.execute_unprepared(POSTGRES_ADMISSION_WAITER_GUARD).await?;
+            txn.execute_unprepared(POSTGRES_ADMISSION_WAITER_FENCE)
+                .await?;
+            txn.execute_unprepared(POSTGRES_ADMISSION_WAITER_GUARD)
+                .await?;
             for sql in [
                 "CREATE TRIGGER outbox_admission_waiter_fence BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON outbox_admission_waiters FOR EACH STATEMENT EXECUTE FUNCTION outbox_fence_admission_waiters()",
                 "CREATE TRIGGER outbox_admission_waiter_guard BEFORE INSERT OR UPDATE ON outbox_admission_waiters FOR EACH ROW EXECUTE FUNCTION outbox_guard_admission_waiter()",
-            ] { txn.execute_unprepared(sql).await?; }
+            ] {
+                txn.execute_unprepared(sql).await?;
+            }
         }
-        DbBackend::Sqlite => { txn.execute_unprepared(SQLITE_ADMISSION_WAITER_GUARDS).await?; }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared(SQLITE_ADMISSION_WAITER_GUARDS)
+                .await?;
+        }
         _ => unreachable!(),
     }
     txn.commit().await
 }
 
-pub async fn drop_outbox_admission_waiter_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn drop_outbox_admission_waiter_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     let db = manager.get_connection();
     let statements: &[&str] = match manager.get_database_backend() {
         DbBackend::Postgres => &[
@@ -5245,12 +5272,17 @@ pub async fn drop_outbox_admission_waiter_integrity(manager: &SchemaManager<'_>)
             "DROP TRIGGER IF EXISTS outbox_admission_waiter_update_guard",
             "DROP TRIGGER IF EXISTS outbox_admission_waiter_delete_guard",
         ],
-        _ => return Err(DbErr::Migration("unsupported outbox admission backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox admission backend".into(),
+            ));
+        }
     };
-    for sql in statements { db.execute_unprepared(sql).await?; }
+    for sql in statements {
+        db.execute_unprepared(sql).await?;
+    }
     Ok(())
 }
-
 
 // A live exact dispatch intent is not a renewable pre-publication claim.
 // Older interrupted evidence must not prevent a successor's refresh.
@@ -5318,31 +5350,52 @@ END;
 
 /// Additive guard, installed after draining old relays. No historical
 /// attempts or claims are rewritten and no broker outcome is inferred.
-async fn set_outbox_live_claim_integrity(manager: &SchemaManager<'_>, install: bool) -> Result<(), DbErr> {
+async fn set_outbox_live_claim_integrity(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
     let txn = manager.get_connection().begin().await?;
     match txn.get_database_backend() {
         DbBackend::Postgres => {
-            txn.execute_unprepared("LOCK TABLE outbox_execution_policy IN ROW SHARE MODE NOWAIT").await?;
-            txn.query_one_raw(Statement::from_string(DbBackend::Postgres, "SELECT id FROM outbox_execution_policy WHERE id = 1 FOR UPDATE NOWAIT")).await?
-                .ok_or_else(|| DbErr::Migration("outbox execution policy missing".into()))?;
-            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared("LOCK TABLE outbox_execution_policy IN ROW SHARE MODE NOWAIT")
+                .await?;
+            txn.query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT id FROM outbox_execution_policy WHERE id = 1 FOR UPDATE NOWAIT",
+            ))
+            .await?
+            .ok_or_else(|| DbErr::Migration("outbox execution policy missing".into()))?;
+            txn.execute_unprepared("LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE NOWAIT")
+                .await?;
             txn.execute_unprepared("LOCK TABLE outbox_dispatch_attempts, outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT").await?;
-            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_00_live_claim_guard ON sys_events").await?;
+            txn.execute_unprepared(
+                "DROP TRIGGER IF EXISTS outbox_00_live_claim_guard ON sys_events",
+            )
+            .await?;
             if install {
                 txn.execute_unprepared(POSTGRES_LIVE_CLAIM_GUARD).await?;
                 txn.execute_unprepared("CREATE TRIGGER outbox_00_live_claim_guard BEFORE UPDATE ON sys_events FOR EACH ROW WHEN (NEW.claimed_by IS NOT NULL AND NEW.claimed_at IS NOT NULL AND (NEW.claimed_by IS DISTINCT FROM OLD.claimed_by OR NEW.claimed_at IS DISTINCT FROM OLD.claimed_at)) EXECUTE FUNCTION outbox_guard_live_claim()").await?;
             } else {
-                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_live_claim()").await?;
+                txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_live_claim()")
+                    .await?;
             }
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = max_in_flight WHERE 1 = 0").await?;
-            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_live_claim_guard").await?;
+            txn.execute_unprepared(
+                "UPDATE outbox_execution_policy SET max_in_flight = max_in_flight WHERE 1 = 0",
+            )
+            .await?;
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_live_claim_guard")
+                .await?;
             if install {
                 txn.execute_unprepared(SQLITE_LIVE_CLAIM_GUARD).await?;
             }
         }
-        _ => return Err(DbErr::Migration("unsupported outbox live claim backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox live claim backend".into(),
+            ));
+        }
     }
     txn.commit().await
 }

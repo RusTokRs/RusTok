@@ -38,9 +38,12 @@ struct PostgresSearchTestDb {
 impl PostgresSearchTestDb {
     async fn setup(prefix: &str) -> TestResult<Option<Self>> {
         let Some(database_url) = postgres_database_url() else {
-            eprintln!(
-                "{SEARCH_TEST_DATABASE_ENV} is not set to a PostgreSQL URL; skipping Forum versioned invalidation ingress proof"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{SEARCH_TEST_DATABASE_ENV} is not set to a PostgreSQL URL; skipping Forum versioned invalidation ingress proof"
+                );
+            }
             return Ok(None);
         };
 
@@ -66,9 +69,13 @@ impl PostgresSearchTestDb {
         .await;
 
         if let Err(error) = setup_result {
-            let _ = control
-                .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#))
-                .await;
+            drop(
+                control
+                    .execute_unprepared(&format!(
+                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
+                    ))
+                    .await,
+            );
             return Err(error.into());
         }
 
@@ -559,10 +566,13 @@ fn write_evidence(artifact: IngressEvidenceArtifact) -> TestResult<()> {
     let mut bytes = serde_json::to_vec_pretty(&artifact)?;
     bytes.push(b'\n');
     fs::write(&path, bytes)?;
-    eprintln!(
-        "wrote Forum Search PostgreSQL ingress evidence to {}",
-        path.display()
-    );
+    #[allow(clippy::print_stderr)]
+    {
+        eprintln!(
+            "wrote Forum Search PostgreSQL ingress evidence to {}",
+            path.display()
+        );
+    }
     Ok(())
 }
 

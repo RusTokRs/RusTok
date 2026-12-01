@@ -145,9 +145,12 @@ async fn representative_search_queries_use_expected_indexes() {
     let fts_ms = execution_time_ms(&fts_plan);
     let typo_ms = execution_time_ms(&typo_plan);
 
-    println!(
-        "search_query_plan_baseline rows={REPRESENTATIVE_ROWS} fts_ms={fts_ms:.3} typo_ms={typo_ms:.3}"
-    );
+    #[allow(clippy::print_stdout)]
+    {
+        println!(
+            "search_query_plan_baseline rows={REPRESENTATIVE_ROWS} fts_ms={fts_ms:.3} typo_ms={typo_ms:.3}"
+        );
+    }
     assert!(
         fts_text.contains("idx_search_documents_fts"),
         "FTS plan did not use idx_search_documents_fts: {fts_text}"

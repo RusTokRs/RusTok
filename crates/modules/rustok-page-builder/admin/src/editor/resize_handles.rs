@@ -700,8 +700,14 @@ mod tests {
     #[test]
     fn page_builder_resize_policy_matches_server_dimension_limit() {
         let policy = page_builder_resize_policy();
-        assert_eq!(policy.minimum_width, MIN_RESIZE_WIDTH_PX);
-        assert_eq!(policy.minimum_height, MIN_RESIZE_HEIGHT_PX);
+        assert_eq!(
+            policy.minimum_width.to_bits(),
+            MIN_RESIZE_WIDTH_PX.to_bits()
+        );
+        assert_eq!(
+            policy.minimum_height.to_bits(),
+            MIN_RESIZE_HEIGHT_PX.to_bits()
+        );
         assert_eq!(policy.maximum_width, Some(MAX_RESIZE_DIMENSION_PX));
         assert_eq!(policy.maximum_height, Some(MAX_RESIZE_DIMENSION_PX));
         assert_eq!(policy.grid_size, Some(4.0));

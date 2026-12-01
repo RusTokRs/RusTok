@@ -1337,7 +1337,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // not request field presence. Keep explicit name clearing distinct
             // from omission and retain password/Flex mutation semantics.
             let name_changed = display_name_changed(&locked_user.name, normalized_name.as_ref());
-            let metadata_changed = prepared.metadata.as_ref()
+            let metadata_changed = prepared
+                .metadata
+                .as_ref()
                 .is_some_and(|metadata| metadata != &locked_user.metadata);
             let user_row_update_requested = user_row_update_requested(
                 email_changed,
@@ -3088,7 +3090,10 @@ mod tests {
         use rustok_migrations::SqliteTestMigrator;
         use rustok_test_utils::db::setup_test_db_with_migrations;
         use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, TransactionTrait};
-        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
 
         #[derive(Default)]
         struct CountingTransport(AtomicUsize);
@@ -3097,73 +3102,138 @@ mod tests {
             async fn publish(&self, _: EventEnvelope) -> rustok_core::Result<()> {
                 panic!("admin update must use transactional events");
             }
-            fn supports_transactional_writes(&self) -> bool { true }
+            fn supports_transactional_writes(&self) -> bool {
+                true
+            }
             async fn write_root_in_transaction(
-                &self, _: &sea_orm::DatabaseTransaction, _: EventEnvelope,
+                &self,
+                _: &sea_orm::DatabaseTransaction,
+                _: EventEnvelope,
             ) -> rustok_core::Result<()> {
                 self.0.fetch_add(1, Ordering::SeqCst);
                 Ok(())
             }
-            fn reliability_level(&self) -> ReliabilityLevel { ReliabilityLevel::Outbox }
-            fn as_any(&self) -> &dyn std::any::Any { self }
+            fn reliability_level(&self) -> ReliabilityLevel {
+                ReliabilityLevel::Outbox
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
         }
 
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
         let tenant = tenants::ActiveModel::new("Replay tenant", "admin-update-replay")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let actor = users::ActiveModel::new(tenant.id, "actor@example.test", "hash")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let target = users::ActiveModel::new(tenant.id, "target@example.test", "hash")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let tx = db.begin().await.unwrap();
         for (id, role) in [(actor.id, UserRole::Admin), (target.id, UserRole::Customer)] {
             rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(&tx, tenant.id, id, role)
-                .await.unwrap();
+                .await
+                .unwrap();
         }
         tx.commit().await.unwrap();
         let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
         let transport = Arc::new(CountingTransport::default());
         runtime.shared_insert(transport.clone() as Arc<dyn EventTransport>);
         let provider = super::ServerAuthAdminMutationProvider::new(
-            &runtime, crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
+            &runtime,
+            crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
         );
         let context = AuthAdminMutationContext {
-            actor_id: actor.id, tenant_id: tenant.id, request_id: None, locale: Some("en".into()),
+            actor_id: actor.id,
+            tenant_id: tenant.id,
+            request_id: None,
+            locale: Some("en".into()),
             principal_kind: Some(AuthPrincipalKind::DirectUser),
             credential_authority: rustok_auth::CredentialAuthority::TrustedInternal,
         };
-        let scope = || RbacRequestScope::new(
-            tenant.id, actor.id, vec![Permission::USERS_MANAGE], UserRole::Admin,
-        );
-        let command = |name: &str| UpdateUserCommand {
-            id: target.id, email: Some("target@example.test".into()), name: Some(name.into()),
-            password: None, role: None, status: None, custom_fields: None,
+        let scope = || {
+            RbacRequestScope::new(
+                tenant.id,
+                actor.id,
+                vec![Permission::USERS_MANAGE],
+                UserRole::Admin,
+            )
         };
-        let generation = rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap();
-        with_rbac_request_scope(Some(scope()), provider.update_user(&context, command("Alice")))
-            .await.unwrap();
+        let command = |name: &str| UpdateUserCommand {
+            id: target.id,
+            email: Some("target@example.test".into()),
+            name: Some(name.into()),
+            password: None,
+            role: None,
+            status: None,
+            custom_fields: None,
+        };
+        let generation = rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap();
+        with_rbac_request_scope(
+            Some(scope()),
+            provider.update_user(&context, command("Alice")),
+        )
+        .await
+        .unwrap();
         assert_eq!(transport.0.load(Ordering::SeqCst), 1);
-        let before = users::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap();
+        let before = users::Entity::find_by_id(target.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         // Reject even an equal-value scalar UPDATE, but permit the owner
         // SQLite writer fence (UPDATE updated_at = updated_at).
         db.execute_unprepared(
             "CREATE TRIGGER reject_scalar_replay BEFORE UPDATE OF email, name ON users
-             BEGIN SELECT RAISE(ABORT, 'unexpected scalar update'); END"
-        ).await.unwrap();
-        with_rbac_request_scope(Some(scope()), provider.update_user(&context, command(" Alice ")))
-            .await.unwrap();
-        let after = users::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap();
+             BEGIN SELECT RAISE(ABORT, 'unexpected scalar update'); END",
+        )
+        .await
+        .unwrap();
+        with_rbac_request_scope(
+            Some(scope()),
+            provider.update_user(&context, command(" Alice ")),
+        )
+        .await
+        .unwrap();
+        let after = users::Entity::find_by_id(target.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(before.updated_at, after.updated_at);
         assert_eq!(before.recovery_revision, after.recovery_revision);
         assert_eq!(transport.0.load(Ordering::SeqCst), 1);
-        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation);
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            generation
+        );
 
-        db.execute_unprepared("DROP TRIGGER reject_scalar_replay").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER reject_scalar_replay")
+            .await
+            .unwrap();
         for _ in 0..2 {
             with_rbac_request_scope(Some(scope()), provider.update_user(&context, command(" ")))
-                .await.unwrap();
+                .await
+                .unwrap();
         }
-        assert!(users::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap().name.is_none());
+        assert!(
+            users::Entity::find_by_id(target.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .name
+                .is_none()
+        );
         assert_eq!(transport.0.load(Ordering::SeqCst), 2);
     }
 

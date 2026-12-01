@@ -486,7 +486,7 @@ async fn embedded_and_loopback_grpc_providers_pass_the_same_port_suite() {
         Server::builder()
             .add_service(server_service)
             .serve_with_incoming_shutdown(incoming, async {
-                let _ = shutdown_rx.await;
+                drop(shutdown_rx.await);
             })
             .await
             .expect("loopback gRPC server should run");
@@ -536,6 +536,6 @@ async fn embedded_and_loopback_grpc_providers_pass_the_same_port_suite() {
         rebased_descriptor.url
     );
 
-    let _ = shutdown_tx.send(());
+    drop(shutdown_tx.send(()));
     server.await.expect("loopback server task should stop");
 }
