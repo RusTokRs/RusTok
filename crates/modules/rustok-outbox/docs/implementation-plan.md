@@ -1297,11 +1297,13 @@ therefore cannot release a Social Graph retention hold; their connector
 delivery UUID is not a domain event identity. The source row remains retained
 for reconciliation rather than being guessed or silently acknowledged.
 
-A live consumer ACK still requires the canonical source row to exist; only
-trusted startup backfill of an already-durable terminal receipt may accept an
-absent event. A pre-registration Iggy backlog whose source row was pruned before
-the consumer subscribed therefore fails closed and needs reviewed reconciliation.
-This is one owner integration, not proof that every remote consumer is
-registered. Other remote consumer owners, the pre-registration backlog, and the
-raw-deserialization reconciliation path remain open. No Rust compilation,
+A live new-effect ACK still requires the canonical source row to exist. A separate
+terminal-receipt backfill may accept an absent row only after the caller proves a
+durable owner/poison receipt; this is used by startup sweeps before retention and by
+post-commit cursor retries. The startup sweep covers applied Index inbox and terminal
+DLQ receipts. A pre-registration Iggy backlog with a pruned source and no terminal
+owner receipt still fails closed and needs reviewed reconciliation. This is one owner
+integration, not proof that every remote consumer is registered. Other remote
+consumer owners, the unprocessed pre-registration backlog, and raw-deserialization
+reconciliation remain open. No Rust compilation,
 SQLite/PostgreSQL integration run, or live Iggy restart evidence is claimed.
