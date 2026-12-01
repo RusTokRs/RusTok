@@ -24,6 +24,14 @@ use tracing::instrument;
 
 use super::rbac_service::RbacService;
 
+/// Relation admission must cover the strongest session operation that the
+/// owner transaction will perform after locking its proving row.
+#[derive(Clone, Copy)]
+pub(crate) enum ProvingSessionUse {
+    ReadOnly,
+    RevokeSessions,
+}
+
 pub struct AuthTokens {
     pub access_token: String,
     pub refresh_token: String,
@@ -679,7 +687,7 @@ impl AuthLifecycleService {
             return Err(AuthLifecycleError::InvalidCredentials);
         }
         let (session, _) = Self::lock_admitted_direct_session_in_tx(
-            &tx, tenant_id, user_id, session_id, expires_at,
+            &tx, tenant_id, user_id, session_id, expires_at, ProvingSessionUse::ReadOnly,
         ).await?;
 
         // Omitted and unchanged names do not produce a profile update or event.
@@ -1595,12 +1603,32 @@ impl AuthLifecycleService {
             .map_err(AuthLifecycleError::from)
     }
 
+    async fn reserve_proving_session_relation(
+        txn: &DatabaseTransaction,
+        session_use: ProvingSessionUse,
+    ) -> Result<(), AuthLifecycleError> {
+        if txn.get_database_backend() == DatabaseBackend::Postgres {
+            let sql = match session_use {
+                ProvingSessionUse::ReadOnly => "LOCK TABLE sessions IN ROW SHARE MODE NOWAIT",
+                ProvingSessionUse::RevokeSessions => {
+                    "LOCK TABLE sessions IN ROW EXCLUSIVE MODE NOWAIT"
+                }
+            };
+            txn.execute_unprepared(sql).await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn find_current_session_for_password_change_in_tx(
         txn: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
         session_id: uuid::Uuid,
+        session_use: ProvingSessionUse,
     ) -> std::result::Result<Option<sessions::Model>, AuthLifecycleError> {
+        // Reserve the eventual relation mode before taking any session row
+        // lock. A read-only proof must not demand the bulk writer's mode.
+        Self::reserve_proving_session_relation(txn, session_use).await?;
         // Use corroborated time to avoid locking an obviously expired
         // candidate, then revalidate after the database row-lock wait.
         let candidate_now = rustok_auth::application_clock::verified_now(txn).await?;
@@ -1661,9 +1689,10 @@ impl AuthLifecycleService {
         user_id: uuid::Uuid,
         session_id: uuid::Uuid,
         expires_at: chrono::DateTime<Utc>,
+        session_use: ProvingSessionUse,
     ) -> Result<(sessions::Model, chrono::DateTime<Utc>), AuthLifecycleError> {
         let session = Self::find_current_session_for_password_change_in_tx(
-            txn, tenant_id, user_id, session_id,
+            txn, tenant_id, user_id, session_id, session_use,
         )
         .await?
         .ok_or(AuthLifecycleError::SessionExpired)?;
@@ -1763,6 +1792,7 @@ impl AuthLifecycleService {
 
         let (session, now) = Self::lock_admitted_direct_session_in_tx(
             &txn, tenant_id, user_id, current_session_id, expires_at,
+            ProvingSessionUse::RevokeSessions,
         ).await?;
         let mut user_active: users::ActiveModel = user.into();
         user_active.set_replacement_password(new_password_hash, now);
@@ -2060,16 +2090,13 @@ impl AuthLifecycleService {
         if user.recovery_revision != recovery_revision {
             return Err(AuthLifecycleError::InvalidCredentials);
         }
-        // Reserve UPDATE's table mode before locking the proving session,
-        // rather than upgrading a relation lock while holding session rows.
         if tx.get_database_backend() == DatabaseBackend::Postgres {
             // Never report successful revocation of a policy-filtered scope.
             tx.execute_unprepared("SET LOCAL row_security = off").await?;
-            tx.execute_unprepared("LOCK TABLE sessions IN ROW EXCLUSIVE MODE NOWAIT")
-                .await?;
         }
         let (proving_session, now) = Self::lock_admitted_direct_session_in_tx(
             &tx, tenant_id, user_id, session_id, expires_at,
+            ProvingSessionUse::RevokeSessions,
         ).await?;
         let count = if let Some(target_id) = target_session_id {
             if tx.get_database_backend() == DatabaseBackend::Postgres {
@@ -3860,7 +3887,7 @@ mod tests {
 
         let tx = db.begin().await.expect("transaction");
         let found = AuthLifecycleService::find_current_session_for_password_change_in_tx(
-            &tx, tenant.id, user.id, session.id,
+            &tx, tenant.id, user.id, session.id, ProvingSessionUse::ReadOnly,
         )
         .await
         .expect("session fence");
@@ -5088,6 +5115,39 @@ mod tests {
             Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
         );
         session_tx.rollback().await.expect("rollback denied session");
+
+        // A read-only proving session is compatible with SHARE, but password
+        // and mailbox replacement must reserve UPDATE's stronger mode before
+        // reading time or locking the proving row. This fixture intentionally
+        // has no application-clock table: the typed conflict must occur first.
+        let proof_read = db.begin().await.expect("proof read");
+        proof_read.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await.expect("search path");
+        AuthLifecycleService::reserve_proving_session_relation(
+            &proof_read, ProvingSessionUse::ReadOnly,
+        ).await.expect("read-only proof is compatible with SHARE");
+        proof_read.rollback().await.expect("release read-only proof");
+
+        let proof_write = db.begin().await.expect("proof write");
+        proof_write.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await.expect("search path");
+        let denied = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            AuthLifecycleService::find_current_session_for_password_change_in_tx(
+                &proof_write, Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(),
+                ProvingSessionUse::RevokeSessions,
+            ),
+        ).await.expect("proving session write admission must not wait").unwrap_err();
+        let AuthLifecycleError::Internal(Error::Database(error)) = denied else {
+            panic!("proving session relation contention must return a database conflict");
+        };
+        assert_eq!(
+            rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                sea_orm::DatabaseBackend::Postgres, &error,
+            ),
+            Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
+        );
+        proof_write.rollback().await.expect("rollback denied proof");
 
         let history_tx = db.begin().await.expect("history transaction");
         history_tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))

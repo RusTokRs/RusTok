@@ -759,8 +759,13 @@ recovery revision must both still match. The original access ceiling is
 checked after password replacement, revocation of other sessions and delegated
 OAuth credentials/codes, mailbox challenge deletion and outbox persistence;
 the password write itself advances the revision and preserves the proving
-session. This is a self-service effect fence, not global cancellation of
-admitted requests. Source regressions are authored, unrun.
+session. PostgreSQL proving-session admission reserves ROW EXCLUSIVE NOWAIT
+before locking the proving row for password replacement, authenticated email
+confirmation and bearer-authorized revocation. Profile updates and email
+challenge issuance need only ROW SHARE NOWAIT: they do not upgrade the
+session relation for bulk revocation. This is a self-service effect fence,
+not global cancellation of admitted requests. Source regressions for relation
+admission and contention are authored, unrun.
 
 Bearer-authorized single-session and all-other-session revocation now share
 the exact admitted direct-session evidence, recovery revision and original

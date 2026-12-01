@@ -369,7 +369,12 @@ migration for explicit reconciliation. Source tests unrun.
 Bulk session and OAuth revocation reject late PostgreSQL relation and row
 contention with ROW EXCLUSIVE NOWAIT and UUID-ordered FOR UPDATE NOWAIT.
 Session revocation remains tenant/user scoped and excludes the proving session
-when requested. Source regressions cover contention and idempotent retry; unrun.
+when requested. Proving-session admission reserves the eventual PostgreSQL
+relation mode before locking that row: ROW EXCLUSIVE NOWAIT for password
+replacement, authenticated email confirmation and bearer revocation; ROW SHARE
+NOWAIT for profile updates and email challenge issuance. Read-only proof
+does not conflict with SHARE maintenance. Source regressions cover contention
+and idempotent retry; unrun.
 The bulk session writer takes the caller's checked transition timestamp.
 Password replacement/reset, email change, administrative credential changes
 and bearer-authorized session revocation no longer sample an independent

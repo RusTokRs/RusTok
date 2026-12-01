@@ -19,7 +19,7 @@ use crate::services::email::{
 };
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
-use super::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
+use super::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService, ProvingSessionUse};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConfirmedEmailChange {
@@ -181,7 +181,7 @@ impl AuthLifecycleService {
         }
 
         let session = Self::find_current_session_for_password_change_in_tx(
-            &tx, tenant_id, user_id, session_id,
+            &tx, tenant_id, user_id, session_id, ProvingSessionUse::ReadOnly,
         )
         .await?
         .ok_or(AuthLifecycleError::SessionExpired)?;
@@ -307,7 +307,7 @@ impl AuthLifecycleService {
         let proving_session = if let Some(session_id) = current_session_id {
             Some(
                 Self::find_current_session_for_password_change_in_tx(
-                    &tx, tenant_id, user.id, session_id,
+                    &tx, tenant_id, user.id, session_id, ProvingSessionUse::RevokeSessions,
                 )
                 .await?
                 .ok_or(AuthLifecycleError::SessionExpired)?,
