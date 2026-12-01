@@ -2368,7 +2368,12 @@ The frame document uses `Cache-Control: no-store`; the stable Leptos adapter
 and asset manifest are revalidated, while only content-addressed frame JS/CSS
 assets receive a one-year immutable cache. The admin fallback applies the same
 rule to its own assets: stable names such as `output.css` are revalidated and
-fingerprinted files may be cached immutably. The security middleware recognizes
+fingerprinted files may be cached immutably. Static asset validators use weak
+ETags over the complete SHA-256 digest of the decoded asset, since the outer
+HTTP edge may apply different content encodings. GET and HEAD revalidation
+uses weak comparison across all If-None-Match field lines; both 200 and 304
+asset responses declare Vary: Accept-Encoding. Source regressions are authored,
+not run. The security middleware recognizes
 the frame path and uses the frame CSP, `X-Frame-Options: SAMEORIGIN`,
 `no-referrer`, and disabled browser capabilities. It does not create a second
 editor bundle or pass auth, tenant, locale, or document data to the frame URL.

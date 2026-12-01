@@ -3554,6 +3554,25 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
   [cache regressions](../../apps/server/src/services/app_router.rs).
   Regression source authored, not executed.
 
+### P-HTTP-ASSET-ENCODING-VALIDATOR — Match validator strength to representation identity
+
+- **Category:** HTTP cache correctness. **Logic dimensions:** representation
+  identity, branch completeness and transport parity.
+- **Observed defect:** Embedded admin assets advertised a strong truncated
+  SHA-256 ETag before the outer compression layer selected the wire encoding.
+  Conditional requests also read only the first If-None-Match field line.
+- **Canonical correction:** Use a weak full-content validator for semantically
+  equivalent encoded variants, compare weakly for GET/HEAD, combine repeated
+  conditional field lines and preserve Vary: Accept-Encoding on 200 and 304.
+  A genuinely strong validator instead needs to identify the exact encoded
+  representation.
+- **Doctor detection:** `rg -n 'ETAG|IF_NONE_MATCH|CompressionLayer' apps/server/src`;
+  trace validator generation through response transformations.
+- **Regression:** Cover repeated fields, weak and strong-form matches, stale
+  tags, wildcard, changed content, HEAD and Vary parity. Source tests unrun.
+- **Evidence:** [Embedded admin response](../../apps/server/src/services/app_router.rs)
+  and [HTTP edge](../../apps/server/src/middleware/http_stack.rs).
+
 ### P-SERVER-NONZERO-LISTENER-PORT — Reject ephemeral port zero in host configuration
 
 - **Category:** Host configuration and deployment correctness.
