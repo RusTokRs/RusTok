@@ -122,7 +122,8 @@ async fn register(
     }
 
     tokens
-        .revalidate_for_publication(&config)
+        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .await
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
     Ok(json_response(AuthResponse {
@@ -184,7 +185,8 @@ async fn login(
     .map_err(|e: AuthLifecycleError| Error::from(e))?;
 
     tokens
-        .revalidate_for_publication(&config)
+        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .await
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
     Ok(json_response(AuthResponse {
@@ -249,7 +251,8 @@ async fn refresh(
     .map_err(|e: AuthLifecycleError| Error::from(e))?;
 
     tokens
-        .revalidate_for_publication(&config)
+        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .await
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
     Ok(json_response(AuthResponse {
@@ -290,10 +293,10 @@ async fn logout(
 // theft with a long-lived lineage. These endpoints keep the refresh
 // token in an HttpOnly, path-scoped, SameSite=Lax cookie and return
 // only the short-lived access token in the JSON body, which the
-// client holds in memory. The cookie-authenticated state changers
-// (refresh/logout) additionally require a custom request header as a
-// CSRF barrier: cross-site forms cannot set it, and SameSite=Lax
-// already withholds the cookie on cross-site POSTs.
+// client holds in memory. All cookie-session mutations require the
+// custom request header as a CSRF barrier, including login/register
+// (which can establish or replace an ambient session). Cross-site forms
+// cannot set it; cross-origin scripted requests require CORS admission.
 
 const SESSION_COOKIE_NAME: &str = "rustok-session";
 const SESSION_COOKIE_PATH: &str = "/api/auth/session";
@@ -438,6 +441,7 @@ async fn session_login(
 ) -> Result<Response> {
     let email = params.email.trim();
     tracing::debug!("auth::session_login entry");
+    require_session_request_header(&headers)?;
     let seed = rustok_auth::AuthRefreshCookie::generate_seed().map_err(AuthLifecycleError::from)?;
     let user_agent = headers
         .get(USER_AGENT)
@@ -465,7 +469,8 @@ async fn session_login(
     let credential = rustok_auth::AuthRefreshCookie::new(&tokens.refresh_token, seed)
         .map_err(|_| Error::InternalServerError)?;
     tokens
-        .revalidate_for_publication(&config)
+        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .await
         .map_err(Error::from)?;
     let cookie = build_session_cookie(
         &credential.cookie_value(),
@@ -487,6 +492,7 @@ async fn session_register(
 ) -> Result<Response> {
     let email = params.email.trim();
     tracing::debug!("auth::session_register entry");
+    require_session_request_header(&headers)?;
     ensure_registration_enabled(ctx.runtime_ctx().settings())?;
     let seed = rustok_auth::AuthRefreshCookie::generate_seed().map_err(AuthLifecycleError::from)?;
 
@@ -513,7 +519,8 @@ async fn session_register(
     let credential = rustok_auth::AuthRefreshCookie::new(&tokens.refresh_token, seed)
         .map_err(|_| Error::InternalServerError)?;
     tokens
-        .revalidate_for_publication(&config)
+        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .await
         .map_err(Error::from)?;
     let cookie = build_session_cookie(
         &credential.cookie_value(),
@@ -562,7 +569,8 @@ async fn session_refresh(
         .rotated(&tokens.refresh_token)
         .map_err(|_| Error::InternalServerError)?;
     tokens
-        .revalidate_for_publication(&config)
+        .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
+        .await
         .map_err(Error::from)?;
     let cookie = build_session_cookie(
         &rotated.cookie_value(),

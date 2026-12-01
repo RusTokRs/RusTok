@@ -39,7 +39,8 @@ use rustok_core::ModuleRuntimeExtensions;
 pub struct AppRuntimeBootstrap {
     pub deployment_surfaces: DeploymentSurfaceContract,
     pub registry: ModuleRegistry,
-    pub graphql_schema: Arc<AppSchema>,
+    // Catalog-only hosts do not compose a GraphQL runtime.
+    pub graphql_schema: Option<Arc<AppSchema>>,
     pub rate_limit_state: PathRateLimitMiddlewareState,
 }
 
@@ -297,7 +298,11 @@ pub(super) async fn bootstrap_app_runtime_inner(
     // configured limiter instead of permanently composing a fail-open None handle.
     let rate_limits =
         init_rate_limit_layers(&runtime_ctx, &settings, &cache_service, Some(auth_config))?;
-    let graphql_schema = init_graphql_schema(&runtime_ctx)?;
+    let graphql_schema = if settings.runtime.is_registry_only() {
+        None
+    } else {
+        Some(init_graphql_schema(&runtime_ctx)?)
+    };
     if crate::services::app_lifecycle::StopHandle::ensure(&runtime_ctx).is_stopping() {
         return Err(Error::Message(
             "server shutdown started during application runtime bootstrap".to_string(),
@@ -1686,13 +1691,21 @@ mod tests {
             &extensions,
             &runtime_ctx.module_runtime_extensions()
         ));
-        assert!(std::sync::Arc::ptr_eq(
-            &runtime.graphql_schema,
-            &runtime_ctx
-                .shared_get::<crate::graphql::SharedGraphqlSchema>()
-                .unwrap()
-                .0,
-        ));
+        assert!(runtime.graphql_schema.is_none());
+        assert!(!runtime_ctx.shared_contains::<crate::graphql::SharedGraphqlSchema>());
+        assert!(!runtime_ctx.shared_contains::<
+            crate::services::field_definition_cache::FieldDefinitionCacheInvalidationHandle,
+        >());
+        assert!(!runtime_ctx.shared_contains::<
+            crate::services::field_definition_cache::FieldDefinitionCacheGenerationReconciliationHandle,
+        >());
+        assert!(super::init_graphql_schema(&runtime_ctx).is_err());
+        let flex_worker = crate::services::app_lifecycle::runtime_worker_snapshots(&runtime_ctx)
+            .into_iter()
+            .find(|worker| worker.name == "field_definition_cache_generation")
+            .expect("canonical Flex worker inventory entry");
+        assert!(!flex_worker.required);
+        assert!(flex_worker.finished.is_none());
         crate::services::app_lifecycle::shutdown_runtime_workers(&runtime_ctx).await;
 
         assert_eq!(

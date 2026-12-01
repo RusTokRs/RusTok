@@ -92,27 +92,20 @@ impl AuthLifecycleService {
                 DomainEvent::UserEmailVerified { user_id: user.id },
             )
             .await?;
-        } else {
-            // A concurrent confirmation is idempotent only if it verified the
-            // same address. A changed or deleted account must not succeed.
-            let current = Users::find_by_id(user.id)
-                .filter(users::Column::TenantId.eq(tenant_id))
-                .one(&tx)
-                .await
-                .map_err(AuthLifecycleError::from)?;
-            if !current.is_some_and(|record| {
-                record.is_active()
-                    && record.matches_recovery_identity(
-                        tenant_id,
-                        claims.user_id,
-                        &claims.sub,
-                        claims.recovery_revision,
-                    )
-                    && record.email_verified_at.is_some()
-            }) {
-                return Err(AuthLifecycleError::InvalidVerificationToken);
-            }
         }
+
+        // Under the user lock, a zero-row CAS is idempotent only if the
+        // original locked account was already verified. Verify the retained
+        // timestamp and unchanged recovery authority after the event write.
+        let mut expected = current;
+        if updated {
+            expected.email_verified_at = Some(
+                super::auth_lifecycle::recovery_persisted_timestamp(&tx, verified_at)?,
+            );
+        } else if expected.email_verified_at.is_none() {
+            return Err(AuthLifecycleError::InvalidVerificationToken);
+        }
+        super::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected).await?;
 
         // Idempotent success also requires a currently admissible JWT.
         if rustok_auth::application_clock::verified_now(&tx).await? >= claims.expires_at
@@ -205,6 +198,39 @@ mod tests {
         assert_eq!(locked.id, user.id);
         assert!(admitted_at < deadline);
         tx.rollback().await.expect("rollback");
+    }
+
+    #[tokio::test]
+    async fn verification_rolls_back_if_database_discards_verified_state() {
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Tenant", "verification-settlement")
+            .insert(&db).await.unwrap();
+        let user = users::ActiveModel::new(tenant.id, "verification@example.com", "hash")
+            .insert(&db).await.unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        let config = crate::auth::test_auth_config("verification-settlement-secret".to_string());
+        let token = crate::auth::encode_email_verification_token(&config, &user, 900).unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER verification_settlement_fault AFTER UPDATE OF email_verified_at ON users
+             WHEN NEW.email_verified_at IS NOT NULL
+             BEGIN UPDATE users SET email_verified_at = NULL WHERE id = NEW.id; END"
+        ).await.unwrap();
+        assert!(matches!(
+            AuthLifecycleService::confirm_email_verification_runtime(
+                &ctx, &config, tenant.id, &token,
+            ).await,
+            Err(AuthLifecycleError::Internal(_))
+        ));
+        let stored = Users::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        assert!(stored.email_verified_at.is_none());
+        assert_eq!(stored.recovery_revision, user.recovery_revision);
+        db.execute_unprepared("DROP TRIGGER verification_settlement_fault").await.unwrap();
+        AuthLifecycleService::confirm_email_verification_runtime(
+            &ctx, &config, tenant.id, &token,
+        ).await.expect("verify after rollback");
+        AuthLifecycleService::confirm_email_verification_runtime(
+            &ctx, &config, tenant.id, &token,
+        ).await.expect("idempotent confirmation");
     }
 
     #[tokio::test]

@@ -25,6 +25,18 @@ pub struct OutboxRelayRunOnceRequest {
     pub max_batch_hint: Option<u64>,
 }
 
+impl OutboxRelayRunOnceRequest {
+    fn validate(&self) -> Result<(), PortError> {
+        if self.max_batch_hint == Some(0) {
+            return Err(PortError::validation(
+                "outbox.max_batch_hint_invalid",
+                "outbox max_batch_hint must be greater than zero",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Outcome of one relay pass.
 ///
 /// Every counter describes durable outcomes joined by this invocation, not
@@ -58,6 +70,7 @@ impl OutboxRelayPort for crate::OutboxRelay {
         request: OutboxRelayRunOnceRequest,
     ) -> Result<OutboxRelayRunOnceProjection, PortError> {
         require_outbox_relay_policy(&context)?;
+        request.validate()?;
         // The deadline is enforced, not merely required to be present: a
         // pass that overruns it is aborted and its claimed rows become
         // eligible again when their claim leases expire.
@@ -83,7 +96,7 @@ impl OutboxRelayPort for crate::OutboxRelay {
 fn map_outbox_error(error: rustok_core::Error) -> PortError {
     match error {
         rustok_core::Error::Validation(message) => {
-            PortError::validation("outbox.max_batch_hint_invalid", message)
+            PortError::validation("outbox.relay_validation_failed", message)
         }
         other => PortError::unavailable("outbox.relay_failed", other.to_string()),
     }
@@ -129,15 +142,26 @@ mod tests {
 
     #[test]
     fn map_outbox_error_validation_and_internal() {
-        let err_val = rustok_core::Error::Validation("bad batch hint".to_string());
+        let err_val = rustok_core::Error::Validation("invalid claim_ttl".to_string());
         let mapped_val = map_outbox_error(err_val);
         assert_eq!(mapped_val.kind, PortErrorKind::Validation);
-        assert_eq!(mapped_val.code, "outbox.max_batch_hint_invalid");
+        assert_eq!(mapped_val.code, "outbox.relay_validation_failed");
 
         let err_internal = rustok_core::Error::Internal("db unreachable".to_string());
         let mapped_internal = map_outbox_error(err_internal);
         assert_eq!(mapped_internal.kind, PortErrorKind::Unavailable);
         assert_eq!(mapped_internal.code, "outbox.relay_failed");
+    }
+
+    #[test]
+    fn only_zero_batch_hint_is_rejected_at_request_boundary() {
+        let invalid = OutboxRelayRunOnceRequest { max_batch_hint: Some(0) };
+        let error = invalid.validate().unwrap_err();
+        assert_eq!(error.kind, PortErrorKind::Validation);
+        assert_eq!(error.code, "outbox.max_batch_hint_invalid");
+        for max_batch_hint in [None, Some(1), Some(u64::MAX)] {
+            assert!(OutboxRelayRunOnceRequest { max_batch_hint }.validate().is_ok());
+        }
     }
 
     #[test]

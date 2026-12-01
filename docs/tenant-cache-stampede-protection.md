@@ -28,11 +28,14 @@ The singleflight pattern (also known as request coalescing) ensures that when mu
 
 ## Implementation
 
-Tenant cache schema version 2 serializes the structured tenant `settings`
+Tenant cache schema version 3 serializes the structured tenant `settings`
 value to compact JSON text before placing it in the Postcard envelope and
-deserializes it after a cache hit. This keeps the generic cache wire format
-unchanged while supporting nested JSON values; schema-version-1 entries are
-invalidated and refilled automatically.
+deserializes it after a cache hit. Incompatible schema versions are refilled.
+The host validates the selector against the positive payload before fill
+and before returning any result, including hits and coalesced results.
+Nil UUIDs and mismatched selectors fail closed; matching inactive payloads
+return forbidden. This does not independently prove freshness or replace
+generation invalidation.
 
 ### Architecture
 
@@ -64,11 +67,12 @@ The `get_or_load_with_coalescing` method implements the core pattern:
 async fn get_or_load_with_coalescing<F, Fut>(
     &self,
     cache_key: &str,
+    identifier: &ResolvedTenantIdentifier,
     loader: F,
-) -> Result<TenantContext, StatusCode>
+) -> Result<TenantContext, TenantContextLoadError>
 where
     F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<Option<TenantContext>, StatusCode>>,
+    Fut: std::future::Future<Output = rustok_core::Result<TenantContext>>,
 ```
 
 **Flow:**

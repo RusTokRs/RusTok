@@ -29,7 +29,7 @@ use crate::services::auth_invite::{
     InviteLookup, invite_token_hash, issuer_may_issue_invite, lock_active_auth_tenant,
     lock_invite_for_mutation, validate_invite_role_grant_on,
 };
-use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
+use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService, BulkSessionRevocation};
 use crate::services::flex_attached_values::FlexAttachedValuesService;
 use crate::services::rbac_cache_invalidation::publish_user_rbac_invalidation;
 use crate::services::rbac_committed_mutations::fence_unconfirmed_user_rbac_commit;
@@ -809,8 +809,8 @@ async fn revoke_active_sessions(
     tenant_id: Uuid,
     user_id: Uuid,
     now: DateTime<Utc>,
-) -> Result<(), AuthAdminMutationError> {
-    AuthLifecycleService::revoke_user_sessions_db_with_connection(
+) -> Result<BulkSessionRevocation, AuthAdminMutationError> {
+    let sessions = AuthLifecycleService::revoke_user_sessions_db_with_connection(
         db, tenant_id, user_id, None, now,
     )
     .await
@@ -821,6 +821,23 @@ async fn revoke_active_sessions(
         )
         .await
         .map_err(super::internal_admin_error)?;
+    Ok(sessions)
+}
+
+/// All scopes have already been locked and invalidated by the owner.
+async fn verify_admin_revocation_settlement(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    sessions: &BulkSessionRevocation,
+) -> Result<(), AuthAdminMutationError> {
+    sessions.verify(tx).await.map_err(map_lifecycle_error)?;
+    crate::services::oauth_token_service::verify_user_delegated_revocation_settlement(
+        tx, tenant_id, user_id,
+    ).await.map_err(super::internal_admin_error)?;
+    crate::services::auth_email_change::verify_email_change_cleanup_settlement(
+        tx, tenant_id, user_id,
+    ).await.map_err(super::internal_admin_error)?;
     Ok(())
 }
 
@@ -1066,6 +1083,10 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 DomainEvent::UserAccountRegistered { user_id: user.id },
             )
             .await?;
+            let user = prepared_user.verify_creation_settlement(
+                &tx, context.tenant_id, user.id,
+                &status.clone().unwrap_or(UserStatus::Active), &target_slug,
+            ).await.map_err(map_lifecycle_error)?;
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user")
@@ -1337,6 +1358,43 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             } else {
                 Utc::now()
             };
+            // Build expected credential authority from the locked predecessor,
+            // not from UPDATE RETURNING (SQLite AFTER triggers run later).
+            // A compound identity update advances the revision once.
+            let expected_authority = if password_changed || status_changed || email_changed {
+                let mut expected = locked_user.clone();
+                if email_changed {
+                    expected.email = normalized_email.clone().ok_or_else(|| {
+                        AuthAdminMutationError::Internal("Missing normalized email".into())
+                    })?;
+                    expected.email_verified_at = None;
+                }
+                if status_changed {
+                    expected.status = requested_status.clone().ok_or_else(|| {
+                        AuthAdminMutationError::Internal("Missing requested account status".into())
+                    })?;
+                }
+                if let Some(password_hash) = new_password_hash.as_ref() {
+                    expected.password_hash = password_hash.clone();
+                    expected.password_changed_at = Some(
+                        crate::services::auth_lifecycle::recovery_persisted_timestamp(&tx, transition_at)
+                            .map_err(map_lifecycle_error)?,
+                    );
+                    expected.failed_login_count = 0;
+                    expected.locked_until = None;
+                }
+                if expected.email != locked_user.email
+                    || expected.password_hash != locked_user.password_hash
+                    || expected.status != locked_user.status
+                    || (locked_user.email_verified_at.is_some() && expected.email_verified_at.is_none())
+                {
+                    expected.recovery_revision = expected.recovery_revision.checked_add(1)
+                        .ok_or_else(|| AuthAdminMutationError::Internal("Recovery revision exhausted".into()))?;
+                }
+                Some(expected)
+            } else {
+                None
+            };
             let mut active: users::ActiveModel = locked_user.clone().into();
             if user_row_update_requested {
                 active.updated_at = Set(transition_at.into());
@@ -1425,8 +1483,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // A stale refresh token must not become usable again after a new
             // mailbox is verified. Revoke browser sessions and delegated OAuth
             // credentials in the same transaction as the identity change.
-            if password_changed || status_disables_user || email_changed {
-                revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
+            let revokes_credentials = password_changed || status_disables_user || email_changed;
+            let revoked_sessions = if revokes_credentials {
+                let receipt = revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
                 crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
                     &tx,
                     context.tenant_id,
@@ -1434,7 +1493,10 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 )
                 .await
                 .map_err(super::internal_admin_error)?;
-            }
+                Some(receipt)
+            } else {
+                None
+            };
             if let (Some(locale), Some(values)) = (
                 prepared.locale.as_deref(),
                 prepared.localized_values.as_ref(),
@@ -1454,11 +1516,13 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // watermark. Only fresh outbox writes and the live deadline check
             // follow reservation; no new earlier-ranked domain identity may enter.
             let tenant_name = self.tenant_name(&tx, context.tenant_id).await?;
-            let final_role = match role_mutation_plan.as_ref() {
-                Some(RolePlan::Builtin(plan)) => plan.new_role().to_string(),
-                Some(RolePlan::Custom(_)) | None => {
-                    self.user_role_slug(&tx, context.tenant_id, user.id).await?
-                }
+            // Derive the expected target from the request, not the current
+            // projection, which can hide a missing or additional membership.
+            let expected_role = requested_role.as_ref().map(ToString::to_string)
+                .or_else(|| requested_custom_slug.clone());
+            let final_role = match expected_role.as_ref() {
+                Some(slug) => slug.clone(),
+                None => self.user_role_slug(&tx, context.tenant_id, user.id).await?,
             };
             let invalidates_authorization = role_mutation_plan.is_some() || status_changed;
             let durable_generation = if invalidates_authorization {
@@ -1542,6 +1606,21 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 ));
             }
 
+            // Only re-read the already locked target; do not acquire a new
+            // earlier-ranked identity after the durable generation reservation.
+            if let Some(expected) = expected_authority.as_ref() {
+                crate::services::auth_lifecycle::verify_recovery_user_settlement(&tx, expected)
+                    .await
+                    .map_err(map_lifecycle_error)?;
+            }
+            if let Some(slug) = expected_role.as_deref() {
+                crate::services::auth_lifecycle::verify_exact_role_settlement(
+                    &tx, context.tenant_id, user.id, slug,
+                ).await.map_err(map_lifecycle_error)?;
+            }
+            if let Some(receipt) = revoked_sessions.as_ref() {
+                verify_admin_revocation_settlement(&tx, context.tenant_id, user.id, receipt).await?;
+            }
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             let settlement =
@@ -1613,6 +1692,12 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             }
             ensure_active_super_admin_continuity(&tx, context.tenant_id, user.id, None, None, true)
                 .await?;
+            let mut expected = user.clone();
+            if expected.status != UserStatus::Inactive {
+                expected.status = UserStatus::Inactive;
+                expected.recovery_revision = expected.recovery_revision.checked_add(1)
+                    .ok_or_else(|| AuthAdminMutationError::Internal("Recovery revision exhausted".into()))?;
+            }
             AuthLifecycleService::deactivate_user_in_tx(&tx, context.tenant_id, user.id)
                 .await
                 .map_err(map_lifecycle_error)?;
@@ -1627,7 +1712,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             let transition_at = rustok_auth::application_clock::verified_now(&tx)
                 .await
                 .map_err(super::internal_admin_error)?;
-            revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
+            let revoked_sessions = revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
             crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
                 &tx,
                 context.tenant_id,
@@ -1677,6 +1762,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     "durable user deletion invalidation is unavailable".to_string(),
                 ));
             }
+            crate::services::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected)
+                .await.map_err(map_lifecycle_error)?;
+            verify_admin_revocation_settlement(&tx, context.tenant_id, user.id, &revoked_sessions).await?;
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             // Commit errors are never retried, including a lost commit response.
@@ -2138,7 +2226,8 @@ mod tests {
         use rustok_outbox::entity as sys_events;
         use rustok_test_utils::db::setup_test_db_with_migrations;
         use sea_orm::{
-            ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait,
+            ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
+            QueryFilter, Set, TransactionTrait,
         };
         use uuid::Uuid;
 
@@ -2216,6 +2305,23 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+        // A successful role INSERT that loses its membership must not
+        // commit a roleless account or its registration event.
+        db.execute_unprepared(
+            "CREATE TRIGGER creation_membership_fault AFTER INSERT ON user_roles
+             BEGIN DELETE FROM user_roles WHERE id = NEW.id; END"
+        ).await.unwrap();
+        let failed = with_rbac_request_scope(Some(scope()), async {
+            provider.create_user(&context, command()).await
+        }).await;
+        assert!(failed.is_err());
+        assert!(users::Entity::find_by_email(&db, tenant.id, "editor@example.test")
+            .await.unwrap().is_none());
+        assert_eq!(sys_events::Entity::find()
+            .filter(sys_events::Column::TenantId.eq(tenant.id))
+            .filter(sys_events::Column::EventType.eq("user.account_registered"))
+            .count(&db).await.unwrap(), 0);
+        db.execute_unprepared("DROP TRIGGER creation_membership_fault").await.unwrap();
         let created = with_rbac_request_scope(Some(scope()), async {
             provider.create_user(&context, command()).await
         })
@@ -3129,6 +3235,85 @@ mod tests {
                 .is_none()
         );
         assert_eq!(transport.0.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn admin_deactivation_rolls_back_if_outbox_write_restores_session() {
+        use crate::models::{sessions, tenants, users};
+        use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_api::{AuthPrincipalKind, Permission};
+        use rustok_auth::{AuthAdminMutationContext, UserAdminMutationPort};
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_outbox::entity as sys_events;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait,
+            QueryFilter, TransactionTrait};
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Tenant", "admin-revocation-settlement")
+            .insert(&db).await.unwrap();
+        let actor = users::ActiveModel::new(tenant.id, "actor@example.test", "hash")
+            .insert(&db).await.unwrap();
+        let target = users::ActiveModel::new(tenant.id, "target@example.test", "hash")
+            .insert(&db).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        for (id, role) in [(actor.id, UserRole::Admin), (target.id, UserRole::Customer)] {
+            rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(&tx, tenant.id, id, role)
+                .await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        let session = sessions::ActiveModel::new(
+            tenant.id, target.id, "admin-revocation-settlement-digest".into(),
+            Utc::now() + chrono::Duration::hours(1), None, None,
+        ).insert(&db).await.unwrap();
+        let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
+        let provider = super::ServerAuthAdminMutationProvider::new(
+            &runtime, crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
+        );
+        let context = AuthAdminMutationContext {
+            actor_id: actor.id, tenant_id: tenant.id, request_id: None, locale: Some("en".into()),
+            principal_kind: Some(AuthPrincipalKind::DirectUser),
+            credential_authority: rustok_auth::CredentialAuthority::TrustedInternal,
+        };
+        let scope = || RbacRequestScope::new(
+            tenant.id, actor.id, vec![Permission::USERS_MANAGE], UserRole::Admin,
+        );
+        let generation = rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap();
+        // Fault after the initial revocation postcondition and durable
+        // generation reservation, during the transactional event write.
+        db.execute_unprepared(
+            "CREATE TRIGGER admin_revoke_settlement_fault AFTER INSERT ON sys_events
+             WHEN NEW.event_type = 'user.deleted'
+             BEGIN UPDATE sessions SET revoked_at = NULL
+             WHERE token_hash = 'admin-revocation-settlement-digest'; END"
+        ).await.unwrap();
+        let failed = with_rbac_request_scope(Some(scope()), provider.delete_user(&context, target.id))
+            .await;
+        assert!(matches!(failed, Err(AuthAdminMutationError::Internal(_))));
+        let retained = users::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(retained.status, target.status);
+        assert_eq!(retained.recovery_revision, target.recovery_revision);
+        assert!(sessions::Entity::find_by_id(session.id).one(&db).await.unwrap().unwrap()
+            .revoked_at.is_none());
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation);
+        assert_eq!(sys_events::Entity::find()
+            .filter(sys_events::Column::TenantId.eq(tenant.id))
+            .filter(sys_events::Column::EventType.eq("user.deleted"))
+            .count(&db).await.unwrap(), 0);
+
+        db.execute_unprepared("DROP TRIGGER admin_revoke_settlement_fault").await.unwrap();
+        with_rbac_request_scope(Some(scope()), provider.delete_user(&context, target.id))
+            .await.expect("deactivation after rollback");
+        let retained = users::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(retained.status, UserStatus::Inactive);
+        assert_eq!(retained.recovery_revision, target.recovery_revision + 1);
+        assert!(sessions::Entity::find_by_id(session.id).one(&db).await.unwrap().unwrap()
+            .revoked_at.is_some());
+        assert_eq!(sys_events::Entity::find()
+            .filter(sys_events::Column::TenantId.eq(tenant.id))
+            .filter(sys_events::Column::EventType.eq("user.deleted"))
+            .count(&db).await.unwrap(), 1);
     }
 
     #[test]

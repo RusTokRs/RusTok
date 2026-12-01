@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_events::RbacArtifactPermissionEvent;
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, IsolationLevel, Statement,
     TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
@@ -70,8 +70,10 @@ pub enum ArtifactPermissionAssignmentError {
 /// Host-neutral publisher used by the RBAC owner while its transaction is live.
 ///
 /// Implementations must persist the typed event through the configured durable
-/// transport using the supplied owner transaction. Returning an error causes
-/// RBAC to roll back both the mutation and its idempotency receipt.
+/// transport using the supplied owner transaction. This is the Outbox tail:
+/// do not acquire any new earlier-ranked domain identity or perform an
+/// irreversible external effect. Returning an error requires rollback of the
+/// mutation, its generation and its idempotency receipt.
 #[async_trait]
 pub trait ArtifactPermissionEventPublisher: Send + Sync {
     async fn publish_assignment_changed(
@@ -114,7 +116,12 @@ impl RbacArtifactPermissionAssignmentService {
         validate_command(&command)?;
         ensure_supported_backend(self.db.get_database_backend())?;
 
-        let transaction = self.db.begin().await.map_err(database_error)?;
+        let transaction = match self.db.get_database_backend() {
+            DbBackend::Postgres => self.db
+                .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                .await,
+            _ => self.db.begin().await,
+        }.map_err(database_error)?;
         match self.assign_in_transaction(&transaction, command).await {
             Ok(result) => {
                 transaction.commit().await.map_err(database_error)?;
@@ -129,7 +136,10 @@ impl RbacArtifactPermissionAssignmentService {
 
     /// Host control-plane adapters supply an owner transaction on which
     /// credential and actor/target role authority has already been locked.
-    /// The receipt, state and event remain owned by RBAC.
+    /// The receipt, state and event remain owned by RBAC. Call before any
+    /// Outbox-tail writes or late generation fence in the enclosing operation;
+    /// after success, acquire no new earlier-ranked identity. Roll back the
+    /// entire transaction on error.
     pub async fn assign_in_transaction(
         &self,
         transaction: &DatabaseTransaction,
@@ -153,13 +163,19 @@ impl RbacArtifactPermissionAssignmentService {
             resolve_artifact_permission_identity(transaction, &command).await?;
 
         lock_operation_key(transaction, &command).await?;
+        reserve_operation_visibility(transaction).await?;
         if let Some(existing) = find_operation(transaction, &command).await? {
-            return match_operation(existing, &artifact_permission, &command);
+            return confirm_operation_replay(transaction, existing, &artifact_permission, &command).await;
         }
 
         if operation_key_consumed(transaction, &command).await? {
             return Err(ArtifactPermissionAssignmentError::OperationRetired);
         }
+
+        // Negative state is authority too: do not confuse a suppressed DML
+        // effect or a filtered view with an already satisfied command.
+        reserve_assignment_state_write(transaction).await?;
+        let previously_granted = assignment_state_on(transaction, &artifact_permission, &command).await?;
 
         let operation_id = match insert_operation(transaction, &artifact_permission, &command)
             .await?
@@ -174,19 +190,45 @@ impl RbacArtifactPermissionAssignmentService {
                                 .to_string(),
                         )
                     })?;
-                return match_operation(existing, &artifact_permission, &command);
+                return confirm_operation_replay(transaction, existing, &artifact_permission, &command).await;
             }
         };
 
-        let changed = if command.granted {
-            grant_permission(transaction, &artifact_permission, &command).await?
-        } else {
-            revoke_permission(transaction, &artifact_permission, &command).await?
-        };
+        // A successful INSERT row count does not establish a durable receipt
+        // or permanent key claim. Check both before any grant effect/Outbox.
+        let stored = find_operation(transaction, &command).await?
+            .ok_or_else(|| database_error("artifact operation receipt was not persisted"))?;
+        if stored.id != operation_id {
+            return Err(database_error("artifact operation receipt identity mismatch"));
+        }
+        confirm_operation_replay(transaction, stored, &artifact_permission, &command).await?;
+
+        let changed = previously_granted != command.granted;
         if changed {
-            // The owner schema advances the durable watermark on actual grant
-            // mutations (deferred to commit on PostgreSQL). Reserving it again
-            // here would double count. A failed event or commit rolls back both.
+            let affected = if command.granted {
+                grant_permission(transaction, &artifact_permission, &command).await?
+            } else {
+                revoke_permission(transaction, &artifact_permission, &command).await?
+            };
+            if !affected {
+                return Err(database_error("artifact grant mutation did not affect exactly one row"));
+            }
+        }
+        // Confirm the exact postcondition even if a trigger reported a
+        // successful row effect. A receipt must not confirm an absent grant
+        // or a still-present revocation. No-op confirmations remain silent.
+        if assignment_state_on(transaction, &artifact_permission, &command).await? != command.granted {
+            return Err(database_error("artifact grant mutation did not establish the requested state"));
+        }
+        if changed {
+            // Flush the actual queued owner increments before taking Outbox
+            // locks. A contended generation now fails before publication,
+            // not at commit. Never reserve a second marker for the same DML.
+            crate::invalidation_generation::flush_artifact_grant_invalidation_generation(
+                transaction,
+            )
+            .await
+            .map_err(database_error)?;
             self.event_publisher
                 .publish_assignment_changed(
                     transaction,
@@ -213,7 +255,10 @@ impl SeaOrmArtifactPermissionAuthorizer {
     }
 
     /// Read exact admitted installation keys on the caller's credential
-    /// and role-fenced transaction. This is not an execution entitlement.
+    /// and role-fenced transaction (SQLite: writer fence). PostgreSQL
+    /// requires a current, complete view after those fences: artifact grant
+    /// DML does not update the static role revision. This is not an execution
+    /// entitlement.
     pub async fn authorized_keys_on(
         tx: &DatabaseTransaction,
         tenant_id: Uuid,
@@ -235,6 +280,29 @@ impl SeaOrmArtifactPermissionAuthorizer {
         }
         let backend = tx.get_database_backend();
         ensure_supported_backend(backend)?;
+        if backend == DbBackend::Postgres {
+            // Reserve every relation mode without waiting under the already
+            // held user and role rows. RLS must not hide membership/authority
+            // facts, and a role row lock cannot refresh an older MVCC snapshot.
+            tx.execute_unprepared(
+                "LOCK TABLE users, user_roles, roles, rbac_artifact_role_permissions, rbac_artifact_permission_definitions IN ACCESS SHARE MODE NOWAIT",
+            )
+            .await
+            .map_err(database_error)?;
+            let visibility = tx
+                .query_one_raw(Statement::from_string(
+                    backend,
+                    "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('users'::regclass) AND NOT row_security_active('user_roles'::regclass) AND NOT row_security_active('roles'::regclass) AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AND NOT row_security_active('rbac_artifact_permission_definitions'::regclass) AS complete",
+                ))
+                .await
+                .map_err(database_error)?
+                .ok_or_else(|| database_error("artifact runtime authority visibility unavailable"))?;
+            if !visibility.try_get::<bool>("", "complete").map_err(database_error)? {
+                return Err(database_error(
+                    "artifact runtime authority requires current and complete grant visibility",
+                ));
+            }
+        }
         let sql = placeholders(
             backend,
             "SELECT DISTINCT apd.permission_key FROM users u INNER JOIN user_roles ur ON ur.user_id = u.id INNER JOIN roles r ON r.id = ur.role_id INNER JOIN rbac_artifact_role_permissions arp ON arp.role_id = r.id AND arp.tenant_id = r.tenant_id INNER JOIN rbac_artifact_permission_definitions apd ON apd.id = arp.artifact_permission_id AND apd.scope_key = arp.permission_scope_key WHERE u.id = {user_id} AND u.tenant_id = {tenant_id} AND r.tenant_id = {tenant_id} AND apd.installation_id = {installation_id} AND apd.scope_key = {scope_key} AND apd.module_slug = {module_slug} AND apd.release_digest = {release_digest} ORDER BY apd.permission_key",
@@ -260,6 +328,46 @@ impl SeaOrmArtifactPermissionAuthorizer {
             Ok(key)
         })
         .collect()
+    }
+
+    /// Capture the global durable grant-continuity witness together with the
+    /// exact current keys. The caller retains the user and role fences, so
+    /// relevant grant DML cannot interleave between these two reads.
+    /// No singleton row lock: unrelated RBAC writers may advance the
+    /// watermark, conservatively invalidating an existing lease.
+    pub async fn authorized_keys_with_generation_on(
+        tx: &DatabaseTransaction,
+        tenant_id: Uuid,
+        user_id: Uuid,
+        installation_id: Uuid,
+        scope: ArtifactPermissionAssignmentScope,
+        module_slug: &str,
+        release_digest: &str,
+    ) -> Result<(Vec<String>, u64), ArtifactPermissionAssignmentError> {
+        let keys = Self::authorized_keys_on(
+            tx, tenant_id, user_id, installation_id, scope, module_slug, release_digest,
+        )
+        .await?;
+        if tx.get_database_backend() == DbBackend::Postgres {
+            tx.execute_unprepared("LOCK TABLE rbac_invalidation_state IN ACCESS SHARE MODE NOWAIT")
+                .await
+                .map_err(database_error)?;
+            let visible = tx
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT NOT row_security_active('rbac_invalidation_state'::regclass) AS complete",
+                ))
+                .await
+                .map_err(database_error)?
+                .ok_or_else(|| database_error("artifact lease generation visibility unavailable"))?;
+            if !visible.try_get::<bool>("", "complete").map_err(database_error)? {
+                return Err(database_error("artifact lease requires complete generation visibility"));
+            }
+        }
+        let generation = crate::read_permission_invalidation_generation(tx)
+            .await
+            .map_err(database_error)?;
+        Ok((keys, generation))
     }
 
     pub async fn is_authorized(
@@ -311,6 +419,7 @@ struct ArtifactPermissionIdentity {
 
 #[derive(Debug)]
 struct StoredOperation {
+    id: Uuid,
     role_id: Uuid,
     artifact_permission_id: Uuid,
     permission_scope_key: String,
@@ -431,6 +540,43 @@ async fn lock_operation_key(
     Ok(())
 }
 
+/// Replay and creation both require current, unfiltered receipt authority.
+async fn reserve_operation_visibility(
+    tx: &DatabaseTransaction,
+) -> Result<(), ArtifactPermissionAssignmentError> {
+    if tx.get_database_backend() == DbBackend::Postgres {
+        // The claim trigger inserts into witnesses. Reserve its write mode
+        // before any receipt read instead of upgrading below the key fence.
+        tx.execute_unprepared(
+            "LOCK TABLE rbac_artifact_operation_witnesses IN ROW EXCLUSIVE MODE NOWAIT",
+        ).await.map_err(database_error)?;
+        let row = tx.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_setting('transaction_isolation') = 'read committed'
+              AND NOT row_security_active('rbac_artifact_role_permission_operations'::regclass)
+              AND NOT row_security_active('rbac_artifact_operation_witnesses'::regclass) AS complete",
+        )).await.map_err(database_error)?
+            .ok_or_else(|| database_error("artifact operation visibility unavailable"))?;
+        if !row.try_get::<bool>("", "complete").map_err(database_error)? {
+            return Err(database_error("artifact operation requires current and complete receipt visibility"));
+        }
+    }
+    Ok(())
+}
+
+async fn confirm_operation_replay(
+    tx: &DatabaseTransaction,
+    existing: StoredOperation,
+    artifact_permission: &ArtifactPermissionIdentity,
+    command: &ArtifactRolePermissionAssignmentCommand,
+) -> Result<ArtifactRolePermissionAssignmentResult, ArtifactPermissionAssignmentError> {
+    let result = match_operation(existing, artifact_permission, command)?;
+    if !operation_key_consumed(tx, command).await? {
+        return Err(database_error("artifact operation receipt has no permanent witness"));
+    }
+    Ok(result)
+}
+
 async fn operation_key_consumed(
     tx: &DatabaseTransaction,
     command: &ArtifactRolePermissionAssignmentCommand,
@@ -463,7 +609,7 @@ async fn find_operation(
     let backend = transaction.get_database_backend();
     let sql = placeholders(
         backend,
-        "SELECT role_id, artifact_permission_id, permission_scope_key, actor_id, granted FROM rbac_artifact_role_permission_operations WHERE tenant_id = {tenant_id} AND idempotency_key = {idempotency_key} LIMIT 1",
+        "SELECT id, role_id, artifact_permission_id, permission_scope_key, actor_id, granted FROM rbac_artifact_role_permission_operations WHERE tenant_id = {tenant_id} AND idempotency_key = {idempotency_key} LIMIT 1",
     );
     transaction
         .query_one_raw(Statement::from_sql_and_values(
@@ -478,6 +624,7 @@ async fn find_operation(
         .map_err(database_error)?
         .map(|row| {
             Ok(StoredOperation {
+                id: uuid_from_row(backend, &row, "id")?,
                 role_id: uuid_from_row(backend, &row, "role_id")?,
                 artifact_permission_id: uuid_from_row(backend, &row, "artifact_permission_id")?,
                 permission_scope_key: row
@@ -534,7 +681,11 @@ async fn insert_operation(
         ))
         .await
         .map_err(database_error)?;
-    Ok((result.rows_affected() == 1).then_some(operation_id))
+    match result.rows_affected() {
+        0 => Ok(None),
+        1 => Ok(Some(operation_id)),
+        _ => Err(database_error("unexpected artifact operation insert row count")),
+    }
 }
 
 // Protect actor identity before roles on PostgreSQL, including owner-only
@@ -544,11 +695,15 @@ async fn lock_assignment_actor(
     command: &ArtifactRolePermissionAssignmentCommand,
 ) -> Result<(), ArtifactPermissionAssignmentError> {
     let backend = transaction.get_database_backend();
+    if backend == DbBackend::Postgres {
+        transaction.execute_unprepared("LOCK TABLE users IN ROW SHARE MODE NOWAIT")
+            .await.map_err(database_error)?;
+    }
     let sql = placeholders(
         backend,
         match backend {
             DbBackend::Postgres => {
-                "SELECT 1 FROM users WHERE id = {actor_id} AND tenant_id = {tenant_id} FOR KEY SHARE"
+                "SELECT 1 FROM users WHERE id = {actor_id} AND tenant_id = {tenant_id} FOR KEY SHARE NOWAIT"
             }
             _ => "SELECT 1 FROM users WHERE id = {actor_id} AND tenant_id = {tenant_id}",
         },
@@ -579,11 +734,15 @@ async fn role_exists(
 ) -> Result<bool, ArtifactPermissionAssignmentError> {
     let backend = transaction.get_database_backend();
     // Serialize against role deletion even for trusted owner-only callers.
+    if backend == DbBackend::Postgres {
+        transaction.execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
+            .await.map_err(database_error)?;
+    }
     let sql = placeholders(
         backend,
         match backend {
             sea_orm::DbBackend::Postgres => {
-                "SELECT 1 FROM roles WHERE id = {role_id} AND tenant_id = {tenant_id} FOR UPDATE"
+                "SELECT 1 FROM roles WHERE id = {role_id} AND tenant_id = {tenant_id} FOR UPDATE NOWAIT"
             }
             _ => {
                 "UPDATE roles SET id = id WHERE id = {role_id} AND tenant_id = {tenant_id} RETURNING id"
@@ -653,6 +812,56 @@ async fn resolve_artifact_permission_identity(
         })
         .transpose()?
         .ok_or(ArtifactPermissionAssignmentError::PermissionNotRegistered)
+}
+
+/// The caller already holds the actor/target role and definition fences.
+/// Grant writers share the role fence. Reserve the actual DML relation mode
+/// and require a current complete view before reading the old state.
+async fn reserve_assignment_state_write(
+    tx: &DatabaseTransaction,
+) -> Result<(), ArtifactPermissionAssignmentError> {
+    if tx.get_database_backend() == DbBackend::Postgres {
+        tx.execute_unprepared(
+            "LOCK TABLE rbac_artifact_role_permissions IN ROW EXCLUSIVE MODE NOWAIT",
+        ).await.map_err(database_error)?;
+        let row = tx.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AS complete",
+        )).await.map_err(database_error)?
+            .ok_or_else(|| database_error("artifact grant visibility unavailable"))?;
+        if !row.try_get::<bool>("", "complete").map_err(database_error)? {
+            return Err(database_error("artifact grant mutation requires current and complete visibility"));
+        }
+    }
+    Ok(())
+}
+
+async fn assignment_state_on(
+    tx: &DatabaseTransaction,
+    artifact_permission: &ArtifactPermissionIdentity,
+    command: &ArtifactRolePermissionAssignmentCommand,
+) -> Result<bool, ArtifactPermissionAssignmentError> {
+    let backend = tx.get_database_backend();
+    let row = tx.query_one_raw(Statement::from_sql_and_values(
+        backend,
+        placeholders(backend,
+            "SELECT permission_scope_key FROM rbac_artifact_role_permissions WHERE tenant_id = {tenant_id} AND role_id = {role_id} AND artifact_permission_id = {artifact_permission_id}"),
+        vec![
+            uuid_value(backend, command.tenant_id),
+            uuid_value(backend, command.role_id),
+            uuid_value(backend, artifact_permission.id),
+        ],
+    )).await.map_err(database_error)?;
+    match row {
+        None => Ok(false),
+        Some(row) => {
+            let scope: String = row.try_get("", "permission_scope_key").map_err(database_error)?;
+            if scope != artifact_permission.scope_key {
+                return Err(database_error("artifact grant has contradictory permission scope"));
+            }
+            Ok(true)
+        }
+    }
 }
 
 async fn grant_permission(
@@ -874,6 +1083,106 @@ mod tests {
             .unwrap();
     }
 
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_runtime_grants_reject_stale_snapshot_and_late_relation_contention() {
+        use sea_orm::{Database, IsolationLevel};
+        use std::time::Duration;
+
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+        let schema = format!("rbac_runtime_grants_{}", Uuid::new_v4().simple());
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let role = Uuid::new_v4();
+        let installation = Uuid::new_v4();
+        let permission = Uuid::new_v4();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        let setup = db.begin().await.unwrap();
+        setup.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema};
+             CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL);
+             CREATE TABLE roles (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, slug TEXT NOT NULL, grant_revision BIGINT NOT NULL);
+             CREATE TABLE user_roles (user_id UUID NOT NULL, role_id UUID NOT NULL);
+             CREATE TABLE rbac_artifact_role_permissions (role_id UUID NOT NULL, tenant_id UUID NOT NULL, artifact_permission_id UUID NOT NULL, permission_scope_key TEXT NOT NULL);
+             CREATE TABLE rbac_artifact_permission_definitions (id UUID PRIMARY KEY, scope_key TEXT NOT NULL, installation_id UUID NOT NULL, module_slug TEXT NOT NULL, release_digest TEXT NOT NULL, permission_key TEXT NOT NULL);
+             INSERT INTO users VALUES ('{actor}', '{tenant}');
+             INSERT INTO roles VALUES ('{role}', '{tenant}', 'custom', 0);
+             INSERT INTO user_roles VALUES ('{actor}', '{role}');
+             INSERT INTO rbac_artifact_permission_definitions VALUES ('{permission}', 'platform', '{installation}', 'sample', 'digest', 'sample.events.handle');
+             INSERT INTO rbac_artifact_role_permissions VALUES ('{role}', '{tenant}', '{permission}', 'platform')"
+        )).await.unwrap();
+        setup.commit().await.unwrap();
+
+        async fn fence(tx: &DatabaseTransaction, schema: &str, tenant: Uuid, actor: Uuid) {
+            tx.execute_unprepared(&format!(
+                "SET LOCAL search_path TO {schema}; SELECT id FROM users WHERE id = '{actor}' FOR UPDATE"
+            )).await.unwrap();
+            crate::lock_actor_role_grants_on(tx, tenant, actor).await.unwrap();
+        }
+
+        let fresh = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
+        fence(&fresh, &schema, tenant, actor).await;
+        assert_eq!(
+            SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
+                &fresh, tenant, actor, installation, ArtifactPermissionAssignmentScope::Platform,
+                "sample", "digest",
+            ).await.unwrap(),
+            vec!["sample.events.handle".to_string()]
+        );
+        fresh.rollback().await.unwrap();
+
+        // Establish a stale snapshot without holding row fences, then revoke
+        // under the same role lock used by the grant owner. Static revision
+        // deliberately does not change.
+        let stale = db.begin_with_config(Some(IsolationLevel::RepeatableRead), None).await.unwrap();
+        stale.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; SELECT 1 FROM rbac_artifact_role_permissions"
+        )).await.unwrap();
+        let writer = db.begin().await.unwrap();
+        writer.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; SELECT id FROM roles WHERE id = '{role}' FOR UPDATE;
+             DELETE FROM rbac_artifact_role_permissions"
+        )).await.unwrap();
+        writer.commit().await.unwrap();
+        fence(&stale, &schema, tenant, actor).await;
+        let error = SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
+            &stale, tenant, actor, installation, ArtifactPermissionAssignmentScope::Platform,
+            "sample", "digest",
+        ).await.unwrap_err();
+        assert!(error.to_string().contains("current and complete grant visibility"), "{error}");
+        stale.rollback().await.unwrap();
+
+        let fresh = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
+        fence(&fresh, &schema, tenant, actor).await;
+        let holder = db.begin().await.unwrap();
+        holder.execute_unprepared(&format!(
+            "SET LOCAL search_path TO {schema}; LOCK TABLE rbac_artifact_permission_definitions IN ACCESS EXCLUSIVE MODE"
+        )).await.unwrap();
+        fresh.execute_unprepared("SET LOCAL lock_timeout = '8s'").await.unwrap();
+        let error = tokio::time::timeout(
+            Duration::from_secs(2),
+            SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
+                &fresh, tenant, actor, installation, ArtifactPermissionAssignmentScope::Platform,
+                "sample", "digest",
+            ),
+        ).await.expect("late definition relation fence must not wait").unwrap_err();
+        assert!(error.to_string().contains("could not obtain lock on relation"), "{error}");
+        fresh.rollback().await.unwrap();
+        holder.rollback().await.unwrap();
+
+        let fresh = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
+        fence(&fresh, &schema, tenant, actor).await;
+        assert!(SeaOrmArtifactPermissionAuthorizer::authorized_keys_on(
+            &fresh, tenant, actor, installation, ArtifactPermissionAssignmentScope::Platform,
+            "sample", "digest",
+        ).await.unwrap().is_empty());
+        fresh.rollback().await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+    }
+
     #[test]
     fn exact_operation_retry_is_not_applied_twice() {
         let command = command(ArtifactPermissionAssignmentScope::Tenant);
@@ -885,6 +1194,7 @@ mod tests {
         };
         let result = match_operation(
             StoredOperation {
+                id: Uuid::new_v4(),
                 role_id: command.role_id,
                 artifact_permission_id: artifact_permission.id,
                 permission_scope_key: artifact_permission.scope_key.clone(),

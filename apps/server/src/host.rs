@@ -1558,6 +1558,9 @@ mod tests {
             .await
             .expect("cancellation must schedule shutdown")
             .expect("tracked worker must receive shutdown");
+        crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+            .await
+            .expect("runtime-owned shutdown completes");
         assert!(!ctx.shared_contains::<ModuleWorkSchedulerHandle>());
     }
 
@@ -1599,6 +1602,9 @@ mod tests {
             .await
             .expect("unwind must schedule shutdown")
             .expect("tracked worker must receive shutdown");
+        crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+            .await
+            .expect("runtime-owned shutdown completes");
         assert!(!ctx.shared_contains::<ModuleWorkSchedulerHandle>());
     }
 

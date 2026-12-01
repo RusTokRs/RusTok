@@ -133,10 +133,15 @@ invalidate its known local target. Equal-checkpoint restore needs coordinated
 recovery. Metadata-only edits do not advance the generation.
 Actual grant-link changes use the static relation triggers' resulting
 watermark: PostgreSQL flushes the named deferred constraints before commit,
-SQLite has already advanced. A supplied empty-to-empty replacement retains
-one explicit marker. Suppressed grant insert/delete effects reject the write.
+SQLite has already advanced. Exact grant-set replays, including empty-to-empty,
+do not rewrite links or advance the marker. GraphQL creation and update verify
+the persisted role definition, and grant creation/replacement reads back the
+exact typed relation set (including empty sets and duplicate-link detection).
+Suppressed or rewritten effects reject the entire transaction before notification.
+SQLite regression sources are authored, unrun.
 The explicit reservation is a late transaction-held row write returning its exact
-successor and rejecting invalid or exhausted integer storage. PostgreSQL
+successor and rejecting invalid or exhausted integer storage. Explicit owner reservation observes the predecessor under the existing PostgreSQL NOWAIT singleton lock (SQLite reserves the writer before the read). It verifies both the returned and persisted generation equal exactly predecessor + 1 before exposing the marker. A rewritten or suppressed successor is a failed reservation: roll back the entire owner transaction, never publish or retry the reservation alone. Deliberate forward-only recovery and deferred relation-owned generation triggers retain their separate contracts. SQLite and opt-in PostgreSQL regression sources are unrun.
+PostgreSQL
 reserves its table and singleton with NOWAIT: contention aborts the owner
 transaction instead of waiting below earlier domain locks. Driver errors remain
 typed for transaction owners. The standalone committed replacement retries
@@ -157,7 +162,14 @@ deletes or hides roles or their grants — the module's grants become
   permission snapshot at authentication time (`PermissionAvailability`), so
   disabling a module immediately revokes its capabilities everywhere, while
   the persisted grants reactivate unchanged when the module is re-enabled.
-  Platform-core permissions (no registered owner module) are always active.
+  Only resources with no registered owner are platform-core. Undeclared
+  actions inherit resource availability (including `messages:manage`).
+  A `manage` grant is dormant if any declared action on its exact resource
+  has a disabled owner; a plain permission set cannot represent a partially
+  active wildcard. Explicit active concrete grants remain usable. The status
+  reports a deterministic blocking module for a shared resource. Existing
+  persisted grants are not rewritten. This protects new filtered snapshots,
+  not a synchronous revocation fence for already admitted effects.
 - **Control plane:** `platformPermissions` annotates every permission with
   `moduleSlug` / `moduleStatus` (`core` / `enabled` / `disabled`), and
   `RoleInfo.inactivePermissions` lists a role's dormant grants so operators
@@ -407,3 +419,45 @@ children and surviving revision owners without waiting. Deferred durable
 generation advancement is unchanged. This does not implement a public hard
 user/tenant delete workflow or change artifact RESTRICT constraints. Source
 regression unrun; tenant-wide and other-owner FK edges remain open.
+
+### Localized presentation write integrity
+
+GraphQL built-in role metadata updates delegate to the same transaction-local
+copy insertion, checked-revision CAS and exact readback primitives as the
+presentation store. Omitted fields preserve the exact locale copy, including
+an explicitly absent description; fallback metadata is used only when no copy
+exists. Exact copy replays do not advance the revision. Concurrent copy
+changes, exhausted revisions, suppressed or rewritten DML reject the enclosing
+role transaction. Creation also verifies persisted copy rather than trusting
+an INSERT result. The existing base role metadata contract is unchanged.
+Source regressions are authored, unrun; PostgreSQL contention remains unverified.
+
+Localized role/permission presentation writes are copy-only, tenant/resource/locale-bound operations. Creation relies on the persisted unique identity (duplicate creation returns `AlreadyExists`). Copy CAS checks a positive revision, advances it using checked integer arithmetic, and reads back the exact written copy within the same transaction before returning a committed result. An exact replay does not advance the revision; an exhausted revision rejects changed copy without mutation. Readback mismatches roll back the owner write. SQLite reserves the writer before observing the CAS revision. These checks do not change grant authority or the durable permission invalidation generation. Regression sources are present; runtime verification remains pending.
+
+### Exact relation-owned generation successor
+
+Migration `m20261201_000233_verify_relation_generation_successor` replaces the existing static and artifact generation trigger implementations in place, including upgraded databases. PostgreSQL retains the deferred trigger identities, complete visibility and late table/row NOWAIT fences, and compares the locked predecessor, UPDATE RETURNING, and persisted successor. SQLite uses an empty command view with an INSTEAD OF INSERT trigger to carry the expected successor through the update and readback without another counter or persistent staging row. Every actual relation effect must advance exactly one; suppression, corruption, exhaustion or rewritten storage aborts the relation statement (PostgreSQL: deferred flush/commit). Exact no-ops remain unchanged. Deliberate direct forward-only recovery of the watermark remains separate; the view cannot assign an arbitrary generation. This does not constitute a privilege boundary against DDL or a database restore. SQLite and opt-in PostgreSQL regression sources are unrun.
+
+### Late continuity and delegation lock admission
+
+PostgreSQL standalone administrator continuity now reserves `users` and `user_roles` ACCESS SHARE NOWAIT and the exact canonical coordinator row FOR UPDATE NOWAIT before the existing no-op coordinator write. The late exact-role delegation helper reserves roles ROW SHARE and static grant/permission ACCESS SHARE NOWAIT before its FOR UPDATE NOWAIT lookup. This protects both row and table lock boundaries while retaining the ordered role-union admission and continuity write fence. A 55P03 remains a typed owner statement failure requiring whole-transaction rollback; do not retry an individual lock. SQLite and the durable generation contract are unchanged. This is a scoped lock-order improvement, not a global deadlock-freedom proof. PostgreSQL contention regression sources are unrun.
+
+### Bulk repair and bootstrap lock phases
+
+Bulk system-role repair now creates all missing roles (tenant UUID / role slug order), then prepares the union of missing permission keys in tenant/resource/action order, and only then seeds role links. Existing roles and concurrent winners remain untouched. Apply requires a real DatabaseTransaction, reserves PostgreSQL participating table modes NOWAIT and tenant FK parents KEY SHARE NOWAIT; SQLite reserves its writer before discovery. Bootstrap separately reserves exact role read/write and reconciliation table modes NOWAIT and checks late tenant FK parents without waiting. This closes the repair role-birth-after-vocabulary inversion and selected late bootstrap relation waits, not every possible concurrent unique-index wait. Roll back the complete owner transaction on failure. No new schema or global lock namespace; source regression tests are unrun.
+
+### Artifact operation receipt and witness admission
+
+Artifact assignment reserves PostgreSQL actor/role relation modes and exact parent rows with NOWAIT before definition/operation admission. Receipt creation and replay require READ COMMITTED and complete receipt/witness visibility, reserving the witness write mode before lookup. The owner checks the exact persisted operation UUID and command plus permanent witness before grant DML or event publication. A receipt lacking its witness cannot acknowledge a retry; suppressed or contradictory persistence aborts the owner transaction. Retired keys remain non-reusable; exact completed retries remain silent. This is an owner-boundary check, not protection against privileged DDL or a full cross-owner lock-order proof. SQLite regression source authored; tests unrun.
+
+### Catalog preview visibility and translation readback
+
+Artifact continuity preview reserves release vocabulary read modes before the RBAC watermark ACCESS SHARE NOWAIT and rejects active PostgreSQL RLS on the watermark. It retains a single REPEATABLE READ snapshot and does not advance or lock the generation row for write; commit revalidation remains a separate late write fence. Release admission and scoped projection now verify each requested translation's persisted label and description under the owner transaction after its upsert, rejecting a rewritten or missing copy before success. Existing localization replay/merge semantics are unchanged. SQLite rollback and opt-in PostgreSQL relation contention regression sources are unrun. The Modules security epoch is a separate owner authority; this change does not establish a global cross-owner ordering proof.
+
+### Exact static relation revision successors
+
+Migration `m20261201_000241_verify_static_relation_revision_successors` replaces existing membership and grant relation revision writers in place. Each surviving affected user or role must persist exactly predecessor + 1; a transfer advances both distinct owners once, an exact no-op advances neither. Suppressed or rewritten updates abort the relation statement and its generation effects. A deleted cascade parent needs no revision. PostgreSQL retains the parent fences, checks complete visibility, and reserves the revision write mode and exact owner rows with NOWAIT. SQLite uses empty command views to verify the exact successor without persistent staging state. Global invalidation generation and role-identity-only revision logic remain separate and unchanged. Quiesce relation writers for cutover. This is not a DDL/restore boundary or proof of global lock ordering. SQLite and opt-in PostgreSQL regression sources are unrun.
+
+### Exact role identity revision successor
+
+Migration `m20261201_000242_verify_role_identity_revision_successor` binds each actual change of role tenant, slug or system flag to exactly OLD.grant_revision + 1. Identity mutation must not supply a separate revision change; presentation updates and exact identity replays do not advance it. PostgreSQL retains the same-row BEFORE guard, validates the final row and revision in an AFTER trigger, and rejects incomplete RLS visibility. SQLite reuses the 000241 revision-step command view for the checked nested write. Overflow, suppression of the nested update, or detected rewritten revision rolls back the identity change and associated generation effect. Direct monotonic revision-only maintenance remains separate. No extra durable counter, no new lock rank; quiesce role writers at cutover. This is not a DDL/restore boundary or proof of arbitrary custom-trigger ordering. SQLite and opt-in PostgreSQL regression sources are unrun.

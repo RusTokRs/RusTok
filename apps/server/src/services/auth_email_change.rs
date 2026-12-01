@@ -447,7 +447,7 @@ impl AuthLifecycleService {
         // Keep only the session that proved the current user identity. A
         // token-only confirmation revokes every session. Delegated OAuth
         // grants are always revoked because their subject email changed.
-        let _revoked_sessions = Self::revoke_user_sessions_db_with_connection(
+        let revoked_sessions = Self::revoke_user_sessions_db_with_connection(
             &tx,
             tenant_id,
             user.id,
@@ -474,6 +474,20 @@ impl AuthLifecycleService {
             rustok_events::DomainEvent::UserUpdated { user_id: user.id },
         )
         .await?;
+
+        let mut expected = user;
+        expected.email = new_email.clone();
+        expected.email_verified_at = Some(
+            super::auth_lifecycle::recovery_persisted_timestamp(&tx, transition_at)?,
+        );
+        expected.recovery_revision = expected.recovery_revision.checked_add(1)
+            .ok_or(AuthLifecycleError::Internal(crate::error::Error::InternalServerError))?;
+        super::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected).await?;
+        ensure_email_change_consumed(&tx, token_hash).await?;
+        if let Some((session, _)) = proving_session.as_ref() {
+            revoked_sessions.ensure_preserved(session)?;
+        }
+        revoked_sessions.verify(&tx).await?;
 
         // The mailbox uniqueness check, revocations and outbox writes may
         // block. Roll back every side effect if admission expired meanwhile.
@@ -698,6 +712,15 @@ pub(crate) async fn delete_user_email_change_requests_in_tx(
         .exec(tx)
         .await?
         .rows_affected;
+    verify_email_change_cleanup_settlement(tx, tenant_id, user_id).await?;
+    Ok(removed)
+}
+
+pub(super) async fn verify_email_change_cleanup_settlement(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), sea_orm::DbErr> {
     if AuthEmailChangeRequests::find()
         .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
         .filter(auth_email_change_requests::Column::UserId.eq(user_id))
@@ -712,7 +735,7 @@ pub(crate) async fn delete_user_email_change_requests_in_tx(
             "email change cleanup left an outstanding request".into(),
         ));
     }
-    Ok(removed)
+    Ok(())
 }
 
 async fn lock_email_change_request(
@@ -778,6 +801,28 @@ async fn delete_email_change_request(
         .map_err(AuthLifecycleError::from)?;
     if deleted.rows_affected != 1 {
         return Err(AuthLifecycleError::InvalidEmailChangeToken);
+    }
+    ensure_email_change_consumed(tx, token_hash).await
+}
+
+async fn ensure_email_change_consumed(
+    tx: &DatabaseTransaction,
+    token_hash: &str,
+) -> Result<(), AuthLifecycleError> {
+    // The digest is globally unique; do not accept DELETE row count if an
+    // AFTER trigger or later write resurrected that credential.
+    if AuthEmailChangeRequests::find()
+        .filter(auth_email_change_requests::Column::TokenHash.eq(token_hash))
+        .select_only()
+        .column(auth_email_change_requests::Column::Id)
+        .into_tuple::<Uuid>()
+        .one(tx)
+        .await?
+        .is_some()
+    {
+        return Err(AuthLifecycleError::Internal(crate::error::Error::Message(
+            "Email change settlement retained a consumed challenge".into(),
+        )));
     }
     Ok(())
 }
@@ -1257,6 +1302,43 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[tokio::test]
+    async fn confirmation_rolls_back_if_deleted_challenge_is_reinserted() {
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        ensure_email_change_table(&db).await;
+        let tenant = tenants::ActiveModel::new("Tenant", "email-change-settlement")
+            .insert(&db).await.unwrap();
+        let user = users::ActiveModel::new(tenant.id, "old-settlement@example.com", "password-hash")
+            .insert(&db).await.unwrap();
+        let token_hash = "a".repeat(64);
+        insert_pending_request(&db, tenant.id, &user, "new-settlement@example.com", &token_hash).await;
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        db.execute_unprepared(
+            "CREATE TRIGGER email_change_settlement_fault AFTER DELETE ON auth_email_change_requests
+             BEGIN
+                 INSERT INTO auth_email_change_requests
+                     (id, tenant_id, user_id, current_email, new_email, password_changed_at,
+                      recovery_revision, token_hash, expires_at, created_at)
+                 VALUES (OLD.id, OLD.tenant_id, OLD.user_id, OLD.current_email, OLD.new_email,
+                         OLD.password_changed_at, OLD.recovery_revision, OLD.token_hash,
+                         OLD.expires_at, OLD.created_at);
+             END"
+        ).await.unwrap();
+        assert!(matches!(
+            AuthLifecycleService::confirm_email_change_db(&ctx, tenant.id, &token_hash, None).await,
+            Err(AuthLifecycleError::Internal(_))
+        ));
+        let stored = Users::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(stored.email, user.email);
+        assert_eq!(stored.recovery_revision, user.recovery_revision);
+        assert!(AuthEmailChangeRequests::find()
+            .filter(auth_email_change_requests::Column::TokenHash.eq(&token_hash))
+            .one(&db).await.unwrap().is_some());
+        db.execute_unprepared("DROP TRIGGER email_change_settlement_fault").await.unwrap();
+        AuthLifecycleService::confirm_email_change_db(&ctx, tenant.id, &token_hash, None)
+            .await.expect("challenge remains usable after rollback");
     }
 
     #[tokio::test]

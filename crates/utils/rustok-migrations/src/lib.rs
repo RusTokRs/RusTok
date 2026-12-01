@@ -104,6 +104,13 @@ mod composition {
     mod m20261201_000229_create_outbox_admission_waiters;
     mod m20261201_000230_fence_outbox_admission_waiters;
     mod m20261201_000231_fence_outbox_live_claims;
+    mod m20261201_000232_fence_outbox_ack_time;
+    mod m20261201_000233_fence_outbox_replay_audit_time;
+    mod m20261201_000234_fence_outbox_trigger_schema;
+    mod m20261201_000235_fence_outbox_settlement_locks;
+    mod m20261201_000236_fence_outbox_receipt_admission_clock;
+    mod m20261201_000237_fence_outbox_event_clock;
+    mod m20261201_000238_require_outbox_replay_audit;
 
     #[cfg(test)]
     mod contract_tests;
@@ -640,6 +647,27 @@ mod composition {
         ));
         all.push(Box::new(
             m20261201_000231_fence_outbox_live_claims::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000232_fence_outbox_ack_time::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000233_fence_outbox_replay_audit_time::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000234_fence_outbox_trigger_schema::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000235_fence_outbox_settlement_locks::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000236_fence_outbox_receipt_admission_clock::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000237_fence_outbox_event_clock::Migration,
+        ));
+        all.push(Box::new(
+            m20261201_000238_require_outbox_replay_audit::Migration,
         ));
         all
     }

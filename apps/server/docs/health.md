@@ -118,6 +118,22 @@ readiness:
 Exceeding the threshold moves `/health/ready` to `degraded`, but not to `unhealthy`: lag requires operator action,
 but by itself does not mean the process should be removed from service discovery as hard failure.
 
+### Dependency circuit recovery
+
+Guarded dependency and module checks share a breaker per runtime and check
+name. Three consecutive actual failures (including the two-second per-check
+timeout) open it for 30 seconds. During that interval the dependency is not
+called and the existing criticality determines the reported failure status.
+After the cooldown, one check at a time may attempt recovery. A failed
+recovery immediately reopens the circuit; a successful one clears the streak.
+Overlapping callers reuse a completed observation made during their own
+invocation rather than counting it twice. Independent check names remain
+concurrent. The five-second overall readiness deadline still bounds waiting
+for another check; cancellation releases the per-check guard without recording
+a synthetic outcome or clearing recovery state. This is process-local
+readiness observation, not a distributed circuit breaker. Source regression
+tests are authored, not run.
+
 ### Runtime worker checks
 
 Every non-registry runtime host also verifies the cache-reconciliation supervisors
@@ -177,6 +193,12 @@ If a worker is disabled by settings, check remains `ok` and `non_critical` with 
 `worker disabled by runtime settings`. If a mandatory worker is not registered in `shared_store`
 or its task has already finished, check becomes `critical` + `unhealthy`. This prevents considering full
 runtime ready until mandatory relay/worker lifecycle is started.
+Worker and cache-supervisor readiness are sampled after awaited dependency
+and module checks, immediately before the final bootstrap, JWT lease and
+shutdown checks. A required worker that terminates during a slow dependency
+probe therefore cannot leave a previously captured healthy worker result in
+the final response. This is a late local observation, not an atomic snapshot
+across independently running tasks. Source regression authored, not run.
 Most checks establish local task liveness; the cache-reconciliation checks also
 require the supervisor's latest reconciliation state to be healthy. They do not
 measure continuous progress, backlog age, or remote workers, and do not yet cover
@@ -190,6 +212,9 @@ In `settings.rustok.runtime.host_mode = "registry_only"` readiness aligns with a
 - only `database`, `cache_backend`, `marketplace_providers`, and marker-check
   `host_mode` remain;
 - `tenant_cache_invalidation`, `event_transport`, `search_backend`, rate-limit runtime and module runtime are not checked;
+- GraphQL schema and its Flex field-definition cache tasks are not composed;
+  the shared worker inventory marks the Flex reconciler disabled for this
+  mode, so Prometheus does not report a required missing worker;
 - `modules` in readiness are not used as hard gate and return operator marker instead of attempting to validate full module runtime.
 
 ### Module health and context-bound dependencies

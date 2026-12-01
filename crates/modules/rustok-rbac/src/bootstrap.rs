@@ -312,6 +312,13 @@ where
         tenant_id: Uuid,
         role: &UserRole,
     ) -> Result<(), RbacRoleAssignmentError> {
+        if self.db.get_database_backend() == DbBackend::Postgres {
+            // Reserve all modes needed for reconciliation before the first
+            // vocabulary lookup or grant write, including the role revision.
+            self.db.execute_unprepared(
+                "LOCK TABLE roles, permissions, role_permissions IN ROW EXCLUSIVE MODE NOWAIT",
+            ).await.map_err(RbacRoleAssignmentError::Statement)?;
+        }
         let mut expected_permission_ids = HashSet::new();
         // The permission vocabulary's unique key is shared across roles.
         // Use the same (resource, action) order as control-plane grant writes.
@@ -376,6 +383,8 @@ where
         role_id: Uuid,
     ) -> Result<(), RbacRoleAssignmentError> {
         if self.db.get_database_backend() == DbBackend::Postgres {
+            self.db.execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
+                .await.map_err(RbacRoleAssignmentError::Statement)?;
             let slug = role.to_string();
             let locked = self.query_id(
                 "SELECT id FROM roles WHERE tenant_id = $1 AND slug = $2 AND id = $3 AND is_system = TRUE FOR UPDATE NOWAIT",
@@ -393,6 +402,10 @@ where
         tenant_id: Uuid,
         role: &UserRole,
     ) -> Result<EnsuredRole, RbacRoleAssignmentError> {
+        if self.db.get_database_backend() == DbBackend::Postgres {
+            self.db.execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
+                .await.map_err(RbacRoleAssignmentError::Statement)?;
+        }
         let slug = role.to_string();
         if let Some((id, is_system)) = self.find_role(tenant_id, &slug).await? {
             return Ok(EnsuredRole {
@@ -401,6 +414,11 @@ where
             });
         }
 
+        if self.db.get_database_backend() == DbBackend::Postgres {
+            self.db.execute_unprepared("LOCK TABLE roles IN ROW EXCLUSIVE MODE NOWAIT")
+                .await.map_err(RbacRoleAssignmentError::Statement)?;
+            self.fence_tenant_parent(tenant_id).await?;
+        }
         let proposed_id = rustok_core::generate_id();
         self.execute(
             "INSERT INTO roles (id, tenant_id, name, slug, description, is_system) VALUES ({id}, {tenant}, {name}, {slug}, NULL, TRUE) ON CONFLICT (tenant_id, slug) DO NOTHING",
@@ -457,6 +475,16 @@ where
             .transpose()
     }
 
+    async fn fence_tenant_parent(&self, tenant_id: Uuid) -> Result<(), RbacRoleAssignmentError> {
+        self.db.execute_unprepared("LOCK TABLE tenants IN ROW SHARE MODE NOWAIT")
+            .await.map_err(RbacRoleAssignmentError::Statement)?;
+        self.query_id(
+            "SELECT id FROM tenants WHERE id = $1 FOR KEY SHARE NOWAIT",
+            vec![tenant_id.into()],
+        ).await?.ok_or(RbacRoleAssignmentError::MissingPersistedRecord("tenant"))?;
+        Ok(())
+    }
+
     async fn ensure_permission(
         &self,
         tenant_id: Uuid,
@@ -487,6 +515,9 @@ where
             return Ok(id);
         }
 
+        if backend == DbBackend::Postgres {
+            self.fence_tenant_parent(tenant_id).await?;
+        }
         self.execute(
             "INSERT INTO permissions (id, tenant_id, resource, action, description) VALUES ({id}, {tenant}, {resource}, {action}, NULL) ON CONFLICT (tenant_id, resource, action) DO NOTHING",
             vec![
@@ -843,6 +874,30 @@ mod tests {
             .await
             .unwrap();
         retry.rollback().await.unwrap();
+
+        // FOR UPDATE NOWAIT does not prevent an implicit relation-lock
+        // wait. Reject ACCESS EXCLUSIVE before attempting the row query.
+        let holder = db.begin().await.unwrap();
+        holder.execute_unprepared(&format!("LOCK TABLE {schema}.roles IN ACCESS EXCLUSIVE MODE"))
+            .await.unwrap();
+        let contender = db.begin().await.unwrap();
+        contender.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; SET LOCAL lock_timeout = '8s'"))
+            .await.unwrap();
+        let writer = ConnectionRoleAssignmentWriter { db: &contender };
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            writer.lock_assignment_role(tenant, &UserRole::Admin, role),
+        ).await.expect("late assignment table fence must not wait").unwrap_err();
+        let RbacRoleAssignmentError::Statement(error) = error else {
+            panic!("driver failure must retain its original type");
+        };
+        assert_eq!(
+            PostgresTransactionConflict::classify(DbBackend::Postgres, &error),
+            Some(PostgresTransactionConflict::LockUnavailable)
+        );
+        contender.rollback().await.unwrap();
+        holder.rollback().await.unwrap();
+
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();

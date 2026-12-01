@@ -37,7 +37,7 @@ pub(crate) mod routes_codegen {
 
 #[cfg(feature = "embed-admin-assets")]
 use axum::{
-    http::header::{ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH},
+    http::header::{ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH, VARY},
     response::Response as AxumResponse,
 };
 #[cfg(feature = "embed-admin-assets")]
@@ -99,11 +99,7 @@ pub fn build_admin_router() -> AxumRouter {
         }
 
         let is_head = request.method() == axum::http::Method::HEAD;
-        let if_none_match = request
-            .headers()
-            .get(IF_NONE_MATCH)
-            .and_then(|val| val.to_str().ok())
-            .map(|s| s.to_string());
+        let if_none_match = admin_if_none_match(request.headers());
 
         let path = request.uri().path().trim_start_matches('/');
         let path = if path.is_empty() { "index.html" } else { path };
@@ -132,6 +128,18 @@ pub fn build_admin_router() -> AxumRouter {
             },
         }
     })
+}
+
+#[cfg(feature = "embed-admin")]
+fn admin_if_none_match(headers: &axum::http::HeaderMap) -> Option<String> {
+    // If-None-Match is a list-valued field: repeated field lines form one list.
+    let values = headers
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .map(|value| value.to_str())
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .ok()?;
+    (!values.is_empty()).then(|| values.join(","))
 }
 
 #[cfg(feature = "embed-admin-assets")]
@@ -207,13 +215,16 @@ fn admin_asset_response(
 
     if !is_document {
         let digest = hex::encode(Sha256::digest(response_bytes.as_slice()));
-        let etag = format!("\"{}\"", &digest[..16]);
+        let opaque_tag = format!("\"{digest}\"");
+        // The outer HTTP stack can encode the same asset differently. This
+        // validator identifies the decoded content, not the wire bytes.
+        let etag = format!("W/{opaque_tag}");
 
         if let Some(inm) = if_none_match {
-            let matches = inm.split(',').map(str::trim).any(|candidate| {
-                candidate == "*"
-                    || candidate.strip_prefix("W/").unwrap_or(candidate) == etag.as_str()
-            });
+            let matches = inm.trim() == "*"
+                || inm.split(',').map(str::trim).any(|candidate| {
+                    candidate.strip_prefix("W/").unwrap_or(candidate) == opaque_tag.as_str()
+                });
             if matches {
                 let mut response = axum::http::StatusCode::NOT_MODIFIED.into_response();
                 let headers = response.headers_mut();
@@ -222,7 +233,8 @@ fn admin_asset_response(
                     header_value(mime.as_ref(), "application/octet-stream"),
                 );
                 headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
-                headers.insert(ETAG, header_value(&etag, "\"0\""));
+                headers.insert(ETAG, header_value(&etag, "W/\"0\""));
+                headers.insert(VARY, axum::http::HeaderValue::from_static("Accept-Encoding"));
                 return response;
             }
         }
@@ -240,7 +252,8 @@ fn admin_asset_response(
         );
         headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
         headers.insert(CONTENT_LENGTH, header_value(&content_length, "0"));
-        headers.insert(ETAG, header_value(&etag, "\"0\""));
+        headers.insert(ETAG, header_value(&etag, "W/\"0\""));
+        headers.insert(VARY, axum::http::HeaderValue::from_static("Accept-Encoding"));
         return response;
     }
 
@@ -540,6 +553,9 @@ pub fn compose_application_router(
         return Ok(router);
     }
 
+    let graphql_schema = runtime.graphql_schema.ok_or_else(|| {
+        Error::Message("Serving host requires a composed GraphQL schema".to_string())
+    })?;
     let effective_policy_reader = ServerEffectiveModulePolicyReader::shared_cached(
         middleware_runtime_ctx.db_clone(),
         runtime.registry.clone(),
@@ -711,7 +727,7 @@ pub fn compose_application_router(
             .then(|| build_storefront_router(storefront_runtime_ctx)),
     )
     .layer(Extension(runtime.registry))
-    .layer(Extension(runtime.graphql_schema));
+    .layer(Extension(graphql_schema));
     #[cfg(feature = "mod-cart")]
     let router = router.layer(axum_middleware::from_fn(
         rustok_cart::guest_access_http::resolve,
@@ -875,14 +891,14 @@ mod tests {
                 embed_storefront: false,
             },
             registry: rustok_core::ModuleRegistry::new(),
-            graphql_schema: Arc::new(
+            graphql_schema: Some(Arc::new(
                 async_graphql::Schema::build(
                     Query::default(),
                     Mutation::default(),
                     Subscription::default(),
                 )
                 .finish(),
-            ),
+            )),
             rate_limit_state: PathRateLimitMiddlewareState {
                 policies: Arc::new(Vec::new()),
                 auth_config: None,
@@ -1419,6 +1435,64 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "embed-admin")]
+    #[test]
+    fn admin_asset_condition_combines_repeated_header_fields() {
+        use axum::http::{HeaderMap, HeaderValue, header::IF_NONE_MATCH};
+
+        let mut headers = HeaderMap::new();
+        assert!(super::admin_if_none_match(&headers).is_none());
+        headers.append(IF_NONE_MATCH, HeaderValue::from_static("\"old\""));
+        headers.append(IF_NONE_MATCH, HeaderValue::from_static("W/\"current\""));
+        assert_eq!(
+            super::admin_if_none_match(&headers).as_deref(),
+            Some("\"old\",W/\"current\"")
+        );
+    }
+
+    #[cfg(feature = "embed-admin-assets")]
+    #[test]
+    fn admin_asset_validators_are_weak_and_preserve_encoding_variance() {
+        use super::admin_asset_response;
+        use axum::http::header::{ETAG, VARY};
+
+        let response = |condition: Option<&str>, is_head| {
+            admin_asset_response(
+                "output.css",
+                std::borrow::Cow::Borrowed(b"body { color: red; }"),
+                None,
+                condition,
+                is_head,
+            )
+        };
+        let initial = response(None, false);
+        let tag = initial.headers().get(ETAG).unwrap().to_str().unwrap();
+        let strong_form = tag.strip_prefix("W/").expect("weak content validator");
+        assert_eq!(strong_form.len(), 66); // quoted full SHA-256 digest
+        let list = format!("\"old\", {strong_form}");
+
+        for condition in [tag, strong_form, list.as_str(), "*"] {
+            for is_head in [false, true] {
+                let revalidated = response(Some(condition), is_head);
+                assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+                assert_eq!(revalidated.headers().get(ETAG), initial.headers().get(ETAG));
+                assert_eq!(revalidated.headers().get(VARY).unwrap(), "Accept-Encoding");
+            }
+        }
+        let stale = response(Some("W/\"old\""), false);
+        assert_eq!(stale.status(), StatusCode::OK);
+        assert_eq!(stale.headers().get(VARY).unwrap(), "Accept-Encoding");
+        let updated = admin_asset_response(
+            "output.css",
+            std::borrow::Cow::Borrowed(b"body { color: blue; }"),
+            None,
+            Some(tag),
+            false,
+        );
+        assert_eq!(updated.status(), StatusCode::OK);
+        assert_ne!(updated.headers().get(ETAG), initial.headers().get(ETAG));
+    }
+
     #[cfg(feature = "embed-admin-assets")]
     #[test]
     fn stable_name_admin_assets_are_revalidated_after_deployments() {
@@ -1917,14 +1991,14 @@ mod tests {
                     embed_storefront: false,
                 },
                 registry,
-                graphql_schema: Arc::new(
+                graphql_schema: Some(Arc::new(
                     async_graphql::Schema::build(
                         Query::default(),
                         Mutation::default(),
                         Subscription::default(),
                     )
                     .finish(),
-                ),
+                )),
                 rate_limit_state,
             };
             let app = compose_application_router(

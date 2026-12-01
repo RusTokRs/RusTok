@@ -120,6 +120,50 @@ async fn pruned_contract_identity_refuses_even_exact_replay() {
 }
 
 #[tokio::test]
+async fn missing_permanent_identity_cannot_authorize_write_once_conflict() {
+    use sea_orm::ConnectionTrait;
+
+    let db = database().await;
+    let request_id = Uuid::new_v4();
+    let tenant_id = Uuid::new_v4();
+    let txn = db.begin().await.unwrap();
+    TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+        &txn,
+        request_id,
+        tenant_id,
+        None,
+        event(request_id, 2),
+    )
+    .await
+    .unwrap();
+    txn.commit().await.unwrap();
+
+    // Fault injection in an isolated database: remove the immutable witness
+    // while leaving the source row and all other guards intact.
+    db.execute_unprepared("DROP TRIGGER outbox_event_identity_no_delete")
+        .await
+        .unwrap();
+    db.execute_unprepared("DELETE FROM outbox_event_identities")
+        .await
+        .unwrap();
+
+    for generation in [2, 3] {
+        let txn = db.begin().await.unwrap();
+        let result = TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id(
+            &txn,
+            request_id,
+            tenant_id,
+            None,
+            event(request_id, generation),
+        )
+        .await;
+        assert_eq!(result, Err(ContractEventWriteOnceError::Unavailable));
+        txn.rollback().await.unwrap();
+    }
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), 1);
+}
+
+#[tokio::test]
 async fn mismatched_request_id_reuse_returns_conflict_and_preserves_the_first_row() {
     let db = database().await;
     let request_id = Uuid::new_v4();

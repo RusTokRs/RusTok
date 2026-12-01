@@ -340,6 +340,24 @@ pub async fn count_remaining_active_super_admins_on(
     use sea_orm::ConnectionTrait;
     validate_identity("tenant_id", tenant_id)?;
     validate_identity("target_user_id", target_user_id)?;
+    // Public callers can reach this coordinator without the role-union
+    // helper. A held row lock is not permission to wait on a table upgrade.
+    crate::role_grant_revision::reserve_role_write_mode_on(db).await?;
+    if db.get_database_backend() == sea_orm::DbBackend::Postgres {
+        // The coordinator already owns (or is about to write) a role row.
+        // Never wait on a later table read while retaining that authority.
+        db.execute_unprepared("LOCK TABLE users, user_roles IN ACCESS SHARE MODE NOWAIT")
+            .await?;
+        // A standalone caller may not have acquired the canonical role
+        // union yet. Fence the exact coordinator without a late row wait.
+        db.query_one_raw(role_statement(
+            db,
+            "SELECT id FROM roles WHERE tenant_id = ? AND slug = ? AND is_system = TRUE FOR UPDATE NOWAIT",
+            vec![tenant_id.into(), UserRole::SuperAdmin.to_string().into()],
+        )?)
+        .await?
+        .ok_or(RbacRolePersistenceError::InconsistentAuthority)?;
+    }
     let sql = match db.get_database_backend() {
         sea_orm::DbBackend::Postgres | sea_orm::DbBackend::Sqlite => {
             // A row lock alone does not invalidate an older REPEATABLE READ
@@ -684,7 +702,16 @@ async fn lock_role_row_on(
     use sea_orm::ConnectionTrait;
     let sql = match db.get_database_backend() {
         sea_orm::DbBackend::Postgres => {
-            "SELECT id FROM roles WHERE tenant_id = ? AND slug = ? LIMIT 1 FOR UPDATE"
+            // Callers can already hold actor/target user and ordered role
+            // fences. Reserve the complete static grant-read table modes
+            // before a late exact-role lock; row NOWAIT alone is insufficient.
+            db.execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
+                .await?;
+            db.execute_unprepared(
+                "LOCK TABLE role_permissions, permissions IN ACCESS SHARE MODE NOWAIT",
+            )
+            .await?;
+            "SELECT id FROM roles WHERE tenant_id = ? AND slug = ? LIMIT 1 FOR UPDATE NOWAIT"
         }
         sea_orm::DbBackend::Sqlite => {
             "UPDATE roles SET updated_at = updated_at WHERE tenant_id = ? AND slug = ? RETURNING id"

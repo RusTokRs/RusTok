@@ -728,6 +728,303 @@ async fn postgres_retention_skips_locked_delivered_and_failed_events() -> TestRe
     Ok(())
 }
 
+async fn assert_replay_audit_obligation(db: &DatabaseConnection) -> TestResult<()> {
+    use rustok_outbox::{idempotency::{self, Admission, OwnerOperationScope}, replay_audit};
+    let manager = SchemaManager::new(db);
+    rustok_outbox::migration::drop_outbox_replay_audit_obligation(&manager).await?;
+    rustok_outbox::migration::create_outbox_replay_audit_obligation(&manager).await?;
+    rustok_outbox::migration::create_outbox_replay_audit_obligation(&manager).await?;
+    RelayConfig::default().verify_execution_admission(db).await?;
+    let event = seed_event(db).await?;
+    entity::Entity::update_many()
+        .filter(entity::Column::Id.eq(event.id))
+        .set(entity::ActiveModel {
+            claimed_by: Set(Some("replay-obligation".into())),
+            claimed_at: Set(Some(rustok_outbox_storage::database_now(db).await?)),
+            ..Default::default()
+        })
+        .exec(db).await?;
+    db.execute_unprepared("UPDATE sys_events SET status = 'failed', retry_count = 1, last_error = 'failed', claimed_by = NULL, claimed_at = NULL").await?;
+    let before = entity::Entity::find_by_id(event.id).one(db).await?;
+    let requeue = "UPDATE sys_events SET status = 'pending', retry_count = 0, last_error = NULL, replay_generation = replay_generation + 1";
+    let txn = db.begin().await?;
+    assert_eq!(txn.execute_unprepared(requeue).await?.rows_affected(), 1);
+    assert!(txn.commit().await.is_err(), "unaudited requeue must not commit");
+    assert_eq!(entity::Entity::find_by_id(event.id).one(db).await?, before);
+
+    let actor = Uuid::new_v4();
+    let lease = match idempotency::admit(
+        db, OwnerOperationScope::Tenant(event.tenant_id), "outbox",
+        "replay-obligation", "dlq-replay",
+        &replay_audit::request(event.id, actor, None, 0),
+    ).await.unwrap() {
+        Admission::Run(lease) => lease,
+        _ => panic!("fresh receipt"),
+    };
+    let txn = db.begin().await?;
+    idempotency::lock_current(&txn, lease).await.unwrap();
+    txn.execute_unprepared(requeue).await?;
+    for sql in [
+        "UPDATE outbox_replay_obligations SET replay_generation = 1",
+        "DELETE FROM outbox_replay_obligations",
+    ] {
+        let nested = txn.begin().await?;
+        assert!(nested.execute_unprepared(sql).await.is_err(), "{sql}");
+        nested.rollback().await?;
+    }
+    let audit = replay_audit::append(&txn, lease, replay_audit::ReplayAuditIdentity {
+        operation_id: lease.operation_id,
+        event_id: event.id,
+        tenant_id: event.tenant_id,
+        actor_id: actor,
+        client_id: None,
+        generation: 0,
+    }).await?;
+    idempotency::complete(&txn, lease, &serde_json::json!({"id": event.id, "status": "requeued"})).await.unwrap();
+    replay_audit::verify(&txn, &audit).await?;
+    txn.commit().await?;
+    assert_eq!(entity::Entity::find_by_id(event.id).one(db).await?.expect("event").status, SysEventStatus::Pending);
+    let count = db.query_one_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT COUNT(*) AS count FROM outbox_replay_obligations o JOIN outbox_dlq_replay_audit a ON a.event_id = o.event_id AND a.replay_generation = o.replay_generation"
+    )).await?.expect("count").try_get::<i64>("", "count")?;
+    assert_eq!(count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_replay_requires_atomic_audit() -> TestResult<()> {
+    let db = setup_sqlite_db().await?;
+    assert_replay_audit_obligation(&db).await
+}
+
+#[tokio::test]
+async fn postgres_replay_requires_atomic_audit() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
+    assert_replay_audit_obligation(&db).await
+}
+
+async fn assert_event_clock_fence(db: &DatabaseConnection) -> TestResult<()> {
+    let manager = SchemaManager::new(db);
+    rustok_outbox::migration::drop_outbox_event_clock_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_event_clock_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_event_clock_fence(&manager).await?;
+
+    RelayConfig::default().verify_execution_admission(db).await?;
+    let (now_ms, stamp, clock_guard) = match db.get_database_backend() {
+        DatabaseBackend::Postgres => (
+            "CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000) AS BIGINT)",
+            "clock_timestamp()",
+            "DROP TRIGGER outbox_temporal_clock_guard ON outbox_temporal_clock",
+        ),
+        DatabaseBackend::Sqlite => (
+            "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)",
+            "strftime('%Y-%m-%dT%H:%M:%f+00:00','now')",
+            "DROP TRIGGER outbox_temporal_clock_guard",
+        ),
+        _ => unreachable!(),
+    };
+    let event = seed_event(db).await?;
+    let before = entity::Entity::find_by_id(event.id).one(db).await?.expect("event");
+    let insert = |id: Uuid, created_at: &str| format!(
+        "INSERT INTO sys_events (id, tenant_id, event_type, schema_version, payload, status, retry_count, created_at) SELECT '{id}', tenant_id, event_type, schema_version, payload, 'pending', 0, {created_at} FROM sys_events WHERE status = 'pending' AND claimed_by IS NULL"
+    );
+    let new_id = Uuid::new_v4();
+    let sql = insert(new_id, stamp);
+    let txn = db.begin().await?;
+    assert_eq!(txn.execute_unprepared(&sql).await?.rows_affected(), 1);
+    txn.rollback().await?;
+    let error = db.execute_unprepared(&insert(new_id, "'2099-01-01T00:00:00+00:00'"))
+        .await.expect_err("future creation timestamp");
+    assert!(error.to_string().contains("invalid outbox event creation time"), "{error}");
+
+    // Check an unclaimed ACK, then prepare a terminal row for replay.
+    let ack = format!("UPDATE sys_events SET status = 'dispatched', dispatched_at = {stamp} WHERE status = 'pending' AND claimed_by IS NULL");
+    let txn = db.begin().await?;
+    assert_eq!(txn.execute_unprepared(&ack).await?.rows_affected(), 1);
+    txn.rollback().await?;
+    let claimed = seed_event(db).await?;
+    entity::Entity::update_many()
+        .filter(entity::Column::Id.eq(claimed.id))
+        .set(entity::ActiveModel {
+            claimed_by: Set(Some("clock-release".into())),
+            claimed_at: Set(Some(rustok_outbox_storage::database_now(db).await?)),
+            ..Default::default()
+        })
+        .exec(db).await?;
+    let failed = seed_event(db).await?;
+    entity::Entity::update_many()
+        .filter(entity::Column::Id.eq(failed.id))
+        .set(entity::ActiveModel {
+            claimed_by: Set(Some("clock-failed".into())),
+            claimed_at: Set(Some(rustok_outbox_storage::database_now(db).await?)),
+            ..Default::default()
+        })
+        .exec(db).await?;
+    db.execute_unprepared("UPDATE sys_events SET status = 'failed', retry_count = 1, last_error = 'invalid envelope', claimed_by = NULL, claimed_at = NULL WHERE claimed_by = 'clock-failed'").await?;
+    let release = "UPDATE sys_events SET claimed_by = NULL, claimed_at = NULL WHERE claimed_by = 'clock-release'";
+    let fail = "UPDATE sys_events SET status = 'failed', retry_count = 1, last_error = 'invalid envelope', claimed_by = NULL, claimed_at = NULL WHERE claimed_by = 'clock-release'";
+    let replay = "UPDATE sys_events SET status = 'pending', retry_count = 0, last_error = NULL, replay_generation = replay_generation + 1 WHERE status = 'failed'";
+    for sql in [release, fail, replay] {
+        let txn = db.begin().await?;
+        assert_eq!(txn.execute_unprepared(sql).await?.rows_affected(), 1, "{sql}");
+        txn.rollback().await?;
+    }
+
+    // Model a backwards wall clock without changing the historical events.
+    db.execute_unprepared(clock_guard).await?;
+    db.execute_unprepared(&format!(
+        "UPDATE outbox_temporal_clock SET high_water_ms = {now_ms} + 600000 WHERE id = 1"
+    )).await?;
+    rustok_outbox::migration::create_outbox_temporal_clock_integrity(&manager).await?;
+    let insert = insert(new_id, stamp);
+    for sql in [insert.as_str(), ack.as_str(), release, fail, replay] {
+        let error = db.execute_unprepared(sql).await.expect_err("clock regression must reject event write");
+        assert!(error.to_string().contains("event clock is behind its durable floor"), "{sql}: {error}");
+    }
+    // A genuine no-op is not a state transition. The existing immutable
+    // envelope and state guards remain active.
+    db.execute_unprepared("UPDATE sys_events SET retry_count = retry_count").await?;
+    assert_eq!(entity::Entity::find_by_id(event.id).one(db).await?, Some(before));
+    assert!(entity::Entity::find_by_id(new_id).one(db).await?.is_none());
+    assert_eq!(entity::Entity::find_by_id(failed.id).one(db).await?.expect("failed").status, SysEventStatus::Failed);
+    assert_eq!(entity::Entity::find_by_id(claimed.id).one(db).await?.expect("claimed").claimed_by.as_deref(), Some("clock-release"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_event_clock_fence_rejects_regression() -> TestResult<()> {
+    let db = setup_sqlite_db().await?;
+    assert_event_clock_fence(&db).await
+}
+
+#[tokio::test]
+async fn postgres_event_clock_fence_rejects_regression() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
+    assert_event_clock_fence(&db).await
+}
+
+async fn assert_receipt_admission_clock_fence(db: &DatabaseConnection) -> TestResult<()> {
+    use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
+
+    let manager = SchemaManager::new(db);
+    rustok_outbox::migration::drop_outbox_receipt_and_admission_clock_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_receipt_and_admission_clock_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_receipt_and_admission_clock_fence(&manager).await?;
+
+    RelayConfig::default().verify_execution_admission(db).await?;
+    let event = seed_event(db).await?;
+    let consumer = rustok_outbox::OutboxConsumer::new(db.clone());
+    consumer.register_required_event_types(
+        "clock-ack", &[event.event_type.clone()],
+    ).await?;
+    consumer.register_required_event_types(
+        "clock-retire", &[event.event_type.clone()],
+    ).await?;
+    consumer.acknowledge_existing("clock-retire", event.id).await?;
+    match idempotency::admit(
+        db, OwnerOperationScope::Platform, "clock-owner", "existing",
+        "write", &serde_json::json!({"request": true}),
+    ).await.unwrap() {
+        Admission::Run(_) => {},
+        _ => panic!("fresh receipt"),
+    };
+
+    let backend = db.get_database_backend();
+    let (now_ms, clock_guard) = match backend {
+        DatabaseBackend::Postgres => (
+            "CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000) AS BIGINT)",
+            "DROP TRIGGER outbox_temporal_clock_guard ON outbox_temporal_clock",
+        ),
+        DatabaseBackend::Sqlite => (
+            "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)",
+            "DROP TRIGGER outbox_temporal_clock_guard",
+        ),
+        _ => panic!("unsupported test backend"),
+    };
+    let waiter = Uuid::new_v4();
+    db.execute_unprepared(&format!(
+        "INSERT INTO outbox_admission_waiters (ticket, incarnation, expires_at_ms) VALUES (1, '{waiter}', {now_ms} + 3000)"
+    )).await?;
+    // Use a real persisted timestamp/UUID representation on both engines.
+    // These are otherwise-valid DML statements; prove that first with
+    // individual rollback transactions before injecting clock regression.
+    let writes = [
+        format!(
+            "INSERT INTO owner_operation_receipts (id, scope_key, owner_slug, idempotency_key, operation, request_hash, lease_token, status, created_at, updated_at) SELECT '{}', scope_key, owner_slug, 'new', operation, request_hash, '{}', 'processing', created_at, created_at FROM owner_operation_receipts WHERE owner_slug = 'clock-owner' AND idempotency_key = 'existing'",
+            Uuid::new_v4(), Uuid::new_v4(),
+        ),
+        format!(
+            "UPDATE owner_operation_receipts SET status = 'released', lease_token = '{}' WHERE owner_slug = 'clock-owner' AND idempotency_key = 'existing'",
+            Uuid::new_v4(),
+        ),
+        "INSERT INTO sys_event_consumers (event_type, consumer_key, created_at) SELECT event_type, 'clock-new', created_at FROM sys_event_consumers WHERE consumer_key = 'clock-ack'".to_string(),
+        "DELETE FROM sys_event_consumers WHERE consumer_key = 'clock-retire'".to_string(),
+        "INSERT INTO sys_event_consumer_receipts (outbox_event_id, consumer_key, event_type, acknowledged_at) SELECT id, 'clock-ack', event_type, created_at FROM sys_events".to_string(),
+        format!(
+            "INSERT INTO outbox_admission_waiters (ticket, incarnation, expires_at_ms) VALUES (2, '{}', {now_ms} + 3000)",
+            Uuid::new_v4(),
+        ),
+        format!("UPDATE outbox_admission_waiters SET expires_at_ms = {now_ms} + 4000 WHERE ticket = 1"),
+    ];
+    for sql in &writes {
+        let txn = db.begin().await?;
+        assert_eq!(txn.execute_unprepared(sql).await?.rows_affected(), 1, "{sql}");
+        txn.rollback().await?;
+    }
+
+    // Fault injection: a floor from the future models a wall-clock rollback.
+    // Reinstall the real monotonicity guard without resetting that floor.
+    db.execute_unprepared(clock_guard).await?;
+    db.execute_unprepared(&format!(
+        "UPDATE outbox_temporal_clock SET high_water_ms = {now_ms} + 600000 WHERE id = 1"
+    )).await?;
+    rustok_outbox::migration::create_outbox_temporal_clock_integrity(&manager).await?;
+    for sql in &writes {
+        let error = db.execute_unprepared(sql).await.expect_err("clock regression must reject DML");
+        assert!(
+            error.to_string().contains("receipt/admission clock is behind its durable floor"),
+            "{sql}: {error}"
+        );
+    }
+    // A waiter may still withdraw without relying on a time decision.
+    assert_eq!(
+        db.execute_unprepared("DELETE FROM outbox_admission_waiters WHERE ticket = 1")
+            .await?.rows_affected(),
+        1,
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_receipt_admission_clock_fence_rejects_regression() -> TestResult<()> {
+    let db = setup_sqlite_db().await?;
+    assert_receipt_admission_clock_fence(&db).await
+}
+
+#[tokio::test]
+async fn postgres_receipt_admission_clock_fence_rejects_regression() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
+    assert_receipt_admission_clock_fence(&db).await
+}
+
 #[tokio::test]
 async fn postgres_owner_receipt_integrity_and_retention_lock_order() -> TestResult<()> {
     use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
@@ -1173,6 +1470,58 @@ async fn postgres_attempt_settlement_requires_atomic_event_and_attempt_update() 
                 .await?
                 .as_ref(),
             Some(&before)
+        );
+    }
+
+    // Direct parent settlement must prelock the attempt row and its
+    // eventual write relation, not defer the conflict until child UPDATE
+    // or the deferred composite foreign key at commit.
+    let manager = SchemaManager::new(&db);
+    rustok_outbox::migration::drop_outbox_settlement_lock_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_settlement_lock_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_settlement_lock_fence(&manager).await?;
+
+    let schema = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT current_schema() AS schema_name",
+        ))
+        .await?
+        .expect("schema")
+        .try_get::<String>("", "schema_name")?;
+    assert!(schema.starts_with("rustok_outbox_test_"));
+    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))?;
+    let mut options = ConnectOptions::new(database_url);
+    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    let second = Database::connect(options).await?;
+    second
+        .execute_unprepared(&format!(r#"SET search_path TO "{schema}""#))
+        .await?;
+
+    for lock in [
+        "LOCK TABLE outbox_dispatch_attempts IN SHARE MODE".to_string(),
+        format!("SELECT 1 FROM outbox_dispatch_attempts WHERE id = '{attempt}' FOR UPDATE"),
+    ] {
+        let blocker = second.begin().await?;
+        blocker.execute_unprepared(&lock).await?;
+        for sql in [&release, &fail, &dispatch] {
+            let txn = db.begin().await?;
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                txn.execute_unprepared(sql),
+            ).await;
+            let error = result
+                .expect("parent settlement must not wait on the attempt")
+                .expect_err("parent settlement must reject attempt contention");
+            assert!(error.to_string().contains("could not obtain lock"), "{error}");
+            txn.rollback().await?;
+        }
+        blocker.rollback().await?;
+        assert_eq!(
+            entity::Entity::find_by_id(event.id).one(&db).await?.as_ref(),
+            Some(&before),
         );
     }
 
@@ -1732,6 +2081,77 @@ async fn postgres_reclaimed_attempt_requires_broker_only_checkpoint() -> TestRes
 }
 
 #[tokio::test]
+async fn postgres_trigger_schema_authority_ignores_shadow_tables() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
+
+    let schema = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT current_schema() AS schema_name",
+        ))
+        .await?
+        .expect("schema")
+        .try_get::<String>("", "schema_name")?;
+    assert!(schema.starts_with("rustok_outbox_test_"));
+    assert!(schema.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+
+    // Exercise the standalone installation and the migration's reversible
+    // helper on the same isolated schema before the adversarial DML.
+    let manager = SchemaManager::new(&db);
+    rustok_outbox::migration::drop_outbox_trigger_schema_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_trigger_schema_fence(&manager).await?;
+    rustok_outbox::migration::create_outbox_trigger_schema_fence(&manager).await?;
+
+    let event = seed_event(&db).await?;
+    RelayConfig::default().verify_execution_admission(&db).await?;
+
+    let database_url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))?;
+    let mut options = ConnectOptions::new(database_url);
+    options.max_connections(1).min_connections(1).sqlx_logging(false);
+    let second = Database::connect(options).await?;
+    second.execute_unprepared(
+        "CREATE TEMP TABLE sys_events (id uuid PRIMARY KEY, status text, claimed_by text, claimed_at timestamptz)",
+    ).await?;
+    second.execute_unprepared(&format!(
+        r#"SET search_path TO pg_temp, "{schema}", public"#,
+    )).await?;
+    second.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "INSERT INTO pg_temp.sys_events VALUES ($1, 'pending', 'fake-worker', clock_timestamp())",
+        [event.id.into()],
+    )).await?;
+
+    let insert = format!(
+        r#"INSERT INTO "{schema}".outbox_delivery_checkpoints (event_id, route_key) VALUES ($1, 'schema-fence')"#,
+    );
+    let error = second.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres, insert.clone(), [event.id.into()],
+    )).await.expect_err("a shadow claim must not authorize a real checkpoint");
+    assert!(error.to_string().contains("outbox route requires a pending claim"), "{error}");
+
+    // The real row now owns a claim, while the shadow has no rows. The
+    // legitimate checkpoint must succeed despite the hostile search_path.
+    second.execute_unprepared("DELETE FROM pg_temp.sys_events").await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "UPDATE sys_events SET claimed_by = 'real-worker', claimed_at = clock_timestamp() WHERE id = $1",
+        [event.id.into()],
+    )).await?;
+    let inserted = second.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres, insert, [event.id.into()],
+    )).await?;
+    assert_eq!(inserted.rows_affected(), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn postgres_direct_child_writes_reject_late_relation_locks() -> TestResult<()> {
     let _guard = test_lock().lock().await;
     let Some(db) = setup_db().await? else {
@@ -2028,6 +2448,67 @@ async fn postgres_late_owner_and_consumer_admission_reject_table_contention() ->
         );
         txn.rollback().await?;
     }
+
+    // Initial receipt admission may read through SHARE, but must not
+    // wait for its later write mode while holding a temporal read fence.
+    let blocker = db.begin().await?;
+    blocker
+        .execute_unprepared("LOCK TABLE owner_operation_receipts IN SHARE MODE")
+        .await?;
+    let request = serde_json::json!({"fresh": true});
+    let denied = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        idempotency::admit(
+            &second,
+            OwnerOperationScope::Platform,
+            "owner",
+            "fresh-table-fence",
+            "write",
+            &request,
+        ),
+    )
+    .await;
+    blocker.rollback().await?;
+    assert!(
+        denied
+            .expect("fresh receipt admission must not wait on a table fence")
+            .is_err()
+    );
+    assert!(matches!(
+        idempotency::admit(
+            &second,
+            OwnerOperationScope::Platform,
+            "owner",
+            "fresh-table-fence",
+            "write",
+            &request,
+        )
+        .await,
+        Ok(Admission::Run(_))
+    ));
+
+    // A new registration must fail without waiting while the temporal
+    // relation is fenced. Exact registration replay does not sample time.
+    let blocker = db.begin().await?;
+    blocker
+        .execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS EXCLUSIVE MODE")
+        .await?;
+    let second_consumer = OutboxConsumer::new(second.clone());
+    let event_types = [event.event_type.clone()];
+    let denied = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        second_consumer.register_required_event_types("consumer.fresh-fence", &event_types),
+    )
+    .await;
+    blocker.rollback().await?;
+    assert!(
+        denied
+            .expect("consumer registration must not wait on temporal relation")
+            .is_err()
+    );
+    second_consumer
+        .register_required_event_types("consumer.fresh-fence", &event_types)
+        .await?;
 
     let txn = second.begin().await?;
     idempotency::lock_current(&txn, lease).await.unwrap();

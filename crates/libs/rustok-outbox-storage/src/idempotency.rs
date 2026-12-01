@@ -6,9 +6,9 @@ use chrono::{DateTime, Duration, FixedOffset};
 use rustok_api::PortError;
 use rustok_core::generate_id;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
     DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
-    sea_query::{LockBehavior, LockType, OnConflict},
+    sea_query::{Expr, LockBehavior, LockType, OnConflict},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -172,6 +172,32 @@ pub async fn admit<T: Serialize>(
         .await
         .map_err(database_error)?;
     let txn = database.begin().await.map_err(database_error)?;
+    // Reserve the receipt writer before reading time. Never wait for a
+    // reverse-order relation lock or upgrade a stale SQLite read snapshot.
+    match txn.get_database_backend() {
+        DbBackend::Postgres => {
+            txn.execute_unprepared(
+                "LOCK TABLE owner_operation_receipts IN ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await
+            .map_err(database_error)?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await
+                .map_err(database_error)?;
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared(
+                "UPDATE owner_operation_receipts SET lease_token = lease_token WHERE 1 = 0",
+            )
+            .await
+            .map_err(database_error)?;
+        }
+        _ => {
+            return Err(database_error(DbErr::Custom(
+                "unsupported receipt database backend".into(),
+            )));
+        }
+    }
     let now = crate::database_now(&txn)
         .await
         .map_err(database_error)?
@@ -832,6 +858,21 @@ async fn read_receipt_retention_policy(
     ))
 }
 
+// Match the SQLite delete guard's millisecond epoch, not timestamp text.
+const RECEIPT_COMPLETION_EPOCH: &str =
+    "CAST(ROUND((julianday(completed_at) - 2440587.5) * 86400000) AS INTEGER)";
+
+fn receipt_age_predicate(backend: DbBackend, cutoff: DateTime<FixedOffset>) -> Condition {
+    if backend == DbBackend::Sqlite {
+        Condition::all().add(Expr::cust_with_values(
+            format!("{RECEIPT_COMPLETION_EPOCH} <= ?"),
+            [sea_orm::Value::from(cutoff.timestamp_millis())],
+        ))
+    } else {
+        Condition::all().add(entity::Column::CompletedAt.lte(cutoff))
+    }
+}
+
 /// Deletes up to `batch_size` terminal (`completed`/`failed`) receipts
 /// whose completion is older than `older_than`, and reports how many were
 /// removed.
@@ -892,10 +933,14 @@ pub async fn prune_terminal_receipts(
         .column(entity::Column::Id)
         .filter(entity::Column::Status.is_in([STATUS_COMPLETED, STATUS_FAILED]))
         .filter(entity::Column::CompletedAt.is_not_null())
-        .filter(entity::Column::CompletedAt.lte(cutoff))
-        .order_by_asc(entity::Column::CompletedAt)
-        .order_by_asc(entity::Column::Id)
+        .filter(receipt_age_predicate(txn.get_database_backend(), cutoff))
         .limit(batch_size);
+    let candidates = if txn.get_database_backend() == DbBackend::Sqlite {
+        candidates.order_by_asc(Expr::cust(RECEIPT_COMPLETION_EPOCH))
+    } else {
+        candidates.order_by_asc(entity::Column::CompletedAt)
+    }
+    .order_by_asc(entity::Column::Id);
     let candidates = if txn.get_database_backend() == DbBackend::Postgres {
         candidates.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked)
     } else {
@@ -925,12 +970,34 @@ pub async fn prune_terminal_receipts(
             .fixed_offset(),
     );
     let removed = entity::Entity::delete_many()
-        .filter(entity::Column::Id.is_in(candidate_ids))
+        .filter(entity::Column::Id.is_in(candidate_ids.iter().copied()))
         .filter(entity::Column::Status.is_in([STATUS_COMPLETED, STATUS_FAILED]))
-        .filter(entity::Column::CompletedAt.lte(cutoff))
+        .filter(receipt_age_predicate(txn.get_database_backend(), cutoff))
         .exec(&txn)
         .await
         .map_err(database_error)?;
+    if removed.rows_affected != candidate_ids.len() as u64 {
+        return Err(database_error(DbErr::Custom(
+            "receipt retention batch deletion mismatch".into(),
+        )));
+    }
+    // A trigger can report a deletion yet restore a selected identity.
+    // Verify absence in bounded queries before committing the batch.
+    for chunk in candidate_ids.chunks(256) {
+        let remaining = entity::Entity::find()
+            .select_only()
+            .column(entity::Column::Id)
+            .filter(entity::Column::Id.is_in(chunk.iter().copied()))
+            .into_tuple::<Uuid>()
+            .one(&txn)
+            .await
+            .map_err(database_error)?;
+        if remaining.is_some() {
+            return Err(database_error(DbErr::Custom(
+                "receipt retention deletion readback mismatch".into(),
+            )));
+        }
+    }
     if read_receipt_retention_policy(&txn).await? != (1, Some(older_than.num_milliseconds())) {
         return Err(database_error(DbErr::Custom(
             "receipt retention policy changed during deletion".into(),
@@ -1102,10 +1169,10 @@ async fn find(
 
 fn validate_identity(value: &str, field: &'static str) -> Result<String, PortError> {
     let value = value.trim();
-    if value.is_empty() || value.len() > MAX_IDENTITY_LENGTH {
+    if value.contains('\0') || value.is_empty() || value.len() > MAX_IDENTITY_LENGTH {
         return Err(PortError::validation(
             "outbox.operation_receipt_identity_invalid",
-            format!("{field} must contain 1 to {MAX_IDENTITY_LENGTH} bytes"),
+            format!("{field} must contain 1 to {MAX_IDENTITY_LENGTH} bytes without NUL"),
         ));
     }
     Ok(value.to_string())
@@ -1222,6 +1289,30 @@ mod tests {
             .await
             .unwrap();
         verify_readable_schema(&database).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn receipt_identity_rejects_nul_before_database_access() {
+        let database = Database::connect("sqlite::memory:").await.unwrap();
+        for (owner, key, operation) in [
+            ("owner\0", "key", "write"),
+            ("owner", "key\0", "write"),
+            ("owner", "key", "write\0"),
+        ] {
+            let result = admit(
+                &database,
+                OwnerOperationScope::Platform,
+                owner,
+                key,
+                operation,
+                &serde_json::json!({}),
+            )
+            .await;
+            assert!(matches!(
+                result,
+                Err(error) if error.code == "outbox.operation_receipt_identity_invalid"
+            ));
+        }
     }
 
     #[test]
@@ -1434,6 +1525,23 @@ mod tests {
         crate::migration::create_outbox_owner_receipt_integrity(&SchemaManager::new(&database))
             .await
             .unwrap();
+        database.execute_unprepared(
+            "CREATE TRIGGER suppress_receipt_delete BEFORE DELETE ON owner_operation_receipts
+             BEGIN SELECT RAISE(IGNORE); END",
+        ).await.unwrap();
+        let error = prune_terminal_receipts(&database, Duration::days(90), 10)
+            .await
+            .expect_err("suppressed deletion must fail");
+        assert!(
+            entity::Entity::find_by_id(lease.operation_id)
+                .one(&database)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(error.retryable);
+        database.execute_unprepared("DROP TRIGGER suppress_receipt_delete")
+            .await.unwrap();
         database.execute_unprepared(
             "CREATE TRIGGER rewrite_policy_on_receipt_delete AFTER DELETE ON owner_operation_receipts
              BEGIN UPDATE outbox_owner_receipt_retention_policy SET retention_ms = 1 WHERE id = 1; END",

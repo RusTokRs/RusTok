@@ -7,7 +7,7 @@ use rustok_core::{UserRole, i18n::Locale};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
-use crate::RbacPresentationResourceKind;
+use crate::presentation::{RoleCopyPatch, SeaOrmRbacPresentationStore};
 use crate::services::relation_permission_resolver::decode_permission;
 
 use super::control_plane::{prepare_statement, require_direct_control_plane_user};
@@ -299,6 +299,80 @@ fn normalize_description(value: &str) -> Result<Option<String>> {
     }
 }
 
+// Read back the exact tenant-scoped relation set after DML. A successful
+// statement count alone does not establish that a trigger persisted the
+// requested grant identity. Do not deduplicate malformed duplicate links.
+async fn verify_role_grants_in_tx(
+    tx: &sea_orm::DatabaseTransaction,
+    backend: sea_orm::DbBackend,
+    tenant_id: Uuid,
+    role_id: Uuid,
+    expected: &[String],
+) -> std::result::Result<Vec<String>, RoleAttemptError> {
+    let rows = tx
+        .query_all_raw(prepare_statement(
+            backend,
+            "SELECT p.resource, p.action FROM role_permissions rp LEFT JOIN permissions p ON p.id = rp.permission_id AND p.tenant_id = ? WHERE rp.role_id = ?",
+            vec![tenant_id.into(), role_id.into()],
+        ))
+        .await?;
+    let mut actual = rows
+        .iter()
+        .map(|row| decode_permission(row).map(|permission| permission.to_string()))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    actual.sort();
+    let mut expected = expected.to_vec();
+    expected.sort();
+    if actual != expected {
+        return Err(internal_db_error(
+            "rbac role grant readback",
+            "persisted grant set differs from requested grants",
+        )
+        .into());
+    }
+    Ok(actual)
+}
+
+struct ExpectedRoleDefinition<'a> {
+    slug: &'a str,
+    name: &'a str,
+    description: Option<&'a str>,
+    is_system: bool,
+}
+
+async fn verify_role_definition_in_tx(
+    tx: &sea_orm::DatabaseTransaction,
+    backend: sea_orm::DbBackend,
+    tenant_id: Uuid,
+    role_id: Uuid,
+    expected: ExpectedRoleDefinition<'_>,
+) -> std::result::Result<(), RoleAttemptError> {
+    let row = tx
+        .query_one_raw(prepare_statement(
+            backend,
+            "SELECT slug, name, description, is_system FROM roles WHERE tenant_id = ? AND id = ?",
+            vec![tenant_id.into(), role_id.into()],
+        ))
+        .await?
+        .ok_or_else(|| internal_db_error("rbac role readback", "role is missing"))?;
+    let slug: String = row.try_get("", "slug")?;
+    let name: String = row.try_get("", "name")?;
+    let description: Option<String> = row.try_get("", "description")?;
+    let is_system: bool = row.try_get("", "is_system")?;
+    if slug != expected.slug
+        || name != expected.name
+        || description.as_deref() != expected.description
+        || is_system != expected.is_system
+    {
+        return Err(internal_db_error(
+            "rbac role readback",
+            "persisted role definition differs from requested definition",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 async fn grant_role_permissions_in_tx(
     tx: &sea_orm::DatabaseTransaction,
     backend: sea_orm::DbBackend,
@@ -375,7 +449,7 @@ async fn grant_role_permissions_in_tx(
 
         granted.push(format!("{resource}:{action}"));
     }
-    Ok(granted)
+    verify_role_grants_in_tx(tx, backend, tenant_id, role_id, &granted).await
 }
 
 #[Object]
@@ -487,7 +561,7 @@ impl RbacMutation {
                 }
 
                 let insert_role_sql = "INSERT INTO roles (id, tenant_id, name, slug, description, is_system) VALUES (?, ?, ?, ?, ?, FALSE)";
-                if let Err(error) = tx
+                let inserted = match tx
                     .execute_raw(prepare_statement(
                         backend,
                         insert_role_sql,
@@ -501,16 +575,31 @@ impl RbacMutation {
                     ))
                     .await
                 {
-                    if is_unique_violation(&error) {
+                    Ok(result) => result,
+                    Err(error) if is_unique_violation(&error) => {
                         return Err(<FieldError as GraphQLError>::bad_user_input(&format!(
                             "A role with slug '{slug}' already exists in this tenant"
                         )).into());
                     }
-                    return Err(error.into());
+                    Err(error) => return Err(error.into()),
+                };
+                if inserted.rows_affected() != 1 {
+                    return Err(internal_db_error("rbac role insert", "role was not inserted").into());
                 }
 
-                grant_role_permissions_in_tx(&tx, backend, tenant.id, role_id, &validated_permissions)
-                    .await
+                let grants =
+                    grant_role_permissions_in_tx(&tx, backend, tenant.id, role_id, &validated_permissions)
+                        .await?;
+                verify_role_definition_in_tx(
+                    &tx, backend, tenant.id, role_id,
+                    ExpectedRoleDefinition {
+                        slug: &slug,
+                        name,
+                        description: normalized_description.as_deref(),
+                        is_system: false,
+                    },
+                ).await?;
+                Ok(grants)
             }
             .await;
 
@@ -787,64 +876,24 @@ impl RbacMutation {
                 let response_display_name =
                     if is_system && (name_updated || desc_updated) && slug.parse::<UserRole>().is_ok()
                     {
-                        let existing_loc = tx
-                            .query_one_raw(prepare_statement(
-                                backend,
-                                "SELECT name, description FROM rbac_localized_presentations WHERE tenant_id = ? AND resource_kind = ? AND resource_key = ? AND locale = ? LIMIT 1",
-                                vec![
-                                    tenant.id.into(),
-                                    RbacPresentationResourceKind::Role.as_str().into(),
-                                    slug.clone().into(),
-                                    requested_locale.as_str().into(),
-                                ],
-                            ))
-                            .await?;
-                        let (existing_loc_name, existing_loc_desc) = match existing_loc {
-                            Some(row) => (
-                                Some(
-                                    row.try_get::<String>("", "name")?,
-                                ),
-                                row.try_get::<Option<String>>("", "description")
-                                    ?,
-                            ),
-                            None => (None, None),
-                        };
-
-                        // Preserve the existing locale copy for fields omitted from
-                        // this partial update so editing description alone in `ru`
-                        // never overwrites the localized `ru` role title with `en`.
-                        let loc_name = if name_updated {
-                            new_name.clone()
-                        } else {
-                            existing_loc_name.unwrap_or_else(|| new_name.clone())
-                        };
-                        let loc_desc = if desc_updated {
-                            new_desc.clone()
-                        } else {
-                            existing_loc_desc.or_else(|| new_desc.clone())
-                        };
-
-                        let sync_presentation_sql = "INSERT INTO rbac_localized_presentations (tenant_id, resource_kind, resource_key, locale, name, description, copy_revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT (tenant_id, resource_kind, resource_key, locale) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, copy_revision = rbac_localized_presentations.copy_revision + 1, updated_at = CURRENT_TIMESTAMP";
-                        tx.execute_raw(prepare_statement(
-                            backend,
-                            sync_presentation_sql,
-                            vec![
-                                tenant.id.into(),
-                                RbacPresentationResourceKind::Role.as_str().into(),
-                                slug.clone().into(),
-                                requested_locale.as_str().into(),
-                                loc_name.clone().into(),
-                                loc_desc.into(),
-                            ],
-                        ))
-                        .await?;
-                        loc_name
+                        SeaOrmRbacPresentationStore::sync_builtin_role_copy_on(
+                            &tx,
+                            tenant.id,
+                            &slug,
+                            &requested_locale,
+                            RoleCopyPatch {
+                                name: name_updated.then_some(new_name.as_str()),
+                                description: desc_updated.then_some(new_desc.as_deref()),
+                                fallback_name: &new_name,
+                                fallback_description: new_desc.as_deref(),
+                            },
+                        ).await?
                     } else {
-                        new_name
+                        new_name.clone()
                     };
 
                 let final_permissions = if let Some(grants) = unchanged_grants {
-                    grants
+                    verify_role_grants_in_tx(&tx, backend, tenant.id, role_id, &grants).await?
                 } else if let Some(new_permissions) = parsed_update_permissions.as_ref()
                 {
                     let del_links_sql = "DELETE FROM role_permissions WHERE role_id = ?";
@@ -875,6 +924,16 @@ impl RbacMutation {
                     }
                     existing_permissions
                 };
+
+                verify_role_definition_in_tx(
+                    &tx, backend, tenant.id, role_id,
+                    ExpectedRoleDefinition {
+                        slug: &slug,
+                        name: &new_name,
+                        description: new_desc.as_deref(),
+                        is_system,
+                    },
+                ).await?;
 
                 // The relation triggers own actual grant changes. Finish their
                 // deferred PostgreSQL effects at the SQL-only tail, before

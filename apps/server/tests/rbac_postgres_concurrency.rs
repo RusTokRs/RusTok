@@ -277,16 +277,50 @@ async fn concurrent_generation_reservations_are_unique_contiguous_and_committed(
             tasks.push(tokio::spawn(async move {
                 barrier.wait().await;
                 let transaction = db.begin().await?;
-                let generation =
-                    rustok_rbac::reserve_permission_invalidation_generation(&transaction).await?;
-                transaction.commit().await?;
-                Ok::<u64, Box<dyn std::error::Error + Send + Sync>>(generation)
+                use rustok_core::resilience::retry::PostgresTransactionConflict;
+                use rustok_rbac::RbacInvalidationGenerationError;
+                match rustok_rbac::reserve_permission_invalidation_generation(&transaction).await {
+                    Ok(generation) => {
+                        transaction.commit().await?;
+                        Ok::<Option<u64>, Box<dyn std::error::Error + Send + Sync>>(Some(generation))
+                    }
+                    Err(RbacInvalidationGenerationError::Database(error))
+                        if PostgresTransactionConflict::classify(DbBackend::Postgres, &error)
+                            == Some(PostgresTransactionConflict::LockUnavailable) =>
+                    {
+                        transaction.rollback().await?;
+                        Ok(None)
+                    }
+                    Err(error) => {
+                        transaction.rollback().await?;
+                        Err(error.into())
+                    }
+                }
             }));
         }
 
         let mut generations = Vec::with_capacity(tasks.len());
+        let mut rejected = 0;
         for task in tasks {
-            generations.push(task.await??);
+            match task.await?? {
+                Some(generation) => generations.push(generation),
+                None => rejected += 1,
+            }
+        }
+        assert!(!generations.is_empty(), "at least one concurrent reservation must commit");
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db_a).await?,
+            generation_before + generations.len() as u64,
+            "rejected transactions must not consume generations"
+        );
+        // The concurrent wave has settled. Give each rejected operation one
+        // fresh SQL-only transaction without contention; never retry a commit.
+        for _ in 0..rejected {
+            let transaction = db_a.begin().await?;
+            let generation =
+                rustok_rbac::reserve_permission_invalidation_generation(&transaction).await?;
+            transaction.commit().await?;
+            generations.push(generation);
         }
         generations.sort_unstable();
         let expected = (generation_before + 1..=generation_before + 8).collect::<Vec<_>>();
@@ -309,6 +343,46 @@ async fn concurrent_generation_reservations_are_unique_contiguous_and_committed(
     })
     .await
     .unwrap_or_else(|error| panic!("RBAC generation allocation evidence failed: {error}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires PostgreSQL admin access"]
+async fn explicit_generation_reservation_rejects_active_rls_even_with_permissive_policy() {
+    with_rbac_postgres_database("rustok_rbac_generation_rls", |db_a, _db_b| async move {
+        let baseline = rustok_rbac::read_permission_invalidation_generation(&db_a).await?;
+        let tx = db_a.begin().await?;
+        // A transactional, non-owner role with a fully permissive policy.
+        // The admin connection itself could bypass even FORCE RLS.
+        let role = format!("rbac_generation_reader_{}", Uuid::new_v4().simple());
+        tx.execute_unprepared(&format!(
+            "CREATE ROLE {role} NOLOGIN;
+             GRANT USAGE ON SCHEMA public TO {role};
+             GRANT SELECT, UPDATE ON rbac_invalidation_state TO {role};
+             ALTER TABLE rbac_invalidation_state ENABLE ROW LEVEL SECURITY;
+             CREATE POLICY rbac_test_generation_visibility ON rbac_invalidation_state
+                 FOR ALL TO {role} USING (true) WITH CHECK (true);
+             SET LOCAL ROLE {role}"
+        )).await?;
+        let visible = rustok_rbac::read_permission_invalidation_generation(&tx).await?;
+        assert_eq!(visible, baseline);
+        let result = rustok_rbac::reserve_permission_invalidation_generation(&tx).await;
+        assert!(matches!(
+            result,
+            Err(rustok_rbac::RbacInvalidationGenerationError::CommitVisibility)
+        ), "active RLS must reject reservation: {result:?}");
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&tx).await?, baseline);
+        tx.rollback().await?;
+
+        // Rollback removes the test policy and role as well as any writes.
+        let retry = db_a.begin().await?;
+        assert_eq!(
+            rustok_rbac::reserve_permission_invalidation_generation(&retry).await?,
+            baseline + 1
+        );
+        retry.commit().await?;
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db_a).await?, baseline + 1);
+        Ok(())
+    }).await.unwrap_or_else(|error| panic!("RBAC generation visibility evidence failed: {error}"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -423,6 +497,204 @@ async fn standalone_replacement_locks_continuity_and_destination_in_uuid_order()
     })
     .await
     .unwrap_or_else(|error| panic!("RBAC ordered role union evidence failed: {error}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires PostgreSQL admin access"]
+async fn role_mutation_write_mode_rejects_late_table_upgrade() {
+    use std::time::Duration;
+
+    with_rbac_postgres_database("rustok_rbac_role_write_mode", |db_a, db_b| async move {
+        let tenant = insert_tenant(&db_a, "role-write-mode").await?;
+        let first = insert_user(&db_a, tenant, "mode-first@example.com").await?;
+        let second = insert_user(&db_a, tenant, "mode-second@example.com").await?;
+        let assignment = RbacRoleAssignmentDbWriter::new(db_a.clone());
+        assignment.assign_role_permissions(tenant, first, UserRole::SuperAdmin).await?;
+        assignment.assign_role_permissions(tenant, second, UserRole::SuperAdmin).await?;
+        let role = roles::Entity::find()
+            .filter(roles::Column::TenantId.eq(tenant))
+            .filter(roles::Column::Slug.eq(UserRole::SuperAdmin.to_string()))
+            .one(&db_a).await?.ok_or("missing continuity role")?;
+        let generation = rustok_rbac::read_permission_invalidation_generation(&db_a).await?;
+
+        // SHARE allows SELECT FOR UPDATE's ROW SHARE relation mode, but
+        // conflicts with the later UPDATE's ROW EXCLUSIVE mode.
+        let holder = db_a.begin().await?;
+        holder.execute_unprepared("LOCK TABLE roles IN SHARE MODE").await?;
+        for definition in [false, true] {
+            let tx = db_b.begin().await?;
+            tx.execute_unprepared("SET LOCAL lock_timeout = '8s'").await?;
+            let result = tokio::time::timeout(Duration::from_secs(2), async {
+                if definition {
+                    rustok_rbac::lock_role_definition_authority_on(&tx, tenant, first, Some(role.id)).await
+                } else {
+                    rustok_rbac::lock_user_admin_role_grants_on(
+                        &tx, tenant, first, Some(second), Some("super_admin"),
+                    ).await
+                }
+            }).await;
+            tx.rollback().await?;
+            let error = result.map_err(|_| "role mutation waited for a table-mode upgrade")?
+                .expect_err("conflicting write mode must reject admission");
+            assert!(error.to_string().contains("could not obtain lock on relation"), "{error}");
+        }
+        holder.rollback().await?;
+
+        // The ordered role union also reads user_roles. Neither this read
+        // nor the read-only actor/invite role query may wait on conflicting
+        // relation locks after the caller has acquired earlier user fences.
+        for relation in ["roles", "user_roles"] {
+            let holder = db_a.begin().await?;
+            holder
+                .execute_unprepared(&format!("LOCK TABLE {relation} IN ACCESS EXCLUSIVE MODE"))
+                .await?;
+            for entrypoint in 0..4 {
+                let tx = db_b.begin().await?;
+                tx.execute_unprepared("SET LOCAL lock_timeout = '8s'").await?;
+                tx.execute_unprepared(&format!(
+                    "SELECT id FROM users WHERE id IN ('{first}', '{second}') ORDER BY id FOR UPDATE"
+                )).await?;
+                let result = tokio::time::timeout(Duration::from_secs(2), async {
+                    match entrypoint {
+                        0 => rustok_rbac::lock_actor_role_grants_on(&tx, tenant, first).await,
+                        1 => rustok_rbac::lock_invite_role_grant_binding_on(
+                            &tx, tenant, first, "super_admin",
+                        ).await.map(|_| ()),
+                        2 => rustok_rbac::lock_role_definition_authority_on(
+                            &tx, tenant, first, Some(role.id),
+                        ).await.map(|_| ()),
+                        _ => rustok_rbac::lock_user_admin_role_grants_on(
+                            &tx, tenant, first, Some(second), Some("super_admin"),
+                        ).await.map(|_| ()),
+                    }
+                }).await;
+                tx.rollback().await?;
+                let error = result.map_err(|_| "role union waited for a relation lock")?
+                    .expect_err("conflicting relation mode must reject admission");
+                assert!(error.to_string().contains("could not obtain lock on relation"), "{error}");
+            }
+            holder.rollback().await?;
+        }
+
+        // All four entrypoints remain usable once contention is gone.
+        let tx = db_b.begin().await?;
+        tx.execute_unprepared(&format!(
+            "SELECT id FROM users WHERE id IN ('{first}', '{second}') ORDER BY id FOR UPDATE"
+        )).await?;
+        rustok_rbac::lock_actor_role_grants_on(&tx, tenant, first).await?;
+        assert!(rustok_rbac::lock_invite_role_grant_binding_on(
+            &tx, tenant, first, "super_admin",
+        ).await?.is_some());
+        assert!(rustok_rbac::lock_role_definition_authority_on(
+            &tx, tenant, first, Some(role.id),
+        ).await?);
+        assert!(rustok_rbac::lock_user_admin_role_grants_on(
+            &tx, tenant, first, Some(second), Some("super_admin"),
+        ).await?);
+        tx.rollback().await?;
+
+        // Even a direct continuity caller that already owns the role row
+        // must reject an incompatible relation lock without waiting.
+        let tx = db_b.begin().await?;
+        tx.execute_unprepared("SET LOCAL lock_timeout = '8s'").await?;
+        tx.execute_unprepared(&format!("SELECT id FROM roles WHERE id = '{}' FOR UPDATE", role.id)).await?;
+        let holder = db_a.begin().await?;
+        holder.execute_unprepared("LOCK TABLE roles IN SHARE MODE").await?;
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            rustok_rbac::count_remaining_active_super_admins_on(&tx, tenant, first),
+        ).await;
+        tx.rollback().await?;
+        holder.rollback().await?;
+        let error = result.map_err(|_| "continuity coordinator waited for a table-mode upgrade")?
+            .expect_err("late continuity write mode must reject contention");
+        assert!(matches!(error, rustok_rbac::RbacRolePersistenceError::Database(ref error)
+            if error.to_string().contains("could not obtain lock on relation")), "{error}");
+
+        // Standalone continuity reads must also reject late table locks,
+        // even when the exact coordinator row is already owned.
+        for relation in ["users", "user_roles"] {
+            let tx = db_b.begin().await?;
+            tx.execute_unprepared("SET LOCAL lock_timeout = '8s'").await?;
+            tx.execute_unprepared(&format!("SELECT id FROM roles WHERE id = '{}' FOR UPDATE", role.id)).await?;
+            let holder = db_a.begin().await?;
+            holder.execute_unprepared(&format!("LOCK TABLE {relation} IN ACCESS EXCLUSIVE MODE")).await?;
+            let result = tokio::time::timeout(
+                Duration::from_secs(2),
+                rustok_rbac::count_remaining_active_super_admins_on(&tx, tenant, first),
+            ).await;
+            tx.rollback().await?;
+            holder.rollback().await?;
+            let error = result.map_err(|_| "continuity waited for a read relation")?
+                .expect_err("late continuity read mode must reject contention");
+            assert!(matches!(error, rustok_rbac::RbacRolePersistenceError::Database(ref error)
+                if rustok_core::resilience::retry::PostgresTransactionConflict::classify(DbBackend::Postgres, error)
+                    == Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable)), "{error}");
+        }
+
+        // A standalone late row lock must fail rather than block.
+        let holder = db_a.begin().await?;
+        holder.execute_unprepared(&format!("SELECT id FROM roles WHERE id = '{}' FOR UPDATE", role.id)).await?;
+        let tx = db_b.begin().await?;
+        tx.execute_unprepared("SET LOCAL lock_timeout = '8s'").await?;
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            rustok_rbac::count_remaining_active_super_admins_on(&tx, tenant, first),
+        ).await;
+        tx.rollback().await?;
+        holder.rollback().await?;
+        let error = result.map_err(|_| "continuity waited for the coordinator row")?
+            .expect_err("late coordinator row must reject contention");
+        assert!(matches!(error, rustok_rbac::RbacRolePersistenceError::Database(ref error)
+            if rustok_core::resilience::retry::PostgresTransactionConflict::classify(DbBackend::Postgres, error)
+                == Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable)), "{error}");
+
+        // Delegation checks read grants after locking the destination role.
+        // Protect against table locks as well as late row contention.
+        let grants: Vec<_> = rustok_core::Rbac::permissions_for_role(&UserRole::SuperAdmin)
+            .iter().copied().collect();
+        for relation in ["roles", "role_permissions", "permissions"] {
+            let holder = db_a.begin().await?;
+            holder.execute_unprepared(&format!("LOCK TABLE {relation} IN ACCESS EXCLUSIVE MODE")).await?;
+            let tx = db_b.begin().await?;
+            tx.execute_unprepared("SET LOCAL lock_timeout = '8s'").await?;
+            let result = tokio::time::timeout(
+                Duration::from_secs(2),
+                rustok_rbac::validate_persisted_role_grant_on(&tx, tenant, &grants, "super_admin"),
+            ).await;
+            tx.rollback().await?;
+            holder.rollback().await?;
+            let error = result.map_err(|_| "delegation waited for a relation lock")?
+                .expect_err("late delegation read mode must reject contention");
+            assert!(matches!(error, rustok_rbac::RbacRolePersistenceError::Database(ref error)
+                if rustok_core::resilience::retry::PostgresTransactionConflict::classify(DbBackend::Postgres, error)
+                    == Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable)), "{error}");
+        }
+        let holder = db_a.begin().await?;
+        holder.execute_unprepared(&format!("SELECT id FROM roles WHERE id = '{}' FOR UPDATE", role.id)).await?;
+        let tx = db_b.begin().await?;
+        tx.execute_unprepared("SET LOCAL lock_timeout = '8s'").await?;
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            rustok_rbac::validate_persisted_role_grant_on(&tx, tenant, &grants, "super_admin"),
+        ).await;
+        tx.rollback().await?;
+        holder.rollback().await?;
+        let error = result.map_err(|_| "delegation waited for the destination row")?
+            .expect_err("late destination row must reject contention");
+        assert!(matches!(error, rustok_rbac::RbacRolePersistenceError::Database(ref error)
+            if rustok_core::resilience::retry::PostgresTransactionConflict::classify(DbBackend::Postgres, error)
+                == Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable)), "{error}");
+
+        // A fresh transaction after contention can still use the existing
+        // coordinator write fence; a logical no-op does not advance grants.
+        let tx = db_b.begin().await?;
+        assert_eq!(rustok_rbac::count_remaining_active_super_admins_on(&tx, tenant, first).await?, 1);
+        assert_eq!(rustok_rbac::validate_persisted_role_grant_on(&tx, tenant, &grants, "super_admin").await?, "super_admin");
+        tx.commit().await?;
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db_a).await?, generation);
+        Ok(())
+    }).await.unwrap_or_else(|error| panic!("RBAC role write-mode evidence failed: {error}"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -1,6 +1,32 @@
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr, Statement};
 use uuid::Uuid;
 
+/// Mutation paths may later update role metadata, grant revisions or the
+/// continuity coordinator. Reserve the actual write mode before role-row
+/// admission; a conflicting SHARE holder must not cause a late lock upgrade.
+/// The caller must roll back the entire transaction on contention.
+pub(crate) async fn reserve_role_write_mode_on(tx: &DatabaseTransaction) -> Result<(), DbErr> {
+    if tx.get_database_backend() == DatabaseBackend::Postgres {
+        tx.execute_unprepared("LOCK TABLE roles IN ROW EXCLUSIVE MODE NOWAIT")
+            .await?;
+    }
+    Ok(())
+}
+
+/// The role union query takes ROW SHARE on roles (FOR UPDATE) and ACCESS
+/// SHARE on user_roles. Reserve both without waiting: callers already hold
+/// earlier user/credential fences, and a conflicting relation lock must not
+/// introduce a late wait before the ordered role-row admission.
+async fn reserve_role_grant_read_modes_on(tx: &DatabaseTransaction) -> Result<(), DbErr> {
+    if tx.get_database_backend() == DatabaseBackend::Postgres {
+        tx.execute_unprepared("LOCK TABLE roles IN ROW SHARE MODE NOWAIT")
+            .await?;
+        tx.execute_unprepared("LOCK TABLE user_roles IN ACCESS SHARE MODE NOWAIT")
+            .await?;
+    }
+    Ok(())
+}
+
 /// Shared role-grant fence. The caller holds the actor's user mutation
 /// fence (SQLite: write fence). An optional target adds a role to the same
 /// UUID-ordered lock set; NULL selects only the actor's membership roles.
@@ -11,6 +37,7 @@ async fn lock_role_grant_rows_on(
     target_slug: Option<&str>,
 ) -> Result<Vec<(Uuid, String, i64)>, DbErr> {
     let backend = tx.get_database_backend();
+    reserve_role_grant_read_modes_on(tx).await?;
     let sql = match backend {
         DatabaseBackend::Postgres => {
             "SELECT r.id, r.slug, r.grant_revision FROM roles r WHERE r.tenant_id = $1 AND (r.slug = $2 OR EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = $3 AND ur.role_id = r.id)) ORDER BY r.id FOR UPDATE OF r"
@@ -192,6 +219,8 @@ pub async fn lock_user_admin_role_grants_on(
     requested_slug: Option<&str>,
 ) -> Result<bool, DbErr> {
     let backend = tx.get_database_backend();
+    reserve_role_write_mode_on(tx).await?;
+    reserve_role_grant_read_modes_on(tx).await?;
     let continuity_slug = target_id.map(|_| rustok_core::UserRole::SuperAdmin.to_string());
     let sql = match backend {
         DatabaseBackend::Postgres => {
@@ -241,6 +270,8 @@ pub async fn lock_role_definition_authority_on(
     target_role_id: Option<Uuid>,
 ) -> Result<bool, DbErr> {
     let backend = tx.get_database_backend();
+    reserve_role_write_mode_on(tx).await?;
+    reserve_role_grant_read_modes_on(tx).await?;
     let sql = match backend {
         DatabaseBackend::Postgres => {
             "SELECT r.id, r.grant_revision FROM roles r WHERE r.tenant_id = $1 AND (r.id = $2 OR EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = $3 AND ur.role_id = r.id)) ORDER BY r.id FOR UPDATE OF r"

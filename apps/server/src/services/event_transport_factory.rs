@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crate::error::{Error, Result};
 use async_trait::async_trait;
+use futures_util::FutureExt;
 use rustok_api::{PortActor, PortContext};
 use rustok_cache::CacheService;
 use rustok_core::events::{
@@ -23,7 +24,10 @@ use crate::services::event_bus::shared_event_transport;
 use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
 use crate::services::server_runtime_context::ServerRuntimeContext;
-use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
+use crate::services::stop_handle::{
+    StopHandle, await_worker_startup_or_stop, may_admit_next_worker_operation,
+    wait_for_worker_retry_or_stop,
+};
 use crate::services::tenant_cache_generation::{
     TenantCacheGenerationTransport, start_tenant_cache_generation_listener,
 };
@@ -390,113 +394,94 @@ fn tenant_generation_transport(
 
 pub fn spawn_outbox_relay_worker(
     config: RelayRuntimeConfig,
-    mut stop_rx: tokio::sync::watch::Receiver<bool>,
+    stop_rx: tokio::sync::watch::Receiver<bool>,
 ) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            if *stop_rx.borrow() {
-                tracing::info!("Outbox relay supervisor received shutdown signal, exiting");
-                return;
-            }
-
+    tokio::spawn(supervise_outbox_relay(
+        stop_rx,
+        config.interval,
+        move || {
             let relay = config.relay.clone();
-            let interval = config.interval;
-            tracing::info!(
-                worker = "outbox_relay",
-                interval_ms = interval.as_millis() as u64,
-                "Outbox relay worker loop starting"
-            );
-
-            let mut inner_tasks = tokio::task::JoinSet::new();
-            // The inner poller owns the current durable relay pass. Shutdown
-            // must stop admission of the next batch, not cancel this one
-            // between transport publication and its database acknowledgement.
-            let mut inner_stop_rx = stop_rx.clone();
-            inner_tasks.spawn(async move {
-                loop {
-                    if *inner_stop_rx.borrow() {
-                        break;
-                    }
-                    if let Err(error) = OutboxRelayPort::process_pending_once(
-                        &relay,
-                        outbox_relay_worker_context(),
-                        OutboxRelayRunOnceRequest {
-                            max_batch_hint: None,
-                        },
-                    )
-                    .await
-                    {
-                        tracing::error!(
-                            kind = ?error.kind,
-                            code = %error.code,
-                            retryable = error.retryable,
-                            "Relay processing error"
-                        );
-                    }
-                    if *inner_stop_rx.borrow() {
-                        break;
-                    }
-                    tokio::select! {
-                        _ = tokio::time::sleep(OutboxRelay::next_poll_delay(interval)) => {}
-                        changed = inner_stop_rx.changed() => {
-                            if changed.is_err() || *inner_stop_rx.borrow() {
-                                break;
-                            }
-                        }
-                    }
-                }
-            });
-
-            tokio::select! {
-                result = inner_tasks.join_next() => {
-                    if *stop_rx.borrow() {
-                        tracing::info!("Outbox relay supervisor received shutdown signal, exiting");
-                        return;
-                    }
-                    OUTBOX_RELAY_SUPERVISOR_RESTART_TOTAL.fetch_add(1, Ordering::Relaxed);
-                    match result {
-                        Some(Err(_error)) => tracing::error!(
-                            failure_code = "outbox_relay_worker_join_failed",
-                            "Outbox relay worker failed; restarting in 5s."
-                        ),
-                        Some(Ok(())) => tracing::error!(
-                            "Outbox relay worker exited unexpectedly. Restarting in 5s."
-                        ),
-                        None => tracing::error!(
-                            "Outbox relay worker set became empty unexpectedly. Restarting in 5s."
-                        ),
-                    }
-                    tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_secs(5)) => {}
-                        _ = stop_rx.changed() => {
-                            tracing::info!(
-                                "Outbox relay supervisor received shutdown signal during restart delay, exiting"
-                            );
-                            return;
-                        }
-                    }
-                }
-                _ = stop_rx.changed() => {
-                    tracing::info!(
-                        "Outbox relay supervisor received shutdown signal; draining current relay pass"
+            async move {
+                if let Err(error) = OutboxRelayPort::process_pending_once(
+                    &relay,
+                    outbox_relay_worker_context(),
+                    OutboxRelayRunOnceRequest {
+                        max_batch_hint: None,
+                    },
+                )
+                .await
+                {
+                    tracing::error!(
+                        kind = ?error.kind,
+                        code = %error.code,
+                        retryable = error.retryable,
+                        "Relay processing error"
                     );
-                    // Unlike abort_all(), a cooperative drain lets the owner
-                    // commit its outcome after transport publication. The
-                    // host's bounded shutdown still enforces the outer deadline.
-                    while let Some(result) = inner_tasks.join_next().await {
-                        if let Err(error) = result {
-                            tracing::error!(
-                                ?error,
-                                failure_code = "outbox_relay_shutdown_join_failed",
-                                "Outbox relay failed while draining its current pass"
-                            );
-                        }
-                    }
+                }
+            }
+        },
+    ))
+}
+
+/// Own each admitted pass in the supervisor task itself. Graceful shutdown
+/// never races the pass against the stop watch; forced abort drops the pass
+/// with its owner rather than detaching a second task.
+async fn supervise_outbox_relay<F, Fut>(
+    mut stop_rx: tokio::sync::watch::Receiver<bool>,
+    interval: Duration,
+    mut process: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let mut previous_panic = None;
+    loop {
+        if !may_admit_next_worker_operation(&stop_rx) {
+            if let Some(panic) = previous_panic {
+                tracing::error!(
+                    failure_code = "outbox_relay_shutdown_join_failed",
+                    "Outbox relay pass panicked before shutdown completed"
+                );
+                // Propagate the original unwind, not a new panic.
+                std::panic::resume_unwind(panic);
+            }
+            return;
+        }
+
+        // Only a newly admitted pass supersedes a prior failed pass.
+        drop(previous_panic.take());
+        tracing::debug!(worker = "outbox_relay", "Outbox relay pass starting");
+        // Construct and poll the pass inside the unwind boundary.
+        let outcome = std::panic::AssertUnwindSafe(async { process().await })
+            .catch_unwind()
+            .await;
+        match outcome {
+            Ok(()) => {
+                if wait_for_worker_retry_or_stop(
+                    OutboxRelay::next_poll_delay(interval),
+                    &mut stop_rx,
+                )
+                .await
+                {
                     return;
                 }
             }
+            Err(panic) => {
+                previous_panic = Some(panic);
+                if may_admit_next_worker_operation(&stop_rx) {
+                    OUTBOX_RELAY_SUPERVISOR_RESTART_TOTAL.fetch_add(1, Ordering::Relaxed);
+                    tracing::error!(
+                        failure_code = "outbox_relay_worker_panicked",
+                        "Outbox relay pass panicked; restarting in 5s"
+                    );
+                    if wait_for_worker_retry_or_stop(Duration::from_secs(5), &mut stop_rx).await {
+                        // The next loop check propagates the retained unwind.
+                        continue;
+                    }
+                }
+            }
         }
-    })
+    }
 }
 
 #[cfg(test)]
@@ -537,6 +522,49 @@ mod outbox_relay_shutdown_tests {
         fn as_any(&self) -> &dyn Any {
             self
         }
+    }
+
+    #[tokio::test]
+    async fn closed_stop_watch_rejects_relay_pass_before_first_poll() {
+        let (stop, stop_rx) = StopHandle::new();
+        drop(stop);
+        let worker = tokio::spawn(supervise_outbox_relay(
+            stop_rx,
+            Duration::from_millis(5),
+            || async { panic!("closed stop watch admitted a pass") },
+        ));
+        tokio::time::timeout(Duration::from_secs(1), worker)
+            .await
+            .expect("closed watch stops worker")
+            .expect("no pass was admitted");
+    }
+
+    #[tokio::test]
+    async fn relay_pass_panic_during_stop_is_visible_to_joiner() {
+        let (stop, stop_rx) = StopHandle::new();
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let mut pass = Some((started_tx, release_rx));
+        let worker = tokio::spawn(supervise_outbox_relay(
+            stop_rx,
+            Duration::from_millis(5),
+            move || {
+                let (started, release) = pass.take().expect("only one pass");
+                async move {
+                    started.send(()).expect("pass started");
+                    release.await.expect("release admitted pass");
+                    panic!("simulated pass failure");
+                }
+            },
+        ));
+        started_rx.await.expect("pass admitted");
+        stop.stop().await;
+        release_tx.send(()).expect("pass remains owned during stop");
+        let error = tokio::time::timeout(Duration::from_secs(1), worker)
+            .await
+            .expect("worker exits")
+            .expect_err("panicked pass must not report graceful completion");
+        assert!(error.is_panic());
     }
 
     #[tokio::test]

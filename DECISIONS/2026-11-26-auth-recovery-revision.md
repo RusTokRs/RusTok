@@ -36,6 +36,19 @@ uses the revision in the conditional write. Only active users may verify
 or reset. Repeated verification is idempotent in the same revision.
 Successful reset changes the hash and hence advances the revision.
 
+Reset, verification and successful email change verify the retained account
+authority by a fresh read inside the owner transaction after the outbox
+writes. Reset expects exactly one revision advance and the new password
+hash/epoch with cleared lockout; verification expects the same revision and
+exact verification timestamp (including idempotent confirmation); email
+change expects one revision advance and the new verified mailbox. Other
+credential authority fields must remain unchanged. Normalize newly written
+timestamps to database precision only. Email-change consumption must leave
+no row for the digest, including after the successful outbox write. A
+mismatch aborts the transaction; it is not an uncertain outer commit or
+permission to replay. SQLite fault-injection regressions for reset,
+verification and email-change challenge reinsertion are authored, unrun.
+
 The same revision also governs stored email-change challenges. Issuance
 compares the pre-reauthentication snapshot with the locked user and stores
 its current revision. Confirmation compares the stored revision with the
@@ -65,6 +78,19 @@ token-only confirmation; the separately supported unauthenticated challenge
 path does not require a bearer credential. Invite acceptance checks both signed and persisted
 ledger expiry. This is an application observation, not a database commit-time
 deadline guarantee or protection against wall-clock rollback.
+
+Invite acceptance also verifies the exact reserved receipt before linking
+the user and after both outbox writes. It re-reads the unchanged issuance
+ledger and checks the new account against validated input and exactly one
+tenant-scoped target role membership, without acquiring new row fences.
+Administrative account creation uses the same final account/role check.
+A missing or rewritten receipt or membership aborts the owner transaction.
+Administrative password/email/status replacement also verifies expected
+account authority after outbox writes, comparing the original locked
+predecessor with the final row and expecting one revision advance for a
+compound identity update. No new identity lock is taken after reserving
+the durable RBAC generation. Source regressions for lost administrative
+membership and missing/changed invitation receipt are authored, unrun.
 
 Invitation issuance also stores the locked issuer's account recovery revision
 in its issuance ledger. Acceptance requires the same active tenant/user and

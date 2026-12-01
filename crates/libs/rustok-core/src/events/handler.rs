@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{Semaphore, broadcast, watch};
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tracing::{Instrument, debug, error, info, warn};
 
 use super::bus::EventBus;
@@ -64,6 +64,35 @@ impl Default for DispatcherConfig {
             retry_count: 0,
             retry_delay_ms: 100,
             max_queue_depth: 10000,
+        }
+    }
+}
+
+/// One broadcast envelope owns one backpressure slot. Construct before
+/// spawning so even a pre-poll cancellation releases it. Concurrent
+/// handlers retain the same guard until their own futures are dropped.
+struct DispatchSlot(Option<Arc<super::backpressure::BackpressureOwnership>>);
+
+impl Drop for DispatchSlot {
+    fn drop(&mut self) {
+        if let Some(owner) = &self.0 {
+            owner.release();
+        }
+    }
+}
+
+fn retain_dispatch_panic(
+    result: Result<(), JoinError>,
+    first_panic: &mut Option<Box<dyn std::any::Any + Send + 'static>>,
+) {
+    if let Err(error) = result {
+        error!(
+            panicked = error.is_panic(),
+            cancelled = error.is_cancelled(),
+            "Event dispatch task failed"
+        );
+        if error.is_panic() && first_panic.is_none() {
+            *first_panic = Some(error.into_panic());
         }
     }
 }
@@ -178,14 +207,13 @@ impl EventDispatcher {
                     .unwrap_or_else(|| Arc::new(Semaphore::new(max_concurrent)));
                 let queue = Arc::new(Semaphore::new(queue_capacity));
                 let mut in_flight = JoinSet::new();
+                let mut first_panic = None;
 
                 loop {
                     // Reap completed dispatch tasks so the JoinSet does not
                     // retain finished tasks for the lifetime of the process.
                     while let Some(result) = in_flight.try_join_next() {
-                        if let Err(error) = result {
-                            error!(%error, "Event dispatch task failed");
-                        }
+                        retain_dispatch_panic(result, &mut first_panic);
                     }
 
                     let queue_permit = tokio::select! {
@@ -222,6 +250,7 @@ impl EventDispatcher {
                         },
                     };
 
+                    let slot = Arc::new(DispatchSlot(backpressure.clone()));
                     let span = tracing::info_span!(
                         "event_dispatch",
                         event_type = envelope.event.event_type(),
@@ -229,7 +258,6 @@ impl EventDispatcher {
                         tenant_id = %envelope.tenant_id
                     );
 
-                    let bp = backpressure.clone();
                     let handlers = handlers.clone();
                     let config = config.clone();
                     let semaphore = semaphore.clone();
@@ -242,7 +270,7 @@ impl EventDispatcher {
                                 handlers,
                                 config,
                                 semaphore,
-                                bp,
+                                slot,
                                 consumer_runtime,
                                 queue_permit,
                             )
@@ -256,9 +284,15 @@ impl EventDispatcher {
                 // already admitted dispatches (and their handler tasks) to
                 // finish. Host shutdown owns the outer timeout/abort fallback.
                 while let Some(result) = in_flight.join_next().await {
-                    if let Err(error) = result {
-                        error!(%error, "Event dispatch task failed during drain");
-                    }
+                    retain_dispatch_panic(result, &mut first_panic);
+                }
+                if let Some(registration) = &_contract_registration {
+                    registration.state.drain().await;
+                }
+                if let Some(panic) = first_panic {
+                    // Drain peers and acknowledged work before propagating
+                    // the original unwind to the host's JoinHandle.
+                    std::panic::resume_unwind(panic);
                 }
                 info!("Event dispatcher drained");
             }
@@ -278,7 +312,7 @@ impl EventDispatcher {
         handlers: Arc<Vec<Arc<dyn EventHandler>>>,
         config: DispatcherConfig,
         semaphore: Arc<Semaphore>,
-        backpressure: Option<Arc<super::backpressure::BackpressureOwnership>>,
+        slot: Arc<DispatchSlot>,
         consumer_runtime: EventConsumerRuntime,
         queue_permit: Arc<tokio::sync::OwnedSemaphorePermit>,
     ) {
@@ -293,10 +327,6 @@ impl EventDispatcher {
 
         if matching_handlers.is_empty() {
             debug!(event_type = event_type.as_str(), "No handlers for event");
-            // Release backpressure slot if no handlers
-            if let Some(bp) = backpressure {
-                bp.release();
-            }
             consumer_runtime.record_dispatch_latency(&event_type, dispatch_started_at);
             return;
         }
@@ -323,10 +353,6 @@ impl EventDispatcher {
                     break;
                 }
             }
-            // Release backpressure slot after all handlers complete
-            if let Some(bp) = backpressure {
-                bp.release();
-            }
             consumer_runtime.record_dispatch_latency(&event_type, dispatch_started_at);
             return;
         }
@@ -341,8 +367,10 @@ impl EventDispatcher {
             let semaphore = Arc::clone(&semaphore);
             let event_type = event_type.clone();
             let queue_permit = Arc::clone(&queue_permit);
+            let slot = Arc::clone(&slot);
 
             handler_tasks.spawn(async move {
+                let _slot = slot;
                 let Ok(_permit) = semaphore.acquire_owned().await else {
                     error!("Event dispatcher handler semaphore closed");
                     return;
@@ -358,16 +386,15 @@ impl EventDispatcher {
             });
         }
 
+        let mut first_panic = None;
         while let Some(result) = handler_tasks.join_next().await {
-            if let Err(error) = result {
-                error!(%error, "Event handler task failed");
-            }
+            retain_dispatch_panic(result, &mut first_panic);
         }
 
-        if let Some(bp) = backpressure {
-            bp.release();
-        }
         consumer_runtime.record_dispatch_latency(&event_type, dispatch_started_at);
+        if let Some(panic) = first_panic {
+            std::panic::resume_unwind(panic);
+        }
     }
 
     pub(super) async fn handle_with_retry(
@@ -416,6 +443,9 @@ impl EventDispatcher {
                         ))
                         .await;
                     } else {
+                        // Count exhausted retries once on both broadcast and
+                        // acknowledged root delivery, even if on_error panics.
+                        rustok_telemetry::metrics::record_event_error(event_type, handler_name);
                         handler.on_error(&envelope, &error).await;
                         return Err(error);
                     }
@@ -814,9 +844,9 @@ mod tests {
             Arc::new(Vec::new()),
             DispatcherConfig::default(),
             Arc::new(Semaphore::new(1)),
-            Some(Arc::new(
+            Arc::new(DispatchSlot(Some(Arc::new(
                 controller.claim_ownership().expect("ownership claim"),
-            )),
+            )))),
             EventConsumerRuntime::new("test_dispatcher"),
             queue_permit,
         )
@@ -882,9 +912,9 @@ mod tests {
                 ..DispatcherConfig::default()
             },
             Arc::new(Semaphore::new(2)),
-            Some(Arc::new(
+            Arc::new(DispatchSlot(Some(Arc::new(
                 controller.claim_ownership().expect("ownership claim"),
-            )),
+            )))),
             EventConsumerRuntime::new("test_dispatcher"),
             queue_permit,
         ));
@@ -904,6 +934,94 @@ mod tests {
 
         assert_eq!(handled.load(Ordering::SeqCst), 2);
         assert_eq!(controller.current_depth(), 0);
+    }
+
+    #[tokio::test]
+    async fn dispatch_slot_is_released_on_abort_before_first_poll() {
+        let controller = super::super::backpressure::BackpressureController::new(
+            super::super::backpressure::BackpressureConfig::new(4, 0.5, 1.0),
+        );
+        controller.try_acquire().unwrap();
+        let slot = Arc::new(DispatchSlot(Some(Arc::new(
+            controller.claim_ownership().unwrap(),
+        ))));
+        let queue_permit = Arc::new(Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap());
+        let task = tokio::spawn(EventDispatcher::dispatch_to_handlers(
+            test_envelope(),
+            Arc::new(Vec::new()),
+            DispatcherConfig::default(),
+            Arc::new(Semaphore::new(1)),
+            slot,
+            EventConsumerRuntime::new("test_dispatcher"),
+            queue_permit,
+        ));
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert_eq!(controller.current_depth(), 0);
+    }
+
+    #[tokio::test]
+    async fn dispatcher_propagates_panics_and_releases_slots_after_peers_finish() {
+        use std::time::Duration;
+
+        for (predicate_panics, fail_fast) in [(true, false), (false, true), (false, false)] {
+            let bus = EventBus::with_backpressure(
+                4,
+                super::super::backpressure::BackpressureController::new(
+                    super::super::backpressure::BackpressureConfig::new(4, 0.5, 1.0),
+                ),
+            );
+            let controller = bus.backpressure().unwrap();
+            let entered = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let mut dispatcher = EventDispatcher::with_config(
+                bus.clone(),
+                DispatcherConfig { fail_fast, max_concurrent: 2, ..Default::default() },
+            );
+            dispatcher.register(HandlerBuilder::new(
+                "panicking_handler",
+                move |_| {
+                    assert!(!predicate_panics, "predicate panic");
+                    true
+                },
+                |_| async { panic!("handler panic") },
+            ));
+            if !predicate_panics && !fail_fast {
+                let entered = entered.clone();
+                let release = release.clone();
+                dispatcher.register(HandlerBuilder::new("peer", |_| true, move |_| {
+                    let entered = entered.clone();
+                    let release = release.clone();
+                    async move {
+                        entered.notify_one();
+                        release.notified().await;
+                        Ok(())
+                    }
+                }));
+            }
+            let running = dispatcher.start();
+            bus.publish_envelope(test_envelope()).unwrap();
+            if !predicate_panics && !fail_fast {
+                tokio::time::timeout(Duration::from_secs(2), entered.notified())
+                    .await.expect("peer admitted");
+                assert_eq!(controller.current_depth(), 1);
+                running.request_stop();
+                let mut join = Box::pin(running.join());
+                assert!(tokio::time::timeout(Duration::from_millis(20), join.as_mut()).await.is_err());
+                release.notify_one();
+                assert!(tokio::time::timeout(Duration::from_secs(2), join)
+                    .await.expect("dispatcher drains").unwrap_err().is_panic());
+            } else {
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    while controller.current_depth() != 0 {
+                        tokio::task::yield_now().await;
+                    }
+                }).await.expect("panic releases admitted slot");
+                assert!(tokio::time::timeout(Duration::from_secs(2), running.stop())
+                    .await.expect("dispatcher drains").unwrap_err().is_panic());
+            }
+            assert_eq!(controller.current_depth(), 0);
+        }
     }
 
     #[tokio::test]

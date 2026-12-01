@@ -120,7 +120,8 @@ environment variables over the `RelayConfig` defaults:
 - `claim_ttl` defines when a stuck claim can be reclaimed by a later iteration.
   Each claim pass fences its rows with a unique `{worker_id}:{uuid}` owner
   value, so two relays sharing a configured `worker_id` cannot complete each
-  other's claims.
+  other's claims. Worker IDs and delivery route keys reject embedded NUL
+  before claim admission, consistently across PostgreSQL and SQLite.
 - Dispatch concurrency is bounded by `RelayConfig.max_concurrency`. A queued
   claim is refreshed by a conditional pending/token/timestamp update before
   dispatch. A reclaimed or terminal row cannot reach the target through the
@@ -217,7 +218,10 @@ primary clock discontinuities or guarantee exactly-once broker effects.
 ## Relay execution admission
 
 Relay passes reserve at most max_concurrency rows across their sliding window and
-advance a stable (created_at, id) cursor within the invocation. Due/reclaim
+advance a stable (created_at, id) cursor within the invocation. SQLite uses
+parsed SQL instants for candidate ordering, cursor comparisons and claim
+readback, with the event ID as the tie-breaker; PostgreSQL uses native
+timestamps. Due/reclaim
 eligibility uses one initial SQL-clock horizon. A shared pass guard serializes
 clones of a relay instance, including aborted tasks until they actually exit.
 Independent updated relay instances/processes share a durable schema-local
@@ -952,7 +956,11 @@ No foreign-key cascade or ordinary retention removes audit records.
 Replayed retained receipts do not append another audit record. This is
 successful HTTP operator-command evidence, not proof of every privileged
 direct SQL state transition, rejected command, or historical replay before
-installation. No historical evidence is fabricated. A separate bounded
+installation. No historical evidence is fabricated. Migration
+`m20261201_000233_fence_outbox_replay_audit_time` additionally rejects audit
+birth before either retained parent or after SQL time, and rejects invalid
+historical timestamps wherever the parent evidence is still retained. It
+never reconstructs missing parents or edits immutable audit records. A separate bounded
 audit-read API, retention/privacy policy and operator reason codes remain
 follow-ups. Permanent audit stores pseudonymous identifiers; restricted
 database access and an explicit administrative data governance policy are
@@ -1404,3 +1412,124 @@ same guard. PostgreSQL and SQLite regression sources cover premature
 rotation, valid reclaim, successor refresh, unproven acceptance and
 interrupted settlement. Existing broker recovery fixture now waits for
 actual expiry. Compilation and execution pending.
+
+
+### PostgreSQL trigger schema authority (2026-12-01; source only)
+
+Append-only migration `m20261201_000234_fence_outbox_trigger_schema`
+pins the eight older structural guard functions that use unqualified
+relations to their owning schema, with `pg_catalog` first and
+`pg_temp` explicitly last. Their table and row checks must resolve the
+same source as the schema-qualified NOWAIT relation fences, regardless
+of the DML session's search path or temporary shadow tables. Newer
+guards already use `TG_TABLE_SCHEMA` explicitly. The migration changes
+function settings only, fences attached tables with NOWAIT, and is
+reversible; the standalone schema installs the same fence. SQLite is
+unchanged. This does not authorize arbitrary direct DML or protect
+against privileged DDL that removes the owner tables. PostgreSQL
+regression source covers a shadow claim that must not authorize a
+checkpoint and a real claim that must succeed despite an empty shadow.
+Stop/drain workers before migration. Compilation and execution pending.
+
+
+### Parent settlement lock fence (2026-12-01; source only)
+
+Append-only migration `m20261201_000235_fence_outbox_settlement_locks`
+extends the relay's event-to-open-attempt locking contract to direct
+PostgreSQL parent updates. Before releasing a pending claim (success,
+failure, retry or unpublished release), the trigger reserves the
+attempt write relation and locks the exact open attempt FOR UPDATE,
+both NOWAIT. This rejects child row contention and incompatible table
+maintenance before mutating the parent, instead of deferring a lock
+wait to the attempt UPDATE or deferred settlement FK. Reclaim and
+unclaimed event updates are not affected. The existing outcome guards
+and deferred FK remain mandatory; no delivery or accounting semantics
+change. SQLite uses its existing writer serialization. Stop/drain
+workers before migration; the standalone schema installs the same
+reversible fence. PostgreSQL regression source covers both relation
+and row contention, rollback, migration reinstallation and valid
+two-statement settlement. Compilation and execution pending.
+
+
+### Broker-only normal success evidence (2026-12-01; source only)
+
+A dedicated `new_broker_only` target must use primary checkpointing
+with no local obligation. Reject incompatible topology before invoking
+the primary effect. Normal successful settlement now also requires a
+matching route, broker-only topology, a valid durable confirmation time
+and exact persisted attempt attribution, not merely a target's
+`Ok(())`. Valid inherited checkpoint evidence from a prior closed
+attempt remains usable; interrupted-open-intent fast recovery still
+requires exact non-inferred attribution to that open attempt. Missing
+evidence leaves the original claim and intent recoverable, without
+reporting success or prematurely charging a retry. Generic and fanout
+targets retain their existing contract. This is a runtime boundary, not
+an independent proof of broker retention. SQLite regression source
+covers omitted checkpointing, swallowed topology errors, ordinary
+broker-only success and generic/fanout compatibility. No schema or
+wire change; compilation and execution pending.
+
+
+### Receipt and admission temporal floor (2026-12-01; source only)
+
+Append-only migration `m20261201_000236_fence_outbox_receipt_admission_clock`
+adds the committed temporal floor to direct owner receipt INSERT/UPDATE,
+consumer registration INSERT/DELETE, acknowledgement INSERT and FIFO
+waiter INSERT/UPDATE. PostgreSQL requires READ COMMITTED for these
+time-sensitive writes and takes the clock relation ACCESS SHARE NOWAIT
+after structural guards, without acquiring the earlier clock row.
+SQLite checks the same integer millisecond expression as its durable
+clock under writer serialization. Missing or future floor fails closed;
+the migration never resets it. Existing receipt and registration
+read-only replay paths and waiter withdrawal remain unchanged; ordinary
+retention already has its own floor checks. Raw SQL no-op writes are
+also subject to the fence. Callers completing owner receipts inside an
+outer PostgreSQL transaction must use READ COMMITTED. No data rewrite
+or wire change. Stop/drain writers before migration. Regression sources
+cover valid writes and simulated clock regression on both backends;
+compilation and execution pending.
+
+
+### Source event temporal floor (2026-12-01; source only)
+
+Append-only migration `m20261201_000237_fence_outbox_event_clock`
+adds the same committed temporal floor to winning source INSERT and
+changed delivery/replay state UPDATE. It rejects missing or regressed
+clock authority and unparseable/nonfinite/future source creation time.
+Older finite creation times remain admissible; the migration does not
+rewrite or validate all historical rows. PostgreSQL requires READ
+COMMITTED and reserves the clock relation ACCESS SHARE NOWAIT without
+locking the earlier singleton row. SQLite uses its serialized writer
+and the existing SQL millisecond floor expression. Unchanged state
+updates and INSERT DO NOTHING without a physical insertion do not
+fire the new checks; canonical runtime publication still validates time
+before insertion. Claim, retry, retention, replay generation and
+attempt accounting guards remain installed. Owner transactions that
+insert Outbox events on PostgreSQL must now use READ COMMITTED.
+Stop/drain writers before migration. Regression sources cover valid
+and future creation, clock regression on insert, unclaimed ACK,
+unpublished release, no-intent failure and replay, and unchanged
+state updates. No wire or data rewrite. Compilation and execution pending.
+
+
+### Replay generation requires durable audit (2026-12-01; source only)
+
+Append-only migration `m20261201_000238_require_outbox_replay_audit`
+creates a permanent replay obligation for every new FAILED -> PENDING
+transition, keyed by source UUID and consumed generation. A deferred
+composite FK to the unique audit identity forbids committing the source
+requeue without its matching audit. The existing HTTP transaction order
+(source, audit, receipt completion) is unchanged. PostgreSQL reserves
+both late write relations NOWAIT; SQLite requires FK enforcement at
+installation and requeue and uses a WITHOUT ROWID obligation table.
+Obligations cannot be updated/deleted through ordinary DML. Neither
+source nor receipt retention cascades to them. Historical generations
+are not backfilled; this supersedes the earlier unaudited direct SQL
+replay allowance prospectively. A privileged DDL bypass is not covered.
+The FK proves exact audit existence, not authenticated actor authority
+or terminal receipt completion; the latter remains enforced by the
+canonical owner transaction, and database-side receipt settlement is a
+separate follow-up. Stop/drain writers before migration. Regression
+sources cover split-commit rejection, immutable obligations and exact
+audited success on both engines. Server tests use audited replay for
+successful production-schema cases. Compilation and execution pending.

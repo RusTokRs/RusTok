@@ -324,23 +324,26 @@ impl ServerBootstrapInitializationLock {
     }
 }
 
-/// Owns the complete ordered shutdown drain, independently of the bounded
-/// startup-publication barrier. Concurrent shutdown callers must not take
-/// downstream handles while another caller still owns upstream producers.
+/// Owns the ordered drain task independently of the futures awaiting it.
+/// Holding the mutex while joining serializes observation and replacement.
+/// A cancelled waiter leaves the task registered, including its current
+/// upstream JoinHandles, until a subsequent waiter observes completion.
 #[derive(Clone, Default)]
-struct RuntimeShutdownDrainLock(std::sync::Arc<tokio::sync::Mutex<()>>);
+struct RuntimeShutdownDrain(
+    std::sync::Arc<tokio::sync::Mutex<Option<JoinHandle<Result<()>>>>>,
+);
 
 /// Monotonic process-local evidence: a subsequent drain cannot prove that
 /// work discarded by an earlier timeout or cancellation completed normally.
 #[derive(Clone, Default)]
-struct RuntimeShutdownFailures(std::sync::Arc<Mutex<std::collections::BTreeSet<&'static str>>>);
+pub(crate) struct RuntimeShutdownFailures(std::sync::Arc<Mutex<std::collections::BTreeSet<&'static str>>>);
 
 impl RuntimeShutdownFailures {
-    fn ensure(ctx: &ServerRuntimeContext) -> Self {
+    pub(crate) fn ensure(ctx: &ServerRuntimeContext) -> Self {
         ctx.shared_get_or_insert_with(Self::default)
     }
 
-    fn record(&self, stage: &'static str) {
+    pub(crate) fn record(&self, stage: &'static str) {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -380,7 +383,7 @@ impl Drop for RuntimeShutdownAttempt {
     }
 }
 
-impl RuntimeShutdownDrainLock {
+impl RuntimeShutdownDrain {
     fn ensure(ctx: &ServerRuntimeContext) -> Self {
         ctx.shared_get_or_insert_with(Self::default)
     }
@@ -467,7 +470,7 @@ pub(crate) fn additional_cache_reconciliation_worker_snapshots(
     vec![
         RuntimeWorkerSnapshot {
             name: "field_definition_cache_generation",
-            required: true,
+            required: !ctx.settings().runtime.is_registry_only(),
             finished: ctx.shared_map::<
                 crate::services::field_definition_cache::FieldDefinitionCacheGenerationReconciliationHandle,
                 _,
@@ -989,7 +992,7 @@ impl Default for InstallerJobTaskRegistry {
 }
 
 impl InstallerJobTaskRegistry {
-    fn spawn<F>(&self, task: F) -> bool
+    fn spawn<F>(&self, stop: &StopHandle, task: F) -> bool
     where
         F: Future<Output = ()> + Send + 'static,
     {
@@ -997,7 +1000,7 @@ impl InstallerJobTaskRegistry {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.closed {
+        if state.closed || stop.is_stopping() {
             return false;
         }
 
@@ -1007,6 +1010,11 @@ impl InstallerJobTaskRegistry {
             if !observe_installer_job_task_result(result) {
                 state.failed = true;
             }
+        }
+        // Reaping may take time. Check the terminal host signal again at
+        // admission, while holding the same mutex used by the drain.
+        if stop.is_stopping() {
+            return false;
         }
         let _abort_handle = state.tasks.spawn(task);
         true
@@ -1092,15 +1100,16 @@ fn observe_installer_job_task_result(result: std::result::Result<(), JoinError>)
 
 /// Register an HTTP installer job in the runtime-owned JoinSet.
 ///
-/// The registry's close operation is serialized with task admission, so a
-/// request racing shutdown is either included in the drain or rejected.
+/// The registry checks the host stop signal under its admission mutex, even
+/// before shutdown reaches the installer drain. A task admitted before stop
+/// remains owned by the registry and is included in the drain.
 pub(crate) fn spawn_installer_job_task<F>(ctx: &ServerRuntimeContext, task: F) -> bool
 where
     F: Future<Output = ()> + Send + 'static,
 {
     let registry =
         ctx.shared_get_or_insert_with(|| std::sync::Arc::new(InstallerJobTaskRegistry::default()));
-    registry.spawn(task)
+    registry.spawn(&StopHandle::ensure(ctx), task)
 }
 
 /// Close installer-job admission and join all accepted tasks before the event
@@ -1120,6 +1129,44 @@ async fn shutdown_runtime_workers_with_startup_barrier(
     runtime_ctx: &ServerRuntimeContext,
     startup_barrier_timeout: Duration,
 ) -> Result<()> {
+    let drain = RuntimeShutdownDrain::ensure(runtime_ctx);
+    let mut task = drain.0.lock().await;
+    let result = task
+        .get_or_insert_with(|| {
+            let ctx = runtime_ctx.clone();
+            tokio::spawn(async move {
+                drain_runtime_workers(&ctx, startup_barrier_timeout).await
+            })
+        })
+        .await;
+    // Joining by mutable reference is cancellation-safe. Only a waiter
+    // that observed completion may remove the registered task.
+    *task = None;
+    match result {
+        Ok(result) => result,
+        Err(error) => {
+            tracing::error!(
+                panicked = error.is_panic(),
+                cancelled = error.is_cancelled(),
+                "Runtime-owned shutdown task exited without completion"
+            );
+            let failures = RuntimeShutdownFailures::ensure(runtime_ctx);
+            failures.record("runtime drain task failed");
+            failures.result()
+        }
+    }
+}
+
+async fn drain_runtime_workers(
+    runtime_ctx: &ServerRuntimeContext,
+    startup_barrier_timeout: Duration,
+) -> Result<()> {
+    let failures = RuntimeShutdownFailures::ensure(runtime_ctx);
+    let mut attempt = RuntimeShutdownAttempt {
+        failures: failures.clone(),
+        finished: false,
+    };
+
     // Publish shutdown even when startup has not created a stop handle yet.
     // A concurrent initializer must not start workers after the drain.
     let http_shutdown = crate::services::stop_handle::HttpShutdown::ensure(runtime_ctx);
@@ -1127,17 +1174,6 @@ async fn shutdown_runtime_workers_with_startup_barrier(
     let stop = StopHandle::ensure(runtime_ctx);
     tracing::info!("Stopping background workers");
     stop.stop().await;
-
-    // Do not use the bootstrap mutex as a shutdown ownership fence: it has
-    // a bounded acquisition timeout and may legitimately be unavailable.
-    // The current drain retains exclusive ownership across all stages.
-    let drain = RuntimeShutdownDrainLock::ensure(runtime_ctx);
-    let _drain_guard = drain.0.lock().await;
-    let failures = RuntimeShutdownFailures::ensure(runtime_ctx);
-    let mut attempt = RuntimeShutdownAttempt {
-        failures: failures.clone(),
-        finished: false,
-    };
 
     // Upgraded connection futures outlive the HTTP upgrade response.
     if !http_shutdown.drain_websockets(Duration::from_secs(6)).await {
@@ -2945,7 +2981,7 @@ mod tests {
                         | "event_forwarder"
                 );
                 let required = match worker.name {
-                    "field_definition_cache_generation" => true,
+                    "field_definition_cache_generation" => mode != RuntimeHostMode::RegistryOnly,
                     "seo_redirect_cache_reconciliation" => !matches!(
                         mode,
                         RuntimeHostMode::RegistryOnly | RuntimeHostMode::Worker
@@ -3809,25 +3845,99 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancelling_an_owned_runtime_drain_preserves_failure_evidence() {
+    async fn cancelling_shutdown_waiter_preserves_owned_producer_and_drain_order() {
+        use crate::services::module_event_dispatcher::ModuleEventDispatcherHandle;
+
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        ctx.shared_insert(ModuleEventDispatcherHandle::for_test());
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
+        assert!(super::spawn_installer_job_task(&ctx, async move {
+            release_rx.await.expect("release accepted producer");
+            finished_tx.send(()).expect("producer completion observed");
+        }));
+        let registry = ctx
+            .shared_get::<Arc<super::InstallerJobTaskRegistry>>()
+            .expect("installer registry");
+        let first_ctx = ctx.clone();
+        let first = tokio::spawn(async move {
+            super::shutdown_runtime_workers(&first_ctx).await
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if registry.state.lock().expect("registry mutex").closed {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("drain owns accepted producer");
+
+        first.abort();
+        assert!(first.await.expect_err("waiter cancelled").is_cancelled());
+        let mut second = Box::pin(super::shutdown_runtime_workers(&ctx));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), second.as_mut())
+                .await
+                .is_err(),
+            "another waiter must not bypass the owned producer drain"
+        );
+        assert!(ctx.shared_contains::<ModuleEventDispatcherHandle>());
+        drop(second);
+
+        // No shutdown caller is awaiting the task here. It must still own
+        // the accepted producer and continue through downstream stages.
+        release_tx.send(()).expect("producer was not aborted");
+        tokio::time::timeout(Duration::from_secs(2), finished_rx)
+            .await
+            .expect("producer finishes without a waiter")
+            .expect("producer completion signal");
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while ctx.shared_contains::<ModuleEventDispatcherHandle>() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("owned drain continues to dispatcher without a waiter");
+        tokio::time::timeout(Duration::from_secs(3), super::shutdown_runtime_workers(&ctx))
+            .await
+            .expect("later waiter joins owned drain")
+            .expect("waiter cancellation is not a worker failure");
+    }
+
+    #[tokio::test]
+    async fn cancelling_actual_runtime_drain_preserves_failure_evidence() {
         let ctx = ServerRuntimeContext::new(
             sea_orm::DatabaseConnection::default(),
             RustokSettings::default(),
         );
         let bootstrap = ServerBootstrapInitializationLock::ensure(&ctx);
         let guard = bootstrap.lock().await;
-        let mut drain = Box::pin(super::shutdown_runtime_workers(&ctx));
+        let mut waiter = Box::pin(super::shutdown_runtime_workers(&ctx));
         assert!(
-            tokio::time::timeout(Duration::from_millis(10), drain.as_mut())
+            tokio::time::timeout(Duration::from_millis(10), waiter.as_mut())
                 .await
                 .is_err()
         );
-        drop(drain);
-        drop(guard);
+        drop(waiter);
+        let owner = super::RuntimeShutdownDrain::ensure(&ctx);
+        {
+            let task = owner.0.lock().await;
+            task.as_ref().expect("owned drain").abort();
+        }
         let error = super::shutdown_runtime_workers(&ctx)
             .await
-            .expect_err("cancelled drain must not later report clean shutdown");
-        assert!(error.to_string().contains("runtime drain cancelled"));
+            .expect_err("actual drain cancellation is a failure");
+        assert!(error.to_string().contains("runtime drain task failed"));
+        drop(guard);
+        let repeated = super::shutdown_runtime_workers(&ctx)
+            .await
+            .expect_err("repeated drain retains cancellation evidence");
+        assert!(repeated.to_string().contains("runtime drain task failed"));
     }
 
     #[tokio::test]
@@ -3928,11 +4038,12 @@ mod installer_job_task_registry_tests {
         }
 
         let registry = InstallerJobTaskRegistry::default();
+        let (stop, _receiver) = super::StopHandle::new();
         let dropped = Arc::new(AtomicBool::new(false));
         let task_dropped = Arc::clone(&dropped);
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
 
-        assert!(registry.spawn(async move {
+        assert!(registry.spawn(&stop, async move {
             let _drop_flag = DropFlag(task_dropped);
             let _ = started_tx.send(());
             std::future::pending::<()>().await;
@@ -3950,7 +4061,7 @@ mod installer_job_task_registry_tests {
             dropped.load(Ordering::SeqCst),
             "aborting the timed-out JoinSet must drop the in-flight task"
         );
-        assert!(!registry.spawn(async {}), "drained registry stays closed");
+        assert!(!registry.spawn(&stop, async {}), "drained registry stays closed");
     }
 }
 

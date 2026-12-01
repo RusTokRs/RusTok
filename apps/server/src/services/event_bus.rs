@@ -5,7 +5,7 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use rustok_core::events::{
     BackpressureConfig, BackpressureController, BackpressureOwnership, EventEnvelope,
-    EventTransport,
+    EventTransport, PrimaryEventReceiver,
 };
 use rustok_core::{EventBus, EventConsumerRuntime};
 use rustok_outbox::TransactionalEventBus;
@@ -13,7 +13,9 @@ use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
 use crate::common::settings::RustokSettings;
-use crate::services::app_lifecycle::StopHandle;
+use crate::services::app_lifecycle::{
+    RuntimeShutdownFailures, StopHandle, record_runtime_shutdown_failure,
+};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::stop_handle::{
     may_admit_next_worker_operation, wait_for_worker_retry_or_stop,
@@ -163,6 +165,8 @@ fn ensure_event_forwarder(ctx: &ServerRuntimeContext, bus: Arc<EventBus>) {
             return;
         }
         tracing::warn!("Event forwarder stopped; replacing supervised runtime");
+        // A terminated owner cannot prove that its accepted queue persisted.
+        record_runtime_shutdown_failure(ctx, "Event forwarder terminated before drain");
         existing.abort();
     }
 
@@ -174,7 +178,17 @@ fn ensure_event_forwarder(ctx: &ServerRuntimeContext, bus: Arc<EventBus>) {
     // Subscribe before returning the bus to publishers. Spawning a task and
     // subscribing inside it leaves a startup window where broadcast::send
     // reports no receivers and the first accepted domain event is rejected.
-    let initial_receiver = EventForwarderReceiver::new_primary(bus.subscribe(), &bus);
+    let initial_receiver = match bus.subscribe_primary() {
+        Ok(receiver) => EventForwarderReceiver::new_primary(
+            receiver,
+            RuntimeShutdownFailures::ensure(ctx),
+        ),
+        Err(error) => {
+            tracing::error!(%error, "Cannot install primary event forwarder");
+            record_runtime_shutdown_failure(ctx, "Event forwarder primary admission failed");
+            return;
+        }
+    };
     let task = tokio::spawn(supervise_event_forwarder(
         bus,
         transport,
@@ -200,16 +214,13 @@ pub(crate) fn take_forwarder_task_for_shutdown(
 }
 
 async fn supervise_event_forwarder(
-    bus: Arc<EventBus>,
+    _bus: Arc<EventBus>,
     transport: Arc<dyn EventTransport>,
     mut stop_rx: watch::Receiver<bool>,
-    initial_receiver: EventForwarderReceiver,
+    mut receiver: EventForwarderReceiver,
 ) {
-    let mut next_receiver = Some(initial_receiver);
+    // Retain the same receiver and its primary slot ownership across retries.
     loop {
-        let mut receiver = next_receiver
-            .take()
-            .unwrap_or_else(|| EventForwarderReceiver::new_primary(bus.subscribe(), &bus));
         let outcome = AssertUnwindSafe(run_event_forwarder_with_receiver(
             &mut receiver,
             Arc::clone(&transport),
@@ -217,6 +228,12 @@ async fn supervise_event_forwarder(
         ))
         .catch_unwind()
         .await;
+
+        if outcome.is_err() {
+            // Unlike transport.publish panics (retried with the same envelope),
+            // an unwind outside that boundary may have consumed an event.
+            receiver.failures.record("Event forwarder unexpected unwind");
+        }
 
         // run_event_forwarder owns the drain even when stop was requested
         // before this supervisor was first polled. Do not return before the
@@ -233,10 +250,12 @@ async fn supervise_event_forwarder(
                 ))
                 .catch_unwind()
                 .await;
-                if drain_outcome.is_err() {
+                if let Err(panic) = drain_outcome {
+                    receiver.failures.record("Event forwarder unexpected unwind");
                     tracing::error!(
                         "Event forwarder panicked again while draining during shutdown"
                     );
+                    std::panic::resume_unwind(panic);
                 }
             }
             return;
@@ -259,12 +278,13 @@ async fn supervise_event_forwarder(
             ))
             .catch_unwind()
             .await;
-            if drain_outcome.is_err() {
+            if let Err(panic) = drain_outcome {
+                receiver.failures.record("Event forwarder unexpected unwind");
                 tracing::error!("Event forwarder panicked while draining after shutdown");
+                std::panic::resume_unwind(panic);
             }
             return;
         }
-        next_receiver = Some(receiver);
     }
 }
 
@@ -278,19 +298,18 @@ async fn wait_for_forwarder_restart(stop_rx: &mut watch::Receiver<bool>, delay: 
 ///
 /// A publish acquires one slot per bus, but every broadcast subscriber sees a
 /// copy. Only the primary owner (this forwarder, after durable persistence)
-/// releases slots; a receiver whose primary claim failed releases nothing.
+/// releases slots; a failed primary claim refuses startup.
 #[derive(Clone)]
 enum SlotRelease {
     None,
     Legacy(Arc<BackpressureController>),
     Owned(Arc<BackpressureOwnership>),
-    Suppressed,
 }
 
 impl SlotRelease {
     fn release_slots(&self, count: usize) {
         match self {
-            SlotRelease::None | SlotRelease::Suppressed => {}
+            SlotRelease::None => {}
             SlotRelease::Legacy(backpressure) => {
                 for _ in 0..count {
                     backpressure.release();
@@ -301,51 +320,93 @@ impl SlotRelease {
     }
 }
 
+enum ForwarderSubscription {
+    Primary(PrimaryEventReceiver),
+    #[cfg(test)]
+    Test(broadcast::Receiver<EventEnvelope>),
+}
+
 struct EventForwarderReceiver {
-    receiver: broadcast::Receiver<EventEnvelope>,
+    receiver: ForwarderSubscription,
     slot_release: SlotRelease,
+    failures: RuntimeShutdownFailures,
 }
 
 impl EventForwarderReceiver {
+    #[cfg(test)]
     fn new(
         receiver: broadcast::Receiver<EventEnvelope>,
         backpressure: Option<Arc<BackpressureController>>,
     ) -> Self {
         Self {
-            receiver,
+            receiver: ForwarderSubscription::Test(receiver),
             slot_release: match backpressure {
                 Some(backpressure) => SlotRelease::Legacy(backpressure),
                 None => SlotRelease::None,
             },
+            failures: RuntimeShutdownFailures::default(),
         }
     }
 
-    /// Production receiver: claims primary backpressure ownership of the bus
-    /// so this durable gate is the only consumer releasing slots, whatever
-    /// order consumers started in. If another primary owner already exists,
-    /// this receiver persists events without releasing foreign slots.
-    fn new_primary(receiver: broadcast::Receiver<EventEnvelope>, bus: &EventBus) -> Self {
+    /// Production receiver owns the canonical primary admission gate.
+    fn new_primary(receiver: PrimaryEventReceiver, failures: RuntimeShutdownFailures) -> Self {
+        let slot_release = SlotRelease::Owned(receiver.ownership());
         Self {
-            receiver,
-            slot_release: match bus.claim_primary_backpressure_ownership() {
-                Some(ownership) => SlotRelease::Owned(Arc::new(ownership)),
-                None => SlotRelease::Suppressed,
-            },
+            receiver: ForwarderSubscription::Primary(receiver),
+            slot_release,
+            failures,
         }
+    }
+
+    fn close_admission(&self) {
+        match &self.receiver {
+            ForwarderSubscription::Primary(receiver) => receiver.close_admission(),
+            #[cfg(test)]
+            ForwarderSubscription::Test(_) => {}
+        }
+    }
+
+    fn observe_lag(&self, skipped: u64, consumer_runtime: &EventConsumerRuntime) {
+        // Record before releasing permits: successful tail delivery cannot
+        // repair a gap in the in-memory queue.
+        self.failures.record("Event forwarder broadcast loss");
+        self.slot_release.release_slots(skipped as usize);
+        consumer_runtime.lagged(skipped);
+        rustok_telemetry::metrics::record_event_error("server_event_forwarder", "lagged");
     }
 
     async fn recv(&mut self) -> std::result::Result<EventEnvelope, broadcast::error::RecvError> {
-        self.receiver.recv().await
+        match &mut self.receiver {
+            ForwarderSubscription::Primary(receiver) => receiver.recv().await,
+            #[cfg(test)]
+            ForwarderSubscription::Test(receiver) => receiver.recv().await,
+        }
     }
 
     fn try_recv(&mut self) -> std::result::Result<EventEnvelope, broadcast::error::TryRecvError> {
-        self.receiver.try_recv()
+        match &mut self.receiver {
+            ForwarderSubscription::Primary(receiver) => receiver.try_recv(),
+            #[cfg(test)]
+            ForwarderSubscription::Test(receiver) => receiver.try_recv(),
+        }
     }
 }
 
 impl Drop for EventForwarderReceiver {
     fn drop(&mut self) {
-        self.slot_release.release_slots(self.receiver.len());
+        match &self.receiver {
+            ForwarderSubscription::Primary(receiver) => {
+                receiver.close_admission();
+                if receiver.unread_len() != 0 {
+                    self.failures.record("Event forwarder unread queue discarded");
+                }
+                // PrimaryEventReceiver owns unread slot cleanup.
+            }
+            #[cfg(test)]
+            ForwarderSubscription::Test(receiver) => {
+                self.slot_release.release_slots(receiver.len());
+            }
+        }
     }
 }
 
@@ -430,6 +491,9 @@ async fn run_event_forwarder_with_receiver(
 
     loop {
         if stopping {
+            // Fence publication before observing an empty tail. Observers
+            // and retained publisher clones cannot admit work after this.
+            receiver.close_admission();
             match receiver.try_recv() {
                 Ok(envelope) => {
                     publish_event_with_retry(
@@ -440,15 +504,10 @@ async fn run_event_forwarder_with_receiver(
                     .await;
                 }
                 Err(broadcast::error::TryRecvError::Lagged(skipped)) => {
-                    receiver.slot_release.release_slots(skipped as usize);
-                    consumer_runtime.lagged(skipped);
+                    receiver.observe_lag(skipped, &consumer_runtime);
                     tracing::warn!(
                         skipped,
                         "Server event forwarder lagged while draining its shutdown queue"
-                    );
-                    rustok_telemetry::metrics::record_event_error(
-                        "server_event_forwarder",
-                        "lagged",
                     );
                 }
                 Err(
@@ -479,15 +538,10 @@ async fn run_event_forwarder_with_receiver(
                         .await;
                     }
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                        receiver.slot_release.release_slots(skipped as usize);
-                        consumer_runtime.lagged(skipped);
+                        receiver.observe_lag(skipped, &consumer_runtime);
                         tracing::warn!(
                             skipped,
                             "Server event forwarder lagged; {skipped} domain events dropped from broadcast queue"
-                        );
-                        rustok_telemetry::metrics::record_event_error(
-                            "server_event_forwarder",
-                            "lagged",
                         );
                     }
                     Err(broadcast::error::RecvError::Closed) => {
@@ -565,7 +619,7 @@ fn build_event_bus(ctx: &ServerRuntimeContext, settings: Option<&RustokSettings>
         "Building bounded EventBus from runtime context"
     );
 
-    EventBus::with_backpressure(
+    EventBus::with_required_primary(
         channel_capacity,
         BackpressureController::new(BackpressureConfig::new(
             max_queue_depth,
@@ -705,7 +759,7 @@ mod tests {
         settings.events.channel_capacity = 2;
         let ctx = ServerRuntimeContext::new(db, settings);
         let bus = super::build_event_bus(&ctx, Some(ctx.settings()));
-        let mut receiver = bus.subscribe();
+        let mut receiver = bus.subscribe_primary().unwrap();
 
         let first_tenant = Uuid::new_v4();
         let first = EventEnvelope::new(
@@ -746,6 +800,43 @@ mod tests {
                 .current_depth(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn primary_forwarder_closes_admission_before_draining_and_releases_unread_tail() {
+        use rustok_events::{DomainEvent, EventEnvelope};
+        use uuid::Uuid;
+
+        let bus = EventBus::with_required_primary(
+            4,
+            BackpressureController::new(BackpressureConfig::new(4, 0.5, 1.0)),
+        );
+        let _observer = bus.subscribe();
+        let tenant_id = Uuid::new_v4();
+        let event = || EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        assert!(bus.publish_envelope(event()).is_err());
+        let failures = super::RuntimeShutdownFailures::default();
+        let mut receiver = EventForwarderReceiver::new_primary(
+            bus.subscribe_primary().unwrap(), failures,
+        );
+        bus.publish_envelope(event()).unwrap();
+        bus.publish_envelope(event()).unwrap();
+        let _admitted = receiver.recv().await.unwrap();
+        let slot = super::BackpressureSlotGuard(receiver.slot_release.clone());
+        receiver.close_admission();
+        assert!(bus.publish_envelope(event()).is_err());
+        assert!(bus.subscribe_primary().is_err());
+        drop(receiver);
+        assert_eq!(bus.backpressure().unwrap().current_depth(), 1);
+        assert!(bus.subscribe_primary().is_err(), "old in-flight slot still owns its claim");
+        drop(slot);
+        assert_eq!(bus.backpressure().unwrap().current_depth(), 0);
+        let mut successor = bus.subscribe_primary().unwrap();
+        let next = event();
+        bus.publish_envelope(next.clone()).unwrap();
+        assert_eq!(successor.recv().await.unwrap().id, next.id);
+        successor.ownership().release();
+        assert_eq!(bus.backpressure().unwrap().current_depth(), 0);
     }
 
     #[tokio::test]
@@ -876,6 +967,69 @@ mod tests {
             0
         );
         drop(stop_tx);
+    }
+
+    #[tokio::test]
+    async fn forwarder_queue_loss_survives_successful_tail_and_repeated_host_drain() {
+        use async_trait::async_trait;
+        use rustok_events::{DomainEvent, EventEnvelope};
+        use uuid::Uuid;
+
+        struct RecordingTransport(Mutex<Vec<EventEnvelope>>);
+
+        #[async_trait]
+        impl EventTransport for RecordingTransport {
+            async fn publish(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
+                self.0.lock().unwrap().push(envelope);
+                Ok(())
+            }
+
+            fn reliability_level(&self) -> ReliabilityLevel {
+                ReliabilityLevel::InMemory
+            }
+
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        for stopping in [false, true] {
+            let ctx = ServerRuntimeContext::new(
+                sea_orm::DatabaseConnection::default(),
+                RustokSettings::default(),
+            );
+            // Bypass normal publisher admission to exercise a defensive
+            // broadcast loss branch deterministically.
+            let (sender, receiver) = tokio::sync::broadcast::channel(1);
+            let mut receiver = EventForwarderReceiver::new(receiver, None);
+            receiver.failures = super::RuntimeShutdownFailures::ensure(&ctx);
+            let tenant_id = Uuid::new_v4();
+            let lost = EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+            let tail = EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+            sender.send(lost).expect("first event");
+            sender.send(tail.clone()).expect("overwrite first event");
+
+            let transport = Arc::new(RecordingTransport(Mutex::new(Vec::new())));
+            let (stop_tx, stop_rx) = watch::channel(stopping);
+            let worker = tokio::spawn(run_event_forwarder(receiver, transport.clone(), stop_rx));
+            ctx.shared_insert(EventForwarderHandle::new(worker, stop_tx));
+            if !stopping {
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    while transport.0.lock().unwrap().is_empty() {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("live receive branch persists tail");
+            }
+            for _ in 0..2 {
+                let error = crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+                    .await
+                    .expect_err("lost event cannot be reported as clean shutdown");
+                assert!(error.to_string().contains("Event forwarder broadcast loss"));
+            }
+            assert_root_delivery(&transport.0.lock().unwrap(), &[&tail]);
+        }
     }
 
     #[tokio::test]

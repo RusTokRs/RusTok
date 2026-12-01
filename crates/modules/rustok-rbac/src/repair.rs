@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -85,16 +85,42 @@ pub async fn repair_system_roles(
             }
         }
     } else {
-        repair_system_roles_in_transaction(db, options).await
+        repair_system_roles_on(db, options).await
     }
 }
 
-/// Apply or plan canonical system-role repair on a caller-owned connection.
-///
-/// When `options.apply` is true, callers must pass a transaction and commit it
-/// themselves. The returned report intentionally leaves `applied` false until
-/// the transaction owner has completed that commit.
-pub async fn repair_system_roles_in_transaction<C>(
+/// Apply or plan on a real caller-owned transaction. The returned report
+/// leaves `applied` false until the transaction owner has committed.
+pub async fn repair_system_roles_in_transaction(
+    db: &DatabaseTransaction,
+    options: RbacSystemRoleRepairOptions,
+) -> Result<RbacSystemRoleRepairReport, RbacSystemRoleRepairError> {
+    if options.apply {
+        match db.get_database_backend() {
+            DbBackend::Postgres => {
+                // All participating table modes precede role discovery and
+                // writes. Do not wait below locks held by the host.
+                db.execute_unprepared("LOCK TABLE tenants IN ROW SHARE MODE NOWAIT")
+                    .await.map_err(database_error)?;
+                db.execute_unprepared(
+                    "LOCK TABLE roles, permissions, role_permissions IN ROW EXCLUSIVE MODE NOWAIT",
+                ).await.map_err(database_error)?;
+                db.execute_unprepared("LOCK TABLE user_roles IN ACCESS SHARE MODE NOWAIT")
+                    .await.map_err(database_error)?;
+            }
+            DbBackend::Sqlite => {
+                // Do not observe a read snapshot and only later try to
+                // upgrade it to a writer.
+                db.execute_unprepared("UPDATE roles SET id = id WHERE 0")
+                    .await.map_err(database_error)?;
+            }
+            _ => {}
+        }
+    }
+    repair_system_roles_on(db, options).await
+}
+
+async fn repair_system_roles_on<C>(
     db: &C,
     options: RbacSystemRoleRepairOptions,
 ) -> Result<RbacSystemRoleRepairReport, RbacSystemRoleRepairError>
@@ -107,7 +133,7 @@ where
     {
         return Err(RbacSystemRoleRepairError::TenantNotFound(tenant_id));
     }
-    let tenant_ids = load_tenant_ids(db, options.tenant_id).await?;
+    let tenant_ids = load_tenant_ids(db, options.tenant_id, options.apply).await?;
     if let Some(tenant_id) = options.tenant_id
         && tenant_ids.is_empty()
     {
@@ -121,19 +147,40 @@ where
     let mut affected_users = BTreeSet::new();
     let mut planned_permissions = HashSet::new();
 
+    // All role births precede any permission vocabulary acquisition, even
+    // for a multi-tenant repair. The old per-role loop could hold a shared
+    // permission key while waiting on another initializer's role birth.
+    let mut seeds = Vec::new();
+    let mut ordered_roles = built_in_roles();
+    ordered_roles.sort_by_cached_key(|role| role.to_string());
     for tenant_id in tenant_ids {
-        for role in built_in_roles() {
-            repair_role(
-                db,
-                tenant_id,
-                role,
-                options.apply,
-                &mut report,
-                &mut affected_users,
-                &mut planned_permissions,
-            )
-            .await?;
+        for role in ordered_roles.iter().cloned() {
+            if let Some(seed) = prepare_role(db, tenant_id, role, options.apply, &mut report).await? {
+                seeds.push(seed);
+            }
         }
+    }
+
+    if options.apply {
+        // Materialize the union in the same natural-key order as bootstrap
+        // and control-plane writers. Never restart key ordering per role.
+        let keys: BTreeSet<_> = seeds.iter().flat_map(|seed| {
+            expected_role_permissions(&seed.role).into_iter()
+                .map(move |(resource, action)| (seed.tenant_id, resource, action))
+        }).collect();
+        for (tenant_id, resource, action) in keys {
+            if find_permission(db, tenant_id, &resource, &action).await?.is_none() {
+                let created = create_permission(db, tenant_id, &resource, &action).await?;
+                report.permissions_created = report.permissions_created.saturating_add(created);
+                find_permission(db, tenant_id, &resource, &action).await?.ok_or_else(|| {
+                    database_error("permission insert completed without a persisted permission")
+                })?;
+            }
+        }
+    }
+
+    for seed in seeds {
+        seed_role(db, seed, options.apply, &mut report, &mut affected_users, &mut planned_permissions).await?;
     }
 
     report.affected_users = affected_users
@@ -144,15 +191,19 @@ where
     Ok(report)
 }
 
-async fn repair_role<C>(
+struct RoleSeed {
+    tenant_id: Uuid,
+    role: UserRole,
+    role_id: Option<Uuid>,
+}
+
+async fn prepare_role<C>(
     db: &C,
     tenant_id: Uuid,
     role: UserRole,
     apply: bool,
     report: &mut RbacSystemRoleRepairReport,
-    affected_users: &mut BTreeSet<(Uuid, Uuid)>,
-    planned_permissions: &mut HashSet<(Uuid, String, String)>,
-) -> Result<(), RbacSystemRoleRepairError>
+) -> Result<Option<RoleSeed>, RbacSystemRoleRepairError>
 where
     C: ConnectionTrait,
 {
@@ -164,7 +215,7 @@ where
     // below); it never adds or removes grants on an existing role, because
     // tenant-level grant changes are legitimate persisted state, not drift.
     let role_id = match existing {
-        Some((_existing_role_id, true)) => return Ok(()),
+        Some((_existing_role_id, true)) => return Ok(None),
         Some((_role_id, false)) => {
             return Err(RbacSystemRoleRepairError::BuiltInRoleSlugCollision { tenant_id, slug });
         }
@@ -187,7 +238,7 @@ where
                 // tenant-owned role after discovery. Only our successful
                 // insertion permits seeding, never reconciling the winner.
                 if !created {
-                    return Ok(());
+                    return Ok(None);
                 }
                 report.roles_created = report.roles_created.saturating_add(1);
                 Some(role_id)
@@ -198,15 +249,29 @@ where
         }
     };
 
-    let expected_permissions = Rbac::permissions_for_role(&role)
+    Ok(Some(RoleSeed { tenant_id, role, role_id }))
+}
+
+fn expected_role_permissions(role: &UserRole) -> BTreeSet<(String, String)> {
+    Rbac::permissions_for_role(role)
         .iter()
-        .map(|permission| {
-            (
-                permission.resource.to_string(),
-                permission.action.to_string(),
-            )
-        })
-        .collect::<BTreeSet<_>>();
+        .map(|permission| (permission.resource.to_string(), permission.action.to_string()))
+        .collect()
+}
+
+async fn seed_role<C>(
+    db: &C,
+    seed: RoleSeed,
+    apply: bool,
+    report: &mut RbacSystemRoleRepairReport,
+    affected_users: &mut BTreeSet<(Uuid, Uuid)>,
+    planned_permissions: &mut HashSet<(Uuid, String, String)>,
+) -> Result<(), RbacSystemRoleRepairError>
+where
+    C: ConnectionTrait,
+{
+    let RoleSeed { tenant_id, role, role_id } = seed;
+    let expected_permissions = expected_role_permissions(&role);
 
     let existing_links = match role_id {
         Some(role_id) => load_role_permission_links(db, role_id).await?,
@@ -240,7 +305,7 @@ where
             .saturating_add(stale_permission_ids.len() as u64);
     }
 
-    let mut tenant_permissions = load_tenant_permissions(db, tenant_id).await?;
+    let tenant_permissions = load_tenant_permissions(db, tenant_id).await?;
     for (resource, action) in expected_permissions.iter().cloned() {
         if existing_by_key.contains_key(&(resource.clone(), action.clone())) {
             continue;
@@ -250,23 +315,10 @@ where
             .copied();
 
         if apply {
-            let permission_id = match existing_permission_id {
-                Some(permission_id) => permission_id,
-                None => {
-                    let created = create_permission(db, tenant_id, &resource, &action).await?;
-                    report.permissions_created = report.permissions_created.saturating_add(created);
-                    let permission_id = find_permission(db, tenant_id, &resource, &action)
-                        .await?
-                        .ok_or_else(|| {
-                        RbacSystemRoleRepairError::Database(
-                            "permission insert completed without a persisted permission"
-                                .to_string(),
-                        )
-                    })?;
-                    tenant_permissions.insert((resource.clone(), action.clone()), permission_id);
-                    permission_id
-                }
-            };
+            // No late vocabulary births are permitted after the union phase.
+            let permission_id = existing_permission_id.ok_or_else(|| {
+                database_error("prepared permission is no longer visible")
+            })?;
             let role_id = role_id.ok_or_else(|| {
                 RbacSystemRoleRepairError::Database(
                     "system role repair has no persisted role id".to_string(),
@@ -328,6 +380,7 @@ struct RolePermissionLink {
 async fn load_tenant_ids<C>(
     db: &C,
     tenant_id: Option<Uuid>,
+    apply: bool,
 ) -> Result<Vec<Uuid>, RbacSystemRoleRepairError>
 where
     C: ConnectionTrait,
@@ -342,6 +395,13 @@ where
             vec![tenant_id.into()],
         ),
         None => ("SELECT id FROM tenants ORDER BY id", Vec::new()),
+    };
+    let sql = if apply && backend == DbBackend::Postgres {
+        // Tenant FK parents must precede all role births, and must not wait
+        // below a host-owned identity fence.
+        format!("{sql} FOR KEY SHARE NOWAIT")
+    } else {
+        sql.to_owned()
     };
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(backend, sql, values))
@@ -667,10 +727,9 @@ mod tests {
 
     #[tokio::test]
     async fn losing_role_insert_does_not_reconcile_the_winner() {
-        use super::{find_role, repair_role};
+        use super::{find_role, prepare_role};
         use rustok_core::UserRole;
         use sea_orm::{ConnectionTrait, Database, TransactionTrait};
-        use std::collections::{BTreeSet, HashSet};
         use uuid::Uuid;
 
         let db = Database::connect("sqlite::memory:").await.unwrap();
@@ -692,17 +751,10 @@ mod tests {
         )).await.unwrap();
         let tx = db.begin().await.unwrap();
         let mut report = RbacSystemRoleRepairReport::default();
-        repair_role(
-            &tx,
-            tenant,
-            UserRole::Manager,
-            true,
-            &mut report,
-            &mut BTreeSet::new(),
-            &mut HashSet::new(),
-        )
-        .await
-        .unwrap();
+        assert!(prepare_role(&tx, tenant, UserRole::Manager, true, &mut report)
+            .await
+            .unwrap()
+            .is_none());
         assert_eq!(report.changes_total(), 0);
         assert_eq!(
             find_role(&tx, tenant, "manager").await.unwrap(),
@@ -725,7 +777,14 @@ mod tests {
              CREATE TABLE role_permissions (id BLOB PRIMARY KEY, role_id BLOB NOT NULL, permission_id BLOB NOT NULL, UNIQUE (role_id, permission_id));
              CREATE TABLE user_roles (id BLOB PRIMARY KEY, user_id BLOB NOT NULL, role_id BLOB NOT NULL);
              INSERT INTO tenants VALUES (X'{tenant}');
-             CREATE TRIGGER suppress_grant BEFORE INSERT ON role_permissions BEGIN SELECT RAISE(IGNORE); END;",
+             CREATE TRIGGER suppress_grant BEFORE INSERT ON role_permissions BEGIN SELECT RAISE(IGNORE); END;
+             CREATE TRIGGER require_all_role_births BEFORE INSERT ON permissions
+             WHEN (SELECT COUNT(*) FROM roles WHERE tenant_id = NEW.tenant_id) <> 4
+             BEGIN SELECT RAISE(ABORT, 'permission acquired before all role births'); END;
+             CREATE TRIGGER require_complete_vocabulary BEFORE INSERT ON role_permissions
+             WHEN (SELECT COUNT(*) FROM permissions) <> {permission_count}
+             BEGIN SELECT RAISE(ABORT, 'grant acquired before complete vocabulary'); END;",
+            permission_count = built_in_roles().iter().flat_map(expected_role_permissions).collect::<BTreeSet<_>>().len(),
             tenant = tenant.simple(),
         )).await.unwrap();
         let options = RbacSystemRoleRepairOptions {

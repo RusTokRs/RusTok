@@ -13,7 +13,7 @@ pub use backpressure::{
     BackpressureConfig, BackpressureController, BackpressureError, BackpressureMetrics,
     BackpressureOwnership, BackpressureState,
 };
-pub use bus::{EventBus, EventBusStats};
+pub use bus::{EventBus, EventBusStats, PrimaryEventReceiver};
 pub use consumer::EventConsumerRuntime;
 pub use handler::{
     DispatcherConfig, EventDispatcher, EventHandler, HandlerBuilder, HandlerResult,

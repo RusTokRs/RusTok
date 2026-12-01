@@ -52,6 +52,7 @@ struct ExecutionLease {
     policy: SandboxPolicy,
     deadline: Instant,
     direct_scope: Option<CapturedArtifactRequestScope>,
+    direct_grant_generation: Option<u64>,
 }
 
 impl ExecutionLease {
@@ -122,30 +123,36 @@ impl ExecutionAuthority {
         }
     }
 
-    async fn check_direct(&self, lease: &ExecutionLease) -> bool {
-        let Some(scope) = lease.direct_scope.as_ref() else {
-            return true;
-        };
-        let Some(provider) = self.provider.as_ref() else {
-            return false;
-        };
-        let Some(actor_id) = lease
+    async fn observe_direct_grant_generation(&self, lease: &ExecutionLease) -> Option<u64> {
+        let scope = lease.direct_scope.as_ref()?;
+        let provider = self.provider.as_ref()?;
+        let actor_id = lease
             .context
             .actor_id
             .as_deref()
-            .and_then(|value| Uuid::parse_str(value).ok())
-        else {
-            return false;
-        };
-        scope
+            .and_then(|value| Uuid::parse_str(value).ok())?;
+        let (keys, generation) = scope
             .run(provider.artifact_runtime_permission_keys(
                 lease.tenant_id(),
                 actor_id,
                 &lease.artifact,
             ))
             .await
-            .is_ok_and(|keys| keys.contains(&lease.binding.permission))
-            && lease.credential_live()
+            .ok()?;
+        (keys.contains(&lease.binding.permission) && lease.credential_live()).then_some(generation)
+    }
+
+    async fn check_direct(&self, lease: &ExecutionLease) -> bool {
+        if lease.direct_scope.is_none() {
+            return true;
+        }
+        match (
+            lease.direct_grant_generation,
+            self.observe_direct_grant_generation(lease).await,
+        ) {
+            (Some(admitted), Some(current)) => admitted == current,
+            _ => false,
+        }
     }
 
     pub(super) async fn begin(
@@ -247,15 +254,22 @@ impl ExecutionAuthority {
             // monotonic deadline only after the last durable preflight.
             deadline: Instant::now(),
             direct_scope,
+            direct_grant_generation: None,
         };
         // Last pre-execution policy and credential check, after resolving the
         // sandbox grant snapshot. No SQL transaction spans guest execution.
         if !lease.credential_live()
-            || !self.check_direct(&lease).await
             || !check_security(resolver, &lease).await
             || !check_policy(resolver, &lease).await.unwrap_or(false)
         {
             return Err(lease.denial());
+        }
+        if lease.direct_scope.is_some() {
+            lease.direct_grant_generation = Some(
+                self.observe_direct_grant_generation(&lease)
+                    .await
+                    .ok_or_else(|| lease.denial())?,
+            );
         }
         let mut duration = Duration::from_millis(policy.limits.wall_clock_ms);
         if let Some(scope) = lease.direct_scope.as_ref() {
@@ -426,7 +440,7 @@ impl ArtifactSqlEffectFence for SqlEffectFence {
                 .ok_or_else(|| self.deny())?;
             // Same transaction as the effect. No independently committed
             // credential or membership check and no second pool checkout.
-            let (keys, deadline) = scope
+            let (keys, generation, deadline) = scope
                 .run(
                     provider.lock_artifact_runtime_permission_keys_on(
                         tx,
@@ -441,7 +455,9 @@ impl ArtifactSqlEffectFence for SqlEffectFence {
                 )
                 .await
                 .map_err(|_| self.deny())?;
-            if !keys.contains(&self.lease.binding.permission) {
+            if !keys.contains(&self.lease.binding.permission)
+                || self.lease.direct_grant_generation != Some(generation)
+            {
                 return Err(self.deny());
             }
             Some(deadline)

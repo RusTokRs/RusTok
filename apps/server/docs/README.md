@@ -266,6 +266,30 @@ loads only the configured default UUID and correlates the supplied slug as
 an assertion; multi-tenant self-resolving handshake behavior is unchanged.
 Focused regression sources are unrun.
 
+## Late worker readiness observation
+
+The HTTP readiness collector completes bounded dependency and module I/O
+before sampling the required worker inventory and cache-reconciliation
+supervisors. It then samples bootstrap, JWT lease and shutdown admission
+before aggregation, preserving existing host-mode and criticality rules.
+The result is a late local observation, not a simultaneous snapshot of all
+tasks. A regression terminates a required worker during dependency I/O and
+asserts critical failure in the resulting readiness response. Source test
+authored, not run. See [health.md](./health.md#runtime-worker-checks).
+
+## Registry-only GraphQL composition isolation
+
+The catalog-only application bootstrap does not construct or publish a
+GraphQL schema. The explicit schema initializer rejects registry-only
+contexts before any schema-side service startup. The bootstrap result
+models schema absence explicitly, and serving-router composition requires a
+schema rather than mounting a dummy one. The Flex field-definition
+reconciliation worker is not required in the registry-only inventory,
+matching HTTP readiness and Prometheus. Worker-only composition is retained
+because schema setup currently also attaches provider runtimes used by
+non-HTTP consumers; separating those providers from transport initialization
+requires a separate boundary review. Source regressions authored, not run.
+
 ## Single-generation runtime bootstrap
 
 Each ServerRuntimeContext admits at most one context initialization and one
@@ -378,26 +402,32 @@ barrier or WebSocket drain expires, a cooperative worker fails or requires
 forced abort, or accepted installer/email work cannot finish within grace.
 Deliberately cancelled read-only listeners are successful only if their
 cancellation joins within the bound. A runtime-local failure set survives
-repeated drains, including cancellation of the drain itself; an empty
-registry cannot prove that discarded work completed. All downstream stages
-still run, including dispatcher and forwarder, and the executable returns
+repeated drains, including abnormal termination of the owned drain task; an
+empty registry cannot prove that discarded work completed. Cancelling only a
+caller awaiting shutdown is not a drain failure. Downstream stages still run
+after reported bounded worker failures, including dispatcher and forwarder,
+and the executable returns
 the original host failure when one already exists. This is process-local
 completion evidence, not a proof of durable business success or a hard
 process-exit bound. Regression sources are unrun.
 
 ## Concurrent runtime shutdown ownership
 
-The runtime owns a dedicated async shutdown-drain lock, separate from the
-bounded bootstrap-publication barrier. Repeated or concurrent shutdown calls
-publish the same terminal stop signal and serialize the complete ordered drain.
-A second caller cannot take the module dispatcher or event forwarder while
-another caller is still joining upstream producers, even if the bootstrap
-barrier expires. Cancellation releases the drain lock; existing task guards
-retain their abort-on-drop behavior and a subsequent drain can take remaining
-registered handles. This is process-local ordering, not a crash guarantee.
+The runtime owns the ordered shutdown task and its JoinHandle, independently
+of the bounded bootstrap-publication barrier. A dedicated async mutex serializes
+joining or replacing that handle. Callers await it by mutable reference; a
+cancelled waiter leaves the registered task running, including its current
+producer joins. The task proceeds through producers, dispatcher and event
+forwarder even with no waiter. A subsequent call rejoins it, rather than
+snapshotting a partially drained runtime. If the task itself panics or is
+cancelled, failure evidence is retained and a later drain may take remaining
+registered handles. Existing per-worker deadlines and abort-on-drop guards
+remain in force. This is process-local ordering, not a crash guarantee or
+protection against runtime destruction.
 
-A regression holds the bootstrap lock and an accepted installer job across
-concurrent shutdown attempts. The test and compilation remain unrun.
+Regressions hold the bootstrap lock across concurrent shutdown attempts,
+cancel waiters during accepted installer work, and distinguish actual drain
+task cancellation from waiter cancellation. Source and compilation unrun.
 
 ## Host startup preflight and cancellation
 
@@ -481,7 +511,8 @@ cleanup. Group members then share a separate one-second abort-join grace;
 single runtime/module workers use the same bounded grace. Installer job tasks
 retain their separately configured abort-join grace. A handle still unresponsive
 after its grace is released so the shutdown helper does not await it indefinitely.
-Cancellation of the drain still aborts its owned handles. The runtime-wide
+Cancellation of the owned drain task still aborts its owned handles; cancellation
+of a waiter does not cancel that task. The runtime-wide
 StopHandle uses the atomic shared singleton primitive, with no unregistered
 fallback handle. Producer/dispatcher/forwarder shutdown order is unchanged.
 Abort remains cooperative at Tokio cancellation points, so cleanup of a
@@ -584,11 +615,21 @@ Local documentation for the main RusToK backend host application. This file capt
   than keyed globally across all hosts in the process. A dependency failure
   in one runtime no longer prevents another runtime from testing its own
   healthy dependency. Clones of the same runtime still share the breaker.
+  Each check name serializes admission, I/O and observation with a
+  cancellation-safe async lock; overlapping callers can reuse the same
+  observation. Failed half-open recovery immediately reopens the breaker
+  instead of resetting the failure streak. See [health.md](./health.md#dependency-circuit-recovery).
+  Source regressions authored, not run.
 - HTTP readiness and GraphQL `systemHealth` use one shared storage-probe service.
   Its non-nil object identity and operation lock are scoped to the
   `ServerRuntimeContext`, so concurrent probes cannot overwrite or delete
   each other's staging object; ambiguous writes are cleaned up and retried
-  through the same stable key.
+  through the same stable key. Both health transports resolve storage from
+  the live runtime and use the same probe result and metric update. In the
+  media-enabled profile, missing storage is degraded, never healthy; an
+  unhealthy database still takes precedence in the GraphQL aggregate.
+  A GraphQL regression covers missing storage and later runtime registration
+  against the same schema; it has not been executed.
 - Server build code generation watches optional module manifests and both
   fallback GraphQL entrypoint paths even before those files exist, so adding
   a package manifest or GraphQL entrypoint cannot leave generated wiring stale
@@ -657,13 +698,19 @@ The Outbox relay supervisor previously aborted its inner `JoinSet` on every
 graceful stop. A pass can have dispatched an event to an external transport
 and still be awaiting its durable status acknowledgement, so aborting the
 future at that point manufactures an ambiguous result and unnecessary replay.
-The inner poller now watches shutdown before each pass and while sleeping,
-then finishes any admitted `OutboxRelayPort::process_pending_once` pass before
-returning. The supervisor joins the inner poller on stop rather than aborting
-it immediately; unexpected child exits still use the existing bounded restart
-supervision. A regression constructs a real SQLite Outbox row and a blocking
+The supervisor now owns each pass directly, checking the shared terminal
+watch helper before admission and during the retry wait. Explicit stop and
+sender closure both fence the next pass. It finishes an admitted
+`OutboxRelayPort::process_pending_once` pass without racing it against stop.
+Unexpected pass panics restart after the existing five-second backoff while
+admission remains open. If stop prevents restart, the original unwind reaches
+the host's JoinHandle instead of being logged and converted to clean shutdown.
+Forced abort drops the pass with its owner, without a second spawned poller.
+A regression constructs a real SQLite Outbox row and a blocking
 transport, requests stop during publication, and verifies that the row is
-acknowledged `dispatched` after the transport completes.
+acknowledged `dispatched` after the transport completes. Additional source
+regressions reject a closed watch before the first poll and require a panic
+during an admitted pass to be visible to the joiner.
 
 This is graceful process-local shutdown, not exactly-once external delivery:
 the host's five-second forced-abort deadline, broker ambiguity, crash/restart,
@@ -1195,6 +1242,17 @@ the existing case-insensitive, segment-delimited host contract and the
 single-label rule for both deserialized and directly constructed settings.
 Unit and middleware integration regression sources are unrun.
 
+Positive tenant cache envelopes are not identity or activity proof.
+Before cache fill and before returning a hit, filled or coalesced context,
+check the requested UUID, slug or host against the returned payload, reject
+nil UUIDs and require active state. A selector mismatch maps to the existing
+sanitized cache-unavailable error; an inactive matching tenant is forbidden.
+An invalid fresh value cannot populate the positive cache. No wire schema,
+TTL, generation or negative cache changes are required. This is a semantic
+payload check, not a durable active-state read: a stale matching active
+snapshot still depends on timely generation invalidation. In-memory typed
+cache regression source is unrun.
+
 The HTTP root trace span now rejects malformed or oversized
 client-supplied `x-request-id`, `x-correlation-id` and W3C
 `traceparent` values. Only canonical UUID/32-hex correlation
@@ -1285,20 +1343,42 @@ Direct refresh and bulk session revocation acquire the tenant-scoped user
 mutation fence before session locks. The initial refresh digest lookup is a
 non-authoritative routing hint; state is rechecked under lock. History-only
 replay reserves the SQLite writer before reading evidence. Bulk self-service
-revocation rechecks the current session under lock. Source regressions authored,
-PostgreSQL contention and mounted verification remain pending.
+revocation rechecks the current session under lock. Single-session revocation
+reads the exact live target under existing fences, requires one affected row
+and verifies the complete expected persisted row before commit. Suppressed
+or changed settlement aborts rather than returning normal false/success.
+SQLite fault-injection regressions authored, unrun. PostgreSQL contention and
+mounted verification remain pending.
+Exact session revocation writes and full-row settlement now also cover both
+logout paths and historical refresh replay; logout verifies after the outbox
+write, and replay preserves the locked row except for the revocation markers
+and predecessor digest removal. A mismatch aborts the owner transaction.
+SQLite fault-injection regression sources are unrun.
+Bulk revocation retains exact expected target rows and the excluded row,
+checks the affected count and full-row settlement, and rejects remaining
+unrevoked targets. Credential-changing owners carry the receipt through
+subsequent mutations and outbox writes and recheck before commit. No additional
+row locks are taken by the final reads. SQLite fault regressions are unrun.
 
 Direct-session rotation records the outgoing hash and its rotation time in
 `session_refresh_history` atomically with replacement. Replay of any recorded
 generation outside grace revokes the current tenant-scoped session. The previous
 hash remains a projection for logout with the immediately preceding cookie;
-history is deleted by the session foreign-key cascade. Migration and regressions
-are authored, unrun.
+history is deleted by the session foreign-key cascade. Rotation no longer
+trusts UPDATE RETURNING as the final row: compare the full expected session
+and matching outgoing history after RBAC resolution and signing before
+commit. Recovery compares the unchanged session and admitted history.
+SQLite AFTER-trigger rollback and same-proof retry source regression is unrun.
+Migration and regressions are authored, unrun.
 
 Cookie-session login, registration and refresh use the remaining persisted
 refresh-session lifetime for cookie Max-Age. Login and registration finalize
-the lifetime after policy resolution and transactional event publication;
-rotation uses the persisted replacement row, and recovery retains its original
+the lifetime after policy resolution and transactional event publication.
+Login and registration verify the exact independently prepared session birth
+before issuance and after event persistence. Login also compares the expected
+account credential/lockout/login state and registration checks validated
+account data and exact Customer membership. Mismatch aborts the transaction.
+Rotation uses the verified replacement row, and recovery retains its original
 deadline. All three reject less than one whole second remaining before commit.
 This is a pre-commit lifetime snapshot, not a guarantee against later commit
 or network latency. Source regressions authored, unrun.
@@ -1378,6 +1458,17 @@ scope never bypasses validation of the selected default, and authorization
 code exchange cannot consume a code with an empty decoded scope list.
 Existing access-token admission and its empty-permission semantics are unchanged
 for well-formed grants.
+Authorization-code issuance independently checks the exact stored code and
+its locked app, user, direct session and applicable consent after code insertion
+and before the final clock check. Unexpected state aborts the transaction,
+including a consent grant made during browser approval.
+Consent grant/re-grant and revocation share exact token/code/consent target
+snapshots under the existing owner locks, affected-count checks and full-row
+readback in bounded batches. Re-grant requires exactly the new expected active
+consent and no pending old credentials. Browser approval repeats the receipt
+check after code insertion, allowing only the separately verified new code.
+Standalone grants recheck the locked app and user. SQLite source regressions
+are unrun.
 Stored authorization-code and consent scopes are decoded as complete JSON string
 arrays. A malformed element rejects the entire grant, including during locked
 token issuance and access-token consent admission. Consent lookups report an
@@ -1726,7 +1817,7 @@ tests for long chains and context-sensitive cycles are present but unrun.
   latency can still make a link stale; confirmation remains authoritative.
   Source regressions unrun.
 - `host::run` owns YAML configuration loading, database connection and bounded worker shutdown for the pure Axum executable, including ordinary startup and bind failures; `services::server_bootstrap` owns startup validation, default-superadmin initialization, runtime/worker setup and router composition. If the host lifecycle future is cancelled or unwinds, its drop guard schedules worker shutdown on the active Tokio runtime; normal completion awaits the bounded drain. The optional Comments TCP listener and schedule-audit handoff worker use cancellation-safe startup reservations, reject a concurrent in-flight start rather than reporting false success, recheck shutdown before task admission, and do not treat an already-exited task as live. Rate-limit cleanup tasks, the optional Comments TCP listener and schedule-audit handoff worker, DLQ duplicate-alert tasks, Product channel/index workers, Social Graph Index worker/observers, Tenant cache/locale-generation listeners, Cache Redis and field-definition cache tasks, SEO redirect reconciliation, Channel/RBAC invalidation listeners, the RBAC generation watchdog, the Event forwarder, and both Forum Search workers are owned and joined/aborted by that drain. HTTP installer jobs are also held in a runtime-owned `JoinSet` and drained
-before the event forwarder. The Outbox relay supervisor owns and gracefully drains its inner processing task before the host's bounded forced-abort fallback. This cannot guarantee cleanup after process abort/runtime destruction, and lower-level bootstrap callers still own their shutdown lifecycle.
+before the event forwarder. The Outbox relay supervisor directly owns and gracefully drains its admitted pass before the host's bounded forced-abort fallback. This cannot guarantee cleanup after process abort/runtime destruction, and lower-level bootstrap callers still own their shutdown lifecycle.
 - Payment provider-event recovery checks host shutdown before each individual event claim, including after listing a tenant's retryable rows. The current admitted recovery finishes its journal transition; unadmitted rows are left for a subsequent sweep. The Event forwarder treats a closed or already-observed drain signal as terminal without restarting, while still draining its accepted queue. Source regressions authored, unrun.
 - Database selection is explicit: `DATABASE_URL` overrides `database.uri`; otherwise the configured URI is used as-is. The host never switches a PostgreSQL URI to SQLite based on its hostname. Configure `sqlite://...` directly when SQLite is intended.
 - Default SuperAdmin provisioning runs only in `Full`, `Api`, and `AdminSsr` host modes that own administrative authentication surfaces. `StorefrontSsr`, `Worker`, and `RegistryOnly` replicas do not perform this privileged auth-state mutation.
@@ -2237,7 +2328,13 @@ preflight`, `install apply`, `install status`, and `seed apply`; apply uses
   `running` INSERT before releasing its process-local slot; a missing row is
   harmless and a different job/session/submission or terminal status is never
   overwritten. This is best-effort when storage is unavailable and never
-  relabels a job after the installer executor has been entered. If shutdown is detected after durable claim
+  relabels a job after the installer executor has been entered. The runtime
+  task registry also checks the terminal stop signal under its admission
+  mutex, before spawning or creating a durable claim, even when the installer
+  drain has not yet started. A rejected request releases its local reservation
+  and receives the existing 503 response. Previously admitted jobs remain
+  owned by the drain. Focused regression sources are unrun.
+  If shutdown is detected after durable claim
   creation but before executor entry, the background owner transitions that
   unstarted job to `failed` and releases the slot, instead of beginning new
   installer side effects. A stop racing after the executor's final admission
@@ -2320,7 +2417,12 @@ The frame document uses `Cache-Control: no-store`; the stable Leptos adapter
 and asset manifest are revalidated, while only content-addressed frame JS/CSS
 assets receive a one-year immutable cache. The admin fallback applies the same
 rule to its own assets: stable names such as `output.css` are revalidated and
-fingerprinted files may be cached immutably. The security middleware recognizes
+fingerprinted files may be cached immutably. Static asset validators use weak
+ETags over the complete SHA-256 digest of the decoded asset, since the outer
+HTTP edge may apply different content encodings. GET and HEAD revalidation
+uses weak comparison across all If-None-Match field lines; both 200 and 304
+asset responses declare Vary: Accept-Encoding. Source regressions are authored,
+not run. The security middleware recognizes
 the frame path and uses the frame CSP, `X-Frame-Options: SAMEORIGIN`,
 `no-referrer`, and disabled browser capabilities. It does not create a second
 editor bundle or pass auth, tenant, locale, or document data to the frame URL.
@@ -2452,9 +2554,9 @@ This section describes only the affected host boundaries, not an exhaustive
 whole-crate or workspace audit. Changes require scoped Rust checks and tests
 plus any applicable CI gates before integration.
 
-- The outbox relay supervisor handles both a panicked child task and an
-  unexpected normal task exit before applying its bounded restart delay;
-  it no longer assumes the join result must be an error.
+- The Outbox relay supervisor owns passes directly; it restarts panicked
+  passes only while admission remains open, and propagates an unrecovered
+  panic at shutdown through its own JoinHandle.
 
 ## Acknowledged sealed delivery (2026-11-01; source only)
 

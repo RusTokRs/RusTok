@@ -99,9 +99,12 @@ impl RelayConfig {
         // `claimed_by` is capped at 128 bytes and also carries a per-claim
         // fencing nonce (`{worker_id}:{uuid}`), so the worker id itself must
         // leave room for it.
-        if self.worker_id.trim().is_empty() || self.worker_id.len() > 64 {
+        if self.worker_id.contains('\0')
+            || self.worker_id.trim().is_empty()
+            || self.worker_id.len() > 64
+        {
             return Err(Error::Validation(
-                "outbox relay worker_id must contain 1 to 64 bytes".to_string(),
+                "outbox relay worker_id must contain 1 to 64 bytes without NUL".to_string(),
             ));
         }
         if self.backoff_base < Duration::from_millis(1) {
@@ -387,8 +390,10 @@ impl RelayEnvelope {
 }
 
 /// A transport whose committed primary acceptance proves its entire delivery
-/// obligation, not just one leg of a fanout. Verify the same live route as
-/// publication without sending or performing local effects.
+/// obligation, not just one leg of a fanout. Both publish methods must use
+/// `publish_primary_with_checkpoint` with local_required=false and
+/// checkpoint_enabled=true. Verify the same live route as publication
+/// without sending or performing local effects.
 #[async_trait::async_trait]
 pub trait BrokerOnlyRecoveryTransport: EventTransport {
     async fn verify_recovery_route(&self, route: &str) -> Result<()>;
@@ -694,6 +699,7 @@ impl OutboxRelay {
     fn validate_config(&self) -> Result<()> {
         self.config.validate()?;
         if self.delivery_route.is_empty()
+            || self.delivery_route.contains('\0')
             || self.delivery_route.len() > 128
             || self.delivery_route.trim() != self.delivery_route
             || (self.broker_only_recovery.is_some() && self.delivery_route == "unclassified")
@@ -744,6 +750,21 @@ impl OutboxRelay {
         }
     }
 
+    // SQLite accepts offset-bearing timestamps and normalizes them when
+    // SeaORM decodes the model. Use the same parsed ordering for selection,
+    // the continuation predicate and exact batch readback.
+    fn order_claims(
+        query: sea_orm::Select<entity::Entity>,
+        backend: DatabaseBackend,
+    ) -> sea_orm::Select<entity::Entity> {
+        let query = if backend == DatabaseBackend::Sqlite {
+            query.order_by_asc(sea_orm::sea_query::Expr::cust("julianday(created_at)"))
+        } else {
+            query.order_by_asc(entity::Column::CreatedAt)
+        };
+        query.order_by_asc(entity::Column::Id)
+    }
+
     async fn claim_batch(
         &self,
         batch_size: u64,
@@ -783,25 +804,41 @@ impl OutboxRelay {
         // completion updates match on this exact value.
         let worker_id = format!("{}:{}", self.config.worker_id, Uuid::new_v4());
 
-        let mut candidates_query = entity::Entity::find()
-            .filter(entity::Column::Status.eq(SysEventStatus::Pending))
-            .filter(Self::retry_due_at(backend, eligible_at))
-            .filter(Self::claim_reclaimable_at(backend, stale_before))
-            .order_by_asc(entity::Column::CreatedAt)
-            .order_by_asc(entity::Column::Id)
-            // Even when full, probe one eligible row before registering a
-            // waiter. A worker with no work must not hold up the queue.
-            .limit(capacity.max(1));
+        let mut candidates_query = Self::order_claims(
+            entity::Entity::find()
+                .filter(entity::Column::Status.eq(SysEventStatus::Pending))
+                .filter(Self::retry_due_at(backend, eligible_at))
+                .filter(Self::claim_reclaimable_at(backend, stale_before)),
+            backend,
+        )
+        // Even when full, probe one eligible row before registering a
+        // waiter. A worker with no work must not hold up the queue.
+        .limit(capacity.max(1));
         if let Some((created_at, id)) = cursor {
-            candidates_query = candidates_query.filter(
+            let after_cursor = if backend == DatabaseBackend::Sqlite {
+                Condition::any()
+                    .add(sea_orm::sea_query::Expr::cust_with_values(
+                        "julianday(created_at) > julianday(?)",
+                        [sea_orm::Value::from(created_at)],
+                    ))
+                    .add(
+                        Condition::all()
+                            .add(sea_orm::sea_query::Expr::cust_with_values(
+                                "julianday(created_at) = julianday(?)",
+                                [sea_orm::Value::from(created_at)],
+                            ))
+                            .add(entity::Column::Id.gt(id)),
+                    )
+            } else {
                 Condition::any()
                     .add(entity::Column::CreatedAt.gt(created_at))
                     .add(
                         Condition::all()
                             .add(entity::Column::CreatedAt.eq(created_at))
                             .add(entity::Column::Id.gt(id)),
-                    ),
-            );
+                    )
+            };
+            candidates_query = candidates_query.filter(after_cursor);
         }
         let mut candidates = if backend == DatabaseBackend::Postgres {
             candidates_query
@@ -859,15 +896,16 @@ impl OutboxRelay {
             ));
         }
 
-        let claimed = entity::Entity::find()
-            .filter(entity::Column::Id.is_in(candidate_ids))
-            .filter(entity::Column::Status.eq(SysEventStatus::Pending))
-            .filter(entity::Column::ClaimedBy.eq(worker_id.clone()))
-            .filter(entity::Column::ClaimedAt.eq(now))
-            .order_by_asc(entity::Column::CreatedAt)
-            .order_by_asc(entity::Column::Id)
-            .all(&txn)
-            .await?;
+        let claimed = Self::order_claims(
+            entity::Entity::find()
+                .filter(entity::Column::Id.is_in(candidate_ids))
+                .filter(entity::Column::Status.eq(SysEventStatus::Pending))
+                .filter(entity::Column::ClaimedBy.eq(worker_id.clone()))
+                .filter(entity::Column::ClaimedAt.eq(now)),
+            backend,
+        )
+        .all(&txn)
+        .await?;
 
         if claimed.len() as u64 != claimed_count {
             return Err(Error::External(
@@ -1527,6 +1565,11 @@ impl OutboxRelay {
         local_required: bool,
         checkpoint_enabled: bool,
     ) -> Result<bool> {
+        if self.broker_only_recovery.is_some() && (local_required || !checkpoint_enabled) {
+            return Err(Error::Validation(
+                "outbox broker-only delivery requires checkpointing and no local obligation".into(),
+            ));
+        }
         let txn = self.db.begin().await?;
         let (now, open_before) = self.lock_delivery_scope(&txn, scope).await?;
         let row = checkpoints::Entity::find_by_id(scope.model.id)
@@ -2087,6 +2130,25 @@ impl OutboxRelay {
         )
         .await?;
         let now = rustok_outbox_storage::database_now(&txn).await?;
+        // A broker-only target's Ok(()) is not an alternative to its
+        // durable acceptance contract. The exact current attempt or a
+        // validated prior closed attempt must own the persisted evidence.
+        // On refusal leave the open intent recoverable, just as on a
+        // failed SQL ACK. Generic/fanout targets retain their own contract.
+        if self.broker_only_recovery.is_some()
+            && (primary_before.is_none()
+                || !checkpoint_before.as_ref().is_some_and(|checkpoint| {
+                    checkpoint.route_key == self.delivery_route
+                        && checkpoint.local_required == Some(false)
+                        && checkpoint.primary_confirmed_at.is_some_and(|at| {
+                            at >= model.created_at && at <= now
+                        })
+                }))
+        {
+            return Err(Error::External(
+                "outbox broker-only success lacks durable primary acceptance".into(),
+            ));
+        }
         let result = entity::Entity::update_many()
             .filter(entity::Column::Id.eq(model.id))
             .filter(entity::Column::Status.eq(SysEventStatus::Pending))
@@ -2483,6 +2545,18 @@ mod tests {
         assert!(relay.validate_config().is_ok());
     }
 
+    #[test]
+    fn relay_worker_identity_rejects_nul() {
+        assert!(matches!(
+            RelayConfig {
+                worker_id: "relay\0worker".into(),
+                ..RelayConfig::default()
+            }
+            .validate(),
+            Err(Error::Validation(_))
+        ));
+    }
+
     #[tokio::test]
     async fn invalid_delivery_route_is_rejected_before_claiming_events() {
         let db = database().await;
@@ -2499,7 +2573,12 @@ mod tests {
             .await
             .unwrap();
 
-        for route in [String::new(), " padded ".into(), "x".repeat(129)] {
+        for route in [
+            String::new(),
+            " padded ".into(),
+            "x".repeat(129),
+            "route\0key".into(),
+        ] {
             let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
                 .with_delivery_route(route);
             assert!(matches!(
@@ -2843,6 +2922,58 @@ mod tests {
         assert_eq!(count().await, 0);
         db.execute_unprepared(&bulk(1024)).await.unwrap();
         assert_eq!(count().await, 1024);
+    }
+
+    #[tokio::test]
+    async fn sqlite_claim_cursor_orders_parsed_instants_and_uuid_ties() {
+        let db = database().await;
+        let relay = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish));
+        let first = Uuid::from_u128(1);
+        let second = Uuid::from_u128(2);
+        let third = Uuid::from_u128(3);
+        // The first two timestamps represent the same instant, but their
+        // lexical order is reversed. The third is later despite sorting
+        // before the first as text. Only claim selection is under test.
+        for (id, created_at) in [
+            (first, "2020-01-01T10:00:00+00:00"),
+            (second, "2020-01-01T00:00:00-10:00"),
+            (third, "2020-01-01T01:00:00-10:00"),
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                "INSERT INTO sys_events (id, event_type, schema_version, payload, status, retry_count, created_at) VALUES (?, 'invalid.event', 1, '{}', 'pending', 0, ?)",
+                [id.into(), created_at.to_owned().into()],
+            ))
+            .await
+            .unwrap();
+        }
+        let horizon = rustok_outbox_storage::observe_database_clock(&db)
+            .await
+            .unwrap();
+        let initial = relay.claim_batch(2, horizon, None).await.unwrap();
+        assert_eq!(
+            initial.iter().map(|row| row.id).collect::<Vec<_>>(),
+            vec![first, second]
+        );
+        let cursor = Some((initial[0].created_at, initial[0].id));
+        for row in &initial {
+            relay.release_unpublished_claim(row, None).await.unwrap();
+        }
+        // A released row on the cursor must not be revisited; the other
+        // representation of the same instant must remain eligible.
+        let next = relay.claim_batch(1, horizon, cursor).await.unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].id, second);
+        let cursor = Some((next[0].created_at, next[0].id));
+        relay.release_unpublished_claim(&next[0], None).await.unwrap();
+        let last = relay.claim_batch(1, horizon, cursor).await.unwrap();
+        assert_eq!(last.len(), 1);
+        assert_eq!(last[0].id, third);
+        let cursor = Some((last[0].created_at, last[0].id));
+        relay.release_unpublished_claim(&last[0], None).await.unwrap();
+        assert!(
+            relay.claim_batch(1, horizon, cursor).await.unwrap().is_empty()
+        );
     }
 
     #[tokio::test]
@@ -3942,6 +4073,117 @@ mod tests {
                 }
             );
             read.commit().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn broker_only_success_requires_durable_primary_acceptance() {
+        struct Target {
+            // None simulates a target that returns success without calling
+            // the checkpoint wrapper. Some describes its chosen topology.
+            topology: Option<(bool, bool)>,
+            effects: AtomicU64,
+        }
+
+        #[async_trait::async_trait]
+        impl EventTransport for Target {
+            async fn publish(&self, envelope: EventEnvelope) -> Result<()> {
+                if let Some((local_required, checkpoint_enabled)) = self.topology {
+                    // Simulate a misbehaving adapter which swallows a
+                    // checkpoint error and nevertheless returns success.
+                    let _ = publish_primary_with_checkpoint(
+                        envelope.id,
+                        local_required,
+                        checkpoint_enabled,
+                        async {
+                            self.effects.fetch_add(1, Ordering::Relaxed);
+                            Ok(())
+                        },
+                    )
+                    .await;
+                }
+                Ok(())
+            }
+
+            fn reliability_level(&self) -> ReliabilityLevel {
+                ReliabilityLevel::Streaming
+            }
+
+            fn as_any(&self) -> &dyn Any {
+                self
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl BrokerOnlyRecoveryTransport for Target {
+            async fn verify_recovery_route(&self, _: &str) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        for (broker_only, topology, succeeds, effects) in [
+            (true, None, false, 0),
+            (true, Some((false, false)), false, 0),
+            (true, Some((true, true)), false, 0),
+            (true, Some((false, true)), true, 1),
+            (false, None, true, 0),
+            (false, Some((true, true)), true, 1),
+        ] {
+            let db = database().await;
+            let envelope = EventEnvelope::new(
+                Uuid::new_v4(),
+                None,
+                rustok_events::DomainEvent::UserLoggedIn {
+                    user_id: Uuid::new_v4(),
+                },
+            );
+            let id = envelope.id;
+            crate::OutboxTransport::new(db.clone())
+                .publish(envelope)
+                .await
+                .unwrap();
+            let target = Arc::new(Target {
+                topology,
+                effects: AtomicU64::new(0),
+            });
+            let relay = if broker_only {
+                OutboxRelay::new_broker_only(db.clone(), target.clone())
+            } else {
+                OutboxRelay::new(db.clone(), target.clone())
+            }
+            .with_delivery_route("broker-success-evidence");
+            let report = relay.process_pending_once_report(None).await;
+            let row = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+            let attempt = attempts::Entity::find()
+                .filter(attempts::Column::EventId.eq(id))
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(target.effects.load(Ordering::Relaxed), effects);
+            assert_eq!(row.retry_count, 0);
+            if succeeds {
+                assert_eq!(report.unwrap().success_total, 1);
+                assert_eq!(row.status, SysEventStatus::Dispatched);
+                assert_eq!(attempt.state, attempts::CONFIRMED);
+            } else {
+                assert!(matches!(
+                    report,
+                    Err(Error::External(message))
+                        if message.contains("broker-only success lacks durable primary acceptance")
+                ));
+                assert_eq!(row.status, SysEventStatus::Pending);
+                assert!(row.claimed_by.is_some());
+                assert_eq!(attempt.state, attempts::OPEN);
+                assert_eq!(relay.metrics().success_total, 0);
+                let checkpoint = checkpoints::Entity::find_by_id(id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(checkpoint.local_required.is_none());
+                assert!(checkpoint.primary_confirmed_at.is_none());
+            }
         }
     }
 

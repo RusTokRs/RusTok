@@ -52,6 +52,17 @@ role labels. The actual owner reads independently enforce admission. Next.js loa
 
 ## Administrative read parity
 
+Module availability is evaluated on the complete authority implied by each
+grant. An undeclared action inherits the exact resource's module ownership;
+a `manage` grant cannot remain active if a declared action on that resource
+belongs to a disabled module. Mixed-owner wildcards are conservatively
+dormant rather than projected into newly synthesized grants. Explicit enabled
+concrete grants survive. Catalog annotation, role dormancy and mutation guards
+share this owner decision with runtime snapshot filtering. Nested resources
+remain separate; no grant rows or generation are changed. Regression sources
+cover the Messenger missing-manage declaration and mixed-owner wildcard;
+host integration tests are pending.
+
 GraphQL and native Leptos share the owner catalog reader and read permission gate.
 The native adapter uses the Modules definition catalog and requires the composed
 policy reader, preserving all stored role grants and marking inactive keys.
@@ -210,6 +221,19 @@ regression evidence is authored but unrun.
   admitted/live module administration authority, even when dormant. The
   caller retains the user and ordered role fences; incomplete visibility
   and stale snapshot isolation fail closed. Self-service is unchanged.
+- `SeaOrmArtifactPermissionAuthorizer::authorized_keys_on` reads exact
+  runtime artifact grants only after the caller's user and role fences.
+  PostgreSQL requires READ COMMITTED and complete visibility of all five
+  joined relations, reserving their ACCESS SHARE modes with NOWAIT. Static
+  role revisions do not witness artifact grant changes; a stale snapshot
+  cannot authorize an effect. SQLite retains its existing writer fence.
+  The direct artifact execution lease uses
+  `authorized_keys_with_generation_on` to capture the same locked grant view
+  plus the durable global generation. Later capability admission and
+  postflight compare that generation even when the binding key is unchanged.
+  Unrelated RBAC mutations conservatively invalidate direct leases; no global
+  generation row lock is taken. Background/lifecycle authority is unchanged.
+  This is not a substitute for the installation, policy or lease checks.
 - `lock_invite_role_grant_binding_on` locks all issuer membership roles and
   the requested role in stable identity order and returns their canonical
   revision binding. Static grants and role identity changes advance the role
@@ -270,8 +294,14 @@ regression evidence is authored but unrun.
   exact immutable permission definition and admitted scope, validate the exact
   installation and platform-or-tenant scope before writing, record the acting
   operator, and never mutate static `role_permissions`. Actual state changes
-  reserve the existing durable permission generation before event publication;
-  no-ops and exact retries do not. Actor identity and exact permission
+  flush the existing durable permission generation before event publication;
+  no-ops and exact retries do not. New operations observe the exact grant
+  under the retained role fence, distinguish a true no-op from suppressed
+  DML, require exactly one affected row for a change and verify the requested
+  postcondition before generation flush and publication. PostgreSQL requires
+  READ COMMITTED, complete grant-table visibility and ROW EXCLUSIVE NOWAIT.
+  Failure rolls back the receipt and operation-key witness as well as the
+  grant. Actor identity and exact permission
   definition remain protected through commit;
 - `SeaOrmArtifactPermissionAuthorizer` resolves a role-derived grant only when
   tenant, user, role, exact permission definition, admitted scope, installation
@@ -349,7 +379,12 @@ rewrite links, advance grant revisions or reserve a marker. Authorization and
 dormant-grant checks still run against the locked persisted set; orphan or
 cross-tenant links cannot qualify as a no-op. Metadata-only edits do not
 advance the marker. Incomplete grant inserts/deletes
-reject the transaction. The post-commit callback uses the resulting watermark. The server then clears its local
+reject the transaction. GraphQL role creation requires one inserted role row
+even for an empty grant set. Creation and update read back the exact role
+identity and metadata, and new/replaced or explicitly replayed grant sets are
+checked against the typed persisted relation set before commit. No successful
+DML count alone constitutes proof of the requested effect. Mismatch rolls back
+role, grants and generation together; SQLite regression sources are unrun. The post-commit callback uses the resulting watermark. The server then clears its local
 cache and attempts all-users fan-out; the generation watchdog can reconcile missed
 notifications. This is eventual recovery rather than an outbox or synchronous
 revocation fence; the added regression tests have not yet run. See the
@@ -429,8 +464,10 @@ Single-role seed and grant paths order shared permission vocabulary keys by
 a concurrent winning persisted system role is left unchanged. The RBAC
 generation reservation rejects non-integer SQLite storage and exhausted
 counters, and returns the exact assigned successor. PostgreSQL reservation
-uses nonwaiting table and singleton fences, matching the artifact grant trigger;
-contention requires rollback and fresh admission, not a partial retry. GraphQL
+uses nonwaiting table and singleton fences, matching the artifact grant trigger.
+Explicit reservation also rejects active row-level security after reserving the
+table mode, even when its policy permits the existing singleton. Contention
+requires rollback and fresh admission, not a partial retry. GraphQL
 role create/update/delete now preserve owner statement errors and use the bounded
 rollback-only retry policy with fresh host prepare/lock and deadline checks.
 Existing role IDs remain pinned; post-commit notification stays outside retry.
@@ -564,7 +601,15 @@ existing grants are not rewritten. Do not downgrade by deleting seals.
 Projection and continuity require the durable seal and compare it with the
 actual definitions; an unknown release is not an admitted empty release.
 Projection also verifies the exact scoped definition set before commit.
-Suppressed localization writes reject admission or projection.
+Canonical admission and scoped projection now share the per-release gate
+at READ COMMITTED (SQLite writer reservation), so release metadata replay
+cannot interleave with its canonical projection. Projection verifies the
+seal before creating the scoped identity. PostgreSQL reserves translation
+read/write and scoped installation/definition/translation write relation
+modes NOWAIT and rejects active RLS on these tables. Admission reserves
+its translation write mode before any vocabulary mutation. Suppressed
+localization writes reject admission or projection. Direct SQL metadata
+writers remain outside the canonical release-gate contract.
 Continuity observes the durable watermark and both seals/definitions in one
 snapshot (PostgreSQL repeatable read or SQLite transaction). Equal admitted
 empty sets may approve continuity without carrying any grants. The v2 receipt
@@ -597,12 +642,16 @@ SQLite uses immediate row triggers under its single writer; both artifact and
 static triggers abort the domain statement if the watermark UPDATE affects
 anything other than one row. Source regressions model suppressed updates and
 PostgreSQL watermark table contention; execution is pending.
-The owner assignment no longer performs a second explicit reservation; event,
-receipt, state and watermark roll back together on transaction failure. The
+The owner assignment does not perform a second explicit reservation. It flushes
+only the two artifact generation constraints before the publisher enters the
+Outbox tail, restoring deferred timing afterward. A conflicting generation
+fence fails before publication; event, receipt, state and watermark roll back
+together on transaction failure. Raw SQL still defers increments by default.
+The
 migration invalidates pre-cutover continuity receipts by advancing once and
 requires a valid existing watermark. Drain old writers and deploy the matching
-owner together. Direct static relation writes still do not advance the global
-watermark; exact static reads/revisions remain separate. Arbitrary bulk SQL and
+owner together. Static relation writes now have their own generation coupling
+(000207); exact static reads/revisions remain separate. Arbitrary bulk SQL and
 whole-transaction retry policy remain open. Regression sources are unrun.
 
 ## Process-local request snapshot revocation
@@ -718,7 +767,18 @@ active members. PostgreSQL REPEATABLE READ/SERIALIZABLE transactions whose
 snapshot predates a committed continuity check cannot both authorize removals
 from the old active set; serialization failure requires whole-transaction
 retry. The no-op does not change grant_revision or the role's timestamp.
-SQLite retains its existing writer fence. Persisted role planners and the
+PostgreSQL user-administration and role-definition mutation admission reserve
+the roles table ROW EXCLUSIVE mode with NOWAIT before locking role rows.
+The standalone continuity counter repeats that reservation defensively before
+its no-op UPDATE; an existing ROW SHARE/row lock does not authorize waiting
+on an incompatible table-mode upgrade. Contention returns the typed database
+error (55P03), requiring a whole-transaction rollback. All ordered role-union
+entrypoints (including actor and invite reads) reserve roles ROW SHARE and
+user_roles ACCESS SHARE with NOWAIT before the role query. Mutation entrypoints
+retain the stronger roles ROW EXCLUSIVE reservation. This prevents a late
+relation-lock wait after acquiring earlier user fences; UUID-ordered row
+locking retains its existing semantics. SQLite retains its existing writer
+fence. Persisted role planners and the
 standalone status/removal continuity boundary reserve the existing target
 membership, destination and continuity roles in canonical UUID order before
 reading hierarchy or membership facts. Missing custom destination fails
@@ -796,3 +856,49 @@ lock while holding relation rows. Read-only role/permission parents retain
 unchanged. Cutover requires quiescent relation writers. Source regression
 covers INSERT/UPDATE/DELETE under conflicting SHARE locks, compatible
 read-only parent locks and rollback. PostgreSQL execution pending.
+
+### Localized presentation write integrity
+
+GraphQL built-in role metadata updates delegate to the same transaction-local
+copy insertion, checked-revision CAS and exact readback primitives as the
+presentation store. Omitted fields preserve the exact locale copy, including
+an explicitly absent description; fallback metadata is used only when no copy
+exists. Exact copy replays do not advance the revision. Concurrent copy
+changes, exhausted revisions, suppressed or rewritten DML reject the enclosing
+role transaction. Creation also verifies persisted copy rather than trusting
+an INSERT result. The existing base role metadata contract is unchanged.
+Source regressions are authored, unrun; PostgreSQL contention remains unverified.
+
+Localized role/permission presentation writes are copy-only, tenant/resource/locale-bound operations. Creation relies on the persisted unique identity (duplicate creation returns `AlreadyExists`). Copy CAS checks a positive revision, advances it using checked integer arithmetic, and reads back the exact written copy within the same transaction before returning a committed result. An exact replay does not advance the revision; an exhausted revision rejects changed copy without mutation. Readback mismatches roll back the owner write. SQLite reserves the writer before observing the CAS revision. These checks do not change grant authority or the durable permission invalidation generation. Regression sources are present; runtime verification remains pending.
+
+### Exact explicit generation successor
+
+Explicit owner reservation observes the predecessor under the existing PostgreSQL NOWAIT singleton lock (SQLite reserves the writer before the read). It verifies both the returned and persisted generation equal exactly predecessor + 1 before exposing the marker. A rewritten or suppressed successor is a failed reservation: roll back the entire owner transaction, never publish or retry the reservation alone. Deliberate forward-only recovery and deferred relation-owned generation triggers retain their separate contracts. SQLite and opt-in PostgreSQL regression sources are unrun.
+
+### Exact relation-owned generation successor
+
+Migration `m20261201_000233_verify_relation_generation_successor` replaces the existing static and artifact generation trigger implementations in place, including upgraded databases. PostgreSQL retains the deferred trigger identities, complete visibility and late table/row NOWAIT fences, and compares the locked predecessor, UPDATE RETURNING, and persisted successor. SQLite uses an empty command view with an INSTEAD OF INSERT trigger to carry the expected successor through the update and readback without another counter or persistent staging row. Every actual relation effect must advance exactly one; suppression, corruption, exhaustion or rewritten storage aborts the relation statement (PostgreSQL: deferred flush/commit). Exact no-ops remain unchanged. Deliberate direct forward-only recovery of the watermark remains separate; the view cannot assign an arbitrary generation. This does not constitute a privilege boundary against DDL or a database restore. SQLite and opt-in PostgreSQL regression sources are unrun.
+
+### Late continuity and delegation lock admission
+
+PostgreSQL standalone administrator continuity now reserves `users` and `user_roles` ACCESS SHARE NOWAIT and the exact canonical coordinator row FOR UPDATE NOWAIT before the existing no-op coordinator write. The late exact-role delegation helper reserves roles ROW SHARE and static grant/permission ACCESS SHARE NOWAIT before its FOR UPDATE NOWAIT lookup. This protects both row and table lock boundaries while retaining the ordered role-union admission and continuity write fence. A 55P03 remains a typed owner statement failure requiring whole-transaction rollback; do not retry an individual lock. SQLite and the durable generation contract are unchanged. This is a scoped lock-order improvement, not a global deadlock-freedom proof. PostgreSQL contention regression sources are unrun.
+
+### Bulk repair and bootstrap lock phases
+
+Bulk system-role repair now creates all missing roles (tenant UUID / role slug order), then prepares the union of missing permission keys in tenant/resource/action order, and only then seeds role links. Existing roles and concurrent winners remain untouched. Apply requires a real DatabaseTransaction, reserves PostgreSQL participating table modes NOWAIT and tenant FK parents KEY SHARE NOWAIT; SQLite reserves its writer before discovery. Bootstrap separately reserves exact role read/write and reconciliation table modes NOWAIT and checks late tenant FK parents without waiting. This closes the repair role-birth-after-vocabulary inversion and selected late bootstrap relation waits, not every possible concurrent unique-index wait. Roll back the complete owner transaction on failure. No new schema or global lock namespace; source regression tests are unrun.
+
+### Artifact operation receipt and witness admission
+
+Artifact assignment reserves PostgreSQL actor/role relation modes and exact parent rows with NOWAIT before definition/operation admission. Receipt creation and replay require READ COMMITTED and complete receipt/witness visibility, reserving the witness write mode before lookup. The owner checks the exact persisted operation UUID and command plus permanent witness before grant DML or event publication. A receipt lacking its witness cannot acknowledge a retry; suppressed or contradictory persistence aborts the owner transaction. Retired keys remain non-reusable; exact completed retries remain silent. This is an owner-boundary check, not protection against privileged DDL or a full cross-owner lock-order proof. SQLite regression source authored; tests unrun.
+
+### Catalog preview visibility and translation readback
+
+Artifact continuity preview reserves release vocabulary read modes before the RBAC watermark ACCESS SHARE NOWAIT and rejects active PostgreSQL RLS on the watermark. It retains a single REPEATABLE READ snapshot and does not advance or lock the generation row for write; commit revalidation remains a separate late write fence. Release admission and scoped projection now verify each requested translation's persisted label and description under the owner transaction after its upsert, rejecting a rewritten or missing copy before success. Existing localization replay/merge semantics are unchanged. SQLite rollback and opt-in PostgreSQL relation contention regression sources are unrun. The Modules security epoch is a separate owner authority; this change does not establish a global cross-owner ordering proof.
+
+### Exact static relation revision successors
+
+Migration `m20261201_000241_verify_static_relation_revision_successors` replaces existing membership and grant relation revision writers in place. Each surviving affected user or role must persist exactly predecessor + 1; a transfer advances both distinct owners once, an exact no-op advances neither. Suppressed or rewritten updates abort the relation statement and its generation effects. A deleted cascade parent needs no revision. PostgreSQL retains the parent fences, checks complete visibility, and reserves the revision write mode and exact owner rows with NOWAIT. SQLite uses empty command views to verify the exact successor without persistent staging state. Global invalidation generation and role-identity-only revision logic remain separate and unchanged. Quiesce relation writers for cutover. This is not a DDL/restore boundary or proof of global lock ordering. SQLite and opt-in PostgreSQL regression sources are unrun.
+
+### Exact role identity revision successor
+
+Migration `m20261201_000242_verify_role_identity_revision_successor` binds each actual change of role tenant, slug or system flag to exactly OLD.grant_revision + 1. Identity mutation must not supply a separate revision change; presentation updates and exact identity replays do not advance it. PostgreSQL retains the same-row BEFORE guard, validates the final row and revision in an AFTER trigger, and rejects incomplete RLS visibility. SQLite reuses the 000241 revision-step command view for the checked nested write. Overflow, suppression of the nested update, or detected rewritten revision rolls back the identity change and associated generation effect. Direct monotonic revision-only maintenance remains separate. No extra durable counter, no new lock rank; quiesce role writers at cutover. This is not a DDL/restore boundary or proof of arbitrary custom-trigger ordering. SQLite and opt-in PostgreSQL regression sources are unrun.

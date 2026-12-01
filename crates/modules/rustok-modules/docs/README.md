@@ -1242,7 +1242,11 @@ writing security state. PostgreSQL reserves ROW EXCLUSIVE NOWAIT on the epoch
 relation before the exclusive row lock, and ROW SHARE NOWAIT before the shared
 row lock. This prevents a maintenance SHARE lock from interposing between
 FOR UPDATE and UPDATE and rejects conflicting relation locks while earlier
-slug fences are held. Ordinary epoch row waits remain intentional. Clear-quarantine
+slug fences are held. Both epoch admission modes require READ COMMITTED and
+reject active PostgreSQL RLS after reserving the relation mode. Standalone
+epoch reads and increments also reject active RLS in the same SQL statement;
+SQLite rejects non-integer storage before a read or writer reservation.
+Ordinary epoch row waits remain intentional. Clear-quarantine
 does not advance the epoch. A
 conflicting receipt key without a visible exact receipt fails closed. All
 replays still require the transaction-bound host authority at commit.
@@ -1865,3 +1869,7 @@ roll back the entire owner transaction before retrying. SQLite keeps its
 serialized writer. This does not protect arbitrary explicit tuple locks,
 privileged DDL or other receipt tables. Drain old writers for cutover;
 source contention regressions are authored, not executed.
+
+### Exact durable security epoch advancement
+
+Security epoch advancement now requires a transaction-capable connection: the owner reserves the exclusive singleton fence, observes the predecessor, and validates both UPDATE RETURNING and the persisted exact successor, reason and storage-normalized timestamp before committing its transaction/savepoint. A suppressed or rewritten effect rolls back the attempted advancement; enclosing quarantine/revocation transactions must still roll back on error. SQLite's shared and exclusive fence reserve the writer with a zero-row UPDATE, avoiding row-trigger effects during validation. PostgreSQL retains READ COMMITTED, complete visibility, NOWAIT relation admission and intentionally blocking canonical singleton row serialization. Source regressions cover SQLite and opt-in PostgreSQL; execution remains pending. This does not prove the registry/activation/RBAC/Outbox cross-owner lock hierarchy.

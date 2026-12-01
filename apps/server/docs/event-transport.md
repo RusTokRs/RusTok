@@ -131,7 +131,27 @@ sealed event families reach the configured broker while required local families
 still fail closed. It also lets the single-node outbox target distinguish an
 intentionally empty registry from an uninitialized dispatcher, so root events
 without a matching local handler can be acknowledged without a broadcast receiver.
+The canonical Core dispatcher closes direct delivery admission on stop and
+joins outstanding acknowledged root/sealed delivery guards, not only its
+broadcast dispatch tasks. A closed binding cannot be replaced while these
+guards are held, including cancellation cleanup of spawned root handlers.
+A delivery racing closure retains the original Outbox identity for retry.
+The host's existing bounded forced-abort fallback remains; independent
+publisher cancellation is not guaranteed by dispatcher abort. Source regressions unrun.
 
+
+Broadcast dispatch remains best-effort. The Core dispatcher releases admitted
+broadcast slots through a shared RAII guard, even on predicate/handler panic
+or pre-poll cancellation. A child panic is retained across dispatches and
+propagated through the dispatcher join after admitted peers have drained;
+host shutdown therefore records it as incomplete. This does not promise
+delivery of unread broadcast messages or durable replay. Regressions unrun.
+
+Acknowledged root/sealed callback panics return delivery errors rather than
+unwinding the relay pass. No inline panic retry is added; the original row
+follows existing durable retry/DLQ rules. Concurrent root delivery waits
+for admitted peers before returning failure. Sealed preflight refuses a
+panicking predicate even after an earlier match. Source regressions unrun.
 
 ## Event forwarder reliability
 
@@ -149,6 +169,28 @@ Tokio's broadcast ring to overwrite an event that the publisher was told it
 accepted. When enabled, the configured queue depth is capped at the ring
 capacity. Permits are released after persistence, for explicitly reported
 lagged messages, and when queued messages are discarded during task teardown.
+Core serializes owner-checked slot release with primary/fallback ownership
+changes; a stale consumer cannot decrement depth after the successor claims
+ownership. Batched lag release uses one saturating atomic update. This is
+release-authority fencing, not a replay or per-envelope handoff protocol.
+The outbound bus additionally requires a primary subscription from construction.
+The listener bus remains separate and best-effort broadcast semantics are unchanged.
+Primary subscription and send admission share a synchronous gate; observers alone
+cannot accept a publication. The forwarder closes that gate before checking its
+shutdown tail, and teardown records unread loss and releases exactly that tail.
+Replacement is refused until the previous claim and its in-flight slot guards
+are gone. A new receiver begins at a clean subscription boundary rather than
+inheriting historical reservations. Source regressions unrun.
+A defensive lag observation records monotonic runtime shutdown failure evidence
+before releasing permits. Successfully persisting the remaining tail does not
+erase the lost prefix. Unexpected supervisor unwinds outside the per-envelope
+transport retry boundary likewise record possible loss, as does replacing a
+terminated forwarder. The same receiver is retained through restart and a final
+drain is attempted; a second unwind during that drain reaches the host joiner.
+Transport errors and panics inside the per-envelope retry boundary continue
+retrying the original identity and do not by themselves mark a loss.
+Repeated runtime drains preserve the recorded failure even after the queue
+is empty. Source regressions cover live and shutdown lag paths; unrun.
 
 The receiver is subscribed before `event_bus_from_context` returns the bus to
 publishers, avoiding a first-publish startup race. Graceful shutdown is

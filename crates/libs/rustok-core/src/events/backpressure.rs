@@ -3,7 +3,7 @@
 //! This module provides mechanisms to prevent Out-Of-Memory (OOM) errors
 //! from event bursts by implementing queue depth monitoring and backpressure.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use thiserror::Error;
 
@@ -132,23 +132,15 @@ pub struct BackpressureController {
     events_rejected: Arc<AtomicU64>,
     warning_count: Arc<AtomicU64>,
     critical_count: Arc<AtomicU64>,
-    ownership_state: Arc<AtomicU64>,
-    next_ownership_id: Arc<AtomicU64>,
+    ownership_state: Arc<Mutex<Option<Arc<OwnershipKind>>>>,
 }
 
-/// Ownership state encoding: `(level << 32) | unique owner id`. The unique id
-/// prevents an ABA relapse where a preempted guard becomes "current" again
-/// after the preempting owner drops and a new owner of the same level claims.
-const OWNERSHIP_FREE: u64 = 0;
-const OWNERSHIP_FALLBACK: u64 = 1;
-const OWNERSHIP_PRIMARY: u64 = 2;
-
-fn encode_ownership(level: u64, owner_id: u64) -> u64 {
-    (level << 32) | owner_id
-}
-
-fn ownership_level(state: u64) -> u64 {
-    state >> 32
+/// Each claim gets a distinct Arc allocation, not a wrapping packed ID.
+/// A stale guard keeps its token alive, preventing pointer-identity ABA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OwnershipKind {
+    Fallback,
+    Primary,
 }
 
 /// Exclusive right to release slots acquired by publishers on one bus.
@@ -167,51 +159,54 @@ fn ownership_level(state: u64) -> u64 {
 /// Dropping the guard frees the claim so a restarted consumer can take over.
 pub struct BackpressureOwnership {
     controller: BackpressureController,
-    state: Arc<AtomicU64>,
-    encoded: u64,
+    token: Arc<OwnershipKind>,
 }
 
 impl BackpressureOwnership {
     /// Whether this guard still holds the claim (a primary claim preempts a
     /// fallback guard, which must then stop releasing).
     pub fn is_current(&self) -> bool {
-        self.state.load(Ordering::Acquire) == self.encoded
+        let current = self.controller.lock_ownership();
+        current.as_ref().is_some_and(|token| Arc::ptr_eq(token, &self.token))
     }
 
     /// Releases one slot if this guard still owns the bus.
     pub fn release(&self) {
-        if self.is_current() {
-            self.controller.release();
-        }
+        self.release_slots(1);
     }
 
     /// Releases `count` slots if this guard still owns the bus.
     pub fn release_slots(&self, count: usize) {
-        if self.is_current() {
-            for _ in 0..count {
-                self.controller.release();
-            }
+        if count == 0 {
+            return;
         }
+        let released = {
+            let current = self.controller.lock_ownership();
+            if !current.as_ref().is_some_and(|token| Arc::ptr_eq(token, &self.token)) {
+                return;
+            }
+            // Keep the ownership fence through the depth CAS. A primary
+            // claim cannot linearize between the identity check and release.
+            self.controller.release_count(count)
+        };
+        // Do not call tracing subscribers while holding the ownership mutex.
+        BackpressureController::report_short_release(count, released);
     }
 }
 
 impl Drop for BackpressureOwnership {
     fn drop(&mut self) {
-        // Free the claim only if it is still ours; a preempting primary owner
-        // must not lose its claim when the stale fallback guard drops.
-        let _released_or_preempted = self.state.compare_exchange(
-            self.encoded,
-            OWNERSHIP_FREE,
-            Ordering::AcqRel,
-            Ordering::Relaxed,
-        );
+        let mut current = self.controller.lock_ownership();
+        if current.as_ref().is_some_and(|token| Arc::ptr_eq(token, &self.token)) {
+            *current = None;
+        }
     }
 }
 
 impl std::fmt::Debug for BackpressureOwnership {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BackpressureOwnership")
-            .field("level", &ownership_level(self.encoded))
+            .field("kind", &self.token)
             .field("is_current", &self.is_current())
             .finish()
     }
@@ -255,59 +250,40 @@ impl BackpressureController {
             events_rejected: Arc::new(AtomicU64::new(0)),
             warning_count: Arc::new(AtomicU64::new(0)),
             critical_count: Arc::new(AtomicU64::new(0)),
-            ownership_state: Arc::new(AtomicU64::new(OWNERSHIP_FREE)),
-            next_ownership_id: Arc::new(AtomicU64::new(1)),
+            ownership_state: Arc::new(Mutex::new(None)),
         }
     }
 
-    fn next_ownership(&self, level: u64) -> BackpressureOwnership {
-        let owner_id = self.next_ownership_id.fetch_add(1, Ordering::Relaxed);
-        BackpressureOwnership {
-            controller: self.clone(),
-            state: Arc::clone(&self.ownership_state),
-            encoded: encode_ownership(level, owner_id),
+    fn lock_ownership(&self) -> std::sync::MutexGuard<'_, Option<Arc<OwnershipKind>>> {
+        self.ownership_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn claim(&self, kind: OwnershipKind) -> Option<BackpressureOwnership> {
+        let mut current = self.lock_ownership();
+        match (kind, current.as_deref()) {
+            (_, None) | (OwnershipKind::Primary, Some(OwnershipKind::Fallback)) => {}
+            _ => return None,
         }
+        let token = Arc::new(kind);
+        *current = Some(Arc::clone(&token));
+        Some(BackpressureOwnership {
+            controller: self.clone(),
+            token,
+        })
     }
 
     /// Claims fallback release ownership: succeeds only while no other owner
-    /// (fallback or primary) holds the bus. Intended for in-memory consumers
-    /// that are the sole drain of a bus without a durable gate.
+    /// (fallback or primary) holds the bus.
     pub fn claim_ownership(&self) -> Option<BackpressureOwnership> {
-        let ownership = self.next_ownership(OWNERSHIP_FALLBACK);
-        self.ownership_state
-            .compare_exchange(
-                OWNERSHIP_FREE,
-                ownership.encoded,
-                Ordering::AcqRel,
-                Ordering::Relaxed,
-            )
-            .ok()
-            .map(|_| ownership)
+        self.claim(OwnershipKind::Fallback)
     }
 
-    /// Claims primary release ownership, preempting a fallback owner. The
-    /// durable gate of a bus uses this so release ownership does not depend on
-    /// consumer startup order. Fails only when another primary owner exists.
+    /// Claims primary release ownership, preempting a fallback owner.
+    /// Fails only when another primary owner exists.
     pub fn claim_primary_ownership(&self) -> Option<BackpressureOwnership> {
-        let ownership = self.next_ownership(OWNERSHIP_PRIMARY);
-        loop {
-            let current = self.ownership_state.load(Ordering::Acquire);
-            if ownership_level(current) == OWNERSHIP_PRIMARY {
-                return None;
-            }
-            if self
-                .ownership_state
-                .compare_exchange(
-                    current,
-                    ownership.encoded,
-                    Ordering::AcqRel,
-                    Ordering::Relaxed,
-                )
-                .is_ok()
-            {
-                return Some(ownership);
-            }
-        }
+        self.claim(OwnershipKind::Primary)
     }
 
     /// Attempts to acquire permission to enqueue an event
@@ -356,25 +332,41 @@ impl BackpressureController {
         }
     }
 
-    /// Releases one slot in the queue (called when event is processed)
+    /// Releases one slot in the queue (called when event is processed).
+    /// Also used by publishers to undo their own failed send reservation.
     pub fn release(&self) {
+        let released = self.release_count(1);
+        Self::report_short_release(1, released);
+    }
+
+    /// One saturating CAS for a batch, rather than one decrement per skipped
+    /// envelope. Concurrent publishers still use the same atomic depth.
+    fn release_count(&self, count: usize) -> usize {
         let mut current = self.current_depth.load(Ordering::Relaxed);
-
         loop {
-            if current == 0 {
-                tracing::warn!("BackpressureController: release() called with depth already at 0");
-                return;
+            let released = current.min(count);
+            if released == 0 {
+                return 0;
             }
-
             match self.current_depth.compare_exchange_weak(
                 current,
-                current - 1,
-                Ordering::Relaxed,
+                current - released,
+                Ordering::AcqRel,
                 Ordering::Relaxed,
             ) {
-                Ok(_) => return,
+                Ok(_) => return released,
                 Err(actual) => current = actual,
             }
+        }
+    }
+
+    fn report_short_release(requested: usize, released: usize) {
+        if released < requested {
+            tracing::warn!(
+                requested,
+                released,
+                "BackpressureController: release exceeded reserved queue depth"
+            );
         }
     }
 
@@ -508,6 +500,59 @@ mod tests {
             "a stale guard must not release the successor's slots (ABA)"
         );
         successor.release();
+        assert_eq!(controller.current_depth(), 0);
+    }
+
+    #[test]
+    fn primary_handoff_serializes_with_fallback_batch_release() {
+        use std::sync::Barrier;
+        use std::thread;
+
+        const COUNT: usize = 4096;
+        for _ in 0..32 {
+            let controller = BackpressureController::new(
+                BackpressureConfig::new(COUNT, 0.5, 1.0),
+            );
+            let fallback = controller.claim_ownership().unwrap();
+            for _ in 0..COUNT {
+                controller.try_acquire().unwrap();
+            }
+            let start = Arc::new(Barrier::new(2));
+            let worker_start = Arc::clone(&start);
+            let worker = thread::spawn(move || {
+                worker_start.wait();
+                fallback.release_slots(COUNT);
+            });
+            start.wait();
+            let primary = controller.claim_primary_ownership().unwrap();
+            let depth_at_handoff = controller.current_depth();
+            worker.join().unwrap();
+
+            assert!(
+                depth_at_handoff == 0 || depth_at_handoff == COUNT,
+                "handoff cannot split a batch release"
+            );
+            assert_eq!(
+                controller.current_depth(), depth_at_handoff,
+                "stale fallback cannot decrement after primary claim returns"
+            );
+            primary.release_slots(depth_at_handoff);
+            assert_eq!(controller.current_depth(), 0);
+        }
+    }
+
+    #[test]
+    fn batch_release_saturates_without_consuming_future_reservations() {
+        let controller = BackpressureController::new(BackpressureConfig::new(4, 0.5, 1.0));
+        let owner = controller.claim_primary_ownership().unwrap();
+        controller.try_acquire().unwrap();
+        controller.try_acquire().unwrap();
+        owner.release_slots(usize::MAX);
+        assert_eq!(controller.current_depth(), 0);
+        controller.try_acquire().unwrap();
+        owner.release_slots(0);
+        assert_eq!(controller.current_depth(), 1);
+        owner.release();
         assert_eq!(controller.current_depth(), 0);
     }
 

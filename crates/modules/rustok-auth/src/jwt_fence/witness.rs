@@ -436,7 +436,7 @@ impl Witness {
         statement: Statement,
         expected_revision: i64,
         returning: bool,
-        time_sensitive: bool,
+        before: Option<ClockSample>,
     ) -> Result<(u64, Option<QueryResult>)> {
         self.healthy()?;
         let binding = Self::binding(fence)?;
@@ -454,8 +454,7 @@ impl Witness {
         if stored.revision != expected_revision {
             return Ok((0, None));
         }
-        let clock_floor_ms = if time_sensitive {
-            let before = ClockSample::now();
+        let clock_floor_ms = if let Some(before) = before {
             self.sample_locked_clock(fence, &authority, &checkpoint, before)
                 .await?
                 .now_ms
@@ -479,7 +478,10 @@ impl Witness {
             )
         };
         if affected == 0 {
-            if time_sensitive {
+            if let Some(before) = before {
+                if !fence.clock.validate_db(before, ClockSample::now(), clock_floor_ms) {
+                    return Err(unavailable());
+                }
                 self.commit_clock_observation(
                     authority,
                     witness,
@@ -522,6 +524,14 @@ impl Witness {
         self.write_checkpoint(&witness, binding, stored.revision, &next)
             .await?;
         self.healthy()?;
+        // Recheck the original observation budget before the first durable
+        // commit. A scheduler-delayed operation must not start a commit
+        // solely because its earlier clock sample was valid.
+        if let Some(before) = before {
+            if !fence.clock.validate_db(before, ClockSample::now(), clock_floor_ms) {
+                return Err(unavailable());
+            }
+        }
         // Witness ahead is a recoverable fenced state. Authority ahead must
         // never be produced by this protocol. No local grant before both commits.
         let outcome = CommitOutcomeGuard::new(self);
@@ -687,8 +697,12 @@ mod tests {
         JwtGenerationFence,
     ) {
         let source = database().await;
-        let authority = Database::connect("sqlite::memory:").await.unwrap();
-        let witness_db = Database::connect("sqlite::memory:").await.unwrap();
+        let mut options = sea_orm::ConnectOptions::new("sqlite::memory:".to_string());
+        options
+            .max_connections(1)
+            .acquire_timeout(std::time::Duration::from_secs(10));
+        let authority = Database::connect(options.clone()).await.unwrap();
+        let witness_db = Database::connect(options).await.unwrap();
         let id = Uuid::new_v4();
         import_bound(&source, authority.clone(), id, ROOT)
             .await
@@ -875,6 +889,38 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn checked_cas_bounds_both_pool_waits_without_fencing_or_mutating() {
+        use std::time::Duration;
+
+        let (authority, witness_db, _, fence) = deployment().await;
+        let before = fence.load().await.unwrap();
+        let witness = fence.witness.as_ref().unwrap();
+        for db in [&authority, &witness_db] {
+            let held = db.begin().await.unwrap();
+            let statement = fence
+                .statement(
+                    DbBackend::Sqlite,
+                    "UPDATE auth_jwt_generation_fence SET drain_until_ms = ?1 WHERE id = 1",
+                    vec![42_i64.into()],
+                )
+                .unwrap();
+            let result = tokio::time::timeout(
+                Duration::from_secs(5),
+                fence.execute_checked(statement, before.revision),
+            )
+            .await
+            .expect("checked CAS must not wait for the pool acquisition timeout");
+            assert!(result.is_err());
+            assert!(!fence.clock.faulted());
+            assert!(!witness.faulted());
+            held.rollback().await.unwrap();
+            let current = fence.load().await.unwrap();
+            assert_eq!(current.revision, before.revision);
+            assert_eq!(current.drain_until_ms, before.drain_until_ms);
+        }
     }
 
     #[tokio::test]

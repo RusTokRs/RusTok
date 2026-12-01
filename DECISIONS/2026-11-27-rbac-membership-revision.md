@@ -74,3 +74,7 @@ cannot then wait on a conflicting table lock upgrade after acquiring a
 child row. Contention remains 55P03; retry the complete owner transaction.
 Existing row order, triggers, deferred generation and SQLite are unchanged.
 Quiesce relation writers for cutover. PostgreSQL source regression unrun.
+
+### Exact static relation revision successors
+
+Migration `m20261201_000241_verify_static_relation_revision_successors` replaces existing membership and grant relation revision writers in place. Each surviving affected user or role must persist exactly predecessor + 1; a transfer advances both distinct owners once, an exact no-op advances neither. Suppressed or rewritten updates abort the relation statement and its generation effects. A deleted cascade parent needs no revision. PostgreSQL retains the parent fences, checks complete visibility, and reserves the revision write mode and exact owner rows with NOWAIT. SQLite uses empty command views to verify the exact successor without persistent staging state. Global invalidation generation and role-identity-only revision logic remain separate and unchanged. Quiesce relation writers for cutover. This is not a DDL/restore boundary or proof of global lock ordering. SQLite and opt-in PostgreSQL regression sources are unrun.

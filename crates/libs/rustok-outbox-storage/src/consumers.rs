@@ -1,16 +1,35 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sea_orm::{
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
     EntityTrait, QueryFilter, QuerySelect, QueryTrait, TransactionTrait,
-    sea_query::{LockBehavior, LockType, OnConflict},
+    sea_query::{Expr, LockBehavior, LockType, OnConflict},
 };
 use uuid::Uuid;
 
 use rustok_core::{Error, Result};
 
 use crate::entity as sys_event;
+
+/// Correlated ACK time predicate for queries over sys_events and the receipt
+/// table under its canonical name. Bind the already validated SQL time.
+pub fn receipt_time_predicate(
+    backend: DatabaseBackend,
+    now: chrono::DateTime<chrono::Utc>,
+) -> (&'static str, sea_orm::Value) {
+    if backend == DatabaseBackend::Sqlite {
+        (
+            "julianday(sys_event_consumer_receipts.acknowledged_at) >= julianday(sys_events.created_at) AND CAST(ROUND((julianday(sys_event_consumer_receipts.acknowledged_at) - 2440587.5) * 86400000) AS INTEGER) <= ?",
+            now.timestamp_millis().into(),
+        )
+    } else {
+        (
+            "sys_event_consumer_receipts.acknowledged_at >= sys_events.created_at AND sys_event_consumer_receipts.acknowledged_at <= $1",
+            now.into(),
+        )
+    }
+}
 
 mod subscription {
     use chrono::{DateTime, Utc};
@@ -95,11 +114,18 @@ impl OutboxConsumer {
         }
 
         let txn = self.begin_registry_write().await?;
+        let mut expected = Self::registry_snapshot(&txn, consumer_key).await?;
         for event_type in normalized {
-            let lookup =
-                || subscription::Entity::find_by_id((event_type.clone(), consumer_key.to_string()));
-            if lookup().one(&txn).await?.is_some() {
+            if expected.contains_key(&event_type) {
                 continue;
+            }
+            // A new subscription needs the clock under the registry fence.
+            // Never wait behind temporal DDL while holding that fence.
+            if txn.get_database_backend() == DatabaseBackend::Postgres {
+                txn.execute_unprepared(
+                    "LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT",
+                )
+                .await?;
             }
             let created_at = crate::database_now(&txn).await?;
             let affected = subscription::Entity::insert(subscription::ActiveModel {
@@ -117,15 +143,35 @@ impl OutboxConsumer {
             )
             .exec_without_returning(&txn)
             .await?;
-            let saved = lookup().one(&txn).await?;
-            if affected != 1 || !saved.is_some_and(|row| row.created_at == created_at) {
+            if affected != 1 {
                 return Err(Error::Validation(
                     "outbox consumer registration admission mismatch".into(),
                 ));
             }
+            expected.insert(event_type, created_at);
+        }
+        if Self::registry_snapshot(&txn, consumer_key).await? != expected {
+            return Err(Error::Validation(
+                "outbox consumer registration readback mismatch".into(),
+            ));
         }
         txn.commit().await?;
         Ok(())
+    }
+
+    // Compare the entire consumer-local subscription set, including prior
+    // registrations, so a later insert cannot silently rewrite an earlier one.
+    async fn registry_snapshot(
+        txn: &DatabaseTransaction,
+        consumer_key: &str,
+    ) -> Result<BTreeMap<String, chrono::DateTime<chrono::Utc>>> {
+        Ok(subscription::Entity::find()
+            .filter(subscription::Column::ConsumerKey.eq(consumer_key))
+            .all(txn)
+            .await?
+            .into_iter()
+            .map(|row| (row.event_type, row.created_at))
+            .collect())
     }
 
     // Serialize registry mutations, including inserts of absent keys.
@@ -188,19 +234,24 @@ impl OutboxConsumer {
             // an event writer may need to acknowledge in its owner transaction.
             txn.execute_unprepared("LOCK TABLE sys_events IN SHARE MODE NOWAIT")
                 .await?;
+            txn.execute_unprepared("LOCK TABLE sys_event_consumer_receipts, outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
         }
+        let now = crate::database_now(&txn).await?;
         let subscriptions = subscription::Entity::find()
             .filter(subscription::Column::ConsumerKey.eq(consumer_key))
             .all(&txn)
             .await?;
 
         let expected = subscriptions.len() as u64;
+        let (time_sql, time_value) = receipt_time_predicate(txn.get_database_backend(), now);
         for subscription in subscriptions {
             let acknowledgements = receipt::Entity::find()
                 .select_only()
                 .column(receipt::Column::OutboxEventId)
                 .filter(receipt::Column::ConsumerKey.eq(consumer_key))
                 .filter(receipt::Column::EventType.eq(subscription.event_type.as_str()))
+                .filter(Expr::cust_with_values(time_sql, [time_value.clone()]))
                 .into_query();
             let pending = sys_event::Entity::find()
                 .filter(sys_event::Column::EventType.eq(subscription.event_type))
@@ -224,6 +275,11 @@ impl OutboxConsumer {
         if removed.rows_affected != expected {
             return Err(Error::Validation(
                 "outbox consumer retirement affected unexpected rows".into(),
+            ));
+        }
+        if !Self::registry_snapshot(&txn, consumer_key).await?.is_empty() {
+            return Err(Error::Validation(
+                "outbox consumer retirement readback mismatch".into(),
             ));
         }
         txn.commit().await?;
@@ -372,6 +428,12 @@ impl OutboxConsumer {
                 .filter(receipt::Column::OutboxEventId.eq(outbox_event_id))
                 .filter(receipt::Column::ConsumerKey.eq(consumer_key))
         };
+        // Both fresh admission and replay need the same SQL-time authority.
+        if backend == DatabaseBackend::Postgres {
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
+        }
+        let acknowledged_at = crate::database_now(txn).await?;
         // Source row/writer ownership serializes this read and the insert.
         if let Some(existing) = lookup().one(txn).await? {
             if existing.event_type != event_type {
@@ -379,13 +441,22 @@ impl OutboxConsumer {
                     "outbox consumer acknowledgement conflicts with its prior event type".into(),
                 ));
             }
+            // A previous receipt may predate re-registration, but it
+            // cannot predate its source or attest a future effect.
+            if existing.acknowledged_at < event.created_at
+                || existing.acknowledged_at > acknowledged_at
+            {
+                return Err(sea_orm::DbErr::Custom(
+                    "outbox consumer acknowledgement timestamp is outside source lifetime".into(),
+                ));
+            }
             return Ok(false);
         }
-        if backend == DatabaseBackend::Postgres {
-            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
-                .await?;
+        if acknowledged_at < event.created_at {
+            return Err(sea_orm::DbErr::Custom(
+                "outbox consumer acknowledgement precedes source creation".into(),
+            ));
         }
-        let acknowledged_at = crate::database_now(txn).await?;
         let affected = receipt::Entity::insert(receipt::ActiveModel {
             outbox_event_id: Set(outbox_event_id),
             consumer_key: Set(consumer_key.to_string()),
@@ -519,6 +590,62 @@ mod tests {
             .try_get::<i64>("", "count")
             .expect("count");
         assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn effect_replay_rejects_receipts_outside_source_lifetime() {
+        let db = test_db().await;
+        let consumer = OutboxConsumer::new(db.clone());
+        let tenant_id = Uuid::new_v4();
+        let event =
+            EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        OutboxTransport::new(db.clone()).publish(event.clone()).await.unwrap();
+        // Simulate legacy history with the additive guard removed.
+        crate::migration::drop_outbox_ack_time_integrity(&SchemaManager::new(&db))
+            .await.unwrap();
+        for (key, timestamp) in [
+            ("consumer.past", "2000-01-01T00:00:00+00:00"),
+            ("consumer.future", "2099-01-01T00:00:00+00:00"),
+        ] {
+            consumer.register_required_event_types(key, &[event.event_type.clone()])
+                .await.unwrap();
+            // The legacy SQL guard validates identity, not acknowledgement time.
+            db.execute_unprepared(&format!(
+                "INSERT INTO sys_event_consumer_receipts
+                 (outbox_event_id, consumer_key, event_type, acknowledged_at)
+                 SELECT id, '{key}', event_type, '{timestamp}' FROM sys_events",
+            )).await.unwrap();
+            let txn = db.begin().await.unwrap();
+            let error = OutboxConsumer::reserve_effect_in_transaction(
+                &txn, key, event.id, &event.event_type,
+            ).await.expect_err("invalid existing receipt must not admit or confirm an effect");
+            assert!(error.to_string().contains("outside source lifetime"));
+            txn.rollback().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn sql_ack_time_guard_rejects_invalid_inserts_and_legacy_history() {
+        let db = test_db().await;
+        let consumer = OutboxConsumer::new(db.clone());
+        let tenant_id = Uuid::new_v4();
+        let event =
+            EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        OutboxTransport::new(db.clone()).publish(event.clone()).await.unwrap();
+        let key = "consumer.sql-time";
+        consumer.register_required_event_types(key, &[event.event_type.clone()]).await.unwrap();
+        let insert = |timestamp: &str| format!(
+            "INSERT INTO sys_event_consumer_receipts
+             (outbox_event_id, consumer_key, event_type, acknowledged_at)
+             SELECT id, '{key}', event_type, '{timestamp}' FROM sys_events"
+        );
+        for timestamp in ["2000-01-01T00:00:00+00:00", "2099-01-01T00:00:00+00:00", "invalid"] {
+            assert!(db.execute_unprepared(&insert(timestamp)).await.is_err());
+        }
+        let manager = SchemaManager::new(&db);
+        crate::migration::drop_outbox_ack_time_integrity(&manager).await.unwrap();
+        db.execute_unprepared(&insert("2000-01-01T00:00:00+00:00")).await.unwrap();
+        assert!(crate::migration::create_outbox_ack_time_integrity(&manager).await.is_err());
     }
 
     #[tokio::test]
@@ -874,6 +1001,39 @@ mod tests {
             after, before,
             "SQLite REPLACE cannot rewrite registration history"
         );
+    }
+
+    #[tokio::test]
+    async fn registry_mutations_reject_cross_row_trigger_rewrites() {
+        let db = test_db().await;
+        let consumer = OutboxConsumer::new(db.clone());
+        let key = "consumer.registry-witness";
+        let types = ["tenant.created".to_string(), "tenant.updated".to_string()];
+        db.execute_unprepared(
+            "CREATE TRIGGER remove_earlier_subscription AFTER INSERT ON sys_event_consumers
+             WHEN NEW.event_type = 'tenant.updated'
+             BEGIN DELETE FROM sys_event_consumers
+             WHERE consumer_key = NEW.consumer_key AND event_type = 'tenant.created'; END",
+        ).await.unwrap();
+        assert!(consumer.register_required_event_types(key, &types).await.is_err());
+        let txn = db.begin().await.unwrap();
+        assert!(OutboxConsumer::registry_snapshot(&txn, key).await.unwrap().is_empty());
+        txn.rollback().await.unwrap();
+        db.execute_unprepared("DROP TRIGGER remove_earlier_subscription").await.unwrap();
+        consumer.register_required_event_types(key, &types).await.unwrap();
+
+        db.execute_unprepared(
+            "CREATE TRIGGER restore_subscription AFTER DELETE ON sys_event_consumers
+             WHEN OLD.event_type = 'tenant.updated'
+             BEGIN INSERT INTO sys_event_consumers (event_type, consumer_key, created_at)
+             VALUES (OLD.event_type, OLD.consumer_key, OLD.created_at); END",
+        ).await.unwrap();
+        assert!(consumer.retire_if_drained(key).await.is_err());
+        let txn = db.begin().await.unwrap();
+        assert_eq!(OutboxConsumer::registry_snapshot(&txn, key).await.unwrap().len(), 2);
+        txn.rollback().await.unwrap();
+        db.execute_unprepared("DROP TRIGGER restore_subscription").await.unwrap();
+        consumer.retire_if_drained(key).await.unwrap();
     }
 
     #[tokio::test]

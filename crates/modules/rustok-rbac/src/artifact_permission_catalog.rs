@@ -90,6 +90,7 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
         }
         .map_err(storage_error)?;
         lock_release_admission(&transaction, &request.release_digest).await?;
+        reserve_release_translation_write_mode(&transaction).await?;
 
         let existing = load_release_admission(&transaction, &request.release_digest).await?;
         let definitions =
@@ -180,7 +181,7 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
                         vec![
                             rustok_core::generate_id().into(),
                             persisted_id.into(),
-                            normalized_locale.into(),
+                            normalized_locale.clone().into(),
                             localization.label.clone().into(),
                             localization.description.clone().into(),
                         ],
@@ -190,6 +191,10 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
                 if written.rows_affected() != 1 {
                     return Err(admission_conflict());
                 }
+                verify_translation_copy(
+                    &transaction, TranslationKind::Release, persisted_id,
+                    &normalized_locale, &localization.label, &localization.description,
+                ).await?;
             }
         }
 
@@ -237,8 +242,22 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
         validate_projection_request(&request)?;
         let scope_key = scope_key(&request.scope);
         let backend = self.db.get_database_backend();
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = match backend {
+            DbBackend::Postgres => self.db
+                .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                .await,
+            DbBackend::Sqlite => self.db.begin().await,
+            _ => return Err(unsupported_backend(backend)),
+        }.map_err(storage_error)?;
 
+        reserve_scoped_projection(&transaction, &request.release_digest).await?;
+        let (module, keys) = require_sealed_release(&transaction, &request.release_digest).await?;
+        if module != request.module_slug {
+            return Err(admission_conflict());
+        }
+
+        // Do not create a scoped identity until its exact complete release
+        // vocabulary has been admitted under the common release gate.
         ensure_installation_identity(
             &transaction,
             backend,
@@ -248,11 +267,6 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
             &request.release_digest,
         )
         .await?;
-
-        let (module, keys) = require_sealed_release(&transaction, &request.release_digest).await?;
-        if module != request.module_slug {
-            return Err(admission_conflict());
-        }
 
         // Query admitted release definitions
         let release_definitions = transaction
@@ -355,9 +369,9 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
                         vec![
                             rustok_core::generate_id().into(),
                             persisted_scoped_id.into(),
-                            locale.into(),
-                            label.into(),
-                            description.into(),
+                            locale.clone().into(),
+                            label.clone().into(),
+                            description.clone().into(),
                         ],
                     ))
                     .await
@@ -365,6 +379,10 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
                 if written.rows_affected() != 1 {
                     return Err(admission_conflict());
                 }
+                verify_translation_copy(
+                    &transaction, TranslationKind::Scoped, persisted_scoped_id,
+                    &locale, &label, &description,
+                ).await?;
             }
         }
 
@@ -398,6 +416,11 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
             }
         }
         .map_err(storage_error)?;
+        // Match the commit tail's relation-lock order: vocabulary before
+        // the global watermark. Preview still uses one repeatable snapshot,
+        // never a write fence or an authorization grant.
+        ensure_release_visibility(&transaction).await?;
+        reserve_preview_generation_visibility(&transaction).await?;
         let current_epoch = read_permission_invalidation_generation(&transaction)
             .await
             .map_err(storage_error)?;
@@ -562,6 +585,56 @@ async fn lock_release_admission(
     Ok(())
 }
 
+/// The same release gate orders canonical localization writes and scoped
+/// projections. Reserve eventual relation modes before any scoped identity
+/// or definition is written; a late DDL lock must not introduce a wait.
+async fn reserve_scoped_projection(
+    transaction: &DatabaseTransaction,
+    release_digest: &str,
+) -> Result<(), PortError> {
+    lock_release_admission(transaction, release_digest).await?;
+    if transaction.get_database_backend() == DbBackend::Postgres {
+        transaction.execute_unprepared(
+            "LOCK TABLE rbac_artifact_release_permission_translations IN ACCESS SHARE MODE NOWAIT"
+        ).await.map_err(storage_error)?;
+        transaction.execute_unprepared(
+            "LOCK TABLE rbac_artifact_permission_installations, rbac_artifact_permission_definitions, rbac_artifact_permission_translations IN ROW EXCLUSIVE MODE NOWAIT"
+        ).await.map_err(storage_error)?;
+        let row = transaction.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT row_security_active('rbac_artifact_release_permission_translations'::regclass) OR row_security_active('rbac_artifact_permission_installations'::regclass) OR row_security_active('rbac_artifact_permission_definitions'::regclass) OR row_security_active('rbac_artifact_permission_translations'::regclass) AS restricted",
+        )).await.map_err(storage_error)?.ok_or_else(admission_conflict)?;
+        if row.try_get::<bool>("", "restricted").map_err(storage_error)? {
+            return Err(PortError::unavailable(
+                "rbac.artifact_permission_catalog",
+                "scoped artifact permission projection visibility is incomplete",
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn reserve_release_translation_write_mode(
+    transaction: &DatabaseTransaction,
+) -> Result<(), PortError> {
+    if transaction.get_database_backend() == DbBackend::Postgres {
+        transaction.execute_unprepared(
+            "LOCK TABLE rbac_artifact_release_permission_translations IN ROW EXCLUSIVE MODE NOWAIT"
+        ).await.map_err(storage_error)?;
+        let row = transaction.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT row_security_active('rbac_artifact_release_permission_translations'::regclass) AS restricted",
+        )).await.map_err(storage_error)?.ok_or_else(admission_conflict)?;
+        if row.try_get::<bool>("", "restricted").map_err(storage_error)? {
+            return Err(PortError::unavailable(
+                "rbac.artifact_permission_catalog",
+                "release permission translation visibility is incomplete",
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn ensure_release_visibility(transaction: &DatabaseTransaction) -> Result<(), PortError> {
     if transaction.get_database_backend() == DbBackend::Postgres {
         transaction.execute_unprepared(
@@ -580,6 +653,69 @@ async fn ensure_release_visibility(transaction: &DatabaseTransaction) -> Result<
                 "release permission admission visibility is incomplete",
             ));
         }
+    }
+    Ok(())
+}
+
+async fn reserve_preview_generation_visibility(
+    transaction: &DatabaseTransaction,
+) -> Result<(), PortError> {
+    if transaction.get_database_backend() == DbBackend::Postgres {
+        transaction.execute_unprepared(
+            "LOCK TABLE rbac_invalidation_state IN ACCESS SHARE MODE NOWAIT",
+        ).await.map_err(storage_error)?;
+        let row = transaction.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT NOT row_security_active('rbac_invalidation_state'::regclass) AS complete",
+        )).await.map_err(storage_error)?.ok_or_else(admission_conflict)?;
+        if !row.try_get::<bool>("", "complete").map_err(storage_error)? {
+            return Err(PortError::unavailable(
+                "rbac.artifact_permission_catalog",
+                "continuity preview requires complete RBAC generation visibility",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum TranslationKind {
+    Release,
+    Scoped,
+}
+
+// The upsert owns the affected translation row until commit. Check the
+// actual copy, not just its row count (AFTER triggers may rewrite storage).
+async fn verify_translation_copy(
+    transaction: &DatabaseTransaction,
+    kind: TranslationKind,
+    definition_id: Uuid,
+    locale: &str,
+    label: &str,
+    description: &str,
+) -> Result<(), PortError> {
+    let backend = transaction.get_database_backend();
+    let sql = match (backend, kind) {
+        (DbBackend::Postgres, TranslationKind::Release) =>
+            "SELECT label, description FROM rbac_artifact_release_permission_translations WHERE release_permission_id = $1 AND locale = $2",
+        (DbBackend::Sqlite, TranslationKind::Release) =>
+            "SELECT label, description FROM rbac_artifact_release_permission_translations WHERE release_permission_id = ?1 AND locale = ?2",
+        (DbBackend::Postgres, TranslationKind::Scoped) =>
+            "SELECT label, description FROM rbac_artifact_permission_translations WHERE artifact_permission_id = $1 AND locale = $2",
+        (DbBackend::Sqlite, TranslationKind::Scoped) =>
+            "SELECT label, description FROM rbac_artifact_permission_translations WHERE artifact_permission_id = ?1 AND locale = ?2",
+        _ => return Err(unsupported_backend(backend)),
+    };
+    let row = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend, sql, vec![definition_id.into(), locale.into()],
+    )).await.map_err(storage_error)?.ok_or_else(admission_conflict)?;
+    if row.try_get::<String>("", "label").map_err(storage_error)? != label
+        || row.try_get::<String>("", "description").map_err(storage_error)? != description
+    {
+        return Err(PortError::conflict(
+            "rbac.artifact_permission_translation_mismatch",
+            "artifact permission translation did not persist the requested copy",
+        ));
     }
     Ok(())
 }
@@ -1225,6 +1361,92 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_scoped_projection_shares_admission_gate_and_reserves_relation_modes() {
+        use std::time::Duration;
+
+        async fn tx(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
+            let tx = db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}; SET LOCAL statement_timeout = '8s'"))
+                .await.unwrap();
+            tx
+        }
+        let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
+            .await.unwrap();
+        assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+        let schema = format!("rbac_projection_{}", Uuid::new_v4().simple());
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        let setup = tx(&db, &schema).await;
+        setup.execute_unprepared(
+            "CREATE TABLE rbac_artifact_release_permission_definitions
+                (id UUID PRIMARY KEY, release_digest TEXT NOT NULL, module_slug TEXT NOT NULL,
+                permission_key TEXT NOT NULL, UNIQUE(release_digest, permission_key));
+             CREATE TABLE rbac_artifact_release_permission_translations (id UUID PRIMARY KEY);
+             CREATE TABLE rbac_artifact_permission_installations (id UUID PRIMARY KEY);
+             CREATE TABLE rbac_artifact_permission_definitions (id UUID PRIMARY KEY);
+             CREATE TABLE rbac_artifact_permission_translations (id UUID PRIMARY KEY);
+             CREATE TABLE rbac_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL)"
+        ).await.unwrap();
+        crate::m20261201_000222_seal_artifact_release_vocabulary::Migration
+            .up(&SchemaManager::new(&setup)).await.unwrap();
+        setup.commit().await.unwrap();
+
+        let admission = tx(&db, &schema).await;
+        lock_release_admission(&admission, "one").await.unwrap();
+        let projection = tx(&db, &schema).await;
+        let error = tokio::time::timeout(
+            Duration::from_secs(2), reserve_scoped_projection(&projection, "one"),
+        ).await.expect("same-release admission must not wait").unwrap_err();
+        assert!(format!("{error:?}").contains("RBAC release admission busy"));
+        projection.rollback().await.unwrap();
+        let independent = tx(&db, &schema).await;
+        reserve_scoped_projection(&independent, "two").await.unwrap();
+        independent.rollback().await.unwrap();
+        admission.rollback().await.unwrap();
+
+        for table in [
+            "rbac_artifact_release_permission_translations",
+            "rbac_artifact_permission_installations",
+            "rbac_artifact_permission_definitions",
+            "rbac_artifact_permission_translations",
+        ] {
+            let holder = tx(&db, &schema).await;
+            holder.execute_unprepared(&format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"))
+                .await.unwrap();
+            let projection = tx(&db, &schema).await;
+            let error = tokio::time::timeout(
+                Duration::from_secs(2), reserve_scoped_projection(&projection, "one"),
+            ).await.expect("projection relation admission must not wait").unwrap_err();
+            assert!(format!("{error:?}").contains("could not obtain lock on relation"));
+            projection.rollback().await.unwrap();
+            holder.rollback().await.unwrap();
+        }
+
+        // Preview must refuse a late watermark table lock instead of
+        // waiting while holding its earlier vocabulary relation locks.
+        let preview = tx(&db, &schema).await;
+        ensure_release_visibility(&preview).await.unwrap();
+        let holder = tx(&db, &schema).await;
+        holder.execute_unprepared("LOCK TABLE rbac_invalidation_state IN ACCESS EXCLUSIVE MODE").await.unwrap();
+        let error = tokio::time::timeout(
+            Duration::from_secs(2), reserve_preview_generation_visibility(&preview),
+        ).await.expect("late preview generation fence must not wait").unwrap_err();
+        assert!(format!("{error:?}").contains("could not obtain lock on relation"));
+        preview.rollback().await.unwrap();
+        holder.rollback().await.unwrap();
+
+        let projection = tx(&db, &schema).await;
+        reserve_scoped_projection(&projection, "one").await.unwrap();
+        let holder = tx(&db, &schema).await;
+        assert!(holder.execute_unprepared(
+            "LOCK TABLE rbac_artifact_permission_translations IN SHARE MODE NOWAIT"
+        ).await.is_err());
+        holder.rollback().await.unwrap();
+        projection.rollback().await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn admission_and_scoped_projection_are_idempotent() {
         let database = Database::connect("sqlite::memory:")
             .await
@@ -1673,6 +1895,13 @@ mod tests {
             .project_scoped_permissions(projection)
             .await
             .unwrap();
+        // Empty releases still materialize the exact scoped identity; a
+        // rejected unsealed projection must not leave an extra identity.
+        let count = database.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT count(*) AS count FROM rbac_artifact_permission_installations",
+        )).await.unwrap().unwrap().try_get::<i64>("", "count").unwrap();
+        assert_eq!(count, 1);
         let receipt = catalog
             .evaluate_permission_continuity(PermissionContinuityEvaluationRequest {
                 scope: ArtifactPermissionScope::Platform,
@@ -1730,6 +1959,62 @@ mod tests {
             .await
             .unwrap();
         catalog.admit_release_permissions(request).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rewritten_translation_copy_rolls_back_admission_and_projection() {
+        let database = Database::connect("sqlite::memory:").await.unwrap();
+        migrate_catalog(&database).await;
+        let catalog = RbacArtifactPermissionCatalog::new(database.clone());
+        let release_digest = format!("sha256:{}", "a".repeat(64));
+        let admission = ReleasePermissionAdmissionRequest {
+            module_slug: "sample_module".into(),
+            release_digest: release_digest.clone(),
+            permissions: sample_permissions(),
+        };
+        database.execute_unprepared(
+            "CREATE TRIGGER rewrite_release_copy AFTER INSERT ON rbac_artifact_release_permission_translations
+             BEGIN UPDATE rbac_artifact_release_permission_translations SET label = 'rewritten' WHERE id = NEW.id; END",
+        ).await.unwrap();
+        let error = catalog.admit_release_permissions(admission.clone()).await.unwrap_err();
+        assert_eq!(error.code, "rbac.artifact_permission_translation_mismatch");
+        for table in [
+            "rbac_artifact_release_permission_admissions",
+            "rbac_artifact_release_permission_definitions",
+            "rbac_artifact_release_permission_translations",
+        ] {
+            let count = database.query_one_raw(Statement::from_string(
+                DbBackend::Sqlite, format!("SELECT count(*) AS count FROM {table}"),
+            )).await.unwrap().unwrap().try_get::<i64>("", "count").unwrap();
+            assert_eq!(count, 0, "{table}");
+        }
+        database.execute_unprepared("DROP TRIGGER rewrite_release_copy").await.unwrap();
+        catalog.admit_release_permissions(admission).await.unwrap();
+
+        let projection = ScopedPermissionProjectionRequest {
+            scope: ArtifactPermissionScope::Platform,
+            installation_id: Uuid::new_v4(),
+            module_slug: "sample_module".into(),
+            release_digest,
+        };
+        database.execute_unprepared(
+            "CREATE TRIGGER rewrite_scoped_copy AFTER INSERT ON rbac_artifact_permission_translations
+             BEGIN UPDATE rbac_artifact_permission_translations SET description = 'rewritten' WHERE id = NEW.id; END",
+        ).await.unwrap();
+        let error = catalog.project_scoped_permissions(projection.clone()).await.unwrap_err();
+        assert_eq!(error.code, "rbac.artifact_permission_translation_mismatch");
+        for table in [
+            "rbac_artifact_permission_installations",
+            "rbac_artifact_permission_definitions",
+            "rbac_artifact_permission_translations",
+        ] {
+            let count = database.query_one_raw(Statement::from_string(
+                DbBackend::Sqlite, format!("SELECT count(*) AS count FROM {table}"),
+            )).await.unwrap().unwrap().try_get::<i64>("", "count").unwrap();
+            assert_eq!(count, 0, "{table}");
+        }
+        database.execute_unprepared("DROP TRIGGER rewrite_scoped_copy").await.unwrap();
+        catalog.project_scoped_permissions(projection).await.unwrap();
     }
 
     #[tokio::test]

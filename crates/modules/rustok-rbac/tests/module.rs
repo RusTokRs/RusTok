@@ -20,4 +20,5 @@ fn module_migrations_include_release_seal() {
         .collect();
     assert_eq!(names.len(), migrations.len());
     assert!(names.contains("m20261201_000222_seal_artifact_release_vocabulary"));
+    assert!(names.contains("m20261201_000233_verify_relation_generation_successor"));
 }

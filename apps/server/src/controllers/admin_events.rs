@@ -426,6 +426,11 @@ async fn replay_with_authority(
     let lease = match admission {
         Ok(Admission::Run(lease)) => lease,
         outcome => {
+            if matches!(&outcome, Ok(Admission::Replay(stored)) if *stored == response) {
+                replay_audit::verify_retained_success(
+                    &txn, &receipt_key, tenant_id, actor_id, client_id, id, generation,
+                ).await.map_err(|_| unavailable())?;
+            }
             authority.check(&txn, deadline).await?;
             txn.commit().await.map_err(|_| unavailable())?;
             return match outcome {
@@ -1187,7 +1192,7 @@ mod tests {
             SysEventStatus::Failed
         );
 
-        requeue_failed_event(&db, owning_tenant, event_id, 0)
+        super::replay_with_receipt(&db, owning_tenant, Uuid::new_v4(), None, event_id, Uuid::new_v4(), 0)
             .await
             .expect("canonical tenant can requeue its own failed event");
         assert_eq!(
@@ -1742,6 +1747,17 @@ mod tests {
             .await
             .unwrap();
         assert!(rows.is_empty());
+        // A privileged raw INSERT with otherwise matching authority cannot
+        // manufacture an audit timestamp before its parents or in the future.
+        for timestamp in [0_i64, i64::MAX] {
+            let sql = format!(
+                "INSERT INTO outbox_dlq_replay_audit
+                 (operation_id,event_id,tenant_id,actor_id,client_id,replay_generation,recorded_at_ms)
+                 VALUES ('{}','{}','{}','{}','{}',0,{timestamp})",
+                lease.operation_id, id, tenant, actor, client,
+            );
+            assert!(txn.execute_unprepared(&sql).await.is_err());
+        }
         let record = replay_audit::append(&txn, lease, exact).await.unwrap();
         idempotency::complete(
             &txn,
@@ -1950,6 +1966,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retained_success_requires_permanent_replay_audit() {
+        use sea_orm::ConnectionTrait;
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let key = Uuid::new_v4();
+        let client = Some(Uuid::new_v4());
+        let id = seed_failed_event(
+            &db, Some(tenant), "sample.failed", serde_json::json!({"tenant_id": tenant}),
+        ).await;
+        super::replay_with_receipt(&db, tenant, actor, client, id, key, 0)
+            .await.unwrap();
+        super::replay_with_receipt(&db, tenant, actor, client, id, key, 0)
+            .await.unwrap();
+        let before = entity::Entity::find_by_id(id).one(&db).await.unwrap();
+
+        // Explicit privileged corruption injection must bypass the new FK
+        // as well as the original immutable audit guard.
+        rustok_outbox::migration::drop_outbox_replay_audit_obligation(&SchemaManager::new(&db))
+            .await.unwrap();
+        db.execute_unprepared("DROP TRIGGER outbox_dlq_replay_audit_no_delete")
+            .await.unwrap();
+        db.execute_unprepared("DELETE FROM outbox_dlq_replay_audit")
+            .await.unwrap();
+        let error = super::replay_with_receipt(&db, tenant, actor, client, id, key, 0)
+            .await.expect_err("retained success requires its audit");
+        assert_eq!(error.code, "outbox.dlq_replay_unavailable");
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), before);
+    }
+
+    #[tokio::test]
     async fn replay_refusal_is_retained_after_event_fails_again() {
         let db = Database::connect("sqlite::memory:")
             .await
@@ -1967,7 +2015,7 @@ mod tests {
             serde_json::json!({"tenant_id": tenant}),
         )
         .await;
-        requeue_failed_event(&db, tenant, id, 0).await.unwrap();
+        super::replay_with_receipt(&db, tenant, actor, None, id, Uuid::new_v4(), 0).await.unwrap();
         let key = Uuid::new_v4();
         let first = super::replay_with_receipt(&db, tenant, actor, None, id, key, 1)
             .await
@@ -2015,7 +2063,7 @@ mod tests {
         ] {
             assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
         }
-        requeue_failed_event(&db, tenant, id, 0).await.unwrap();
+        super::replay_with_receipt(&db, tenant, Uuid::new_v4(), None, id, Uuid::new_v4(), 0).await.unwrap();
         assert!(
             db.execute_unprepared("UPDATE sys_events SET replay_generation = 0")
                 .await
@@ -2074,7 +2122,7 @@ mod tests {
         db.execute_unprepared("DROP TRIGGER rewrite_replay")
             .await
             .unwrap();
-        requeue_failed_event(&db, tenant_id, id, 0).await.unwrap();
+        super::replay_with_receipt(&db, tenant_id, Uuid::new_v4(), None, id, Uuid::new_v4(), 0).await.unwrap();
         let saved = entity::Entity::find_by_id(id)
             .one(&db)
             .await
@@ -2103,8 +2151,8 @@ mod tests {
         .await;
 
         let (first, second) = tokio::join!(
-            requeue_failed_event(&db, tenant_id, id, 0),
-            requeue_failed_event(&db, tenant_id, id, 0),
+            super::replay_with_receipt(&db, tenant_id, Uuid::new_v4(), None, id, Uuid::new_v4(), 0),
+            super::replay_with_receipt(&db, tenant_id, Uuid::new_v4(), None, id, Uuid::new_v4(), 0),
         );
         assert_ne!(first.is_ok(), second.is_ok(), "only one replay may win");
         let saved = entity::Entity::find_by_id(id)
@@ -2148,7 +2196,7 @@ mod tests {
                 .unwrap(),
             1
         );
-        requeue_failed_event(&db, tenant_id, id, 0)
+        super::replay_with_receipt(&db, tenant_id, Uuid::new_v4(), None, id, Uuid::new_v4(), 0)
             .await
             .expect("legacy tenant fallback should remain usable");
     }

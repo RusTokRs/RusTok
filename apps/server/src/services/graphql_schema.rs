@@ -29,6 +29,11 @@ struct IndexReplayStopKeepalive {
 }
 
 pub fn init_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>> {
+    if ctx.settings().runtime.is_registry_only() {
+        return Err(Error::BadRequest(
+            "Registry-only host does not compose a GraphQL schema".to_string(),
+        ));
+    }
     #[cfg(feature = "mod-seo")]
     start_seo_redirect_cache_reconciliation(ctx);
 

@@ -343,10 +343,9 @@ impl OutboxRetention {
             .checked_sub_signed(window)
             .ok_or_else(|| Error::Validation("outbox retention cutoff is out of range".into()))?;
         let txn = self.begin_event_delete().await?;
+        let now = rustok_outbox_storage::database_now(&txn).await?;
         let cutoff = cutoff.min(
-            rustok_outbox_storage::database_now(&txn)
-                .await?
-                .checked_sub_signed(window)
+            now.checked_sub_signed(window)
                 .ok_or_else(|| {
                     Error::Validation("outbox retention cutoff is out of range".into())
                 })?,
@@ -360,7 +359,7 @@ impl OutboxRetention {
             .filter(entity::Column::ClaimedAt.is_null())
             .filter(age_column.is_not_null())
             .filter(retention_age_predicate(backend, age_column, cutoff)?)
-            .filter(required_consumers_acknowledged_predicate())
+            .filter(required_consumers_acknowledged_predicate(backend, now))
             .filter(no_open_dispatch_attempt_predicate())
             .limit(self.config.batch_size);
         let candidates = if backend == DatabaseBackend::Sqlite {
@@ -385,10 +384,9 @@ impl OutboxRetention {
             Self::lock_cascade_rows(&txn, &candidate_ids).await?;
         }
         // Recheck SQL time and all eligibility predicates after row admission.
+        let now = rustok_outbox_storage::database_now(&txn).await?;
         let cutoff = cutoff.min(
-            rustok_outbox_storage::database_now(&txn)
-                .await?
-                .checked_sub_signed(window)
+            now.checked_sub_signed(window)
                 .ok_or_else(|| {
                     Error::Validation("outbox retention cutoff is out of range".into())
                 })?,
@@ -400,7 +398,7 @@ impl OutboxRetention {
             .filter(entity::Column::ClaimedAt.is_null())
             .filter(age_column.is_not_null())
             .filter(retention_age_predicate(backend, age_column, cutoff)?)
-            .filter(required_consumers_acknowledged_predicate())
+            .filter(required_consumers_acknowledged_predicate(backend, now))
             .filter(no_open_dispatch_attempt_predicate())
             .exec(&txn)
             .await?
@@ -602,22 +600,31 @@ fn no_open_dispatch_attempt_predicate() -> Expr {
     )
 }
 
-fn required_consumers_acknowledged_predicate() -> Expr {
-    Expr::cust(
-        r#"
+fn required_consumers_acknowledged_predicate(
+    backend: DatabaseBackend,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Expr {
+    let (time_sql, time_value) =
+        rustok_outbox_storage::consumers::receipt_time_predicate(backend, now);
+    Expr::cust_with_values(
+        format!(
+            r#"
 NOT EXISTS (
     SELECT 1
     FROM sys_event_consumers AS required_consumer
     WHERE required_consumer.event_type = sys_events.event_type
       AND NOT EXISTS (
           SELECT 1
-          FROM sys_event_consumer_receipts AS consumer_receipt
-          WHERE consumer_receipt.outbox_event_id = sys_events.id
-            AND consumer_receipt.consumer_key = required_consumer.consumer_key
-            AND consumer_receipt.event_type = required_consumer.event_type
+          FROM sys_event_consumer_receipts
+          WHERE sys_event_consumer_receipts.outbox_event_id = sys_events.id
+            AND sys_event_consumer_receipts.consumer_key = required_consumer.consumer_key
+            AND sys_event_consumer_receipts.event_type = required_consumer.event_type
+            AND ({time_sql})
       )
 )
-"#,
+"#
+        ),
+        [time_value],
     )
 }
 
@@ -803,6 +810,35 @@ mod tests {
                 .is_none(),
             "the canonical event becomes eligible only after every required consumer acknowledges"
         );
+    }
+
+    #[tokio::test]
+    async fn invalid_ack_time_blocks_retention_and_retirement() {
+        let db = test_db().await;
+        rustok_outbox_storage::migration::drop_outbox_ack_time_integrity(&SchemaManager::new(&db))
+            .await.unwrap();
+        let event_id = insert_event(&db, SysEventStatus::Dispatched).await;
+        let consumer = crate::OutboxConsumer::new(db.clone());
+        for (key, timestamp) in [
+            ("consumer.past", "2000-01-01T00:00:00+00:00"),
+            ("consumer.future", "2099-01-01T00:00:00+00:00"),
+        ] {
+            consumer.register_required_event_types(key, &["test.pruned".to_string()])
+                .await.unwrap();
+            db.execute_unprepared(&format!(
+                "INSERT INTO sys_event_consumer_receipts
+                 (outbox_event_id, consumer_key, event_type, acknowledged_at)
+                 SELECT id, '{key}', event_type, '{timestamp}' FROM sys_events",
+            )).await.unwrap();
+            assert!(consumer.retire_if_drained(key).await.is_err());
+        }
+        let retention = OutboxRetention::new(db.clone()).with_config(OutboxRetentionConfig {
+            retention: chrono::Duration::milliseconds(1),
+            ..Default::default()
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        assert_eq!(retention.prune_once().await.unwrap().pruned, 0);
+        assert!(crate::entity::Entity::find_by_id(event_id).one(&db).await.unwrap().is_some());
     }
 
     #[tokio::test]
