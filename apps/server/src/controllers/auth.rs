@@ -15,17 +15,13 @@ use axum::{
 use rustok_api::Permission;
 use rustok_telemetry::metrics;
 use rustok_web::json_response;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use std::net::SocketAddr;
 
 use crate::auth::encode_email_verification_token;
 use crate::common::{RequestContext, RustokSettings};
 use crate::context::TenantContextExt;
 use crate::extractors::{auth::CurrentUser, tenant::CurrentTenant};
-use crate::models::{
-    sessions,
-    users::{self, Entity as Users},
-};
+use crate::models::users::{self, Entity as Users};
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService, AuthTokens};
 use crate::services::email::{
     EMAIL_VERIFICATION_TOKEN_TTL_SECS, email_service_from_ctx, spawn_email_verification,
@@ -1061,13 +1057,14 @@ async fn login_history(
     let requested_limit = params.limit;
     let limit = clamp_session_limit(params.limit);
 
-    let rows = sessions::Entity::find()
-        .filter(sessions::Column::TenantId.eq(tenant.id))
-        .filter(sessions::Column::UserId.eq(current.user.id))
-        .order_by_desc(sessions::Column::CreatedAt)
-        .limit(limit)
-        .all(ctx.runtime_ctx().db())
-        .await?;
+    let rows = AuthLifecycleService::login_history_runtime(
+        ctx.runtime_ctx(),
+        tenant.id,
+        current.user.id,
+        limit,
+    )
+    .await
+    .map_err(Error::from)?;
 
     metrics::record_read_path_budget(
         "http",

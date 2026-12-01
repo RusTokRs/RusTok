@@ -2012,24 +2012,63 @@ impl AuthLifecycleService {
         let original_cutoff = now
             .checked_sub_signed(Duration::days(sessions::SESSION_ABSOLUTE_LIFETIME_DAYS))
             .ok_or(AuthLifecycleError::Internal(Error::InternalServerError))?;
-        let rows = sessions::Entity::find()
-            .filter(sessions::Column::TenantId.eq(tenant_id))
-            .filter(sessions::Column::UserId.eq(user_id))
-            .filter(sessions::Column::RevokedAt.is_null())
-            .filter(sessions::Column::CreatedAt.gt(original_cutoff))
-            .filter(sessions::Column::CreatedAt.lte(now.clone()))
-            .filter(sessions::Column::ExpiresAt.gt(now.clone()))
-            .filter(
-                Condition::any()
-                    .add(sessions::Column::AbsoluteExpiresAt.gt(now.clone()))
-                    .add(sessions::Column::AbsoluteExpiresAt.is_null()),
-            )
-            .order_by_desc(sessions::Column::CreatedAt)
-            .limit(limit)
-            .all(db)
-            .await
-            .map_err(AuthLifecycleError::from)?;
+        let query = Self::session_read_query(db, tenant_id, user_id)?
+            .filter(sessions::Column::RevokedAt.is_null());
+        let query = match db.get_database_backend() {
+            DatabaseBackend::Sqlite => query.filter(Expr::cust_with_values(
+                "julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?) \
+                 AND julianday(expires_at) > julianday(?) \
+                 AND (absolute_expires_at IS NULL OR julianday(absolute_expires_at) > julianday(?))",
+                [original_cutoff, now, now, now],
+            )),
+            _ => query
+                .filter(sessions::Column::CreatedAt.gt(original_cutoff))
+                .filter(sessions::Column::CreatedAt.lte(now))
+                .filter(sessions::Column::ExpiresAt.gt(now))
+                .filter(
+                    Condition::any()
+                        .add(sessions::Column::AbsoluteExpiresAt.gt(now))
+                        .add(sessions::Column::AbsoluteExpiresAt.is_null()),
+                ),
+        };
+        let mut rows = query.limit(limit).all(db).await?;
+        // SQLite date functions have millisecond resolution. Keep the
+        // exact model predicate as a final conservative check at the boundary.
+        rows.retain(|session| session.is_active_at(now));
         Ok(rows)
+    }
+
+    /// Retained login history includes expired and revoked sessions.
+    pub(crate) async fn login_history_runtime(
+        ctx: &ServerRuntimeContext,
+        tenant_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        limit: u64,
+    ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
+        Ok(Self::session_read_query(ctx.db(), tenant_id, user_id)?
+            .limit(Self::clamp_session_list_limit(limit))
+            .all(ctx.db())
+            .await?)
+    }
+
+    fn session_read_query(
+        db: &DatabaseConnection,
+        tenant_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+    ) -> Result<sea_orm::Select<sessions::Entity>, AuthLifecycleError> {
+        let query = sessions::Entity::find()
+            .filter(sessions::Column::TenantId.eq(tenant_id))
+            .filter(sessions::Column::UserId.eq(user_id));
+        let query = match db.get_database_backend() {
+            // SQLite stores offset-bearing timestamps as text; lexicographic
+            // ordering is not chronological. Normalize before applying LIMIT.
+            DatabaseBackend::Sqlite => query
+                .filter(Expr::cust("julianday(created_at) IS NOT NULL"))
+                .order_by_desc(Expr::cust("julianday(created_at)")),
+            DatabaseBackend::Postgres => query.order_by_desc(sessions::Column::CreatedAt),
+            _ => return Err(AuthLifecycleError::Internal(Error::InternalServerError)),
+        };
+        Ok(query.order_by_desc(sessions::Column::Id))
     }
 
     /// Revoke a specific session under the original admitted credential.
@@ -6166,6 +6205,54 @@ mod tests {
 
         assert_eq!(rows.len(), 1, "only the active session should be returned");
         assert_eq!(rows[0].id, active.id);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn sqlite_session_reads_compare_offset_instants_before_limiting() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Offset sessions", "offset-sessions")
+            .insert(&db).await.expect("tenant");
+        let user = users::ActiveModel::new(tenant.id, "offset@example.com", "hash")
+            .insert(&db).await.expect("user");
+        let now = Utc::now();
+        let east = chrono::FixedOffset::east_opt(14 * 3600).unwrap();
+        let west = chrono::FixedOffset::west_opt(12 * 3600).unwrap();
+        let mut ids = Vec::new();
+
+        for (digest, birth, expiry, offset) in [
+            ("offset-older", now - Duration::hours(2), now + Duration::hours(2), east),
+            ("offset-newer", now - Duration::hours(1), now + Duration::hours(2), west),
+            ("offset-expired", now - Duration::minutes(30), now - Duration::minutes(10), east),
+            ("offset-future", now + Duration::hours(1), now + Duration::hours(2), west),
+        ] {
+            let mut session = sessions::ActiveModel::new(
+                tenant.id, user.id, hash_refresh_token(digest), expiry, None, None,
+            );
+            session.created_at = Set(birth.with_timezone(&offset));
+            session.updated_at = Set(birth.with_timezone(&offset));
+            session.expires_at = Set(expiry.with_timezone(&offset));
+            session.absolute_expires_at = Set(Some(
+                (birth + Duration::days(sessions::SESSION_ABSOLUTE_LIFETIME_DAYS))
+                    .with_timezone(&offset),
+            ));
+            ids.push(session.insert(&db).await.expect("session").id);
+        }
+
+        let rows = AuthLifecycleService::list_sessions_db(&db, tenant.id, user.id, 1)
+            .await.expect("active sessions");
+        assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), vec![ids[1]]);
+        let rows = AuthLifecycleService::list_sessions_db(&db, tenant.id, user.id, 100)
+            .await.expect("active sessions");
+        assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), vec![ids[1], ids[0]]);
+
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        let history = AuthLifecycleService::login_history_runtime(&ctx, tenant.id, user.id, 4)
+            .await.expect("retained history");
+        assert_eq!(
+            history.iter().map(|row| row.id).collect::<Vec<_>>(),
+            vec![ids[3], ids[2], ids[1], ids[0]],
+        );
     }
 
     #[tokio::test]
