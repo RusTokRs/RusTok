@@ -255,6 +255,8 @@ tonic = { workspace = true, features = ["tls-ring"] }
 tokio-stream = { version = "0.1", features = ["sync", "net"] }
 axum.workspace = true
 http-body.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 tower = { workspace = true, features = ["limit"] }
 leptos.workspace = true
 leptos_axum.workspace = true

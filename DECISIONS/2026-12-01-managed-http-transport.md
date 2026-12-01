@@ -1,0 +1,97 @@
+# Managed HTTP transport lifecycle
+
+- Date: 2026-12-01
+- Decision status: Accepted
+- Implementation status: In progress
+- Owners: `apps/server`
+- Extends: None
+- Supersedes: None
+- Superseded by: None
+
+## Context
+
+Axum's convenience serving future does not expose its connection task handles.
+Dropping it or timing out its await does not establish that request futures
+have stopped. Handler concurrency limits also do not cap accepted TCP sockets.
+
+## Decision
+
+The executable owns the listener, socket admission, HTTP connection JoinSet and
+Hyper executor task registry. Axum remains the sole routing and middleware
+implementation. HTTP/1 and HTTP/2 auto negotiation and upgrades remain supported;
+ConnectInfo is derived exclusively from the accepted peer address. Socket
+permits follow the IO object into upgrades. Configured first-request and HTTP/1
+header timers bound slow initial requests. Stop admission before graceful
+connection drain; abort and bounded-join remaining transport tasks after expiry.
+Report expiry as a host error. Preserve separate GraphQL upgrade and worker
+drains and the original JWT supervisor failure if both fail.
+
+## Sources of truth and ownership
+
+The host transport owns process-local sockets and tasks; request authority,
+tenant policy and durable operations remain with existing owners. No new
+persisted state or alternative API router exists.
+
+## Invariants
+
+A socket is accepted only with a permit; failed admission/accept and IO drop
+release it. Shutdown closes the listener before joining connections. The
+executor registry closes before its task snapshot and does not self-own.
+HTTP transport drain precedes worker teardown; a timeout cannot claim clean
+shutdown. Socket addresses never come from untrusted headers.
+
+## Non-goals
+
+TLS termination, OS backlog tuning, per-stream HTTP/2 header deadlines,
+hard process termination, and exactly-once application mutation cancellation
+are outside this boundary.
+
+## Data, transaction, and concurrency boundary
+
+No database changes. JoinSets own tasks and the semaphore owns connection
+admission; aborted requests retain existing durable recovery requirements.
+
+## Context dimensions
+
+Peer identity is propagated unchanged; tenant, channel, locale, principal,
+policy, tracing, timezone and currency retain their existing middleware
+and owner semantics.
+
+## Events and projections
+
+No new events or projections. Existing producer/dispatcher/forwarder
+ordering is retained after HTTP drain.
+
+## Failure semantics
+
+Malformed explicit transport settings fail startup. Accept errors retry with
+bounded backoff. Shutdown timeout aborts remaining transport tasks and reports
+a failure; a separate abort-join deadline bounds waiting for cooperative tasks.
+A non-yielding task cannot be guaranteed to stop. Upgraded GraphQL sockets use
+their existing close and reservation drain, not the ordinary HTTP deadline.
+
+## Migration and cutover
+
+Replace the executable's convenience serving call directly. Reuse locked
+Hyper dependencies; no persisted migration or compatibility transport.
+Operators should size the shutdown grace for accepted uploads and coordinate
+orchestrator termination grace with all runtime drain stages.
+
+## Alternatives considered
+
+Timeout around Axum serve was rejected because its connection tasks would
+remain independently spawned. A socket-only cap would not establish drain
+ownership.
+
+## Verification
+
+Verify socket admission/release, incomplete initial headers, real HTTP peer
+identity, graceful completion, forced drain, HTTP/2 stream lifecycle and
+GraphQL upgrade compatibility. Focused regression sources are added; local
+compilation, runtime and ADR gates remain pending.
+
+## Consequences
+
+The host owns a small Hyper adapter and configurable resource budgets.
+A bounded forced shutdown can interrupt accepted work; no additional durable
+completion guarantee is implied.

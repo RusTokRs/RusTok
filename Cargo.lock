@@ -18220,6 +18220,8 @@ dependencies = [
  "futures-util",
  "hex",
  "http-body",
+ "hyper",
+ "hyper-util",
  "ipnet",
  "jsonwebtoken 11.1.0",
  "leptos",

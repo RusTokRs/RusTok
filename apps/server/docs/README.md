@@ -1,5 +1,22 @@
 # Documentation: `apps/server`
 
+## Managed HTTP transport
+
+The executable owns TCP connection tasks and Hyper HTTP/2 executor tasks in
+JoinSets, preserving the composed Axum router and trusted socket ConnectInfo.
+A socket permit is acquired before accept and retained by the IO object,
+including HTTP/1 upgrades. The first-request deadline covers protocol
+detection and the first complete request; Hyper's HTTP/1 header timer also
+covers subsequent requests. Transport shutdown stops accepting, closes the
+listener, requests graceful shutdown on existing connections and waits for
+the configured drain budget. At expiry it aborts remaining transport tasks
+and joins them within a separate two-second grace; deadline expiry is an
+error rather than clean shutdown. GraphQL upgrades retain their separate
+WebSocket shutdown contract. See the [transport ADR](../../../DECISIONS/2026-12-01-managed-http-transport.md)
+and [configuration reference](../../../docs/operations/configuration-reference.md#2-server--network-configuration).
+This is not an absolute process-exit deadline, a per-HTTP/2-stream header
+timer, or a durable mutation cancellation guarantee. Tests are unrun.
+
 ## HTTP drain ownership and streaming backpressure
 
 Fatal JWT supervision now signals the same HTTP shutdown path and awaits
@@ -11,9 +28,8 @@ retained through response body completion, error or drop, including streaming
 responses. Body frames, trailers and size hints remain unchanged; this is
 a response-production quota, not a guarantee of TCP flush or a socket cap.
 WebSocket upgrades continue to use their separate lifecycle reservations.
-A hard TCP drain deadline still requires ownership of connection tasks;
-dropping Axum's serve future does not provide it. Focused regressions are
-unrun; the already locked http-body package is reused without version changes.
+The managed transport now owns connection tasks and bounds their drain as
+described above. The previous streaming regression sources remain unrun.
 
 ## HTTP and GraphQL WebSocket shutdown
 
@@ -29,7 +45,7 @@ Before draining producer handles, runtime shutdown closes upgrade admission
 and waits up to six seconds for reserved connections. Timeout is diagnosed
 and worker drain continues. Interrupted GraphQL mutations retain the same
 durable recovery obligations as peer disconnect. No exactly-once guarantee
-or hard deadline for all ordinary HTTP response bodies is introduced.
+is introduced; ordinary HTTP shutdown is bounded by the managed transport.
 Focused admission, readiness and cancellation regressions are unrun.
 
 ## Concurrent runtime shutdown ownership

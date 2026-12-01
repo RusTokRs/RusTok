@@ -1,5 +1,7 @@
 //! Pure Axum executable host composition.
 
+mod transport;
+
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -153,6 +155,7 @@ pub async fn run() -> Result<()> {
     let mut config = config;
     // Reject invalid endpoint configuration before any persistent startup work.
     let (binding, port) = resolve_server_endpoint(&config.server)?;
+    let transport_policy = transport::TransportPolicy::from_env()?;
     apply_auth_environment_overrides(&mut config)?;
     apply_database_environment_overrides(&mut config.database)?;
     let database_url = read_optional_env("DATABASE_URL")?;
@@ -334,16 +337,7 @@ pub async fn run() -> Result<()> {
         };
 
         let http_shutdown = crate::services::stop_handle::HttpShutdown::ensure(&runtime_ctx);
-        let signal = http_shutdown.clone();
-        let serve = async move {
-            axum::serve(
-                listener,
-                router.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .with_graceful_shutdown(async move { signal.wait().await })
-            .await
-            .map_err(Error::Io)
-        };
+        let serve = transport::serve(listener, router, http_shutdown.clone(), transport_policy);
         serve_with_supervisor(&http_shutdown, serve, shutdown_signal, &mut supervisor).await
     })
     .await;
@@ -353,8 +347,8 @@ pub async fn run() -> Result<()> {
     result
 }
 
-/// Keep ownership of the Axum drain even if JWT supervision terminates.
-/// Dropping the serve future alone does not join Axum's connection tasks.
+/// Keep ownership of the transport drain even if JWT supervision terminates.
+/// The transport owns and bounds its connection tasks.
 async fn serve_with_supervisor(
     http_shutdown: &crate::services::stop_handle::HttpShutdown,
     serve: impl std::future::Future<Output = Result<()>>,
