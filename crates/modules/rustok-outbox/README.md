@@ -1364,3 +1364,23 @@ all three prune counts, including failed-only and receipt-only sweeps.
 SQLite source regressions exercise suppressed deletion with ACK history,
 offset-bearing age and cross-trigger source rewrites after ACK. No migration
 or wire change. Compilation and runtime verification remain pending.
+
+### Admission waiter SQL integrity (2026-12-01; source only)
+
+Append-only migration `m20261201_000230_fence_outbox_admission_waiters`
+and standalone schema install SQL guards for the cooperative queue.
+Reject noncanonical or nil incarnation UUIDs, noninteger SQLite values,
+out-of-order insertion, duplicate/replacement keys (including SQLite
+rowid replacement), identity changes, backwards renewal, expired new
+tickets, expiry more than five seconds ahead of SQL time and a queue
+larger than 1024 rows. PostgreSQL rejects TRUNCATE and takes the
+execution-policy row and queue relation NOWAIT before statement mutation
+under READ COMMITTED; SQLite serializes writers. Existing malformed or
+over-capacity queues fail migration without resetting history; expired
+well-formed waiters remain eligible for ordinary cleanup. Ticket deletion
+is allowed for cleanup, withdrawal and consumption; SQL cannot authenticate
+a relay incarnation from these columns. Arbitrary SQL claim writers still
+do not participate in cooperative FIFO; restrict direct DML operationally.
+Stop/drain workers before migration and deploy together. SQLite source
+regressions cover invalid insert/update/REPLACE and multirow bound
+rollback; PostgreSQL concurrency and compilation remain unverified.

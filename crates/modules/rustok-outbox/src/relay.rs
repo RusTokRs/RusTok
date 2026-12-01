@@ -2689,18 +2689,20 @@ mod tests {
         let a = Uuid::new_v4();
         let b = Uuid::new_v4();
         let c = Uuid::new_v4();
-        // Inject logical clock values into the queue owner; no wall sleeps.
+        // Use the real clock for valid ticket writes; advance only the
+        // cleanup observation to simulate abandonment without wall sleeps.
+        let now = rustok_outbox_storage::database_now(&db).await.unwrap().timestamp_millis();
         let txn = db.begin().await.unwrap();
         config.lock_execution_policy(&txn, true).await.unwrap();
         crate::admission::reserve(&txn).await.unwrap();
         assert!(
-            !crate::admission::request(&txn, a, 1000, true, 0)
+            !crate::admission::request(&txn, a, now, true, 0)
                 .await
                 .unwrap()
                 .admitted
         );
         assert!(
-            !crate::admission::request(&txn, b, 1001, true, 0)
+            !crate::admission::request(&txn, b, now, true, 0)
                 .await
                 .unwrap()
                 .admitted
@@ -2711,34 +2713,34 @@ mod tests {
         config.lock_execution_policy(&txn, true).await.unwrap();
         crate::admission::reserve(&txn).await.unwrap();
         assert!(
-            !crate::admission::request(&txn, b, 1002, true, 8)
+            !crate::admission::request(&txn, b, now, true, 8)
                 .await
                 .unwrap()
                 .admitted
         );
         assert!(
-            !crate::admission::request(&txn, c, 1003, true, 8)
+            !crate::admission::request(&txn, c, now, true, 8)
                 .await
                 .unwrap()
                 .admitted
         );
-        let turn = crate::admission::request(&txn, a, 1004, true, 8)
+        let turn = crate::admission::request(&txn, a, now, true, 8)
             .await
             .unwrap();
         assert!(turn.admitted && turn.contested);
         assert!(
-            !crate::admission::request(&txn, a, 1005, true, 8)
+            !crate::admission::request(&txn, a, now, true, 8)
                 .await
                 .unwrap()
                 .admitted
         );
-        let turn = crate::admission::request(&txn, b, 1006, true, 8)
+        let turn = crate::admission::request(&txn, b, now, true, 8)
             .await
             .unwrap();
         assert!(turn.admitted && turn.contested);
         // No-work withdrawal must not reserve a place in line.
         assert!(
-            !crate::admission::request(&txn, a, 1007, false, 8)
+            !crate::admission::request(&txn, a, now, false, 8)
                 .await
                 .unwrap()
                 .admitted
@@ -2748,11 +2750,64 @@ mod tests {
         let txn = db.begin().await.unwrap();
         config.lock_execution_policy(&txn, true).await.unwrap();
         crate::admission::reserve(&txn).await.unwrap();
-        let turn = crate::admission::request(&txn, a, 6004, true, 8)
+        let turn = crate::admission::request(&txn, a, now + 5001, true, 8)
             .await
             .unwrap();
         assert!(turn.admitted && !turn.contested); // C expired
         txn.commit().await.unwrap();
+    }
+
+
+    #[tokio::test]
+    async fn sqlite_admission_guards_reject_queue_corruption_and_replacement() {
+        let db = database().await;
+        let config = RelayConfig::default();
+        config.verify_execution_admission(&db).await.unwrap();
+        let owner = Uuid::new_v4().to_string();
+        let other = Uuid::new_v4().to_string();
+        let expiry = rustok_outbox_storage::database_now(&db).await.unwrap().timestamp_millis() + 4000;
+        db.execute_unprepared(&format!(
+            "INSERT INTO outbox_admission_waiters VALUES (1, '{owner}', {expiry})"
+        )).await.unwrap();
+        for sql in [
+            format!("INSERT INTO outbox_admission_waiters VALUES (3, '{other}', {expiry})"),
+            format!("INSERT INTO outbox_admission_waiters VALUES (2, '{other}', 9223372036854775807)"),
+            format!("INSERT INTO outbox_admission_waiters VALUES (2, '00000000-0000-0000-0000-000000000000', {expiry})"),
+            format!("INSERT INTO outbox_admission_waiters VALUES (2.5, '{other}', {expiry})"),
+            format!("INSERT OR REPLACE INTO outbox_admission_waiters VALUES (1, '{other}', {expiry})"),
+            format!("INSERT OR REPLACE INTO outbox_admission_waiters VALUES (2, '{owner}', {expiry})"),
+            format!("INSERT OR REPLACE INTO outbox_admission_waiters (rowid,ticket,incarnation,expires_at_ms) SELECT rowid,2,'{other}',{expiry} FROM outbox_admission_waiters WHERE ticket=1"),
+            format!("UPDATE OR REPLACE outbox_admission_waiters SET incarnation = '{other}'"),
+            "UPDATE outbox_admission_waiters SET ticket = 2".into(),
+            "UPDATE outbox_admission_waiters SET rowid = rowid + 1".into(),
+            "UPDATE outbox_admission_waiters SET expires_at_ms = expires_at_ms - 1".into(),
+            "UPDATE outbox_admission_waiters SET expires_at_ms = 9223372036854775807".into(),
+        ] {
+            assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
+        }
+        let row = db.query_one_raw(Statement::from_string(DatabaseBackend::Sqlite,
+            "SELECT ticket, incarnation, expires_at_ms FROM outbox_admission_waiters")).await.unwrap().unwrap();
+        assert_eq!(row.try_get::<i64>("", "ticket").unwrap(), 1);
+        assert_eq!(row.try_get::<String>("", "incarnation").unwrap(), owner);
+        assert_eq!(row.try_get::<i64>("", "expires_at_ms").unwrap(), expiry);
+        db.execute_unprepared("DELETE FROM outbox_admission_waiters").await.unwrap();
+        // One statement inserts in ticket order; the 1025th row must abort
+        // the entire statement, not leave a partially filled queue.
+        let bulk = |n: u32| format!(
+            "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < {n})
+             INSERT INTO outbox_admission_waiters
+             SELECT n, printf('00000000-0000-4000-8000-%012x', n),
+               CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) + 4000
+             FROM seq ORDER BY n"
+        );
+        assert!(db.execute_unprepared(&bulk(1025)).await.is_err());
+        let count = || async {
+            db.query_one_raw(Statement::from_string(DatabaseBackend::Sqlite,
+                "SELECT COUNT(*) AS count FROM outbox_admission_waiters")).await.unwrap().unwrap().try_get::<i64>("", "count").unwrap()
+        };
+        assert_eq!(count().await, 0);
+        db.execute_unprepared(&bulk(1024)).await.unwrap();
+        assert_eq!(count().await, 1024);
     }
 
     #[tokio::test]

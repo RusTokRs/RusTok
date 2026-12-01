@@ -49,10 +49,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_retry_deadline_integrity(manager).await?;
         create_outbox_primary_attempt_integrity(manager).await?;
         create_outbox_admission_waiters(manager).await?;
+        create_outbox_admission_waiter_integrity(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_admission_waiter_integrity(manager).await?;
         drop_outbox_admission_waiters(manager).await?;
         drop_outbox_primary_attempt_integrity(manager).await?;
         drop_outbox_retry_deadline_integrity(manager).await?;
@@ -5064,5 +5066,171 @@ pub async fn drop_outbox_admission_waiters(manager: &SchemaManager<'_>) -> Resul
         .get_connection()
         .execute_unprepared("DROP TABLE IF EXISTS outbox_admission_waiters")
         .await?;
+    Ok(())
+}
+
+
+// A raw writer already owns an implicit queue relation lock. It must not
+// wait for the earlier execution-policy authority. Reserve both before
+// any row-level mutation; READ COMMITTED is required for fresh queue reads.
+const POSTGRES_ADMISSION_WAITER_FENCE: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_fence_admission_waiters() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    bound_ttl bigint;
+BEGIN
+    IF TG_OP = 'TRUNCATE' THEN
+        RAISE EXCEPTION 'outbox admission queue cannot be truncated' USING ERRCODE = '23514';
+    END IF;
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'outbox admission queue requires READ COMMITTED' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('LOCK TABLE %I.outbox_execution_policy IN ROW SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT claim_ttl_ms FROM %I.outbox_execution_policy WHERE id = 1 FOR UPDATE NOWAIT', TG_TABLE_SCHEMA)
+        INTO bound_ttl;
+    IF bound_ttl IS NULL THEN
+        RAISE EXCEPTION 'outbox execution policy is missing or unbound' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('LOCK TABLE %I.outbox_admission_waiters IN SHARE ROW EXCLUSIVE MODE NOWAIT', TG_TABLE_SCHEMA);
+    RETURN NULL;
+END $body$;
+"#;
+
+const POSTGRES_ADMISSION_WAITER_GUARD: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_admission_waiter() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    now_ms bigint;
+    queue_size bigint;
+    tail bigint;
+BEGIN
+    now_ms := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+    IF NEW.ticket IS NULL OR NEW.ticket <= 0
+       OR NEW.incarnation IS NULL
+       OR NEW.incarnation !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+       OR NEW.incarnation = '00000000-0000-0000-0000-000000000000'
+       OR NEW.expires_at_ms IS NULL OR NEW.expires_at_ms < 0
+       OR NEW.expires_at_ms > now_ms + 5000 THEN
+        RAISE EXCEPTION 'invalid outbox admission ticket' USING ERRCODE = '23514';
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.ticket IS DISTINCT FROM OLD.ticket OR NEW.incarnation IS DISTINCT FROM OLD.incarnation
+           OR NEW.expires_at_ms < OLD.expires_at_ms THEN
+            RAISE EXCEPTION 'outbox admission ticket identity/order is immutable' USING ERRCODE = '23514';
+        END IF;
+    ELSE
+        EXECUTE format('SELECT count(*), coalesce(max(ticket), 0) FROM %I.outbox_admission_waiters', TG_TABLE_SCHEMA)
+            INTO queue_size, tail;
+        IF queue_size >= 1024 OR tail = 9223372036854775807 OR NEW.ticket - 1 <> tail THEN
+            RAISE EXCEPTION 'outbox admission queue is full or ticket is out of order' USING ERRCODE = '23514';
+        END IF;
+        IF NEW.expires_at_ms <= now_ms THEN
+            RAISE EXCEPTION 'new outbox admission ticket is already expired' USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    RETURN NEW;
+END $body$;
+"#;
+
+// SQLite REPLACE can delete conflicting rows without executing a DELETE
+// trigger. Reject every conflicting key, including an explicit rowid,
+// before insertion. UPDATE OR REPLACE cannot change any identity key.
+const SQLITE_ADMISSION_WAITER_GUARDS: &str = r#"
+CREATE TRIGGER outbox_admission_waiter_insert_guard BEFORE INSERT ON outbox_admission_waiters
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM outbox_execution_policy WHERE id = 1 AND claim_ttl_ms IS NOT NULL)
+        THEN RAISE(ABORT, 'outbox execution policy is missing or unbound') END;
+    SELECT CASE WHEN typeof(NEW.ticket) <> 'integer' OR NEW.ticket <= 0
+        OR typeof(NEW.incarnation) <> 'text' OR length(NEW.incarnation) <> 36
+        OR length(CAST(NEW.incarnation AS BLOB)) <> 36
+        OR substr(NEW.incarnation, 9, 1) <> '-' OR substr(NEW.incarnation, 14, 1) <> '-'
+        OR substr(NEW.incarnation, 19, 1) <> '-' OR substr(NEW.incarnation, 24, 1) <> '-'
+        OR length(replace(NEW.incarnation, '-', '')) <> 32
+        OR replace(NEW.incarnation, '-', '') GLOB '*[^0-9a-f]*'
+        OR NEW.incarnation = '00000000-0000-0000-0000-000000000000'
+        OR typeof(NEW.expires_at_ms) <> 'integer'
+        OR NEW.expires_at_ms <= CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        OR NEW.expires_at_ms > CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) + 5000
+        THEN RAISE(ABORT, 'invalid outbox admission ticket') END;
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM outbox_admission_waiters
+        WHERE ticket = NEW.ticket OR incarnation = NEW.incarnation OR rowid = NEW.rowid)
+        OR (SELECT COUNT(*) FROM outbox_admission_waiters) >= 1024
+        OR NEW.ticket - 1 <> (SELECT COALESCE(MAX(ticket), 0) FROM outbox_admission_waiters)
+        THEN RAISE(ABORT, 'outbox admission queue is full or ticket is out of order') END;
+END;
+
+CREATE TRIGGER outbox_admission_waiter_update_guard BEFORE UPDATE ON outbox_admission_waiters
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM outbox_execution_policy WHERE id = 1 AND claim_ttl_ms IS NOT NULL)
+        THEN RAISE(ABORT, 'outbox execution policy is missing or unbound') END;
+    SELECT CASE WHEN NEW.ticket IS NOT OLD.ticket OR NEW.incarnation IS NOT OLD.incarnation
+        OR NEW.rowid IS NOT OLD.rowid OR typeof(NEW.expires_at_ms) <> 'integer'
+        OR NEW.expires_at_ms < OLD.expires_at_ms
+        OR NEW.expires_at_ms > CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) + 5000
+        THEN RAISE(ABORT, 'invalid outbox admission ticket renewal') END;
+END;
+
+CREATE TRIGGER outbox_admission_waiter_delete_guard BEFORE DELETE ON outbox_admission_waiters
+WHEN NOT EXISTS (SELECT 1 FROM outbox_execution_policy WHERE id = 1 AND claim_ttl_ms IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'outbox execution policy is missing or unbound'); END;
+"#;
+
+/// Install only after stopping/draining old workers. Refuse malformed
+/// preexisting tickets rather than silently resetting the queue.
+pub async fn create_outbox_admission_waiter_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let nested = SchemaManager::new(&txn);
+    let backend = txn.get_database_backend();
+    let invalid = match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE outbox_execution_policy IN ROW SHARE MODE NOWAIT").await?;
+            txn.query_one_raw(Statement::from_string(backend, "SELECT id FROM outbox_execution_policy WHERE id = 1 FOR UPDATE NOWAIT")).await?
+                .ok_or_else(|| DbErr::Migration("outbox execution policy missing".into()))?;
+            txn.execute_unprepared("LOCK TABLE outbox_admission_waiters IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            "ticket <= 0 OR incarnation !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR incarnation = '00000000-0000-0000-0000-000000000000' OR expires_at_ms < 0 OR expires_at_ms > floor(extract(epoch from clock_timestamp()) * 1000)::bigint + 5000"
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = max_in_flight WHERE 1 = 0").await?;
+            "typeof(ticket) <> 'integer' OR ticket <= 0 OR typeof(incarnation) <> 'text' OR length(incarnation) <> 36 OR length(CAST(incarnation AS BLOB)) <> 36 OR substr(incarnation,9,1) <> '-' OR substr(incarnation,14,1) <> '-' OR substr(incarnation,19,1) <> '-' OR substr(incarnation,24,1) <> '-' OR length(replace(incarnation,'-','')) <> 32 OR replace(incarnation,'-','') GLOB '*[^0-9a-f]*' OR incarnation = '00000000-0000-0000-0000-000000000000' OR typeof(expires_at_ms) <> 'integer' OR expires_at_ms < 0 OR expires_at_ms > CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) + 5000"
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox admission backend".into())),
+    };
+    let row = txn.query_one_raw(Statement::from_string(backend, format!(
+        "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN {invalid} THEN 1 ELSE 0 END), 0) AS invalid FROM outbox_admission_waiters"
+    ))).await?.ok_or_else(|| DbErr::Migration("outbox admission queue validation missing".into()))?;
+    if row.try_get::<i64>("", "total")? > 1024 || row.try_get::<i64>("", "invalid")? != 0 {
+        return Err(DbErr::Migration("invalid existing outbox admission queue; offline recovery required".into()));
+    }
+    drop_outbox_admission_waiter_integrity(&nested).await?;
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared(POSTGRES_ADMISSION_WAITER_FENCE).await?;
+            txn.execute_unprepared(POSTGRES_ADMISSION_WAITER_GUARD).await?;
+            for sql in [
+                "CREATE TRIGGER outbox_admission_waiter_fence BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON outbox_admission_waiters FOR EACH STATEMENT EXECUTE FUNCTION outbox_fence_admission_waiters()",
+                "CREATE TRIGGER outbox_admission_waiter_guard BEFORE INSERT OR UPDATE ON outbox_admission_waiters FOR EACH ROW EXECUTE FUNCTION outbox_guard_admission_waiter()",
+            ] { txn.execute_unprepared(sql).await?; }
+        }
+        DbBackend::Sqlite => { txn.execute_unprepared(SQLITE_ADMISSION_WAITER_GUARDS).await?; }
+        _ => unreachable!(),
+    }
+    txn.commit().await
+}
+
+pub async fn drop_outbox_admission_waiter_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let db = manager.get_connection();
+    let statements: &[&str] = match manager.get_database_backend() {
+        DbBackend::Postgres => &[
+            "DROP TRIGGER IF EXISTS outbox_admission_waiter_fence ON outbox_admission_waiters",
+            "DROP TRIGGER IF EXISTS outbox_admission_waiter_guard ON outbox_admission_waiters",
+            "DROP FUNCTION IF EXISTS outbox_fence_admission_waiters()",
+            "DROP FUNCTION IF EXISTS outbox_guard_admission_waiter()",
+        ],
+        DbBackend::Sqlite => &[
+            "DROP TRIGGER IF EXISTS outbox_admission_waiter_insert_guard",
+            "DROP TRIGGER IF EXISTS outbox_admission_waiter_update_guard",
+            "DROP TRIGGER IF EXISTS outbox_admission_waiter_delete_guard",
+        ],
+        _ => return Err(DbErr::Migration("unsupported outbox admission backend".into())),
+    };
+    for sql in statements { db.execute_unprepared(sql).await?; }
     Ok(())
 }
