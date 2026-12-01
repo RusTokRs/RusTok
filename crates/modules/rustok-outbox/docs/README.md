@@ -528,9 +528,14 @@ Independent clock observations reserve the singleton using PostgreSQL row
 ownership or a SQLite zero-row writer reservation, without firing a synthetic
 row UPDATE. The observed millisecond must be read back exactly before commit;
 a suppressed or rewritten advance is an error, not durable clock evidence.
-The unclaimed transport ACK now acquires the event row with PostgreSQL
-FOR UPDATE NOWAIT (SQLite writer reservation) before sampling SQL time and
-compares the full expected event model before commit. Contention is retryable
+The unclaimed transport ACK reserves the event relation in ROW EXCLUSIVE
+mode NOWAIT before PostgreSQL FOR UPDATE NOWAIT (SQLite writer reservation).
+It then admits dispatch history and clock relations in ACCESS SHARE mode
+NOWAIT before sampling SQL time and compares the full expected event model
+before commit. This avoids implicit table-lock waits and a late UPDATE lock
+upgrade while holding the source row. PostgreSQL regression source covers
+source relation, write-mode upgrade, attempt history and clock contention.
+Contention is retryable
 at the caller; an existing claim or open intent still blocks the ACK. This
 prevents an ACK waiting on source ownership from backdating retention age.
 Neither path acquires a global clock writer lock while holding event or owner

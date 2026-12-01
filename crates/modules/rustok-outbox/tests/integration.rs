@@ -818,6 +818,25 @@ async fn concurrent_consumer_ack_retries_without_waiting_for_the_source_row() ->
         "SELECT COUNT(*) AS count FROM sys_event_consumer_receipts",
     )).await?.expect("receipt count").try_get::<i64>("", "count")?;
     assert_eq!(receipts, 2);
+    let pending = entity::Entity::find_by_id(envelope.id).one(&db).await?.expect("event");
+    assert_eq!(pending.status, SysEventStatus::Pending);
+    for sql in [
+        "LOCK TABLE sys_events IN ACCESS EXCLUSIVE MODE",
+        // SHARE allows SELECT FOR UPDATE's relation mode, but not UPDATE.
+        "LOCK TABLE sys_events IN SHARE MODE",
+        "LOCK TABLE outbox_dispatch_attempts IN ACCESS EXCLUSIVE MODE",
+        "LOCK TABLE outbox_temporal_clock IN ACCESS EXCLUSIVE MODE",
+    ] {
+        let blocker = db.begin().await?;
+        blocker.execute_unprepared(sql).await?;
+        let denied = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            transport.acknowledge(envelope.id),
+        ).await;
+        blocker.rollback().await?;
+        assert!(denied.expect("transport ACK must not wait on a relation fence").is_err(), "{sql}");
+        assert_eq!(entity::Entity::find_by_id(envelope.id).one(&db).await?.as_ref(), Some(&pending));
+    }
     let after_owner = rustok_outbox_storage::database_now(&second).await?;
     transport.acknowledge(envelope.id).await?;
     let dispatched = entity::Entity::find_by_id(envelope.id).one(&second).await?.expect("event");

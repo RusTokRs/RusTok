@@ -406,9 +406,13 @@ impl EventTransport for OutboxTransport {
         // dispatched_at that makes the event prematurely eligible for retention.
         let query = entity::Entity::find_by_id(event_id);
         let before = match txn.get_database_backend() {
-            DbBackend::Postgres => query
-                .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
-                .one(&txn).await?,
+            DbBackend::Postgres => {
+                // Row NOWAIT does not cover relation admission or a later
+                // UPDATE lock upgrade. Reserve the eventual write mode first.
+                txn.execute_unprepared("LOCK TABLE sys_events IN ROW EXCLUSIVE MODE NOWAIT").await?;
+                query.lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+                    .one(&txn).await?
+            }
             DbBackend::Sqlite => {
                 txn.execute_unprepared(
                     "UPDATE sys_events SET claimed_at = claimed_at WHERE 1 = 0",
@@ -417,6 +421,12 @@ impl EventTransport for OutboxTransport {
             }
             _ => return Err(Error::Validation("unsupported outbox ACK backend".into())),
         }.ok_or_else(|| Error::NotFound(format!("sys_event {event_id}")))?;
+        if txn.get_database_backend() == DbBackend::Postgres {
+            // The state guard and both ACK predicates read dispatch history.
+            // Never wait on a later relation while the source row is held.
+            txn.execute_unprepared("LOCK TABLE outbox_dispatch_attempts IN ACCESS SHARE MODE NOWAIT").await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT").await?;
+        }
         let now = crate::database_now(&txn).await?;
         let result = entity::Entity::update_many()
             .filter(entity::Column::Id.eq(event_id))
