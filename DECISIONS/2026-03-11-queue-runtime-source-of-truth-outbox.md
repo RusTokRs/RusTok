@@ -1022,3 +1022,23 @@ migration, then deploy updated workers together; startup requires the table.
 SQLite regression sources cover ticket ordering, expiry, withdrawal and
 contested claim integration; compilation and PostgreSQL multi-process
 verification remain pending. No new dependency or wire change.
+
+### Exact retention and ACK transition readback (2026-12-01; source only)
+
+Retention and replay/ACK serialize on the source row (SQLite writer);
+retention additionally fences the subscription registry. Consumer receipts
+remain event-UUID lifetime evidence across replay, not generation-specific
+effects. Use parsed SQLite epoch milliseconds for retention selection,
+ordering and final age predicate, matching the database age guard and fixed
+sweep horizon. Require foreign keys on the SQLite deletion transaction.
+After admitting a bounded batch, require the exact delete count, absence of
+all selected sources and five cascading histories, and survival of every
+permanent UUID reservation. Read back in chunks of 256 IDs; a suppressed
+delete or mismatch rolls back the batch. Keep existing age windows and
+independent receipt pruning semantics. New consumer-effect admission
+independently checks the locked source and active subscription after receipt
+insertion; caller rollback on any error remains mandatory. Supervisor logs
+all three prune counts, including failed-only and receipt-only sweeps.
+SQLite source regressions exercise suppressed deletion with ACK history,
+offset-bearing age and cross-trigger source rewrites after ACK. No migration
+or wire change. Compilation and runtime verification remain pending.
