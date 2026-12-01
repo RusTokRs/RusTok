@@ -1242,8 +1242,12 @@ earlier locks. PostgreSQL regressions cover row and relation contention,
 scope isolation and repeat revocation. RFC 7009 family revocation, refresh
 replay and authorization-code replay also share an exact-scope token writer:
 its live-row predicate is identical for ordered PostgreSQL NOWAIT admission
-and UPDATE. Unrelated token families are not locked. Compile/runtime
-verification remains pending.
+and UPDATE. Unrelated token families are not locked. Consent grant/re-grant (including
+browser approval) also reserves the exact tenant/app/user intersection in
+token, code, consent order before any invalidation. Late row or relation
+contention preserves the typed database error and rejects the transaction;
+no automatic grant retry is introduced. PostgreSQL writer regressions are
+authored, unrun. Compile/runtime verification remains pending.
 
 ### Permanent credential identity evidence
 

@@ -1092,6 +1092,19 @@ impl OAuthAppService {
         // re-grant. Never select or resurrect a terminal consent row.
         // Invalidate residual credentials even when no active consent exists:
         // older writers or cleanup may have left historical rows behind.
+        // Match consent revocation's exact intersection and lock order.
+        // Reserve every affected relation and row before the first write;
+        // never wait for a late credential lock under app/user/session fences.
+        crate::services::oauth_token_service::lock_bulk_oauth_credentials(
+            db,
+            tenant_id,
+            crate::services::oauth_token_service::BulkOAuthRevocationScope::Consent {
+                app_id,
+                user_id,
+            },
+        )
+        .await
+        .map_err(|error| GrantConsentAttempt::Fatal(Error::Database(error)))?;
         OAuthTokens::update_many()
             .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(now))
             .col_expr(oauth_tokens::Column::UpdatedAt, Expr::value(now))

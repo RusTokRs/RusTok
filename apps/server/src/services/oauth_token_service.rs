@@ -3357,9 +3357,50 @@ mod tests {
                 );
                 assert!(rustok_core::resilience::retry::rollback_for_transaction_retry(writer, &error, 1).await.unwrap());
             }
+            // Exercise the real re-grant writer, not only its prelock helper.
+            // The deliberately minimal fixture is sufficient because no
+            // INSERT or credential UPDATE may be reached under contention.
+            let writer = db.begin().await.unwrap();
+            writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            let scopes = serde_json::json!(["profile"]);
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                OAuthAppService::grant_consent_in_transaction(
+                    &writer, app, user, tenant, &scopes, Utc::now(),
+                ),
+            ).await.expect("consent re-grant must not wait on a late credential lock");
+            let error = match result {
+                Err(crate::services::oauth_app::GrantConsentAttempt::Fatal(
+                    crate::error::Error::Database(error),
+                )) => error,
+                _ => panic!("consent re-grant must preserve the typed lock conflict"),
+            };
+            assert_eq!(
+                rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                    DbBackend::Postgres, &error,
+                ),
+                Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable),
+            );
+            writer.rollback().await.unwrap();
             owner.rollback().await.unwrap();
           }
         }
+
+        // No failed re-grant may leave a committed partial invalidation.
+        let check = db.begin().await.unwrap();
+        check.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        for (table, column, id) in [
+            ("oauth_tokens", "revoked_at", token),
+            ("oauth_authorization_codes", "used_at", code),
+            ("oauth_consents", "revoked_at", consent),
+        ] {
+            let row = check.query_one_raw(sea_orm::Statement::from_string(
+                DbBackend::Postgres,
+                format!("SELECT {column} IS NULL AS unchanged FROM {table} WHERE id = '{id}'"),
+            )).await.unwrap().unwrap();
+            assert!(row.try_get::<bool>("", "unchanged").unwrap());
+        }
+        check.rollback().await.unwrap();
 
         let owner = db.begin().await.unwrap();
         owner.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();

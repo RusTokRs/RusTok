@@ -301,8 +301,11 @@ consents for the latter) in UUID order, NOWAIT, before the first credential
 write. Preserve the respective existing owner fence: never discover an app
 lock after a user. Contention rejects the entire caller transaction, with
 no partial credential revocation. SQLite uses its serialized writer. The
-existing mutation predicates remain authoritative. This covers broad user/app
-writers, not every family replay and cross-owner receipt path. PostgreSQL
+existing mutation predicates remain authoritative. Consent grant/re-grant,
+including browser approval, uses the same exact tenant/app/user token, code,
+consent prelock before invalidation. Late contention preserves the typed
+database failure; grant callers do not automatically retry. This covers
+broad user/app and consent writers, not every cross-owner receipt path. PostgreSQL
 contention regression is authored, unrun.
 
 ## Permanent registration identity (2026-11-27)
