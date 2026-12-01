@@ -396,6 +396,12 @@ impl OutboxConsumer {
                 .filter(receipt::Column::OutboxEventId.eq(outbox_event_id))
                 .filter(receipt::Column::ConsumerKey.eq(consumer_key))
         };
+        // Both fresh admission and replay need the same SQL-time authority.
+        if backend == DatabaseBackend::Postgres {
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
+        }
+        let acknowledged_at = crate::database_now(txn).await?;
         // Source row/writer ownership serializes this read and the insert.
         if let Some(existing) = lookup().one(txn).await? {
             if existing.event_type != event_type {
@@ -403,13 +409,22 @@ impl OutboxConsumer {
                     "outbox consumer acknowledgement conflicts with its prior event type".into(),
                 ));
             }
+            // A previous receipt may predate re-registration, but it
+            // cannot predate its source or attest a future effect.
+            if existing.acknowledged_at < event.created_at
+                || existing.acknowledged_at > acknowledged_at
+            {
+                return Err(sea_orm::DbErr::Custom(
+                    "outbox consumer acknowledgement timestamp is outside source lifetime".into(),
+                ));
+            }
             return Ok(false);
         }
-        if backend == DatabaseBackend::Postgres {
-            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
-                .await?;
+        if acknowledged_at < event.created_at {
+            return Err(sea_orm::DbErr::Custom(
+                "outbox consumer acknowledgement precedes source creation".into(),
+            ));
         }
-        let acknowledged_at = crate::database_now(txn).await?;
         let affected = receipt::Entity::insert(receipt::ActiveModel {
             outbox_event_id: Set(outbox_event_id),
             consumer_key: Set(consumer_key.to_string()),
@@ -543,6 +558,35 @@ mod tests {
             .try_get::<i64>("", "count")
             .expect("count");
         assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn effect_replay_rejects_receipts_outside_source_lifetime() {
+        let db = test_db().await;
+        let consumer = OutboxConsumer::new(db.clone());
+        let tenant_id = Uuid::new_v4();
+        let event =
+            EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        OutboxTransport::new(db.clone()).publish(event.clone()).await.unwrap();
+        for (key, timestamp) in [
+            ("consumer.past", "2000-01-01T00:00:00+00:00"),
+            ("consumer.future", "2099-01-01T00:00:00+00:00"),
+        ] {
+            consumer.register_required_event_types(key, &[event.event_type.clone()])
+                .await.unwrap();
+            // The legacy SQL guard validates identity, not acknowledgement time.
+            db.execute_unprepared(&format!(
+                "INSERT INTO sys_event_consumer_receipts
+                 (outbox_event_id, consumer_key, event_type, acknowledged_at)
+                 SELECT id, '{key}', event_type, '{timestamp}' FROM sys_events",
+            )).await.unwrap();
+            let txn = db.begin().await.unwrap();
+            let error = OutboxConsumer::reserve_effect_in_transaction(
+                &txn, key, event.id, &event.event_type,
+            ).await.expect_err("invalid existing receipt must not admit or confirm an effect");
+            assert!(error.to_string().contains("outside source lifetime"));
+            txn.rollback().await.unwrap();
+        }
     }
 
     #[tokio::test]
