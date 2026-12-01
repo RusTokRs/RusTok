@@ -255,6 +255,31 @@ fn tenant_context_from_projection(
     })
 }
 
+/// An envelope schema and key are not proof that its payload belongs to
+/// the requested tenant. Apply the same gate to fresh and cached values.
+fn validate_loaded_tenant_context(
+    context: &TenantContext,
+    identifier: &ResolvedTenantIdentifier,
+) -> rustok_core::Result<()> {
+    let matches_identifier = match identifier {
+        ResolvedTenantIdentifier::Uuid(id) => context.id == *id,
+        ResolvedTenantIdentifier::Slug(slug) => context.slug == *slug,
+        ResolvedTenantIdentifier::Host(host) => context
+            .domain
+            .as_deref()
+            .is_some_and(|domain| domain.eq_ignore_ascii_case(host)),
+    };
+    if context.id.is_nil() || !matches_identifier {
+        return Err(CoreError::Cache(
+            "tenant context does not match resolution identifier".to_string(),
+        ));
+    }
+    if !context.is_active {
+        return Err(CoreError::Forbidden("tenant disabled".to_string()));
+    }
+    Ok(())
+}
+
 fn tenant_read_request(identifier: &ResolvedTenantIdentifier) -> TenantReadRequest {
     let selector = match identifier {
         ResolvedTenantIdentifier::Uuid(value) => TenantReadSelector::Id(*value),
@@ -622,6 +647,7 @@ impl TenantCacheInfrastructure {
     async fn get_or_load_with_coalescing<F, Fut>(
         &self,
         cache_key: &str,
+        identifier: &ResolvedTenantIdentifier,
         loader: F,
     ) -> Result<TenantContext, TenantContextLoadError>
     where
@@ -642,6 +668,7 @@ impl TenantCacheInfrastructure {
                 self.load_policy.clone(),
                 || async move {
                     let context = loader().await?;
+                    validate_loaded_tenant_context(&context, identifier)?;
                     let cached = CachedTenantContext::from(context);
                     let generated_at = current_unix_ms().map_err(|error| {
                         CoreError::Cache(format!("tenant cache timestamp creation failed: {error}"))
@@ -675,7 +702,9 @@ impl TenantCacheInfrastructure {
                 .await;
         }
 
-        Ok(TenantContext::from(result.value))
+        let context = TenantContext::from(result.value);
+        validate_loaded_tenant_context(&context, identifier).map_err(core_error_to_load_error)?;
+        Ok(context)
     }
 }
 
@@ -739,7 +768,7 @@ pub(crate) async fn load_tenant_context(
         let infra_clone = infra.clone();
 
         let result = infra
-            .get_or_load_with_coalescing(&cache_key, || async move {
+            .get_or_load_with_coalescing(&cache_key, identifier, || async move {
                 if let Some(reason) = infra_clone
                     .check_negative(&negative_key_clone)
                     .await

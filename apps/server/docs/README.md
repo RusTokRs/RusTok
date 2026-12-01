@@ -1195,6 +1195,17 @@ the existing case-insensitive, segment-delimited host contract and the
 single-label rule for both deserialized and directly constructed settings.
 Unit and middleware integration regression sources are unrun.
 
+Positive tenant cache envelopes are not identity or activity proof.
+Before cache fill and before returning a hit, filled or coalesced context,
+check the requested UUID, slug or host against the returned payload, reject
+nil UUIDs and require active state. A selector mismatch maps to the existing
+sanitized cache-unavailable error; an inactive matching tenant is forbidden.
+An invalid fresh value cannot populate the positive cache. No wire schema,
+TTL, generation or negative cache changes are required. This is a semantic
+payload check, not a durable active-state read: a stale matching active
+snapshot still depends on timely generation invalidation. In-memory typed
+cache regression source is unrun.
+
 The HTTP root trace span now rejects malformed or oversized
 client-supplied `x-request-id`, `x-correlation-id` and W3C
 `traceparent` values. Only canonical UUID/32-hex correlation

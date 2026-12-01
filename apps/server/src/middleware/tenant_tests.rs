@@ -88,6 +88,111 @@ fn cached_tenant_context_round_trips_structured_settings() {
     assert_eq!(restored.is_active, context.is_active);
 }
 
+#[tokio::test]
+async fn tenant_cache_rejects_mismatched_and_disabled_payloads_on_real_hits() {
+    use super::*;
+    let service = CacheService::from_url(None);
+    // Use private in-memory backends, independently of runtime Redis and
+    // process-wide generation state. The production typed loader is unchanged.
+    #[allow(unused_mut)]
+    let mut metrics = TenantCacheMetricsStore::new(&service);
+    #[cfg(feature = "redis-cache")]
+    {
+        metrics.redis_client = None;
+    }
+    let infra = TenantCacheInfrastructure {
+        tenant_cache: service.memory_backend(TENANT_CACHE_TTL, 32),
+        tenant_negative_cache: service.memory_backend(TENANT_NEGATIVE_CACHE_TTL, 32),
+        metrics: Arc::new(metrics),
+        key_builder: TenantCacheKeyBuilder::new(TENANT_CACHE_VERSION),
+        load_policy: CacheLoadPolicy::new(CacheTtlPolicy::fixed(TENANT_CACHE_TTL).unwrap()),
+        negative_policy: NegativeCachePolicy::deterministic_jittered(
+            TENANT_NEGATIVE_SCHEMA_VERSION,
+            TENANT_NEGATIVE_CACHE_TTL,
+            TENANT_CACHE_JITTER_PERCENT,
+            "test-tenant-negative",
+        )
+        .unwrap(),
+        cache_service: service,
+    };
+    let context = tenant_context_from_projection(sample_tenant_projection(true)).unwrap();
+    let mut inactive = context.clone();
+    inactive.is_active = false;
+    let mut nil = context.clone();
+    nil.id = Uuid::nil();
+
+    let cases = [
+        (context.clone(), ResolvedTenantIdentifier::Uuid(Uuid::new_v4()), false),
+        (context.clone(), ResolvedTenantIdentifier::Slug("other".to_string()), false),
+        (context.clone(), ResolvedTenantIdentifier::Host("other.example.test".to_string()), false),
+        (nil, ResolvedTenantIdentifier::Slug(context.slug.clone()), false),
+        (inactive, ResolvedTenantIdentifier::Uuid(context.id), true),
+    ];
+    for (index, (payload, identifier, disabled)) in cases.into_iter().enumerate() {
+        let key = format!("tenant-context-validation-{index}");
+        let bytes = CacheEnvelope::new(
+            TENANT_CONTEXT_SCHEMA_VERSION,
+            current_unix_ms().unwrap(),
+            CachedTenantContext::from(payload.clone()),
+        )
+        .unwrap()
+        .encode()
+        .unwrap();
+        infra.tenant_cache.set(key.clone(), bytes).await.unwrap();
+        let error = infra
+            .get_or_load_with_coalescing(&key, &identifier, || async {
+                panic!("a valid envelope must be checked on the hit path")
+            })
+            .await
+            .expect_err("invalid cached tenant must not be admitted");
+        if disabled {
+            assert!(matches!(error, TenantContextLoadError::Disabled));
+        } else {
+            assert!(matches!(error, TenantContextLoadError::CacheUnavailable(_)));
+        }
+
+        let fresh_key = format!("{key}-fresh");
+        let error = infra
+            .get_or_load_with_coalescing(&fresh_key, &identifier, || async {
+                Ok(payload)
+            })
+            .await
+            .expect_err("invalid loader result must not be admitted or cached");
+        if disabled {
+            assert!(matches!(error, TenantContextLoadError::Disabled));
+        } else {
+            assert!(matches!(error, TenantContextLoadError::CacheUnavailable(_)));
+        }
+        assert!(infra.tenant_cache.get(&fresh_key).await.unwrap().is_none());
+    }
+
+    // Every canonical selector remains usable.
+    for (index, identifier) in [
+        ResolvedTenantIdentifier::Uuid(context.id),
+        ResolvedTenantIdentifier::Slug(context.slug.clone()),
+        ResolvedTenantIdentifier::Host("DEMO.EXAMPLE.TEST".to_string()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let key = format!("tenant-context-valid-{index}");
+        let loaded = infra
+            .get_or_load_with_coalescing(&key, &identifier, || async {
+                Ok(context.clone())
+            })
+            .await
+            .unwrap();
+        assert_eq!(loaded.id, context.id);
+        let hit = infra
+            .get_or_load_with_coalescing(&key, &identifier, || async {
+                panic!("valid tenant must be served from cache")
+            })
+            .await
+            .unwrap();
+        assert_eq!(hit.id, context.id);
+    }
+}
+
 #[test]
 fn tenant_context_from_projection_rejects_disabled_tenant_as_forbidden() {
     let result = tenant_context_from_projection(sample_tenant_projection(false));
