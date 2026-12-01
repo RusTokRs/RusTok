@@ -33,6 +33,7 @@ impl MigrationSource for RbacModule {
             Box::new(crate::m20261201_000216_fence_static_revision_write_modes::Migration),
             Box::new(crate::m20261201_000222_seal_artifact_release_vocabulary::Migration),
             Box::new(crate::m20261201_000233_verify_relation_generation_successor::Migration),
+            Box::new(crate::m20261201_000241_verify_static_relation_revision_successors::Migration),
         ]
     }
 }
