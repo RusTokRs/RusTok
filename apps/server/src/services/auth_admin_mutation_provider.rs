@@ -327,10 +327,10 @@ impl ServerAuthAdminMutationProvider {
         tx: &sea_orm::DatabaseTransaction,
         context: &AuthAdminMutationContext,
         app_id: Option<Uuid>,
-        settings_required: bool,
+        required: Option<&Permission>,
     ) -> Result<LockedOAuthAdminAuthority, AuthAdminMutationError> {
         let evidence = credential_for_admin(context)?;
-        if !settings_required {
+        if required.is_none() {
             require_direct_user_context(context)?;
             if !evidence
                 .as_ref()
@@ -379,7 +379,7 @@ impl ServerAuthAdminMutationProvider {
                 .await?;
             (Some(actor), deadline, Vec::new())
         };
-        if settings_required {
+        if let Some(required) = required {
             let (_, availability) =
                 crate::services::rbac_module_availability::lock_invite_module_policy(
                     &self.db,
@@ -405,14 +405,15 @@ impl ServerAuthAdminMutationProvider {
                 permissions = availability.active_permissions(&permissions);
             }
             permissions = user_admin::scope_live_admin_permissions(context, permissions)?;
-            if !has_effective_permission(&permissions, &Permission::SETTINGS_MANAGE)
-                || !has_effective_permission(
-                    &self.request_permissions(context)?,
-                    &Permission::SETTINGS_MANAGE,
-                )
+            if !has_effective_permission(&permissions, required)
+                || !has_effective_permission(&self.request_permissions(context)?, required)
             {
                 return Err(AuthAdminMutationError::Forbidden(
-                    "current settings:manage required for OAuth administration".to_string(),
+                    if required == &Permission::SETTINGS_MANAGE {
+                        "current settings:manage required for OAuth administration".to_string()
+                    } else {
+                        format!("current {required} permission required for administration")
+                    },
                 ));
             }
         }
@@ -426,6 +427,40 @@ impl ServerAuthAdminMutationProvider {
         })
     }
 
+    /// Prepare shared credential time and policy before opening the owner
+    /// transaction. The caller must not hold any receipt or outbox locks.
+    pub(crate) async fn prepare_operator_authority(&self) -> Result<(), AuthAdminMutationError> {
+        self.prepare_admin_authority(true).await
+    }
+
+    /// The same credential/tenant/app/session/policy/role lock chain used by
+    /// OAuth administration also supports a single static operator permission.
+    pub(crate) async fn lock_operator_authority(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        context: &AuthAdminMutationContext,
+        required: &Permission,
+    ) -> Result<chrono::DateTime<chrono::Utc>, AuthAdminMutationError> {
+        let authority = self.lock_oauth_admin_authority(tx, context, None, Some(required)).await?;
+        authority.deadline.ok_or(AuthAdminMutationError::Unauthorized)
+    }
+
+    /// Recheck the credential deadline and the still-valid admitted ceiling
+    /// without taking new earlier-ranked authority locks at settlement.
+    pub(crate) async fn ensure_operator_authority(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        context: &AuthAdminMutationContext,
+        required: &Permission,
+        deadline: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), AuthAdminMutationError> {
+        self.ensure_user_admin_credential_deadline(tx, Some(deadline)).await?;
+        if !has_effective_permission(&self.request_permissions(context)?, required) {
+            return Err(AuthAdminMutationError::Unauthorized);
+        }
+        Ok(())
+    }
+
     pub(crate) async fn commit_prepared_oauth_secret_rotation(
         &self,
         context: &AuthAdminMutationContext,
@@ -434,7 +469,7 @@ impl ServerAuthAdminMutationProvider {
     ) -> Result<OAuthAppSecretResult, AuthAdminMutationError> {
         let tx = self.prepare_admin_transaction(true).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, Some(app_id), true)
+            .lock_oauth_admin_authority(&tx, context, Some(app_id), Some(&Permission::SETTINGS_MANAGE))
             .await?;
         let app = authority.target()?;
         let grants = app
@@ -836,7 +871,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         .map_err(map_service_error)?;
         let tx = self.prepare_admin_transaction(true).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, None, true)
+            .lock_oauth_admin_authority(&tx, context, None, Some(&Permission::SETTINGS_MANAGE))
             .await?;
         require_delegation_ceiling(&authority.permissions, &requested)?;
         let result = oauth_apps::scope_runtime_copy_locale(
@@ -866,7 +901,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         let locale = self.effective_locale(context)?;
         let tx = self.prepare_admin_transaction(true).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, Some(command.id), true)
+            .lock_oauth_admin_authority(&tx, context, Some(command.id), Some(&Permission::SETTINGS_MANAGE))
             .await?;
         require_delegation_ceiling(&authority.permissions, &command.granted_permissions)?;
         let app = oauth_apps::scope_runtime_copy_locale(
@@ -929,7 +964,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         self.authorize(context).await?;
         let tx = self.prepare_admin_transaction(true).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, Some(app_id), true)
+            .lock_oauth_admin_authority(&tx, context, Some(app_id), Some(&Permission::SETTINGS_MANAGE))
             .await?;
         let revoked = OAuthAppService::revoke_locked_app(&tx, authority.target()?)
             .await
@@ -950,7 +985,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
         require_direct_user_context(context)?;
         let tx = self.prepare_admin_transaction(false).await?;
         let authority = self
-            .lock_oauth_admin_authority(&tx, context, Some(app_id), false)
+            .lock_oauth_admin_authority(&tx, context, Some(app_id), None)
             .await?;
         let actor = authority
             .actor
@@ -977,7 +1012,7 @@ impl OAuthAdminPort for ServerAuthAdminMutationProvider {
             // app/user/session authority decision. No locked facts survive.
             let tx = self.prepare_admin_transaction(false).await?;
             let authority = self
-                .lock_oauth_admin_authority(&tx, context, Some(app_id), false)
+                .lock_oauth_admin_authority(&tx, context, Some(app_id), None)
                 .await?;
             match OAuthAppService::revoke_locked_user_consent(
                 &tx,

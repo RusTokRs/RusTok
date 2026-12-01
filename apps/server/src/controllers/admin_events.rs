@@ -18,7 +18,13 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::extractors::{auth::CurrentUser, rbac::RequireLogsRead, tenant::CurrentTenant};
-use crate::services::server_runtime_context::ServerRuntimeContext;
+use crate::services::{
+    auth_admin_mutation_provider::ServerAuthAdminMutationProvider,
+    rbac_request_scope::{bind_admin_context, credential_for_admin},
+    server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext},
+};
+use rustok_auth::{AuthAdminMutationContext, AuthAdminMutationError};
+use sea_orm::DatabaseTransaction;
 
 #[derive(Debug, Deserialize)]
 pub struct DlqQuery {
@@ -179,7 +185,7 @@ struct ReplayGeneration {
     tag = "admin"
 )]
 pub async fn replay_dlq_event(
-    State(ctx): State<ServerRuntimeContext>,
+    State(auth_runtime): State<ServerAuthRuntime>,
     CurrentTenant(tenant): CurrentTenant,
     user: CurrentUser,
     Path(id): Path<Uuid>,
@@ -199,7 +205,21 @@ pub async fn replay_dlq_event(
 
     let key = crate::common::idempotency::optional_uuid_header(&headers)?
         .ok_or_else(|| Error::BadRequest("Idempotency-Key header is required".into()))?;
-    replay_with_receipt(ctx.db(), tenant.id, user.user.id, user.client_id, id, key, query.replay_generation)
+    let ctx = auth_runtime.runtime_ctx();
+    let config = auth_runtime.require_auth_config()?.clone();
+    let context = bind_admin_context(tenant.id, user.user.id, user.principal_kind, None)
+        .map_err(|error| http_error(rustok_web::port_error_to_http_error(operator_error(error))))?;
+    let evidence = credential_for_admin(&context)
+        .map_err(|error| http_error(rustok_web::port_error_to_http_error(operator_error(error))))?
+        .ok_or_else(|| forbidden_error("Live operator credential required"))?;
+    if evidence.session_id != user.session_id
+        || evidence.oauth.as_ref().map(|oauth| oauth.client_id) != user.client_id
+    {
+        return Err(forbidden_error("Operator credential binding changed"));
+    }
+    let provider = ServerAuthAdminMutationProvider::new(ctx, config);
+    let authority = ReplayAuthority::Live { provider: &provider, context: &context };
+    replay_with_authority(ctx.db(), tenant.id, user.user.id, user.client_id, id, key, query.replay_generation, authority)
         .await.map_err(|error| http_error(rustok_web::port_error_to_http_error(error)))?;
 
     Ok(Json(DlqReplayResponse {
@@ -208,7 +228,55 @@ pub async fn replay_dlq_event(
     }))
 }
 
-// Lock receipt before event; commit command outcome and requeue together.
+fn operator_error(error: AuthAdminMutationError) -> PortError {
+    match error {
+        AuthAdminMutationError::Unauthorized | AuthAdminMutationError::Forbidden(_) | AuthAdminMutationError::NotFound(_) =>
+            PortError::forbidden("outbox.dlq_operator_denied", "Current logs:manage authority required"),
+        _ => PortError::unavailable("outbox.dlq_authority_unavailable", "DLQ operator authority temporarily unavailable"),
+    }
+}
+
+enum ReplayAuthority<'a> {
+    Live { provider: &'a ServerAuthAdminMutationProvider, context: &'a AuthAdminMutationContext },
+    #[cfg(test)]
+    Fixture { deny_commit: bool },
+}
+
+impl ReplayAuthority<'_> {
+    async fn prepare(&self) -> std::result::Result<(), PortError> {
+        match self {
+            Self::Live { provider, .. } => provider.prepare_operator_authority().await.map_err(operator_error),
+            #[cfg(test)]
+            Self::Fixture { .. } => Ok(()),
+        }
+    }
+
+    async fn lock(&self, txn: &DatabaseTransaction) -> std::result::Result<Option<DateTime<Utc>>, PortError> {
+        match self {
+            Self::Live { provider, context } => provider.lock_operator_authority(
+                txn, context, &Permission::new(Resource::Logs, Action::Manage),
+            ).await.map(Some).map_err(operator_error),
+            #[cfg(test)]
+            Self::Fixture { .. } => Ok(None),
+        }
+    }
+
+    async fn check(&self, txn: &DatabaseTransaction, deadline: Option<DateTime<Utc>>) -> std::result::Result<(), PortError> {
+        match self {
+            Self::Live { provider, context } => provider.ensure_operator_authority(
+                txn, context, &Permission::new(Resource::Logs, Action::Manage),
+                deadline.ok_or_else(|| operator_error(AuthAdminMutationError::Unauthorized))?,
+            ).await.map_err(operator_error),
+            #[cfg(test)]
+            Self::Fixture { deny_commit } if *deny_commit => Err(operator_error(AuthAdminMutationError::Unauthorized)),
+            #[cfg(test)]
+            Self::Fixture { .. } => Ok(()),
+        }
+    }
+}
+
+// Storage-only fixtures cannot provide authenticated request evidence.
+#[cfg(test)]
 async fn replay_with_receipt(
     db: &DatabaseConnection,
     tenant_id: Uuid,
@@ -217,6 +285,20 @@ async fn replay_with_receipt(
     id: Uuid,
     key: Uuid,
     generation: i64,
+) -> std::result::Result<(), PortError> {
+    replay_with_authority(db, tenant_id, actor_id, client_id, id, key, generation, ReplayAuthority::Fixture { deny_commit: false }).await
+}
+
+// Credential/role fences precede receipt and event locks.
+async fn replay_with_authority(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    client_id: Option<Uuid>,
+    id: Uuid,
+    key: Uuid,
+    generation: i64,
+    authority: ReplayAuthority<'_>,
 ) -> std::result::Result<(), PortError> {
     if generation < 0 {
         return Err(PortError::validation("outbox.dlq_replay_generation_invalid", "Replay generation must be nonnegative"));
@@ -232,18 +314,39 @@ async fn replay_with_receipt(
     // conflict, not a second command under the same actor's key.
     let request = replay_audit::request(id, actor_id, client_id, generation);
     let response = serde_json::json!({"id": id, "status": "requeued"});
-    let lease = match idempotency::admit(
+    authority.prepare().await?;
+    // Receipt admission owns a separate short transaction. Do not retain
+    // earlier SQL locks across this independent pool checkout.
+    let admission = idempotency::admit(
         db, OwnerOperationScope::Tenant(tenant_id), "outbox", &receipt_key, "dlq-replay", &request,
-    ).await? {
-        Admission::Replay(stored) if stored == response => return Ok(()),
-        Admission::Replay(_) => return Err(PortError::invariant_violation(
-            "outbox.dlq_replay_receipt_invalid", "Unexpected stored DLQ replay response",
-        )),
-        Admission::ReplayError(error) => return Err(error),
-        Admission::Run(lease) => lease,
-    };
+    ).await;
     let unavailable = || PortError::unavailable("outbox.dlq_replay_unavailable", "DLQ replay is temporarily unavailable");
     let txn = db.begin().await.map_err(|_| unavailable())?;
+    let deadline = match authority.lock(&txn).await {
+        Ok(deadline) => deadline,
+        Err(error) => {
+            txn.rollback().await.map_err(|_| unavailable())?;
+            if let Ok(Admission::Run(lease)) = admission {
+                idempotency::release_retryable(db, lease, &unavailable()).await?;
+            }
+            return Err(error);
+        }
+    };
+    let lease = match admission {
+        Ok(Admission::Run(lease)) => lease,
+        outcome => {
+            authority.check(&txn, deadline).await?;
+            txn.commit().await.map_err(|_| unavailable())?;
+            return match outcome {
+                Ok(Admission::Replay(stored)) if stored == response => Ok(()),
+                Ok(Admission::Replay(_)) => Err(PortError::invariant_violation(
+                    "outbox.dlq_replay_receipt_invalid", "Unexpected stored DLQ replay response",
+                )),
+                Ok(Admission::ReplayError(error)) | Err(error) => Err(error),
+                Ok(Admission::Run(_)) => unreachable!("run admission handled above"),
+            };
+        }
+    };
     idempotency::lock_current(&txn, lease).await?;
     match requeue_failed_event(&txn, tenant_id, id, generation).await {
         Ok((expected, history)) => {
@@ -278,6 +381,11 @@ async fn replay_with_receipt(
                 idempotency::release_retryable(db, lease, &error).await?;
                 return Err(error);
             }
+            if let Err(error) = authority.check(&txn, deadline).await {
+                txn.rollback().await.map_err(|_| unavailable())?;
+                idempotency::release_retryable(db, lease, &unavailable()).await?;
+                return Err(error);
+            }
             txn.commit().await.map_err(|_| unavailable())?;
             tracing::info!(tenant_id = %tenant_id, event_id = %id, actor_id = %actor_id,
                 operation_id = %lease.operation_id, "DLQ replay committed");
@@ -291,7 +399,15 @@ async fn replay_with_receipt(
                 Error::Conflict(_) => PortError::conflict("outbox.dlq_replay_generation_conflict", "DLQ generation changed; refresh the listing before issuing a new command"),
                 _ => PortError::validation("outbox.dlq_replay_not_failed", "Only failed (DLQ) events without unresolved attempts can be replayed"),
             };
-            idempotency::fail(&txn, lease, &terminal).await?;
+            let settlement = async {
+                idempotency::fail(&txn, lease, &terminal).await?;
+                authority.check(&txn, deadline).await
+            }.await;
+            if let Err(error) = settlement {
+                txn.rollback().await.map_err(|_| unavailable())?;
+                idempotency::release_retryable(db, lease, &unavailable()).await?;
+                return Err(error);
+            }
             txn.commit().await.map_err(|_| unavailable())?;
             Err(terminal)
         }
@@ -914,6 +1030,110 @@ mod tests {
         )).await.unwrap();
         assert_eq!(audit.len(), 1);
         assert_eq!(audit[0].try_get::<i64>("", "replay_generation").unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn revoked_operator_session_cannot_replay_a_retained_success() {
+        use crate::models::{sessions, tenants, users};
+        use crate::services::auth_admin_mutation_provider::ServerAuthAdminMutationProvider;
+        use crate::services::rbac_request_scope::{RbacRequestScope, bind_admin_context, with_rbac_request_scope};
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_api::AuthPrincipalKind;
+        use rustok_core::UserRole;
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::{ConnectionTrait, Statement, TransactionTrait};
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Operator tenant", "dlq-operator-authority")
+            .insert(&db).await.unwrap();
+        let actor = users::ActiveModel::new(tenant.id, "operator@example.test", "hash")
+            .insert(&db).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        rustok_rbac::RbacRoleAssignmentDbWriter::assign_role_on(&tx, tenant.id, actor.id, UserRole::SuperAdmin)
+            .await.unwrap();
+        tx.commit().await.unwrap();
+        let session = sessions::ActiveModel::new(
+            tenant.id, actor.id, "dlq-operator-session-digest".to_string(),
+            Utc::now() + chrono::Duration::hours(1), None, None,
+        ).insert(&db).await.unwrap();
+        let current = crate::extractors::auth::CurrentUser {
+            user: actor.clone(),
+            session_id: session.id,
+            permissions: vec![Permission::new(Resource::Logs, Action::Manage)],
+            inferred_role: UserRole::SuperAdmin,
+            actor_kind: rustok_core::SecurityActorKind::User,
+            principal_kind: AuthPrincipalKind::DirectUser,
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".to_string(),
+            access_token_expires_at: Utc::now() + chrono::Duration::minutes(10),
+            rbac_epoch: crate::services::rbac_runtime::request_authority_epoch(tenant.id, actor.id).unwrap(),
+            static_authority_revision: Some(std::sync::Arc::new(
+                rustok_rbac::read_static_actor_authority_revision_on(&db, tenant.id, actor.id).await.unwrap(),
+            )),
+            oauth_credential: None,
+            module_policy_authority: None,
+        };
+        let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
+        let provider = ServerAuthAdminMutationProvider::new(
+            &runtime, crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
+        );
+        let id = seed_failed_event(
+            &db, Some(tenant.id), "sample.failed", serde_json::json!({"tenant_id": tenant.id}),
+        ).await;
+        let key = Uuid::new_v4();
+        let scope = || RbacRequestScope::authenticated(&current, current.access_token_expires_at);
+        with_rbac_request_scope(Some(scope()), async {
+            let context = bind_admin_context(tenant.id, actor.id, AuthPrincipalKind::DirectUser, None).unwrap();
+            super::replay_with_authority(
+                &db, tenant.id, actor.id, None, id, key, 0,
+                super::ReplayAuthority::Live { provider: &provider, context: &context },
+            ).await.unwrap();
+        }).await;
+        sessions::ActiveModel {
+            id: Set(session.id), revoked_at: Set(Some(Utc::now().into())), ..Default::default()
+        }.update(&db).await.unwrap();
+        with_rbac_request_scope(Some(scope()), async {
+            let context = bind_admin_context(tenant.id, actor.id, AuthPrincipalKind::DirectUser, None).unwrap();
+            let error = super::replay_with_authority(
+                &db, tenant.id, actor.id, None, id, key, 0,
+                super::ReplayAuthority::Live { provider: &provider, context: &context },
+            ).await.unwrap_err();
+            assert_eq!(error.code, "outbox.dlq_operator_denied");
+        }).await;
+        assert_eq!(db.query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT * FROM outbox_dlq_replay_audit")).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn replay_authority_denial_at_commit_rolls_back_and_fences_retained_outcomes() {
+        use sea_orm::{ConnectionTrait, Statement};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let id = seed_failed_event(
+            &db, Some(tenant), "sample.failed", serde_json::json!({"tenant_id": tenant}),
+        ).await;
+        let key = Uuid::new_v4();
+        let before = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        let denied = || super::ReplayAuthority::Fixture { deny_commit: true };
+        let error = super::replay_with_authority(&db, tenant, actor, None, id, key, 0, denied()).await.unwrap_err();
+        assert_eq!(error.code, "outbox.dlq_operator_denied");
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap().as_ref(), Some(&before));
+        assert!(db.query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT * FROM outbox_dlq_replay_audit")).await.unwrap().is_empty());
+        super::replay_with_receipt(&db, tenant, actor, None, id, key, 0).await.unwrap();
+        let error = super::replay_with_authority(&db, tenant, actor, None, id, key, 0, denied()).await.unwrap_err();
+        assert_eq!(error.code, "outbox.dlq_operator_denied", "retained success cannot bypass authorization");
+
+        let refusal_key = Uuid::new_v4();
+        let error = super::replay_with_authority(&db, tenant, actor, None, id, refusal_key, 1, denied()).await.unwrap_err();
+        assert_eq!(error.code, "outbox.dlq_operator_denied");
+        let refused = super::replay_with_receipt(&db, tenant, actor, None, id, refusal_key, 1).await.unwrap_err();
+        assert_eq!(refused.code, "outbox.dlq_replay_not_failed");
+        let error = super::replay_with_authority(&db, tenant, actor, None, id, refusal_key, 1, denied()).await.unwrap_err();
+        assert_eq!(error.code, "outbox.dlq_operator_denied", "retained refusal cannot bypass authorization");
+        assert_eq!(db.query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT * FROM outbox_dlq_replay_audit")).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

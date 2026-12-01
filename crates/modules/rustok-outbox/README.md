@@ -1052,3 +1052,26 @@ No migration or HTTP wire change. SQLite regression source injects otherwise
 legal ACK writes at both mutation boundaries. PostgreSQL fixture regression
 source covers nonempty histories, multiple pages and same-count rewrites.
 Compilation and runtime verification remain pending.
+
+### Live operator authority at DLQ replay settlement (source only)
+
+HTTP replay binds the exact admitted credential (tenant, actor, principal,
+session and OAuth client) and uses the existing Auth administration
+transaction authority with the single required logs:manage permission.
+The shared helper preserves direct, delegated-user and service credential
+paths and their scope ceilings. Prepare credential time and module policy
+before transaction admission; receipt admission remains an independent
+short transaction. On the effect transaction acquire the tenant, OAuth app
+when present, user/session or registration, module policy and role fences
+before locking the processing receipt and source. Recheck the deadline and
+admitted permission ceiling immediately before successful or terminal-refusal
+commit. Retained success/error and admission conflicts also require current
+authority before returning. Denial rolls back effects and releases any
+new processing receipt for retry only after confirmed rollback; authorization
+failures are not cached as business refusals. Ambiguous commit remains
+resolved by subsequent receipt admission. No new HTTP wire fields or schema.
+SQLite regression sources cover denial at settlement, rollback and retained
+success/refusal, including a real revoked direct session. The provider reuses
+existing Auth/OAuth fence code; live PostgreSQL contention and delegated/service
+end-to-end execution remain unverified. No external effect or arbitrary
+privileged SQL trigger is covered by this application authority guarantee.
