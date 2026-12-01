@@ -1330,6 +1330,11 @@ logout paths and historical refresh replay; logout verifies after the outbox
 write, and replay preserves the locked row except for the revocation markers
 and predecessor digest removal. A mismatch aborts the owner transaction.
 SQLite fault-injection regression sources are unrun.
+Bulk revocation retains exact expected target rows and the excluded row,
+checks the affected count and full-row settlement, and rejects remaining
+unrevoked targets. Credential-changing owners carry the receipt through
+subsequent mutations and outbox writes and recheck before commit. No additional
+row locks are taken by the final reads. SQLite fault regressions are unrun.
 
 Direct-session rotation records the outgoing hash and its rotation time in
 `session_refresh_history` atomically with replacement. Replay of any recorded

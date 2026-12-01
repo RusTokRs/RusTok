@@ -29,7 +29,7 @@ use crate::services::auth_invite::{
     InviteLookup, invite_token_hash, issuer_may_issue_invite, lock_active_auth_tenant,
     lock_invite_for_mutation, validate_invite_role_grant_on,
 };
-use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
+use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService, BulkSessionRevocation};
 use crate::services::flex_attached_values::FlexAttachedValuesService;
 use crate::services::rbac_cache_invalidation::publish_user_rbac_invalidation;
 use crate::services::rbac_committed_mutations::fence_unconfirmed_user_rbac_commit;
@@ -809,8 +809,8 @@ async fn revoke_active_sessions(
     tenant_id: Uuid,
     user_id: Uuid,
     now: DateTime<Utc>,
-) -> Result<(), AuthAdminMutationError> {
-    AuthLifecycleService::revoke_user_sessions_db_with_connection(
+) -> Result<BulkSessionRevocation, AuthAdminMutationError> {
+    let sessions = AuthLifecycleService::revoke_user_sessions_db_with_connection(
         db, tenant_id, user_id, None, now,
     )
     .await
@@ -821,7 +821,7 @@ async fn revoke_active_sessions(
         )
         .await
         .map_err(super::internal_admin_error)?;
-    Ok(())
+    Ok(sessions)
 }
 
 /// All scopes have already been locked and invalidated by the owner.
@@ -829,9 +829,9 @@ async fn verify_admin_revocation_settlement(
     tx: &sea_orm::DatabaseTransaction,
     tenant_id: Uuid,
     user_id: Uuid,
+    sessions: &BulkSessionRevocation,
 ) -> Result<(), AuthAdminMutationError> {
-    AuthLifecycleService::verify_session_revocation_settlement(tx, tenant_id, user_id, None)
-        .await.map_err(map_lifecycle_error)?;
+    sessions.verify(tx).await.map_err(map_lifecycle_error)?;
     crate::services::oauth_token_service::verify_user_delegated_revocation_settlement(
         tx, tenant_id, user_id,
     ).await.map_err(super::internal_admin_error)?;
@@ -1482,8 +1482,8 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // mailbox is verified. Revoke browser sessions and delegated OAuth
             // credentials in the same transaction as the identity change.
             let revokes_credentials = password_changed || status_disables_user || email_changed;
-            if revokes_credentials {
-                revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
+            let revoked_sessions = if revokes_credentials {
+                let receipt = revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
                 crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
                     &tx,
                     context.tenant_id,
@@ -1491,7 +1491,10 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 )
                 .await
                 .map_err(super::internal_admin_error)?;
-            }
+                Some(receipt)
+            } else {
+                None
+            };
             if let (Some(locale), Some(values)) = (
                 prepared.locale.as_deref(),
                 prepared.localized_values.as_ref(),
@@ -1613,8 +1616,8 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     &tx, context.tenant_id, user.id, slug,
                 ).await.map_err(map_lifecycle_error)?;
             }
-            if revokes_credentials {
-                verify_admin_revocation_settlement(&tx, context.tenant_id, user.id).await?;
+            if let Some(receipt) = revoked_sessions.as_ref() {
+                verify_admin_revocation_settlement(&tx, context.tenant_id, user.id, receipt).await?;
             }
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
@@ -1707,7 +1710,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             let transition_at = rustok_auth::application_clock::verified_now(&tx)
                 .await
                 .map_err(super::internal_admin_error)?;
-            revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
+            let revoked_sessions = revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
             crate::services::auth_email_change::delete_user_email_change_requests_in_tx(
                 &tx,
                 context.tenant_id,
@@ -1759,7 +1762,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             }
             crate::services::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected)
                 .await.map_err(map_lifecycle_error)?;
-            verify_admin_revocation_settlement(&tx, context.tenant_id, user.id).await?;
+            verify_admin_revocation_settlement(&tx, context.tenant_id, user.id, &revoked_sessions).await?;
             self.ensure_admin_settlement(&tx, context, credential_deadline)
                 .await?;
             // Commit errors are never retried, including a lost commit response.

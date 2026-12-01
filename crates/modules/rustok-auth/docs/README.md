@@ -873,6 +873,18 @@ after admission. This applies to bearer-authorized commands, not logout,
 refresh replay cleanup or OAuth RFC 7009 revocation, which retain independent
 protective semantics. Source regressions authored, unrun.
 
+Bulk session revocation retains an in-transaction receipt of exact previously
+unrevoked targets and the optional excluded row. It requires the expected
+affected count, checks complete expected rows in bounded ID batches, checks
+the excluded row unchanged, and rejects remaining unrevoked targets.
+Password change, reset, email change and administrative credential changes/
+deactivation recheck the same receipt after later transactional writes and
+outbox persistence. Self-service password/email changes compare the preserved
+row against the original locked proving session. Final reads take no additional
+row locks. Already-revoked historical rows, unrelated users and deferred
+commit effects are outside this receipt. SQLite fault regressions and
+PostgreSQL fixture changes are unrun.
+
 Token-only logout observes current/previous digests in a single routing
 snapshot. A later rotation cannot erase that admission: under the original
 user and session fences it must revalidate the digest against current,

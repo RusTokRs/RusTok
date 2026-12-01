@@ -172,6 +172,7 @@ impl AuthLifecycleService {
         expected.failed_login_count = 0;
         expected.locked_until = None;
         super::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected).await?;
+        revoked_sessions.verify(&tx).await?;
 
         // Recheck the live signing authority after the final async observation.
         // A key retired or a local JWT gate fenced during this transaction
@@ -188,7 +189,7 @@ impl AuthLifecycleService {
         )
         .await
         .map_err(AuthLifecycleError::from)?;
-        Self::record_password_reset_sessions_revoked(revoked_sessions);
+        Self::record_password_reset_sessions_revoked(revoked_sessions.count());
         Ok(())
     }
 }

@@ -447,7 +447,7 @@ impl AuthLifecycleService {
         // Keep only the session that proved the current user identity. A
         // token-only confirmation revokes every session. Delegated OAuth
         // grants are always revoked because their subject email changed.
-        let _revoked_sessions = Self::revoke_user_sessions_db_with_connection(
+        let revoked_sessions = Self::revoke_user_sessions_db_with_connection(
             &tx,
             tenant_id,
             user.id,
@@ -484,6 +484,10 @@ impl AuthLifecycleService {
             .ok_or(AuthLifecycleError::Internal(crate::error::Error::InternalServerError))?;
         super::auth_lifecycle::verify_recovery_user_settlement(&tx, &expected).await?;
         ensure_email_change_consumed(&tx, token_hash).await?;
+        if let Some((session, _)) = proving_session.as_ref() {
+            revoked_sessions.ensure_preserved(session)?;
+        }
+        revoked_sessions.verify(&tx).await?;
 
         // The mailbox uniqueness check, revocations and outbox writes may
         // block. Roll back every side effect if admission expired meanwhile.

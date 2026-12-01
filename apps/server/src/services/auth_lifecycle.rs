@@ -30,6 +30,64 @@ pub(crate) enum ProvingSessionUse {
     RevokeSessions,
 }
 
+/// In-transaction witness of exact scoped session revocation.
+#[derive(Debug)]
+pub(crate) struct BulkSessionRevocation {
+    tenant_id: uuid::Uuid,
+    user_id: uuid::Uuid,
+    except_session_id: Option<uuid::Uuid>,
+    expected: Vec<sessions::Model>,
+    preserved: Option<sessions::Model>,
+}
+
+impl BulkSessionRevocation {
+    pub(crate) fn count(&self) -> u64 {
+        self.expected.len() as u64
+    }
+
+    pub(crate) fn ensure_preserved(&self, original: &sessions::Model) -> Result<(), AuthLifecycleError> {
+        if self.preserved.as_ref() != Some(original) {
+            return Err(AuthLifecycleError::Internal(Error::Message(
+                "bulk revocation proving session changed".into(),
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn verify(&self, tx: &DatabaseTransaction) -> Result<(), AuthLifecycleError> {
+        // Bound each IN predicate for SQLite's parameter limit.
+        for chunk in self.expected.chunks(256) {
+            let actual = sessions::Entity::find()
+                .filter(sessions::Column::TenantId.eq(self.tenant_id))
+                .filter(sessions::Column::UserId.eq(self.user_id))
+                .filter(sessions::Column::Id.is_in(chunk.iter().map(|row| row.id)))
+                .order_by_asc(sessions::Column::Id)
+                .all(tx)
+                .await?;
+            if actual.as_slice() != chunk {
+                return Err(AuthLifecycleError::Internal(Error::Message(
+                    "bulk revocation target rows did not settle".into(),
+                )));
+            }
+        }
+        if let Some(id) = self.except_session_id {
+            let actual = sessions::Entity::find_by_id(id)
+                .filter(sessions::Column::TenantId.eq(self.tenant_id))
+                .filter(sessions::Column::UserId.eq(self.user_id))
+                .one(tx)
+                .await?;
+            if actual.as_ref() != self.preserved.as_ref() {
+                return Err(AuthLifecycleError::Internal(Error::Message(
+                    "bulk revocation changed the excluded session".into(),
+                )));
+            }
+        }
+        AuthLifecycleService::verify_session_revocation_settlement(
+            tx, self.tenant_id, self.user_id, self.except_session_id,
+        ).await
+    }
+}
+
 pub struct AuthTokens {
     pub access_token: String,
     pub refresh_token: String,
@@ -2109,6 +2167,8 @@ impl AuthLifecycleService {
             DomainEvent::UserPasswordChanged { user_id },
         )
         .await?;
+        revoked_sessions.ensure_preserved(&session)?;
+        revoked_sessions.verify(&txn).await?;
         let final_now = rustok_auth::application_clock::verified_now(&txn).await?;
         // The password replacement itself advances recovery_revision; do not
         // reject our own write by comparing that successor to the old revision.
@@ -2116,7 +2176,7 @@ impl AuthLifecycleService {
         crate::services::auth_lifecycle::commit_auth_transaction(txn, "change_password_db")
             .await
             .map_err(AuthLifecycleError::from)?;
-        AUTH_CHANGE_PASSWORD_SESSIONS_REVOKED_TOTAL.fetch_add(revoked_sessions, Ordering::Relaxed);
+        AUTH_CHANGE_PASSWORD_SESSIONS_REVOKED_TOTAL.fetch_add(revoked_sessions.count(), Ordering::Relaxed);
 
         Ok(())
     }
@@ -2560,14 +2620,16 @@ impl AuthLifecycleService {
                 0
             }
         } else {
-            Self::revoke_user_sessions_db_with_connection(
+            let receipt = Self::revoke_user_sessions_db_with_connection(
                 &tx,
                 tenant_id,
                 user_id,
                 Some(session_id),
                 now,
             )
-            .await?
+            .await?;
+            receipt.ensure_preserved(&proving_session)?;
+            receipt.count()
         };
 
         // For an explicit self-revocation, the locked pre-write session is the
@@ -2748,7 +2810,7 @@ impl AuthLifecycleService {
         user_id: uuid::Uuid,
         except_session_id: Option<uuid::Uuid>,
         now: chrono::DateTime<Utc>,
-    ) -> std::result::Result<u64, AuthLifecycleError> {
+    ) -> std::result::Result<BulkSessionRevocation, AuthLifecycleError> {
         match db.get_database_backend() {
             DatabaseBackend::Postgres => {
                 // An owner credential change cannot leave hidden sessions
@@ -2784,9 +2846,33 @@ impl AuthLifecycleService {
                 .into());
             }
         }
+        let mut targets = sessions::Entity::find()
+            .filter(sessions::Column::TenantId.eq(tenant_id))
+            .filter(sessions::Column::UserId.eq(user_id))
+            .filter(sessions::Column::RevokedAt.is_null());
+        if let Some(id) = except_session_id {
+            targets = targets.filter(sessions::Column::Id.ne(id));
+        }
+        let mut expected = targets.order_by_asc(sessions::Column::Id).all(db).await?;
+        let revoked_at = recovery_persisted_timestamp(db, now)?;
+        for row in &mut expected {
+            row.revoked_at = Some(revoked_at);
+            row.updated_at = revoked_at;
+        }
+        let preserved = if let Some(id) = except_session_id {
+            sessions::Entity::find_by_id(id)
+                .filter(sessions::Column::TenantId.eq(tenant_id))
+                .filter(sessions::Column::UserId.eq(user_id))
+                .one(db).await?
+        } else {
+            None
+        };
+        let receipt = BulkSessionRevocation {
+            tenant_id, user_id, except_session_id, expected, preserved,
+        };
         let mut query = sessions::Entity::update_many()
-            .col_expr(sessions::Column::RevokedAt, Expr::value(now))
-            .col_expr(sessions::Column::UpdatedAt, Expr::value(now))
+            .col_expr(sessions::Column::RevokedAt, Expr::value(revoked_at))
+            .col_expr(sessions::Column::UpdatedAt, Expr::value(revoked_at))
             .filter(sessions::Column::TenantId.eq(tenant_id))
             .filter(sessions::Column::UserId.eq(user_id))
             .filter(sessions::Column::RevokedAt.is_null());
@@ -2794,12 +2880,17 @@ impl AuthLifecycleService {
             query = query.filter(sessions::Column::Id.ne(session_id));
         }
         let result = query.exec(db).await.map_err(AuthLifecycleError::from)?;
-        Self::verify_session_revocation_settlement(db, tenant_id, user_id, except_session_id).await?;
-        Ok(result.rows_affected)
+        if result.rows_affected != receipt.count() {
+            return Err(AuthLifecycleError::Internal(Error::Message(
+                "bulk revocation affected an unexpected number of sessions".into(),
+            )));
+        }
+        receipt.verify(db).await?;
+        Ok(receipt)
     }
 
     /// Recheck the previously fenced scope without taking more write locks.
-    pub(super) async fn verify_session_revocation_settlement(
+    async fn verify_session_revocation_settlement(
         db: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
@@ -2845,7 +2936,7 @@ impl AuthLifecycleService {
         crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_sessions_db")
             .await
             .map_err(AuthLifecycleError::from)?;
-        Ok(count)
+        Ok(count.count())
     }
 }
 
@@ -6172,11 +6263,15 @@ mod tests {
             "CREATE SCHEMA {schema};
              CREATE TABLE {schema}.sessions (
                  id UUID PRIMARY KEY, tenant_id UUID NOT NULL, user_id UUID NOT NULL,
-                 revoked_at TIMESTAMPTZ, updated_at TIMESTAMPTZ);
-             INSERT INTO {schema}.sessions VALUES
-                 ('{target}', '{tenant}', '{user}', NULL, NULL),
-                 ('{excluded}', '{tenant}', '{user}', NULL, NULL),
-                 ('{unrelated}', '{tenant}', '{other_user}', NULL, NULL)"
+                 revoked_at TIMESTAMPTZ, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                 token_hash TEXT NOT NULL DEFAULT 'fixture', ip_address TEXT, user_agent TEXT,
+                 last_used_at TIMESTAMPTZ, expires_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                 previous_token_hash TEXT, previous_token_revoked_at TIMESTAMPTZ,
+                 absolute_expires_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+             INSERT INTO {schema}.sessions (id, tenant_id, user_id, revoked_at) VALUES
+                 ('{target}', '{tenant}', '{user}', NULL),
+                 ('{excluded}', '{tenant}', '{user}', NULL),
+                 ('{unrelated}', '{tenant}', '{other_user}', NULL)"
         ))
         .await
         .unwrap();
@@ -6280,7 +6375,7 @@ mod tests {
                 transition_at,
             )
             .await
-            .unwrap(),
+            .unwrap().count(),
             1
         );
         writer.commit().await.unwrap();
@@ -6300,7 +6395,7 @@ mod tests {
                 transition_at,
             )
             .await
-            .unwrap(),
+            .unwrap().count(),
             0
         );
         retry.rollback().await.unwrap();
@@ -6486,6 +6581,100 @@ mod tests {
             .await
             .expect("failed to query tenant B active sessions");
         assert_eq!(tenant_b_active_sessions, 1);
+    }
+
+    #[tokio::test]
+    async fn bulk_revocation_rejects_changed_targets_and_preserved_session() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Bulk settlement", "bulk-settlement")
+            .insert(&db).await.unwrap();
+        let user = users::ActiveModel::new(tenant.id, "bulk-settlement@example.com", "hash")
+            .insert(&db).await.unwrap();
+        let keep = sessions::ActiveModel::new(
+            tenant.id, user.id, "bulk-keep".into(),
+            Utc::now() + Duration::hours(1), None, None,
+        ).insert(&db).await.unwrap();
+        let target = sessions::ActiveModel::new(
+            tenant.id, user.id, "bulk-target".into(),
+            Utc::now() + Duration::hours(1), None, None,
+        ).insert(&db).await.unwrap();
+        for effect in [
+            "UPDATE sessions SET user_agent = 'unexpected' WHERE token_hash = 'bulk-target'",
+            "UPDATE sessions SET user_agent = 'unexpected' WHERE token_hash = 'bulk-keep'",
+            "DELETE FROM sessions WHERE token_hash = 'bulk-target'",
+        ] {
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER bulk_settlement_fault AFTER UPDATE OF revoked_at ON sessions
+                 WHEN OLD.token_hash = 'bulk-target' AND NEW.revoked_at IS NOT NULL
+                 BEGIN {effect}; END;"
+            )).await.unwrap();
+            let result = AuthLifecycleService::revoke_admitted_sessions_db(
+                &db, tenant.id, user.id, revocation_authority(&user, keep.id), None,
+            ).await;
+            assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
+            db.execute_unprepared("DROP TRIGGER bulk_settlement_fault").await.unwrap();
+            for row in [&keep, &target] {
+                assert_eq!(
+                    sessions::Entity::find_by_id(row.id).one(&db).await.unwrap().as_ref(),
+                    Some(row),
+                );
+            }
+        }
+        let count = AuthLifecycleService::revoke_admitted_sessions_db(
+            &db, tenant.id, user.id, revocation_authority(&user, keep.id), None,
+        ).await.unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(sessions::Entity::find_by_id(keep.id).one(&db).await.unwrap(), Some(keep));
+        assert!(sessions::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap()
+            .revoked_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn password_change_rolls_back_if_event_changes_preserved_session() {
+        use rustok_outbox::entity as sys_events;
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Password settlement", "password-settlement")
+            .insert(&db).await.unwrap();
+        let hash = hash_password("Password123!").unwrap();
+        let user = users::ActiveModel::new(tenant.id, "password-settlement@example.com", &hash)
+            .insert(&db).await.unwrap();
+        let keep = sessions::ActiveModel::new(
+            tenant.id, user.id, "password-keep".into(),
+            Utc::now() + Duration::hours(1), None, None,
+        ).insert(&db).await.unwrap();
+        let target = sessions::ActiveModel::new(
+            tenant.id, user.id, "password-target".into(),
+            Utc::now() + Duration::hours(1), None, None,
+        ).insert(&db).await.unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        let before = sys_events::Entity::find()
+            .filter(sys_events::Column::TenantId.eq(tenant.id)).count(&db).await.unwrap();
+        db.execute_unprepared(
+            "CREATE TRIGGER password_settlement_fault AFTER INSERT ON sys_events
+             BEGIN UPDATE sessions SET user_agent = 'unexpected'
+                   WHERE token_hash = 'password-keep'; END;"
+        ).await.unwrap();
+        let result = AuthLifecycleService::change_password_db(
+            &ctx, tenant.id, user.id, revocation_authority(&user, keep.id),
+            "Password123!", "NewPassword456!", rustok_auth::MIN_PASSWORD_LENGTH_FLOOR_CHARS,
+        ).await;
+        assert!(matches!(result, Err(AuthLifecycleError::Internal(_))));
+        let retained = users::Entity::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(retained.password_hash, user.password_hash);
+        assert_eq!(retained.recovery_revision, user.recovery_revision);
+        for row in [&keep, &target] {
+            assert_eq!(sessions::Entity::find_by_id(row.id).one(&db).await.unwrap().as_ref(), Some(row));
+        }
+        assert_eq!(sys_events::Entity::find()
+            .filter(sys_events::Column::TenantId.eq(tenant.id)).count(&db).await.unwrap(), before);
+        db.execute_unprepared("DROP TRIGGER password_settlement_fault").await.unwrap();
+        AuthLifecycleService::change_password_db(
+            &ctx, tenant.id, user.id, revocation_authority(&user, keep.id),
+            "Password123!", "NewPassword456!", rustok_auth::MIN_PASSWORD_LENGTH_FLOOR_CHARS,
+        ).await.expect("password change after fault remediation");
+        assert_eq!(sessions::Entity::find_by_id(keep.id).one(&db).await.unwrap(), Some(keep));
+        assert!(sessions::Entity::find_by_id(target.id).one(&db).await.unwrap().unwrap()
+            .revoked_at.is_some());
     }
 
     #[tokio::test]
