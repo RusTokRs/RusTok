@@ -114,7 +114,11 @@ Auth now owns the narrow current authenticated read-context port used by the sel
 [Inventory Index consumer](../rustok-distribution/docs/inventory-index.md). Its exact tenant/
 consumer/correlation/budget request contains no credential, saved claims or event actor. The
 server resolves canonical deployment SecretRef credentials and current OAuth service permissions;
-it never provisions a service or adds grants. Human transport authentication is unchanged.
+it never provisions a service or adds grants. The worker projects the common resolver's
+already revalidated module-filtered claims without a second policy lookup. Its read deadline
+is bounded by both the remaining task budget and the effective credential expiry (signed JWT
+and durable OAuth registration). This is an admission-time bound, not atomic revocation of
+an in-flight read. Human transport authentication is unchanged.
 
 ### Known Limitations / Pending Implementation
 
