@@ -213,3 +213,7 @@ serialization. No new schema or transport field. This does not replace the
 lease, composition, installation or security-epoch fences. An isolated
 PostgreSQL regression models a revocation without a static revision advance
 and a conflicting definition table lock; source authored, unrun.
+
+### Late continuity and delegation lock admission
+
+PostgreSQL standalone administrator continuity now reserves `users` and `user_roles` ACCESS SHARE NOWAIT and the exact canonical coordinator row FOR UPDATE NOWAIT before the existing no-op coordinator write. The late exact-role delegation helper reserves roles ROW SHARE and static grant/permission ACCESS SHARE NOWAIT before its FOR UPDATE NOWAIT lookup. This protects both row and table lock boundaries while retaining the ordered role-union admission and continuity write fence. A 55P03 remains a typed owner statement failure requiring whole-transaction rollback; do not retry an individual lock. SQLite and the durable generation contract are unchanged. This is a scoped lock-order improvement, not a global deadlock-freedom proof. PostgreSQL contention regression sources are unrun.
