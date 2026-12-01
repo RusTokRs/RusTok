@@ -1214,7 +1214,13 @@ impl RuntimeSettings {
     /// Worker and registry-only processes intentionally do not compose HTTP
     /// application routes or GraphQL-owned cache services.
     pub fn serves_http(&self) -> bool {
-        !self.is_registry_only() && !self.is_worker_only()
+        matches!(
+            self.host_mode,
+            RuntimeHostMode::Full
+                | RuntimeHostMode::Api
+                | RuntimeHostMode::AdminSsr
+                | RuntimeHostMode::StorefrontSsr
+        )
     }
 
     pub fn runs_background_workers(&self) -> bool {

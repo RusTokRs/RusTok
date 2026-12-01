@@ -25,8 +25,8 @@ struct IndexReplayStopKeepalive {
 /// Compose and publish the host capability snapshot exactly once.
 ///
 /// The extension registry and deployment-selected providers must be finalized
-/// before this function runs. GraphQL and module work only clone the published
-/// snapshot; neither consumer is allowed to enrich or replace its identity.
+/// before this function runs. GraphQL, module work and native server functions
+/// only clone the published snapshot; no consumer may rebuild its identity.
 pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()> {
     if ctx.settings().runtime.is_registry_only() {
         return Err(Error::BadRequest(
@@ -248,12 +248,6 @@ mod tests {
 
     #[tokio::test]
     async fn serving_runtime_services_require_the_host_snapshot_before_side_effects() {
-        use crate::common::settings::RuntimeHostMode;
-        use crate::services::field_definition_cache::{
-            FieldDefinitionCacheGenerationReconciliationHandle, FieldDefinitionCacheInvalidationHandle,
-        };
-        use sea_orm::Database;
-
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("host runtime test database");
@@ -262,7 +256,7 @@ mod tests {
         let ctx = ServerRuntimeContext::new(db, settings);
 
         assert!(initialize_serving_runtime_services(&ctx).is_err());
-        assert!(!ctx.shared_contains<StopHandle>());
+        assert!(!ctx.shared_contains::<StopHandle>());
         assert!(!ctx.shared_contains::<SharedFieldDefinitionCache>());
         assert!(!ctx.shared_contains::<FieldDefinitionCacheInvalidationHandle>());
         assert!(!ctx.shared_contains::<FieldDefinitionCacheGenerationReconciliationHandle>());
