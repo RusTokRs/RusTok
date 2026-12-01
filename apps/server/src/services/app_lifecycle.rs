@@ -470,7 +470,7 @@ pub(crate) fn additional_cache_reconciliation_worker_snapshots(
     vec![
         RuntimeWorkerSnapshot {
             name: "field_definition_cache_generation",
-            required: true,
+            required: !ctx.settings().runtime.is_registry_only(),
             finished: ctx.shared_map::<
                 crate::services::field_definition_cache::FieldDefinitionCacheGenerationReconciliationHandle,
                 _,
@@ -2981,7 +2981,7 @@ mod tests {
                         | "event_forwarder"
                 );
                 let required = match worker.name {
-                    "field_definition_cache_generation" => true,
+                    "field_definition_cache_generation" => mode != RuntimeHostMode::RegistryOnly,
                     "seo_redirect_cache_reconciliation" => !matches!(
                         mode,
                         RuntimeHostMode::RegistryOnly | RuntimeHostMode::Worker

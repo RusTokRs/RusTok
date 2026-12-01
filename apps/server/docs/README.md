@@ -277,6 +277,19 @@ tasks. A regression terminates a required worker during dependency I/O and
 asserts critical failure in the resulting readiness response. Source test
 authored, not run. See [health.md](./health.md#runtime-worker-checks).
 
+## Registry-only GraphQL composition isolation
+
+The catalog-only application bootstrap does not construct or publish a
+GraphQL schema. The explicit schema initializer rejects registry-only
+contexts before any schema-side service startup. The bootstrap result
+models schema absence explicitly, and serving-router composition requires a
+schema rather than mounting a dummy one. The Flex field-definition
+reconciliation worker is not required in the registry-only inventory,
+matching HTTP readiness and Prometheus. Worker-only composition is retained
+because schema setup currently also attaches provider runtimes used by
+non-HTTP consumers; separating those providers from transport initialization
+requires a separate boundary review. Source regressions authored, not run.
+
 ## Single-generation runtime bootstrap
 
 Each ServerRuntimeContext admits at most one context initialization and one

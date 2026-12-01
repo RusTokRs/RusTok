@@ -553,6 +553,9 @@ pub fn compose_application_router(
         return Ok(router);
     }
 
+    let graphql_schema = runtime.graphql_schema.ok_or_else(|| {
+        Error::Message("Serving host requires a composed GraphQL schema".to_string())
+    })?;
     let effective_policy_reader = ServerEffectiveModulePolicyReader::shared_cached(
         middleware_runtime_ctx.db_clone(),
         runtime.registry.clone(),
@@ -724,7 +727,7 @@ pub fn compose_application_router(
             .then(|| build_storefront_router(storefront_runtime_ctx)),
     )
     .layer(Extension(runtime.registry))
-    .layer(Extension(runtime.graphql_schema));
+    .layer(Extension(graphql_schema));
     #[cfg(feature = "mod-cart")]
     let router = router.layer(axum_middleware::from_fn(
         rustok_cart::guest_access_http::resolve,
@@ -888,14 +891,14 @@ mod tests {
                 embed_storefront: false,
             },
             registry: rustok_core::ModuleRegistry::new(),
-            graphql_schema: Arc::new(
+            graphql_schema: Some(Arc::new(
                 async_graphql::Schema::build(
                     Query::default(),
                     Mutation::default(),
                     Subscription::default(),
                 )
                 .finish(),
-            ),
+            )),
             rate_limit_state: PathRateLimitMiddlewareState {
                 policies: Arc::new(Vec::new()),
                 auth_config: None,
@@ -1988,14 +1991,14 @@ mod tests {
                     embed_storefront: false,
                 },
                 registry,
-                graphql_schema: Arc::new(
+                graphql_schema: Some(Arc::new(
                     async_graphql::Schema::build(
                         Query::default(),
                         Mutation::default(),
                         Subscription::default(),
                     )
                     .finish(),
-                ),
+                )),
                 rate_limit_state,
             };
             let app = compose_application_router(

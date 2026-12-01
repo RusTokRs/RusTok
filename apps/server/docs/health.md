@@ -212,6 +212,9 @@ In `settings.rustok.runtime.host_mode = "registry_only"` readiness aligns with a
 - only `database`, `cache_backend`, `marketplace_providers`, and marker-check
   `host_mode` remain;
 - `tenant_cache_invalidation`, `event_transport`, `search_backend`, rate-limit runtime and module runtime are not checked;
+- GraphQL schema and its Flex field-definition cache tasks are not composed;
+  the shared worker inventory marks the Flex reconciler disabled for this
+  mode, so Prometheus does not report a required missing worker;
 - `modules` in readiness are not used as hard gate and return operator marker instead of attempting to validate full module runtime.
 
 ### Module health and context-bound dependencies

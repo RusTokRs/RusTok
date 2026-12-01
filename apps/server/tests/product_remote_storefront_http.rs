@@ -201,7 +201,7 @@ async fn compose_storefront(tenant_id: Uuid) -> TestResult<Router> {
             embed_storefront: false,
         },
         registry,
-        graphql_schema,
+        graphql_schema: Some(graphql_schema),
         rate_limit_state: PathRateLimitMiddlewareState {
             policies: Arc::new(Vec::new()),
             auth_config: None,
