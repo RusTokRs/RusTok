@@ -110,7 +110,9 @@ impl Drop for ScopeTransition {
             if owns_epoch {
                 // An abandoned transition must not overwrite a newer tab's epoch.
                 storage::clear_session();
-                let _ = browser_epoch::publish(&self.source, self.identity_change);
+                if let Err(error) = browser_epoch::publish(&self.source, self.identity_change) {
+                    tracing::debug!(?error, "failed to publish abandoned browser auth epoch");
+                }
             }
         }
     }

@@ -876,8 +876,14 @@ mod tests {
     #[test]
     fn subdomain_resolution_selects_most_specific_base_independent_of_order() {
         for domains in [
-            vec!["example.test".to_string(), "Division.Example.Test.".to_string()],
-            vec!["Division.Example.Test.".to_string(), "example.test".to_string()],
+            vec![
+                "example.test".to_string(),
+                "Division.Example.Test.".to_string(),
+            ],
+            vec![
+                "Division.Example.Test.".to_string(),
+                "example.test".to_string(),
+            ],
         ] {
             assert_eq!(
                 subdomain_identifier("store.division.example.test", &domains).unwrap(),

@@ -2524,8 +2524,13 @@ impl AuthLifecycleService {
         if let Some(session_id) = except_session_id {
             remaining = remaining.filter(sessions::Column::Id.ne(session_id));
         }
-        if remaining.select_only().column(sessions::Column::Id)
-            .into_tuple::<uuid::Uuid>().one(db).await?.is_some()
+        if remaining
+            .select_only()
+            .column(sessions::Column::Id)
+            .into_tuple::<uuid::Uuid>()
+            .one(db)
+            .await?
+            .is_some()
         {
             return Err(AuthLifecycleError::Internal(Error::Message(
                 "bulk session revocation left an unrevoked session".into(),
@@ -3534,13 +3539,28 @@ mod tests {
         db.execute_unprepared(
             "CREATE TRIGGER suppress_deactivation BEFORE UPDATE OF status ON users
              BEGIN SELECT RAISE(IGNORE); END",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let tx = db.begin().await.unwrap();
-        assert!(AuthLifecycleService::deactivate_user_in_tx(&tx, tenant.id, user.id)
-            .await.is_err());
+        assert!(
+            AuthLifecycleService::deactivate_user_in_tx(&tx, tenant.id, user.id)
+                .await
+                .is_err()
+        );
         tx.rollback().await.unwrap();
-        assert_eq!(users::Entity::find_by_id(user.id).one(&db).await.unwrap().unwrap().status, user.status);
-        db.execute_unprepared("DROP TRIGGER suppress_deactivation").await.unwrap();
+        assert_eq!(
+            users::Entity::find_by_id(user.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            user.status
+        );
+        db.execute_unprepared("DROP TRIGGER suppress_deactivation")
+            .await
+            .unwrap();
         let tx = db.begin().await.expect("failed to begin transaction");
         AuthLifecycleService::deactivate_user_in_tx(&tx, tenant.id, user.id)
             .await
@@ -5961,13 +5981,21 @@ mod tests {
         db.execute_unprepared(
             "CREATE TRIGGER suppress_bulk_revocation BEFORE UPDATE OF revoked_at ON sessions
              BEGIN SELECT RAISE(IGNORE); END",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let tx = db.begin().await.unwrap();
-        assert!(AuthLifecycleService::revoke_user_sessions_db_with_connection(
-            &tx, tenant.id, user.id, None, now,
-        ).await.is_err());
+        assert!(
+            AuthLifecycleService::revoke_user_sessions_db_with_connection(
+                &tx, tenant.id, user.id, None, now,
+            )
+            .await
+            .is_err()
+        );
         tx.rollback().await.unwrap();
-        db.execute_unprepared("DROP TRIGGER suppress_bulk_revocation").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER suppress_bulk_revocation")
+            .await
+            .unwrap();
         let first = AuthLifecycleService::revoke_user_sessions_db(&db, tenant.id, user.id)
             .await
             .expect("first revoke should succeed");

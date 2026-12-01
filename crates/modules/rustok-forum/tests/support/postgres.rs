@@ -20,9 +20,12 @@ pub struct PostgresForumTestDb {
 impl PostgresForumTestDb {
     pub async fn setup(prefix: &str) -> TestResult<Option<Self>> {
         let Some(database_url) = postgres_database_url() else {
-            eprintln!(
-                "{FORUM_TEST_DATABASE_ENV} is not set to a PostgreSQL URL; skipping PostgreSQL forum regression test"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{FORUM_TEST_DATABASE_ENV} is not set to a PostgreSQL URL; skipping PostgreSQL forum regression test"
+                );
+            }
             return Ok(None);
         };
 
@@ -72,9 +75,13 @@ impl PostgresForumTestDb {
         .await;
 
         if let Err(error) = migration_result {
-            let _ = control
-                .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#))
-                .await;
+            drop(
+                control
+                    .execute_unprepared(&format!(
+                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
+                    ))
+                    .await,
+            );
             return Err(error.into());
         }
 

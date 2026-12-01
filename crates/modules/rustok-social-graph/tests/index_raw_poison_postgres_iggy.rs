@@ -47,15 +47,21 @@ struct PostgresIggyEvidence {
 impl PostgresIggyEvidence {
     async fn setup(scope: &str) -> TestResult<Option<Self>> {
         let Some(database_url) = postgres_database_url() else {
-            eprintln!(
-                "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping Social Graph raw poison PostgreSQL/Iggy evidence"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping Social Graph raw poison PostgreSQL/Iggy evidence"
+                );
+            }
             return Ok(None);
         };
         let Some(config) = external_iggy_config(scope)? else {
-            eprintln!(
-                "{ADDRESS_ENV} is not set; skipping Social Graph raw poison PostgreSQL/Iggy evidence"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{ADDRESS_ENV} is not set; skipping Social Graph raw poison PostgreSQL/Iggy evidence"
+                );
+            }
             return Ok(None);
         };
 
@@ -79,17 +85,25 @@ impl PostgresIggyEvidence {
         }
         .await;
         if let Err(error) = migration_result {
-            let _ = control
-                .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#))
-                .await;
+            drop(
+                control
+                    .execute_unprepared(&format!(
+                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
+                    ))
+                    .await,
+            );
             return Err(error.into());
         }
 
         let fixture = ExternalConnector::new();
         if let Err(error) = fixture.connect(&ConnectorConfig::from(&config)).await {
-            let _ = control
-                .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#))
-                .await;
+            drop(
+                control
+                    .execute_unprepared(&format!(
+                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
+                    ))
+                    .await,
+            );
             return Err(error.into());
         }
 

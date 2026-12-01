@@ -141,7 +141,7 @@ async fn remote_runtime(
         Server::builder()
             .add_service(service)
             .serve_with_incoming_shutdown(incoming, async {
-                let _ = shutdown_rx.await;
+                drop(shutdown_rx.await);
             })
             .await
             .expect("loopback Product gRPC server should run");
@@ -263,7 +263,7 @@ async fn assert_remote_failure_blocks_checkout(failure: RemoteFailure) {
     let result = builder
         .build(tenant_id, actor_id, Uuid::new_v4(), &input, &snapshot)
         .await;
-    let _ = shutdown_tx.send(());
+    drop(shutdown_tx.send(()));
     server
         .await
         .expect("loopback Product gRPC server task should stop");

@@ -1400,7 +1400,7 @@ mod tests {
     fn integer_float_range_and_fractional_bounds_are_exact() {
         assert!(!setting_value_matches_type(
             "integer",
-            &serde_json::json!(18_446_744_073_709_551_616.0),
+            &serde_json::json!(2.0_f64.powi(64)),
         ));
         assert!(setting_value_matches_type(
             "integer",

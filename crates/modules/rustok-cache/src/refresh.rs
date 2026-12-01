@@ -690,8 +690,8 @@ mod tests {
 
         assert_eq!(
             coordinator.schedule(&backend, "identity", move || async move {
-                let _ = started_tx.send(());
-                let _ = release_rx.await;
+                drop(started_tx.send(()));
+                drop(release_rx.await);
                 Ok(())
             }),
             CacheRefreshSchedule::Spawned
@@ -700,7 +700,7 @@ mod tests {
         drop(backend);
         assert!(weak_backend.upgrade().is_some());
 
-        let _ = release_tx.send(());
+        drop(release_tx.send(()));
         tokio::time::timeout(Duration::from_secs(1), async {
             while coordinator.in_flight() != 0 {
                 tokio::task::yield_now().await;
@@ -725,7 +725,7 @@ mod tests {
         runtime.block_on(async {
             assert_eq!(
                 coordinator.schedule(&backend, "shutdown", move || async move {
-                    let _ = started_tx.send(());
+                    drop(started_tx.send(()));
                     std::future::pending::<rustok_core::Result<()>>().await
                 }),
                 CacheRefreshSchedule::Spawned
@@ -753,8 +753,8 @@ mod tests {
 
         assert_eq!(
             coordinator.schedule(&backend, "shared", move || async move {
-                let _ = started_tx.send(());
-                let _ = release_rx.await;
+                drop(started_tx.send(()));
+                drop(release_rx.await);
                 Ok(())
             }),
             CacheRefreshSchedule::Spawned
@@ -765,7 +765,7 @@ mod tests {
             CacheRefreshSchedule::AlreadyRunning
         );
 
-        let _ = release_tx.send(());
+        drop(release_tx.send(()));
         for _ in 0..50 {
             if coordinator.in_flight() == 0 {
                 break;
@@ -792,8 +792,8 @@ mod tests {
 
         assert_eq!(
             coordinator.schedule(&backend, "first", move || async move {
-                let _ = started_tx.send(());
-                let _ = release_rx.await;
+                drop(started_tx.send(()));
+                drop(release_rx.await);
                 Ok(())
             }),
             CacheRefreshSchedule::Spawned

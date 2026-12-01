@@ -701,8 +701,12 @@ pub(crate) async fn delete_user_email_change_requests_in_tx(
     if AuthEmailChangeRequests::find()
         .filter(auth_email_change_requests::Column::TenantId.eq(tenant_id))
         .filter(auth_email_change_requests::Column::UserId.eq(user_id))
-        .select_only().column(auth_email_change_requests::Column::Id)
-        .into_tuple::<Uuid>().one(tx).await?.is_some()
+        .select_only()
+        .column(auth_email_change_requests::Column::Id)
+        .into_tuple::<Uuid>()
+        .one(tx)
+        .await?
+        .is_some()
     {
         return Err(sea_orm::DbErr::Custom(
             "email change cleanup left an outstanding request".into(),

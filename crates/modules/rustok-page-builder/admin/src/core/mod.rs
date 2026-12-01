@@ -36,12 +36,24 @@ mod tests {
             policy: page_builder_resize_policy(),
         };
         let pointer = resize.update(100.0, 100.0);
-        assert_eq!(pointer.rect.width, MAX_RESIZE_DIMENSION_PX);
-        assert_eq!(pointer.rect.height, MAX_RESIZE_DIMENSION_PX);
+        assert_eq!(
+            pointer.rect.width.to_bits(),
+            MAX_RESIZE_DIMENSION_PX.to_bits()
+        );
+        assert_eq!(
+            pointer.rect.height.to_bits(),
+            MAX_RESIZE_DIMENSION_PX.to_bits()
+        );
         let keyboard = resize
             .update_by_arrow_key("ArrowRight", true)
             .expect("arrow");
-        assert_eq!(keyboard.rect.width, MAX_RESIZE_DIMENSION_PX);
-        assert_eq!(keyboard.rect.height, resize.start_rect.height);
+        assert_eq!(
+            keyboard.rect.width.to_bits(),
+            MAX_RESIZE_DIMENSION_PX.to_bits()
+        );
+        assert_eq!(
+            keyboard.rect.height.to_bits(),
+            resize.start_rect.height.to_bits()
+        );
     }
 }

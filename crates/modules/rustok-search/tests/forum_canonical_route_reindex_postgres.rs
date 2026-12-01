@@ -58,9 +58,12 @@ struct TestDb {
 impl TestDb {
     async fn setup() -> TestResult<Option<Self>> {
         let Some(url) = postgres_url() else {
-            eprintln!(
-                "{SEARCH_TEST_DATABASE_ENV} is not set to PostgreSQL; skipping Forum canonical-route reindex evidence"
-            );
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "{SEARCH_TEST_DATABASE_ENV} is not set to PostgreSQL; skipping Forum canonical-route reindex evidence"
+                );
+            }
             return Ok(None);
         };
         let control = connect(&url).await?;
@@ -95,9 +98,11 @@ impl TestDb {
         }
         .await;
         if let Err(error) = setup {
-            let _ = control
-                .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))
-                .await;
+            drop(
+                control
+                    .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))
+                    .await,
+            );
             return Err(error.into());
         }
         Ok(Some(Self {

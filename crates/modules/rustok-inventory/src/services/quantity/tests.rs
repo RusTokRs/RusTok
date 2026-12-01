@@ -464,5 +464,5 @@ async fn sqlite_quantity_snapshot_reserves_writer_before_plan_reads() {
 
     drop(observer);
     drop(owner);
-    let _ = std::fs::remove_file(path);
+    drop(std::fs::remove_file(path));
 }

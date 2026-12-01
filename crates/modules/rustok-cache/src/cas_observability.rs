@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(metrics.snapshot().attempted, 1);
         assert_eq!(metrics.snapshot().in_flight, 1);
         task.abort();
-        let _ = task.await;
+        drop(task.await);
         tokio::task::yield_now().await;
 
         assert_eq!(

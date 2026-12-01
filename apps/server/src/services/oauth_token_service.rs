@@ -1331,14 +1331,22 @@ pub(crate) async fn revoke_user_delegated_tokens_in_tx(
         .filter(oauth_tokens::Column::UserId.eq(user_id))
         .filter(oauth_tokens::Column::GrantType.eq(AUTHORIZATION_CODE_GRANT))
         .filter(oauth_tokens::Column::RevokedAt.is_null())
-        .select_only().column(oauth_tokens::Column::Id)
-        .into_tuple::<Uuid>().one(db).await?.is_some();
+        .select_only()
+        .column(oauth_tokens::Column::Id)
+        .into_tuple::<Uuid>()
+        .one(db)
+        .await?
+        .is_some();
     let unused_code = oauth_codes::Entity::find()
         .filter(oauth_codes::Column::TenantId.eq(tenant_id))
         .filter(oauth_codes::Column::UserId.eq(user_id))
         .filter(oauth_codes::Column::UsedAt.is_null())
-        .select_only().column(oauth_codes::Column::Id)
-        .into_tuple::<Uuid>().one(db).await?.is_some();
+        .select_only()
+        .column(oauth_codes::Column::Id)
+        .into_tuple::<Uuid>()
+        .one(db)
+        .await?
+        .is_some();
     if live_token || unused_code {
         return Err(sea_orm::DbErr::Custom(
             "delegated credential revocation left an outstanding credential".into(),
@@ -2192,11 +2200,13 @@ fn oauth_persisted_timestamp(
     value: chrono::DateTime<chrono::FixedOffset>,
 ) -> Result<chrono::DateTime<chrono::FixedOffset>, OAuthTokenProtocolError> {
     match backend {
-        DbBackend::Postgres => chrono::DateTime::<Utc>::from_timestamp_micros(
-            value.timestamp_micros(),
-        )
-        .map(|at| at.fixed_offset())
-        .ok_or_else(|| OAuthTokenProtocolError::server_error("Invalid OAuth settlement timestamp")),
+        DbBackend::Postgres => {
+            chrono::DateTime::<Utc>::from_timestamp_micros(value.timestamp_micros())
+                .map(|at| at.fixed_offset())
+                .ok_or_else(|| {
+                    OAuthTokenProtocolError::server_error("Invalid OAuth settlement timestamp")
+                })
+        }
         DbBackend::Sqlite => Ok(value),
         _ => Err(OAuthTokenProtocolError::server_error(
             "Unsupported OAuth settlement database",
@@ -2213,7 +2223,9 @@ async fn verify_oauth_token_row(
         .filter(oauth_tokens::Column::TenantId.eq(expected.tenant_id))
         .one(db)
         .await
-        .map_err(|_| OAuthTokenProtocolError::server_error("Failed to verify OAuth token settlement"))?;
+        .map_err(|_| {
+            OAuthTokenProtocolError::server_error("Failed to verify OAuth token settlement")
+        })?;
     if stored.as_ref() != Some(expected) {
         return Err(OAuthTokenProtocolError::server_error(
             "Persisted OAuth token differs from expected settlement",
@@ -2242,13 +2254,18 @@ async fn verify_consumed_authorization_code(
     used_at: chrono::DateTime<Utc>,
 ) -> Result<(), OAuthTokenProtocolError> {
     let mut expected = code.clone();
-    expected.used_at = Some(oauth_persisted_timestamp(db.get_database_backend(), used_at.into())?);
+    expected.used_at = Some(oauth_persisted_timestamp(
+        db.get_database_backend(),
+        used_at.into(),
+    )?);
     let stored = oauth_codes::Entity::find_by_id(code.id)
         .filter(oauth_codes::Column::AppId.eq(code.app_id))
         .filter(oauth_codes::Column::TenantId.eq(code.tenant_id))
         .one(db)
         .await
-        .map_err(|_| OAuthTokenProtocolError::server_error("Failed to verify authorization code settlement"))?;
+        .map_err(|_| {
+            OAuthTokenProtocolError::server_error("Failed to verify authorization code settlement")
+        })?;
     if stored.as_ref() != Some(&expected) {
         return Err(OAuthTokenProtocolError::server_error(
             "Persisted authorization code differs from expected settlement",
@@ -4117,18 +4134,45 @@ mod tests {
             .await
             .expect("remove failure trigger");
 
-        for (table, column) in [("oauth_tokens", "revoked_at"), ("oauth_authorization_codes", "used_at")] {
+        for (table, column) in [
+            ("oauth_tokens", "revoked_at"),
+            ("oauth_authorization_codes", "used_at"),
+        ] {
             db.execute_unprepared(&format!(
                 "CREATE TRIGGER suppress_credential_update BEFORE UPDATE OF {column} ON {table}
                  BEGIN SELECT RAISE(IGNORE); END"
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
             let tx = db.begin().await.unwrap();
-            assert!(super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
-                .await.is_err(), "{table}");
+            assert!(
+                super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
+                    .await
+                    .is_err(),
+                "{table}"
+            );
             tx.rollback().await.unwrap();
-            assert!(oauth_tokens::Entity::find_by_id(token_id).one(&db).await.unwrap().unwrap().revoked_at.is_none());
-            assert!(oauth_codes::Entity::find_by_id(code_id).one(&db).await.unwrap().unwrap().used_at.is_none());
-            db.execute_unprepared("DROP TRIGGER suppress_credential_update").await.unwrap();
+            assert!(
+                oauth_tokens::Entity::find_by_id(token_id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .revoked_at
+                    .is_none()
+            );
+            assert!(
+                oauth_codes::Entity::find_by_id(code_id)
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .used_at
+                    .is_none()
+            );
+            db.execute_unprepared("DROP TRIGGER suppress_credential_update")
+                .await
+                .unwrap();
         }
         let tx = db.begin().await.expect("begin revocation");
         let revoked = super::revoke_user_delegated_tokens_in_tx(&tx, tenant_id, user_id, now)
@@ -4736,7 +4780,10 @@ mod tests {
             .into();
         expired_fork.created_at = Set((now - chrono::Duration::minutes(2)).into());
         expired_fork.expires_at = Set((now - chrono::Duration::minutes(1)).into());
-        expired_fork.update(&db).await.expect("expire injected fork");
+        expired_fork
+            .update(&db)
+            .await
+            .expect("expire injected fork");
         let error = commit_refresh_rotation(
             &db,
             &client,
@@ -5272,7 +5319,9 @@ mod tests {
             let observations = std::sync::atomic::AtomicUsize::new(0);
             let clock = || {
                 if observations.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == fail_at {
-                    Err(super::OAuthTokenProtocolError::server_error("injected clock failure"))
+                    Err(super::OAuthTokenProtocolError::server_error(
+                        "injected clock failure",
+                    ))
                 } else {
                     test_clock()
                 }

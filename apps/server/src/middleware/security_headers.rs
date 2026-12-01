@@ -274,15 +274,12 @@ fn is_richtext_frame_surface(path: &str) -> bool {
 /// execute the same credential mutations and return private data. Playground
 /// and schema GET responses are not credential bodies.
 fn is_credential_response_path(path: &str, method: &axum::http::Method) -> bool {
-    ["/api/auth", "/api/oauth", "/api/fn"]
-        .iter()
-        .any(|&root| {
-            path == root
-                || path
-                    .strip_prefix(root)
-                    .is_some_and(|suffix| suffix.starts_with('/'))
-        })
-        || (path == "/api/graphql" && *method == axum::http::Method::POST)
+    ["/api/auth", "/api/oauth", "/api/fn"].iter().any(|&root| {
+        path == root
+            || path
+                .strip_prefix(root)
+                .is_some_and(|suffix| suffix.starts_with('/'))
+    }) || (path == "/api/graphql" && *method == axum::http::Method::POST)
 }
 
 fn richtext_cache_control(path: &str) -> Option<&'static str> {
@@ -736,15 +733,18 @@ mod tests {
             )
             .route(
                 "/asset",
-                get(|| async {
-                    ([(header::CACHE_CONTROL, "public, max-age=60")], "asset")
-                }),
+                get(|| async { ([(header::CACHE_CONTROL, "public, max-age=60")], "asset") }),
             )
             .layer(middleware::from_fn(security_headers));
 
         let response = app
             .clone()
-            .oneshot(Request::builder().uri("/document").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/document")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .expect("document response");
         let headers = response.headers();
@@ -757,7 +757,12 @@ mod tests {
         assert_eq!(cookies[1], "old=; Path=/; Max-Age=0");
 
         let asset = app
-            .oneshot(Request::builder().uri("/asset").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/asset")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .expect("asset response");
         assert_eq!(
