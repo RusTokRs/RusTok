@@ -1510,3 +1510,26 @@ Stop/drain writers before migration. Regression sources cover valid
 and future creation, clock regression on insert, unclaimed ACK,
 unpublished release, no-intent failure and replay, and unchanged
 state updates. No wire or data rewrite. Compilation and execution pending.
+
+
+### Replay generation requires durable audit (2026-12-01; source only)
+
+Append-only migration `m20261201_000238_require_outbox_replay_audit`
+creates a permanent replay obligation for every new FAILED -> PENDING
+transition, keyed by source UUID and consumed generation. A deferred
+composite FK to the unique audit identity forbids committing the source
+requeue without its matching audit. The existing HTTP transaction order
+(source, audit, receipt completion) is unchanged. PostgreSQL reserves
+both late write relations NOWAIT; SQLite requires FK enforcement at
+installation and requeue and uses a WITHOUT ROWID obligation table.
+Obligations cannot be updated/deleted through ordinary DML. Neither
+source nor receipt retention cascades to them. Historical generations
+are not backfilled; this supersedes the earlier unaudited direct SQL
+replay allowance prospectively. A privileged DDL bypass is not covered.
+The FK proves exact audit existence, not authenticated actor authority
+or terminal receipt completion; the latter remains enforced by the
+canonical owner transaction, and database-side receipt settlement is a
+separate follow-up. Stop/drain writers before migration. Regression
+sources cover split-commit rejection, immutable obligations and exact
+audited success on both engines. Server tests use audited replay for
+successful production-schema cases. Compilation and execution pending.

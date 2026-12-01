@@ -728,6 +728,87 @@ async fn postgres_retention_skips_locked_delivered_and_failed_events() -> TestRe
     Ok(())
 }
 
+async fn assert_replay_audit_obligation(db: &DatabaseConnection) -> TestResult<()> {
+    use rustok_outbox::{idempotency::{self, Admission, OwnerOperationScope}, replay_audit};
+    let manager = SchemaManager::new(db);
+    rustok_outbox::migration::drop_outbox_replay_audit_obligation(&manager).await?;
+    rustok_outbox::migration::create_outbox_replay_audit_obligation(&manager).await?;
+    rustok_outbox::migration::create_outbox_replay_audit_obligation(&manager).await?;
+    RelayConfig::default().verify_execution_admission(db).await?;
+    let event = seed_event(db).await?;
+    entity::Entity::update_many()
+        .filter(entity::Column::Id.eq(event.id))
+        .set(entity::ActiveModel {
+            claimed_by: Set(Some("replay-obligation".into())),
+            claimed_at: Set(Some(rustok_outbox_storage::database_now(db).await?)),
+            ..Default::default()
+        })
+        .exec(db).await?;
+    db.execute_unprepared("UPDATE sys_events SET status = 'failed', retry_count = 1, last_error = 'failed', claimed_by = NULL, claimed_at = NULL").await?;
+    let before = entity::Entity::find_by_id(event.id).one(db).await?;
+    let requeue = "UPDATE sys_events SET status = 'pending', retry_count = 0, last_error = NULL, replay_generation = replay_generation + 1";
+    let txn = db.begin().await?;
+    assert_eq!(txn.execute_unprepared(requeue).await?.rows_affected(), 1);
+    assert!(txn.commit().await.is_err(), "unaudited requeue must not commit");
+    assert_eq!(entity::Entity::find_by_id(event.id).one(db).await?, before);
+
+    let actor = Uuid::new_v4();
+    let lease = match idempotency::admit(
+        db, OwnerOperationScope::Tenant(event.tenant_id), "outbox",
+        "replay-obligation", "dlq-replay",
+        &replay_audit::request(event.id, actor, None, 0),
+    ).await.unwrap() {
+        Admission::Run(lease) => lease,
+        _ => panic!("fresh receipt"),
+    };
+    let txn = db.begin().await?;
+    idempotency::lock_current(&txn, lease).await.unwrap();
+    txn.execute_unprepared(requeue).await?;
+    for sql in [
+        "UPDATE outbox_replay_obligations SET replay_generation = 1",
+        "DELETE FROM outbox_replay_obligations",
+    ] {
+        let nested = txn.begin().await?;
+        assert!(nested.execute_unprepared(sql).await.is_err(), "{sql}");
+        nested.rollback().await?;
+    }
+    let audit = replay_audit::append(&txn, lease, replay_audit::ReplayAuditIdentity {
+        operation_id: lease.operation_id,
+        event_id: event.id,
+        tenant_id: event.tenant_id,
+        actor_id: actor,
+        client_id: None,
+        generation: 0,
+    }).await?;
+    idempotency::complete(&txn, lease, &serde_json::json!({"id": event.id, "status": "requeued"})).await.unwrap();
+    replay_audit::verify(&txn, &audit).await?;
+    txn.commit().await?;
+    assert_eq!(entity::Entity::find_by_id(event.id).one(db).await?.expect("event").status, SysEventStatus::Pending);
+    let count = db.query_one_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT COUNT(*) AS count FROM outbox_replay_obligations o JOIN outbox_dlq_replay_audit a ON a.event_id = o.event_id AND a.replay_generation = o.replay_generation"
+    )).await?.expect("count").try_get::<i64>("", "count")?;
+    assert_eq!(count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_replay_requires_atomic_audit() -> TestResult<()> {
+    let db = setup_sqlite_db().await?;
+    assert_replay_audit_obligation(&db).await
+}
+
+#[tokio::test]
+async fn postgres_replay_requires_atomic_audit() -> TestResult<()> {
+    let _guard = test_lock().lock().await;
+    let Some(db) = setup_db().await? else {
+        return Ok(());
+    };
+    if db.get_database_backend() != DatabaseBackend::Postgres {
+        return Ok(());
+    }
+    assert_replay_audit_obligation(&db).await
+}
+
 async fn assert_event_clock_fence(db: &DatabaseConnection) -> TestResult<()> {
     let manager = SchemaManager::new(db);
     rustok_outbox::migration::drop_outbox_event_clock_fence(&manager).await?;

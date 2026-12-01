@@ -57,10 +57,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_settlement_lock_fence(manager).await?;
         create_outbox_receipt_and_admission_clock_fence(manager).await?;
         create_outbox_event_clock_fence(manager).await?;
+        create_outbox_replay_audit_obligation(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_replay_audit_obligation(manager).await?;
         drop_outbox_event_clock_fence(manager).await?;
         drop_outbox_receipt_and_admission_clock_fence(manager).await?;
         drop_outbox_settlement_lock_fence(manager).await?;
@@ -5950,4 +5952,150 @@ pub async fn create_outbox_event_clock_fence(manager: &SchemaManager<'_>) -> Res
 
 pub async fn drop_outbox_event_clock_fence(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     set_outbox_event_clock_fence(manager, false).await
+}
+
+// A replay creates an immutable obligation for the consumed generation.
+// The deferred FK allows the existing source -> audit write order, but
+// rejects an outer commit which omits the matching permanent audit.
+const POSTGRES_REPLAY_AUDIT_OBLIGATION: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_capture_replay_obligation() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE affected bigint;
+BEGIN
+    EXECUTE format('LOCK TABLE %I.outbox_replay_obligations, %I.outbox_dlq_replay_audit IN ROW EXCLUSIVE MODE NOWAIT', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA);
+    EXECUTE format('INSERT INTO %I.outbox_replay_obligations (event_id, replay_generation) VALUES ($1, $2)', TG_TABLE_SCHEMA)
+        USING OLD.id::text, OLD.replay_generation;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 1 THEN
+        RAISE EXCEPTION 'outbox replay obligation was not captured' USING ERRCODE = '23514';
+    END IF;
+    RETURN NULL;
+END $body$;
+
+CREATE OR REPLACE FUNCTION outbox_guard_replay_obligation() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE source_id uuid;
+BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        RAISE EXCEPTION 'outbox replay obligation is immutable' USING ERRCODE = '23514';
+    END IF;
+    EXECUTE format('LOCK TABLE %I.sys_events IN ROW SHARE MODE NOWAIT', TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT id FROM %I.sys_events WHERE id = $1::uuid AND status = ''pending'' AND claimed_by IS NULL AND claimed_at IS NULL AND replay_generation = $2 + 1 FOR UPDATE NOWAIT', TG_TABLE_SCHEMA)
+        INTO source_id USING NEW.event_id, NEW.replay_generation;
+    IF source_id IS NULL OR source_id::text IS DISTINCT FROM NEW.event_id THEN
+        RAISE EXCEPTION 'outbox replay obligation requires requeued source' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+CREATE TRIGGER outbox_capture_replay_obligation AFTER UPDATE ON sys_events
+FOR EACH ROW WHEN (OLD.status = 'failed' AND NEW.status = 'pending')
+EXECUTE FUNCTION outbox_capture_replay_obligation();
+CREATE TRIGGER outbox_replay_obligation_guard BEFORE INSERT OR UPDATE OR DELETE ON outbox_replay_obligations
+FOR EACH ROW EXECUTE FUNCTION outbox_guard_replay_obligation();
+CREATE TRIGGER outbox_replay_obligation_no_truncate BEFORE TRUNCATE ON outbox_replay_obligations
+FOR EACH STATEMENT EXECUTE FUNCTION outbox_guard_replay_obligation();
+"#;
+
+const SQLITE_REPLAY_AUDIT_OBLIGATION: &str = r#"
+CREATE TRIGGER outbox_capture_replay_obligation AFTER UPDATE ON sys_events
+WHEN OLD.status = 'failed' AND NEW.status = 'pending'
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM pragma_foreign_keys WHERE foreign_keys = 1)
+        THEN RAISE(ABORT, 'outbox replay requires SQLite foreign keys') END;
+    INSERT INTO outbox_replay_obligations (event_id, replay_generation)
+    SELECT lower(substr(hex_uuid,1,8) || '-' || substr(hex_uuid,9,4) || '-' ||
+        substr(hex_uuid,13,4) || '-' || substr(hex_uuid,17,4) || '-' || substr(hex_uuid,21,12)), OLD.replay_generation
+    FROM (SELECT replace(lower(CASE WHEN typeof(OLD.id) = 'blob' THEN hex(OLD.id) ELSE CAST(OLD.id AS TEXT) END), '-', '') AS hex_uuid);
+    SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM outbox_replay_obligations o
+        WHERE replace(o.event_id, '-', '') = replace(lower(CASE WHEN typeof(OLD.id) = 'blob' THEN hex(OLD.id) ELSE CAST(OLD.id AS TEXT) END), '-', '')
+          AND o.replay_generation = OLD.replay_generation)
+        THEN RAISE(ABORT, 'outbox replay obligation was not captured') END;
+END;
+CREATE TRIGGER outbox_replay_obligation_insert_guard BEFORE INSERT ON outbox_replay_obligations
+WHEN EXISTS (SELECT 1 FROM outbox_replay_obligations WHERE event_id = NEW.event_id AND replay_generation = NEW.replay_generation)
+ OR NOT EXISTS (SELECT 1 FROM sys_events e WHERE
+    replace(lower(CASE WHEN typeof(e.id) = 'blob' THEN hex(e.id) ELSE CAST(e.id AS TEXT) END), '-', '') = replace(NEW.event_id, '-', '')
+    AND e.status = 'pending' AND e.claimed_by IS NULL AND e.claimed_at IS NULL
+    AND e.replay_generation = NEW.replay_generation + 1)
+BEGIN SELECT RAISE(ABORT, 'outbox replay obligation requires unique requeued source'); END;
+CREATE TRIGGER outbox_replay_obligation_update_guard BEFORE UPDATE ON outbox_replay_obligations
+BEGIN SELECT RAISE(ABORT, 'outbox replay obligation is immutable'); END;
+CREATE TRIGGER outbox_replay_obligation_delete_guard BEFORE DELETE ON outbox_replay_obligations
+BEGIN SELECT RAISE(ABORT, 'outbox replay obligation is immutable'); END;
+"#;
+
+async fn set_outbox_replay_audit_obligation(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let nested = SchemaManager::new(&txn);
+    let backend = txn.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE sys_events, outbox_dlq_replay_audit IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            if nested.has_table("outbox_replay_obligations").await? {
+                txn.execute_unprepared("LOCK TABLE outbox_replay_obligations IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            }
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_capture_replay_obligation ON sys_events").await?;
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            if install {
+                let row = txn.query_one_raw(Statement::from_string(backend, "PRAGMA foreign_keys"))
+                    .await?.ok_or_else(|| DbErr::Migration("outbox replay requires SQLite foreign keys".into()))?;
+                if row.try_get::<i64>("", "foreign_keys")? != 1 {
+                    return Err(DbErr::Migration("outbox replay requires SQLite foreign keys".into()));
+                }
+            }
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_capture_replay_obligation").await?;
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox replay obligation backend".into())),
+    }
+    if !install {
+        txn.execute_unprepared("DROP TABLE IF EXISTS outbox_replay_obligations").await?;
+        if backend == DbBackend::Postgres {
+            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_capture_replay_obligation(); DROP FUNCTION IF EXISTS outbox_guard_replay_obligation()").await?;
+        }
+        return txn.commit().await;
+    }
+    let without_rowid = if backend == DbBackend::Sqlite { " WITHOUT ROWID" } else { "" };
+    txn.execute_unprepared(&format!(
+        "CREATE TABLE IF NOT EXISTS outbox_replay_obligations (
+            event_id TEXT NOT NULL,
+            replay_generation BIGINT NOT NULL CHECK (replay_generation >= 0 AND replay_generation < 9223372036854775807),
+            PRIMARY KEY (event_id, replay_generation),
+            CONSTRAINT outbox_replay_requires_audit_fk FOREIGN KEY (event_id, replay_generation)
+                REFERENCES outbox_dlq_replay_audit(event_id, replay_generation)
+                DEFERRABLE INITIALLY DEFERRED
+        ){without_rowid}"
+    )).await?;
+    // Reinstallation never resets existing obligations or backfills
+    // unaudited historical generations.
+    let row = txn.query_one_raw(Statement::from_string(backend,
+        "SELECT COUNT(*) AS count FROM outbox_replay_obligations o LEFT JOIN outbox_dlq_replay_audit a ON a.event_id = o.event_id AND a.replay_generation = o.replay_generation WHERE a.event_id IS NULL",
+    )).await?.ok_or_else(|| DbErr::Migration("outbox replay obligation validation unavailable".into()))?;
+    if row.try_get::<i64>("", "count")? != 0 {
+        return Err(DbErr::Migration("outbox replay obligation lacks audit; offline reconciliation required".into()));
+    }
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_replay_obligation_guard ON outbox_replay_obligations; DROP TRIGGER IF EXISTS outbox_replay_obligation_no_truncate ON outbox_replay_obligations").await?;
+            txn.execute_unprepared(POSTGRES_REPLAY_AUDIT_OBLIGATION).await?;
+        }
+        DbBackend::Sqlite => {
+            for trigger in ["outbox_replay_obligation_insert_guard", "outbox_replay_obligation_update_guard", "outbox_replay_obligation_delete_guard"] {
+                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}")).await?;
+            }
+            txn.execute_unprepared(SQLITE_REPLAY_AUDIT_OBLIGATION).await?;
+        }
+        _ => unreachable!(),
+    }
+    txn.commit().await
+}
+
+pub async fn create_outbox_replay_audit_obligation(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_replay_audit_obligation(manager, true).await
+}
+
+pub async fn drop_outbox_replay_audit_obligation(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_replay_audit_obligation(manager, false).await
 }

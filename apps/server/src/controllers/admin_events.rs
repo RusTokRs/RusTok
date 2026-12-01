@@ -1192,7 +1192,7 @@ mod tests {
             SysEventStatus::Failed
         );
 
-        requeue_failed_event(&db, owning_tenant, event_id, 0)
+        super::replay_with_receipt(&db, owning_tenant, Uuid::new_v4(), None, event_id, Uuid::new_v4(), 0)
             .await
             .expect("canonical tenant can requeue its own failed event");
         assert_eq!(
@@ -1983,6 +1983,10 @@ mod tests {
             .await.unwrap();
         let before = entity::Entity::find_by_id(id).one(&db).await.unwrap();
 
+        // Explicit privileged corruption injection must bypass the new FK
+        // as well as the original immutable audit guard.
+        rustok_outbox::migration::drop_outbox_replay_audit_obligation(&SchemaManager::new(&db))
+            .await.unwrap();
         db.execute_unprepared("DROP TRIGGER outbox_dlq_replay_audit_no_delete")
             .await.unwrap();
         db.execute_unprepared("DELETE FROM outbox_dlq_replay_audit")
@@ -2011,7 +2015,7 @@ mod tests {
             serde_json::json!({"tenant_id": tenant}),
         )
         .await;
-        requeue_failed_event(&db, tenant, id, 0).await.unwrap();
+        super::replay_with_receipt(&db, tenant, actor, None, id, Uuid::new_v4(), 0).await.unwrap();
         let key = Uuid::new_v4();
         let first = super::replay_with_receipt(&db, tenant, actor, None, id, key, 1)
             .await
@@ -2059,7 +2063,7 @@ mod tests {
         ] {
             assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
         }
-        requeue_failed_event(&db, tenant, id, 0).await.unwrap();
+        super::replay_with_receipt(&db, tenant, Uuid::new_v4(), None, id, Uuid::new_v4(), 0).await.unwrap();
         assert!(
             db.execute_unprepared("UPDATE sys_events SET replay_generation = 0")
                 .await
@@ -2118,7 +2122,7 @@ mod tests {
         db.execute_unprepared("DROP TRIGGER rewrite_replay")
             .await
             .unwrap();
-        requeue_failed_event(&db, tenant_id, id, 0).await.unwrap();
+        super::replay_with_receipt(&db, tenant_id, Uuid::new_v4(), None, id, Uuid::new_v4(), 0).await.unwrap();
         let saved = entity::Entity::find_by_id(id)
             .one(&db)
             .await
@@ -2147,8 +2151,8 @@ mod tests {
         .await;
 
         let (first, second) = tokio::join!(
-            requeue_failed_event(&db, tenant_id, id, 0),
-            requeue_failed_event(&db, tenant_id, id, 0),
+            super::replay_with_receipt(&db, tenant_id, Uuid::new_v4(), None, id, Uuid::new_v4(), 0),
+            super::replay_with_receipt(&db, tenant_id, Uuid::new_v4(), None, id, Uuid::new_v4(), 0),
         );
         assert_ne!(first.is_ok(), second.is_ok(), "only one replay may win");
         let saved = entity::Entity::find_by_id(id)
@@ -2192,7 +2196,7 @@ mod tests {
                 .unwrap(),
             1
         );
-        requeue_failed_event(&db, tenant_id, id, 0)
+        super::replay_with_receipt(&db, tenant_id, Uuid::new_v4(), None, id, Uuid::new_v4(), 0)
             .await
             .expect("legacy tenant fallback should remain usable");
     }
