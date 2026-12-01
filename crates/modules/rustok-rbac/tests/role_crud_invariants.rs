@@ -66,6 +66,21 @@ fn test_authority(
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection};
 use uuid::Uuid;
 
+async fn install_static_generation(db: &DatabaseConnection) {
+    use rustok_core::MigrationSource;
+    use sea_orm::TransactionTrait;
+    use sea_orm_migration::SchemaManager;
+
+    let migration = rustok_rbac::RbacModule
+        .migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261127_000207_couple_static_relation_generation")
+        .expect("canonical static generation migration");
+    let tx = db.begin().await.unwrap();
+    migration.up(&SchemaManager::new(&tx)).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 async fn setup_test_db() -> DatabaseConnection {
     let db = Database::connect("sqlite::memory:")
         .await
@@ -160,6 +175,7 @@ async fn setup_test_db() -> DatabaseConnection {
     .await
     .expect("create test tables");
 
+    install_static_generation(&db).await;
     db
 }
 
@@ -861,7 +877,7 @@ async fn role_grant_edit_commits_generation_and_notifies_after_commit() {
         rustok_rbac::read_permission_invalidation_generation(&db)
             .await
             .unwrap(),
-        0
+        2
     );
     assert!(observations.lock().unwrap().is_empty());
 
@@ -874,21 +890,30 @@ async fn role_grant_edit_commits_generation_and_notifies_after_commit() {
         editor_state(&db).await,
         ("Changed".to_string(), vec!["posts:update".to_string()])
     );
-    assert_eq!(*observations.lock().unwrap(), vec![(1, 1)]);
+    // One cutover increment, one initial grant, then one delete and insert.
+    assert_eq!(*observations.lock().unwrap(), vec![(4, 4)]);
     assert_eq!(
         rustok_rbac::read_permission_invalidation_generation(&db)
             .await
             .unwrap(),
-        1
+        4
     );
 
     // The current implementation rewrites even an identical set; this must
     // still publish a fresh generation rather than pretending it was a no-op.
     let repeated = schema
-        .execute(async_graphql::Request::new(update).data(writer))
+        .execute(async_graphql::Request::new(update).data(writer.clone()))
         .await;
     assert!(repeated.errors.is_empty(), "{:?}", repeated.errors);
-    assert_eq!(*observations.lock().unwrap(), vec![(1, 1), (2, 2)]);
+    assert_eq!(*observations.lock().unwrap(), vec![(4, 4), (6, 6)]);
+
+    let clear = "mutation { updateRole(input: {slug: \"editor\", permissions: []}) { success } }";
+    for expected in [7, 8] {
+        let response = schema.execute(async_graphql::Request::new(clear).data(writer.clone())).await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert!(editor_state(&db).await.1.is_empty());
+        assert_eq!(observations.lock().unwrap().last(), Some(&(expected, expected)));
+    }
 }
 
 #[tokio::test]
@@ -978,8 +1003,29 @@ async fn role_grant_write_failure_rolls_back_without_advancing_generation() {
         rustok_rbac::read_permission_invalidation_generation(&db)
             .await
             .unwrap(),
-        0
+        2
     );
+}
+
+#[tokio::test]
+async fn suppressed_role_grant_insert_or_delete_rolls_back() {
+    for event in ["INSERT", "DELETE"] {
+        let db = setup_test_db().await;
+        let schema = test_schema(
+            db.clone(), Uuid::new_v4(), Uuid::new_v4(),
+            vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+        );
+        create_editor(&schema).await;
+        db.execute_unprepared(&format!(
+            "CREATE TRIGGER suppress_role_grant BEFORE {event} ON role_permissions BEGIN SELECT RAISE(IGNORE); END",
+        )).await.unwrap();
+        let response = schema.execute(
+            "mutation { updateRole(input: {slug: \"editor\", name: \"Must Roll Back\", permissions: [\"posts:update\"]}) { success } }",
+        ).await;
+        assert!(!response.errors.is_empty(), "{event}");
+        assert_eq!(editor_state(&db).await, ("Editor".to_string(), vec!["posts:read".to_string()]));
+        assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 2);
+    }
 }
 
 #[tokio::test]
@@ -1007,13 +1053,13 @@ async fn role_grant_edit_callback_failure_does_not_undo_commit() {
         response.data.into_json().unwrap()["updateRole"]["success"],
         true
     );
-    assert_eq!(*observations.lock().unwrap(), vec![(1, 1), (1, 1)]);
+    assert_eq!(*observations.lock().unwrap(), vec![(4, 4), (4, 4)]);
     assert_eq!(editor_state(&db).await.1, vec!["posts:update".to_string()]);
     assert_eq!(
         rustok_rbac::read_permission_invalidation_generation(&db)
             .await
             .unwrap(),
-        1
+        4
     );
 }
 
@@ -1563,11 +1609,16 @@ async fn postgres_role_update_retries_authority_after_generation_conflict() {
             id UUID PRIMARY KEY, role_id UUID NOT NULL, permission_id UUID NOT NULL,
             UNIQUE (role_id, permission_id)
         );
+        CREATE TABLE user_roles (
+            id UUID PRIMARY KEY, user_id UUID NOT NULL, role_id UUID NOT NULL,
+            UNIQUE (user_id, role_id)
+        );
         CREATE TABLE rbac_invalidation_state (
             scope TEXT PRIMARY KEY, generation BIGINT NOT NULL, updated_at TIMESTAMPTZ NOT NULL
         );
         INSERT INTO rbac_invalidation_state VALUES ('permissions', 0, CURRENT_TIMESTAMP)"
     ).await.unwrap();
+    install_static_generation(&db).await;
 
     let schema = test_schema(
         db.clone(), Uuid::new_v4(), Uuid::new_v4(),
@@ -1615,7 +1666,18 @@ async fn postgres_role_update_retries_authority_after_generation_conflict() {
     )).await.unwrap();
     assert_eq!(grants.len(), 1);
     assert_eq!(grants[0].try_get::<String>("", "action").unwrap(), "read");
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 0);
+    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 2);
+
+    // With contention gone, the real deferred triggers must be flushed
+    // before notifying the host, without a redundant explicit increment.
+    let response = schema.execute(async_graphql::Request::new(
+        "mutation { updateRole(input: {slug: \"editor\", permissions: [\"posts:update\"]}) { success } }"
+    ).data(rustok_rbac::graphql::RbacGraphqlRoleWriterHandle(Arc::new(
+        RecordingGrantNotifier { db: db.clone(), observations: observations.clone(), fail: false }
+    )))).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(*observations.lock().unwrap(), vec![(4, 4)]);
+    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 4);
     drop(schema);
     db.close().await.unwrap();
     admin.execute_unprepared(&format!("DROP SCHEMA {namespace} CASCADE")).await.unwrap();
@@ -1652,7 +1714,7 @@ async fn role_overview_is_read_only_and_shared_by_graphql_and_native() {
     let row = db.query_one_raw(Statement::from_string(
         DbBackend::Sqlite, "SELECT generation FROM rbac_invalidation_state WHERE scope = 'permissions'",
     )).await.unwrap().unwrap();
-    assert_eq!(row.try_get::<i64>("", "generation").unwrap(), 0);
+    assert_eq!(row.try_get::<i64>("", "generation").unwrap(), 1);
 
     let empty_role = Uuid::new_v4();
     let granted_role = Uuid::new_v4();

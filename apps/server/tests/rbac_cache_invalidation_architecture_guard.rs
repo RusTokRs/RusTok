@@ -421,6 +421,9 @@ fn graphql_grant_replacement_reserves_generation_before_commit_and_notifies_afte
     let grant_write = update
         .find("DELETE FROM role_permissions WHERE role_id = ?")
         .unwrap();
+    let flush = update
+        .find("crate::flush_static_relation_invalidation_generation(&tx)")
+        .unwrap();
     let reserve = update
         .find("crate::reserve_permission_invalidation_generation(&tx)")
         .unwrap();
@@ -428,8 +431,9 @@ fn graphql_grant_replacement_reserves_generation_before_commit_and_notifies_afte
     let notify = update
         .find(".role_permissions_committed(&tenant.id, &role_id, generation)")
         .unwrap();
-    assert!(grant_write < reserve && reserve < commit && commit < notify);
+    assert!(grant_write < flush && flush < reserve && reserve < commit && commit < notify);
     assert!(update.contains("if permissions_updated"));
+    assert!(update.contains("previous_grant_count != 0 || !final_permissions.is_empty()"));
     assert!(runtime.contains("self.invalidate_role_users(tenant_id, role_id).await"));
     let notify_host = host
         .split("    async fn role_permissions_committed(")
@@ -450,6 +454,7 @@ fn graphql_grant_replacement_reserves_generation_before_commit_and_notifies_afte
         "role_grant_edit_commits_generation_and_notifies_after_commit",
         "role_grant_edit_rolls_back_if_generation_is_missing_or_exhausted",
         "role_grant_write_failure_rolls_back_without_advancing_generation",
+        "suppressed_role_grant_insert_or_delete_rolls_back",
         "role_grant_edit_callback_failure_does_not_undo_commit",
         "generation_callback_defaults_to_legacy_membership_hook",
     ] {

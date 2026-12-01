@@ -121,7 +121,11 @@ an in-order generation: the scalar watermark does not prove which target changed
 including after restore and generation reuse. The committing writer may still
 invalidate its known local target. Equal-checkpoint restore needs coordinated
 recovery. Metadata-only edits do not advance the generation.
-The reservation is a late transaction-held row write returning its exact
+Actual grant-link changes use the static relation triggers' resulting
+watermark: PostgreSQL flushes the named deferred constraints before commit,
+SQLite has already advanced. A supplied empty-to-empty replacement retains
+one explicit marker. Suppressed grant insert/delete effects reject the write.
+The explicit reservation is a late transaction-held row write returning its exact
 successor and rejecting invalid or exhausted integer storage. PostgreSQL
 reserves its table and singleton with NOWAIT: contention aborts the owner
 transaction instead of waiting below earlier domain locks. Driver errors remain
@@ -344,8 +348,8 @@ membership and grant revision witnesses are unchanged. Cutover advances once.
 Standalone committed replacement and Auth admin role updates flush only the
 named deferred static constraints at the SQL-only tail (SQLite already
 advanced) and use the resulting generation instead of reserving an extra
-marker. Status-only updates still reserve explicitly. Existing GraphQL grant
-replacement and repair notification markers remain conservative additional
+marker. Status-only updates still reserve explicitly. GraphQL replacement now uses the relation-owned watermark for actual grant
+changes; repair notification markers remain conservative additional
 advances pending consumer migration. Generation is a recovery watermark, not
 an operation counter; gaps require namespace-wide reconciliation. Drain old
 writers before applying. No uncertain commit retry. Source tests unrun.

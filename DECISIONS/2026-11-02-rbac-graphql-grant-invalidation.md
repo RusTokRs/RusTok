@@ -222,9 +222,9 @@ membership and grant revision witnesses are unchanged. Cutover advances once.
 Standalone committed replacement and Auth admin role updates flush only the
 named deferred static constraints at the SQL-only tail (SQLite already
 advanced) and use the resulting generation instead of reserving an extra
-marker. Status-only updates still reserve explicitly. Existing GraphQL grant
-replacement and repair notification markers remain conservative additional
-advances pending consumer migration. Generation is a recovery watermark, not
+marker. Status-only updates still reserve explicitly. GraphQL grant
+replacement now uses relation-owned generation (see extension below); repair
+notification markers remain conservative additional advances pending migration. Generation is a recovery watermark, not
 an operation counter; gaps require namespace-wide reconciliation. Drain old
 writers before applying. No uncertain commit retry. Source tests unrun.
 
@@ -234,3 +234,21 @@ remove a different authority owner's relation without its DELETE-trigger history
 The guard rejects all rowid aliases and uses explicit ABORT; normal UUID-keyed
 writes remain unchanged. Migration m20261127_000208_fence_static_relation_rowids is forward-only; source regression
 unrun.
+
+## GraphQL grant replacement uses relation-owned generation (2026-12-01)
+
+The earlier explicit GraphQL reservation is superseded for actual grant-link
+changes. A supplied replacement deletes existing links and inserts its
+validated deduplicated set; the writer checks the exact deletion count and
+each insert effect. PostgreSQL flushes only the named deferred static
+constraints at the SQL-only tail; SQLite has already advanced on row changes.
+The post-commit callback carries that transaction's resulting watermark, not
+an intermediate explicit reservation. Identical nonempty replacements still
+rewrite links, advancing per changed row. An empty-to-empty supplied set
+retains one explicit marker under the prior notification contract. Metadata-only
+edits reserve none. The migration-backed SQLite and opt-in PostgreSQL GraphQL
+fixtures now exercise the actual owner generation coupling, including retry
+rollback, exact callback observation, empty replacement and suppressed writes.
+No schema change; static coupling migration 000207 is a prerequisite. Repair
+notification markers and outbox-tail lock ordering remain separate work.
+Source regressions unrun.

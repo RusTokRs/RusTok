@@ -353,12 +353,17 @@ async fn grant_role_permissions_in_tx(
 
         let link_id = rustok_core::generate_id();
         let link_sql = "INSERT INTO role_permissions (id, role_id, permission_id) VALUES (?, ?, ?) ON CONFLICT (role_id, permission_id) DO NOTHING";
-        tx.execute_raw(prepare_statement(
+        let inserted = tx.execute_raw(prepare_statement(
             backend,
             link_sql,
             vec![link_id.into(), role_id.into(), perm_id.into()],
         ))
         .await?;
+        // Inputs are deduplicated and this writer owns a new or cleared role.
+        // A suppressed insert is not a successful grant or generation effect.
+        if inserted.rows_affected() != 1 {
+            return Err(internal_db_error("rbac role grant insert", "grant link was not inserted").into());
+        }
 
         granted.push(format!("{resource}:{action}"));
     }
@@ -706,6 +711,7 @@ impl RbacMutation {
                 let is_system: bool = tx_role
                     .try_get("", "is_system")?;
 
+                let mut previous_grant_count = 0;
                 if let Some(new_permissions) = parsed_update_permissions.as_ref() {
                     let current_rows = tx
                         .query_all_raw(prepare_statement(
@@ -714,6 +720,7 @@ impl RbacMutation {
                             vec![role_id.into(), tenant.id.into()],
                         ))
                         .await?;
+                    previous_grant_count = current_rows.len() as u64;
                     let mut current_grants = Vec::with_capacity(current_rows.len());
                     for row in current_rows {
                         let resource: String = row
@@ -826,12 +833,15 @@ impl RbacMutation {
                 let final_permissions = if let Some(new_permissions) = parsed_update_permissions.as_ref()
                 {
                     let del_links_sql = "DELETE FROM role_permissions WHERE role_id = ?";
-                    tx.execute_raw(prepare_statement(
+                    let deleted = tx.execute_raw(prepare_statement(
                         backend,
                         del_links_sql,
                         vec![role_id.into()],
                     ))
                     .await?;
+                    if deleted.rows_affected() != previous_grant_count {
+                        return Err(internal_db_error("rbac role grant delete", "grant link deletion was incomplete").into());
+                    }
 
                     grant_role_permissions_in_tx(&tx, backend, tenant.id, role_id, new_permissions)
                         .await?
@@ -855,13 +865,19 @@ impl RbacMutation {
                     existing_permissions
                 };
 
-                // Reserve the recovery watermark in the grant transaction. Supplying
-                // an identical replacement still conservatively advances the generation.
+                // The relation triggers own actual grant changes. Finish their
+                // deferred PostgreSQL effects at the SQL-only tail, before
+                // the credential deadline check and commit. Do not publish
+                // an intermediate generation or reserve a redundant marker.
                 let committed_generation = if permissions_updated {
-                    Some(
-                        crate::reserve_permission_invalidation_generation(&tx)
-                            .await?,
-                    )
+                    let generation = if previous_grant_count != 0 || !final_permissions.is_empty() {
+                        crate::flush_static_relation_invalidation_generation(&tx).await?
+                    } else {
+                        // Preserve the supplied-empty replacement contract:
+                        // no relation changed, so only this branch reserves.
+                        crate::reserve_permission_invalidation_generation(&tx).await?
+                    };
+                    Some(generation)
                 } else {
                     None
                 };

@@ -219,8 +219,12 @@ Release gates for changes in the module:
 - synchronize `README.md`, local docs and verification docs;
 - do not reintroduce rollout-mode or a second live authorization path.
 
-The GraphQL `update_role` grant-edit path reserves the durable generation in the
-same transaction as a supplied grant replacement. The server then clears its local
+The GraphQL `update_role` grant-edit path uses the durable generation of actual
+grant-link changes in the same transaction, flushing named deferred static
+constraints on PostgreSQL before the credential deadline check. SQLite already
+advances per row. An explicit empty-to-empty replacement alone reserves a
+separate marker; metadata-only edits do not. Incomplete grant inserts/deletes
+reject the transaction. The post-commit callback uses the resulting watermark. The server then clears its local
 cache and attempts all-users fan-out; the generation watchdog can reconcile missed
 notifications. This is eventual recovery rather than an outbox or synchronous
 revocation fence; the added regression tests have not yet run. See the

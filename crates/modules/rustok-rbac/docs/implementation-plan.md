@@ -61,8 +61,11 @@ verification remain pending. Explicit bootstrap and repair are unchanged.
 
 ## GraphQL role-grant durable invalidation (verification pending; 2026-11-02)
 
-The owner GraphQL `update_role` transaction now reserves the existing durable
-RBAC invalidation generation with a supplied grant replacement. The server clears
+The owner GraphQL `update_role` transaction now uses the existing durable
+RBAC invalidation generation advanced by actual grant-link changes. PostgreSQL
+flushes the named deferred constraints at the SQL-only tail; SQLite advances
+on the relation writes. A supplied empty-to-empty replacement alone reserves
+a separate marker. Incomplete delete or insert effects reject the transaction. The server clears
 its local permission cache and attempts namespace-wide fan-out after commit.
 Metadata-only updates do not reserve a generation; identical supplied grant sets
 are still rewritten and advance it. Missing/exhausted generation storage aborts
@@ -841,8 +844,8 @@ membership and grant revision witnesses are unchanged. Cutover advances once.
 Standalone committed replacement and Auth admin role updates flush only the
 named deferred static constraints at the SQL-only tail (SQLite already
 advanced) and use the resulting generation instead of reserving an extra
-marker. Status-only updates still reserve explicitly. Existing GraphQL grant
-replacement and repair notification markers remain conservative additional
+marker. Status-only updates still reserve explicitly. GraphQL replacement now uses the relation-owned watermark for actual grant
+changes; repair notification markers remain conservative additional
 advances pending consumer migration. Generation is a recovery watermark, not
 an operation counter; gaps require namespace-wide reconciliation. Drain old
 writers before applying. No uncertain commit retry. Source tests unrun.
