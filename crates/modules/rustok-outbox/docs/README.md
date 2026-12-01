@@ -57,8 +57,11 @@ so concurrent registration either precedes that snapshot or follows deletion.
 SQLite serializes writes. Registration cannot recover already-pruned events.
 
 Consumers write acknowledgements only after their own terminal receipt commits.
-When both records share a database, the neutral owner port writes the Outbox
-acknowledgement in the same transaction. Retryable failures do not acknowledge.
+When both records share a database, the owner writes the Outbox acknowledgement in
+the same transaction. Prefer the exact-envelope or exact-payload variants: they
+verify source UUID, tenant, event type, and canonical payload against the sys_events
+row. The simpler ID/type API remains for owner contracts that already bind those
+facts elsewhere. Retryable failures do not acknowledge.
 Registration persists across worker shutdown and feature-flag disablement so an
 outage cannot silently release retained events. A consumer must be drained before
 its registration is explicitly retired. `OutboxConsumer::retire_if_drained` refuses
