@@ -472,10 +472,12 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         context: &AuthLifecycleContext,
         session_id: uuid::Uuid,
     ) -> Result<bool, AuthLifecycleMutationError> {
+        let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::revoke_session_runtime(
             &self.runtime_ctx,
             context.tenant_id,
-            Self::require_direct_user_id(context)?,
+            user_id,
+            authority,
             session_id,
         )
         .await
@@ -486,11 +488,12 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         &self,
         context: &AuthLifecycleContext,
     ) -> Result<u64, AuthLifecycleMutationError> {
+        let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::revoke_all_other_sessions_runtime(
             &self.runtime_ctx,
             context.tenant_id,
-            Self::require_direct_user_id(context)?,
-            Self::require_direct_session_id(context)?,
+            user_id,
+            authority,
         )
         .await
         .map_err(map_lifecycle_error)

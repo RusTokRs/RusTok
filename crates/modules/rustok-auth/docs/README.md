@@ -755,6 +755,17 @@ the password write itself advances the revision and preserves the proving
 session. This is a self-service effect fence, not global cancellation of
 admitted requests. Source regressions are authored, unrun.
 
+Bearer-authorized single-session and all-other-session revocation now share
+the exact admitted direct-session evidence, recovery revision and original
+access deadline. The owner transaction locks the user before the proving
+session and target sessions, reserves PostgreSQL UPDATE relation mode
+without waiting, and rechecks the deadline before commit. Unknown, foreign
+or already-revoked targets still return false; explicit self-revocation uses
+the locked pre-write proving session. The tenant need not remain active
+after admission. This applies to bearer-authorized commands, not logout,
+refresh replay cleanup or OAuth RFC 7009 revocation, which retain independent
+protective semantics. Source regressions authored, unrun.
+
 Direct registration, login and refresh preserve final tenant-admission denial
 across transports: REST returns not found; the lifecycle port returns
 `TenantUnavailable`, which GraphQL maps to a generic `NOT_FOUND` without

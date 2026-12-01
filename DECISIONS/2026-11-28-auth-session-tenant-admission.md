@@ -58,7 +58,11 @@ credential issuance and failed-login state updates.
 
 The tenant fence is an issuance boundary, not a global request-cancellation
 barrier. Security-reducing logout and revocation operations remain available
-without requiring an active tenant.
+without requiring an active tenant. Bearer-authorized self-service revocation
+still requires the exact admitted direct session, original access deadline and
+account revision under user/session locks; it does not reacquire an active
+tenant fence. Logout and refresh replay cleanup retain independent protective
+semantics.
 
 ## Sources of truth and ownership
 

@@ -959,11 +959,12 @@ async fn revoke_all_sessions(
     current: CurrentUser,
 ) -> Result<Response> {
     tracing::debug!(user_id = %current.user.id, "auth::revoke_all_sessions entry");
+    let authority = direct_self_service_authority(&current, tenant.id)?;
     AuthLifecycleService::revoke_all_other_sessions_runtime(
         ctx.runtime_ctx(),
         tenant.id,
         current.user.id,
-        current.session_id,
+        authority,
     )
     .await
     .map_err(|error: AuthLifecycleError| Error::from(error))?;
@@ -1105,11 +1106,13 @@ async fn revoke_session(
     Path(session_id): Path<uuid::Uuid>,
 ) -> Result<Response> {
     tracing::debug!(user_id = %current.user.id, %session_id, "auth::revoke_session entry");
+    let authority = direct_self_service_authority(&current, tenant.id)?;
     let runtime_ctx = ctx.runtime_ctx();
     let revoked = AuthLifecycleService::revoke_session_runtime(
         runtime_ctx,
         tenant.id,
         current.user.id,
+        authority,
         session_id,
     )
     .await

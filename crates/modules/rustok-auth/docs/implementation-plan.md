@@ -829,6 +829,17 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   replacement preserving the proving session. Compilation/runtime unrun;
   mounted transport and PostgreSQL contention evidence remain pending.
 
+- Self-service session revocation authority: single and all-other-session
+  revocation share the direct-session transport binding, user fence,
+  original recovery revision and access ceiling through the final commit
+  observation. PostgreSQL reserves the session UPDATE relation mode before
+  proving-row locks and uses nonwaiting target probes. Explicit self-
+  revocation is valid; missing/foreign/already-revoked targets retain false.
+  No active-tenant issuance fence is imposed and protective logout/replay
+  paths remain independent. Service regressions replace SQL-only assertions
+  and cover invalid evidence, inactive tenant and self-revocation. Runtime,
+  mounted transport and PostgreSQL contention evidence remain pending.
+
 - Direct-session tenant admission error parity: the host lifecycle adapter
   now handles the tenant-inactive service error exhaustively and preserves
   the non-disclosing not-found result through the typed Auth port and GraphQL.
