@@ -39,6 +39,7 @@ pub const SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE: &str =
     "social_graph.index.dlq_receipt_recovered";
 /// A crashed publisher may be reclaimed after this bounded durable lease.
 pub const SOCIAL_GRAPH_INDEX_DLQ_PUBLISH_LEASE: Duration = Duration::from_secs(30);
+const OUTBOX_BACKFILL_PAGE_SIZE: usize = 500;
 
 #[derive(Debug, Error)]
 pub enum SocialGraphIndexConsumerError {
@@ -152,6 +153,53 @@ impl SocialGraphIndexProjector {
 
     pub fn registry(&self) -> &SchemaRegistry {
         &self.registry
+    }
+
+    /// Backfill Outbox receipts from already-terminal Index inbox rows before
+    /// the broker group opens and before the host starts Outbox retention.
+    async fn backfill_outbox_acknowledgements(
+        &self,
+        outbox: &OutboxConsumer,
+    ) -> Result<u64, SocialGraphIndexConsumerError> {
+        let mut cursor: Option<(Uuid, String)> = None;
+        let mut inserted = 0_u64;
+        loop {
+            let page = self
+                .store
+                .terminal_delivery_identities_after(
+                    SOCIAL_GRAPH_INDEX_SOURCE,
+                    cursor.clone(),
+                    OUTBOX_BACKFILL_PAGE_SIZE,
+                )
+                .await?;
+            if page.is_empty() {
+                break;
+            }
+            for (tenant_id, delivery_id) in &page {
+                let event_id = Uuid::parse_str(delivery_id).map_err(|error| {
+                    SocialGraphIndexConsumerError::Outbox(format!(
+                        "terminal Index inbox delivery ID is not a UUID: {error}"
+                    ))
+                })?;
+                if outbox
+                    .backfill_contract_acknowledgement(
+                        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                        event_id,
+                        *tenant_id,
+                        SOCIAL_GRAPH_INDEX_EVENT_TYPE,
+                    )
+                    .await
+                    .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?
+                {
+                    inserted = inserted.saturating_add(1);
+                }
+            }
+            cursor = page.last().cloned();
+            if page.len() < OUTBOX_BACKFILL_PAGE_SIZE {
+                break;
+            }
+        }
+        Ok(inserted)
     }
 
     pub async fn apply_envelope(
@@ -319,6 +367,45 @@ impl SocialGraphIndexProjector {
 /// and one owner-side DLQ receipt store. A durable DLQ receipt is checked before
 /// projection so a redelivery cannot cross from an already chosen DLQ terminal result
 /// back into Index mutation work.
+async fn backfill_terminal_dlq_outbox_acknowledgements(
+    receipts: &SocialGraphIndexDlqReceiptStore,
+    outbox: &OutboxConsumer,
+) -> Result<u64, SocialGraphIndexConsumerError> {
+    let mut cursor: Option<(Uuid, Uuid)> = None;
+    let mut inserted = 0_u64;
+    loop {
+        let page = receipts
+            .terminal_identities_after(
+                SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                cursor,
+                OUTBOX_BACKFILL_PAGE_SIZE,
+            )
+            .await?;
+        if page.is_empty() {
+            break;
+        }
+        for (tenant_id, event_id) in &page {
+            if outbox
+                .backfill_contract_acknowledgement(
+                    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                    *event_id,
+                    *tenant_id,
+                    SOCIAL_GRAPH_INDEX_EVENT_TYPE,
+                )
+                .await
+                .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?
+            {
+                inserted = inserted.saturating_add(1);
+            }
+        }
+        cursor = page.last().copied();
+        if page.len() < OUTBOX_BACKFILL_PAGE_SIZE {
+            break;
+        }
+    }
+    Ok(inserted)
+}
+
 pub struct SocialGraphIndexConsumer {
     transport: Arc<IggyTransport>,
     group: PersistentContractConsumerGroup,
@@ -333,13 +420,23 @@ impl SocialGraphIndexConsumer {
         db: DatabaseConnection,
     ) -> Result<Self, SocialGraphIndexConsumerError> {
         let event_types = [SOCIAL_GRAPH_INDEX_EVENT_TYPE.to_string()];
-        OutboxConsumer::new(db.clone())
-            .register_required_event_types(
-                SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-                &event_types,
-            )
+        let outbox = OutboxConsumer::new(db.clone());
+        outbox
+            .register_required_event_types(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &event_types)
             .await
             .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+
+        let projector = SocialGraphIndexProjector::new(db.clone())?;
+        let dlq_receipts = SocialGraphIndexDlqReceiptStore::new(db.clone());
+        let index_backfilled = projector.backfill_outbox_acknowledgements(&outbox).await?;
+        let dlq_backfilled =
+            backfill_terminal_dlq_outbox_acknowledgements(&dlq_receipts, &outbox).await?;
+        tracing::info!(
+            index_receipts_backfilled = index_backfilled,
+            dlq_receipts_backfilled = dlq_backfilled,
+            "Social Graph Index terminal Outbox receipts backfilled before retention startup"
+        );
+
         let group = transport
             .open_persistent_contract_consumer_group(
                 SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
@@ -350,8 +447,8 @@ impl SocialGraphIndexConsumer {
         Ok(Self {
             transport,
             group,
-            projector: SocialGraphIndexProjector::new(db.clone())?,
-            dlq_receipts: SocialGraphIndexDlqReceiptStore::new(db),
+            projector,
+            dlq_receipts,
             dlq_publisher_id: Uuid::new_v4(),
         })
     }
