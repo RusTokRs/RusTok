@@ -12,7 +12,7 @@ use std::sync::{
 use std::time::Instant;
 
 use rustok_events::{ContractEventEnvelope, ContractEventPayload};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedRwLockReadGuard, RwLock as AsyncRwLock, Semaphore};
 use tokio::task::JoinSet;
 
 use super::{DispatcherConfig, EventBus, EventDispatcher, EventEnvelope, EventHandler};
@@ -24,6 +24,7 @@ pub(super) struct ContractListenerSet {
     handlers: Vec<Arc<dyn EventHandler>>,
     config: DispatcherConfig,
     active: AtomicBool,
+    delivery_drain: Arc<AsyncRwLock<()>>,
     capacity: Arc<Semaphore>,
     pub(super) handler_capacity: Arc<Semaphore>,
 }
@@ -56,6 +57,23 @@ impl ContractListenerSet {
         self.active.store(false, Ordering::Release);
     }
 
+    /// Admission is nonblocking; the writer is reserved for shutdown.
+    /// Check active after acquiring the guard so close cannot miss a delivery.
+    fn admit_delivery(&self) -> Result<Arc<OwnedRwLockReadGuard<()>>> {
+        let guard = Arc::clone(&self.delivery_drain)
+            .try_read_owned()
+            .map_err(|_| Error::External("module listeners are draining".to_owned()))?;
+        self.require_active()?;
+        Ok(Arc::new(guard))
+    }
+
+    pub(super) async fn drain(&self) {
+        self.close();
+        // Every admitted direct delivery (including spawned root handlers)
+        // retains a read guard until its future actually finishes or drops.
+        let _guard = self.delivery_drain.write().await;
+    }
+
     fn require_active(&self) -> Result<()> {
         if !self.active.load(Ordering::Acquire) {
             return Err(Error::External(
@@ -75,7 +93,7 @@ impl ContractListenerSet {
     /// broadcast dispatcher, but waits for every matching handler before allowing
     /// the outbox relay to acknowledge the event.
     async fn deliver_root(self: &Arc<Self>, envelope: &EventEnvelope) -> Result<()> {
-        self.require_active()?;
+        let delivery = self.admit_delivery()?;
         let handlers = self
             .handlers
             .iter()
@@ -88,11 +106,13 @@ impl ContractListenerSet {
 
         // Refuse rather than queueing unbounded durable work in memory. The
         // outbox keeps ownership and retries when the local dispatcher is busy.
-        let _delivery_permit = Arc::clone(&self.capacity)
-            .try_acquire_owned()
-            .map_err(|_| {
-                Error::External("root module listener capacity is exhausted".to_owned())
-            })?;
+        let delivery_permit = Arc::new(
+            Arc::clone(&self.capacity)
+                .try_acquire_owned()
+                .map_err(|_| {
+                    Error::External("root module listener capacity is exhausted".to_owned())
+                })?,
+        );
 
         if self.config.fail_fast {
             for handler in handlers {
@@ -111,7 +131,14 @@ impl ContractListenerSet {
                 let handler_capacity = Arc::clone(&self.handler_capacity);
                 let config = self.config.clone();
                 let envelope = envelope.clone();
+                let delivery = Arc::clone(&delivery);
+                let delivery_permit = Arc::clone(&delivery_permit);
                 tasks.spawn(async move {
+                    // A cancelled publisher aborts the JoinSet, but abort is
+                    // cooperative. Keep admission and capacity until this
+                    // child actually exits, including cancellation cleanup.
+                    let _delivery = delivery;
+                    let _delivery_permit = delivery_permit;
                     let _handler_permit = handler_capacity.acquire_owned().await.map_err(|_| {
                         Error::External("root handler capacity is closed".to_owned())
                     })?;
@@ -149,7 +176,7 @@ impl ContractListenerSet {
     }
 
     async fn deliver(self: &Arc<Self>, envelope: &ContractEventEnvelope) -> Result<()> {
-        self.require_active()?;
+        let _delivery = self.admit_delivery()?;
         let payload = envelope.payload().map_err(invalid_envelope)?;
         let handlers = self
             .handlers
@@ -229,20 +256,25 @@ impl EventBus {
             .contract_listeners
             .write()
             .map_err(|_| poisoned_registry())?;
-        if registry
-            .as_ref()
-            .and_then(Weak::upgrade)
-            .is_some_and(|state| state.active.load(Ordering::Acquire))
-        {
-            return Err(Error::External(
-                "module listeners are already bound to this bus".to_owned(),
-            ));
+        if let Some(state) = registry.as_ref().and_then(Weak::upgrade) {
+            if state.active.load(Ordering::Acquire) {
+                return Err(Error::External(
+                    "module listeners are already bound to this bus".to_owned(),
+                ));
+            }
+            // Never replace a closed registry while its acknowledged work
+            // still owns admission. Closure is terminal; no new work can
+            // pass require_active on this old state.
+            let _drained = state.delivery_drain.try_write().map_err(|_| {
+                Error::External("previous module listeners are still draining".to_owned())
+            })?;
         }
         let max_concurrent = config.max_concurrent.max(1);
         let state = Arc::new(ContractListenerSet {
             handlers,
             config,
             active: AtomicBool::new(true),
+            delivery_drain: Arc::new(AsyncRwLock::new(())),
             capacity: Arc::new(Semaphore::new(max_concurrent)),
             handler_capacity: Arc::new(Semaphore::new(max_concurrent)),
         });
@@ -630,6 +662,77 @@ mod tests {
         assert!(bus.publish_contract_envelope(envelope()).await.is_err());
         running.join().await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn dispatcher_join_waits_for_admitted_root_and_sealed_delivery() {
+        use std::time::Duration;
+
+        // Both root modes and sealed delivery execute outside the broadcast
+        // dispatcher's own JoinSet.
+        for (root, fail_fast) in [(true, false), (true, true), (false, false)] {
+            let bus = EventBus::new();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let entered = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let mut dispatcher = EventDispatcher::with_config(
+                bus.clone(),
+                DispatcherConfig { fail_fast, ..config(1) },
+            );
+            if root {
+                dispatcher.register(RootListener {
+                    calls: calls.clone(),
+                    failure: false,
+                    entered: Some(entered.clone()),
+                    release: Some(release.clone()),
+                });
+            } else {
+                dispatcher.register(Listener {
+                    calls: calls.clone(),
+                    failure: false,
+                    entered: Some(entered.clone()),
+                    release: Some(release.clone()),
+                });
+            }
+            let running = dispatcher.start_with_contract_delivery().unwrap();
+            let publisher = tokio::spawn({
+                let bus = bus.clone();
+                async move {
+                    if root {
+                        bus.publish_root_envelope_and_wait(root_envelope()).await
+                    } else {
+                        bus.publish_contract_envelope(envelope()).await
+                    }
+                }
+            });
+            tokio::time::timeout(Duration::from_secs(2), entered.notified())
+                .await
+                .expect("handler admitted");
+            running.request_stop();
+            assert!(bus.publish_root_envelope_and_wait(root_envelope()).await.is_err());
+            assert!(bus.publish_contract_envelope(envelope()).await.is_err());
+            assert!(
+                bus.bind_contract_listeners(vec![], config(1)).is_err(),
+                "replacement must not overlap a closed but draining registry"
+            );
+
+            let mut join = Box::pin(running.join());
+            assert!(
+                tokio::time::timeout(Duration::from_millis(20), join.as_mut()).await.is_err(),
+                "dispatcher must not finish before admitted direct handler"
+            );
+            release.notify_one();
+            assert!(
+                tokio::time::timeout(Duration::from_secs(2), publisher)
+                    .await.expect("publisher exits").expect("publisher joins").is_err(),
+                "shutdown-raced delivery must remain retryable"
+            );
+            tokio::time::timeout(Duration::from_secs(2), join)
+                .await.expect("dispatcher drains").expect("dispatcher joins");
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            assert_eq!(bus.stats().events_published(), 0);
+            let _replacement = bus.bind_contract_listeners(vec![], config(1)).unwrap();
+        }
     }
 
     #[tokio::test]

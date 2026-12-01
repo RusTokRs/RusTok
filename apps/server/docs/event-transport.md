@@ -131,6 +131,13 @@ sealed event families reach the configured broker while required local families
 still fail closed. It also lets the single-node outbox target distinguish an
 intentionally empty registry from an uninitialized dispatcher, so root events
 without a matching local handler can be acknowledged without a broadcast receiver.
+The canonical Core dispatcher closes direct delivery admission on stop and
+joins outstanding acknowledged root/sealed delivery guards, not only its
+broadcast dispatch tasks. A closed binding cannot be replaced while these
+guards are held, including cancellation cleanup of spawned root handlers.
+A delivery racing closure retains the original Outbox identity for retry.
+The host's existing bounded forced-abort fallback remains; independent
+publisher cancellation is not guaranteed by dispatcher abort. Source regressions unrun.
 
 
 ## Event forwarder reliability

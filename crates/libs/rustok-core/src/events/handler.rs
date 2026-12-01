@@ -260,6 +260,9 @@ impl EventDispatcher {
                         error!(%error, "Event dispatch task failed during drain");
                     }
                 }
+                if let Some(registration) = &_contract_registration {
+                    registration.state.drain().await;
+                }
                 info!("Event dispatcher drained");
             }
             .in_current_span(),

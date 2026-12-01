@@ -154,6 +154,10 @@ The prelude exports foundational types (`AppContext`, `CacheBackend`, `InMemoryC
 
 The bus stores a Weak listener binding; the running task owns the strong registration. Stop,
 abort, task exit/unwind close it, including a final closure check after awaited handler work.
+Cooperative dispatcher join also waits for admitted acknowledged root and sealed delivery,
+including root child cancellation cleanup. A closed registry cannot be rebound while those
+delivery guards remain held. The caller still owns direct delivery; forced dispatcher abort
+does not guarantee cancellation of independent publishers. Regression sources unrun.
 This avoids a handler-to-bus ownership cycle. The generic `EventBus.publish_envelope` broadcast
 API remains best-effort; only the Outbox relay's root path uses the acknowledged registry method.
 The Outbox root path dispatches through the module registry, not arbitrary broadcast
