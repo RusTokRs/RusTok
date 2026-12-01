@@ -443,11 +443,20 @@ Continuity observes the durable watermark and both seals/definitions in one
 snapshot (PostgreSQL repeatable read or SQLite transaction). Equal admitted
 empty sets may approve continuity without carrying any grants. The v2 receipt
 digest remains unchanged; regenerate earlier previews under the new seal
-contract. No wire-field change. This is not a commit-time grant-carry fence
-or cryptographic artifact provenance proof; the Modules transition owner
-must still revalidate under its conflict fence. Privileged SQL/restore and
-arbitrary scoped grant DML remain separate boundaries. Source regressions
-are unrun.
+contract. No wire-field change. The RBAC owner exposes
+`RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on`
+for a caller-owned transaction's SQL-only tail. It rechecks sealed vocabulary,
+flushes named deferred RBAC generation effects on PostgreSQL, takes the
+current singleton with NOWAIT (SQLite writer reservation), and recomputes
+the entire approved receipt without advancing the watermark. Reject stale or
+altered evidence; rollback the whole owner transaction on error. Earlier
+selection/role/grant/receipt locks must already be held and no earlier lock
+or RBAC write may follow. This is a receipt/generation fence only: Modules
+must still wire the actual grant carry/reconciliation, role-level authority
+and rollback under the same transaction. The global recovery watermark
+alone is not a complete grant or credential authorization witness. Privileged
+SQL/restore and arbitrary scoped grant DML remain separate boundaries.
+Source regressions are unrun.
 
 ## Artifact grant generation coupling
 

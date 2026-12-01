@@ -17,7 +17,9 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::invalidation_generation::read_permission_invalidation_generation;
+use crate::invalidation_generation::{
+    lock_permission_invalidation_generation_for_commit, read_permission_invalidation_generation,
+};
 
 const MAX_PERMISSION_KEY_LENGTH: usize = 256;
 
@@ -35,6 +37,35 @@ pub struct RbacArtifactPermissionCatalog {
 impl RbacArtifactPermissionCatalog {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
+    }
+
+    /// Revalidate an approved preview against the exact trusted request on the
+    /// caller's owner transaction. Call at the SQL-only commit tail, after all
+    /// earlier selection, role, grant and receipt fences. The transaction must
+    /// roll back on every error and acquire no new earlier-ranked identity
+    /// afterwards. This freezes the committed generation, not a grant set;
+    /// it does not authorize or perform transfer of installation-scoped grants.
+    pub async fn revalidate_permission_continuity_for_commit_on(
+        transaction: &DatabaseTransaction,
+        request: &PermissionContinuityEvaluationRequest,
+        receipt: &ArtifactPermissionContinuityReceipt,
+    ) -> Result<(), PortError> {
+        validate_continuity_identity(request)?;
+        if !receipt.approved || receipt.rbac_epoch != request.expected_rbac_epoch {
+            return Err(continuity_receipt_conflict());
+        }
+        let pred_keys = continuity_keys(&request.predecessor_permissions)?;
+        let cand_keys = continuity_keys(&request.candidate_permissions)?;
+        // Seal and vocabulary are immutable. Acquire their visibility locks
+        // before taking the late generation fence.
+        verify_continuity_vocabulary(transaction, request, &pred_keys, &cand_keys).await?;
+        let epoch = lock_permission_invalidation_generation_for_commit(transaction)
+            .await.map_err(storage_error)?;
+        let current = build_continuity_receipt(request, &pred_keys, &cand_keys, epoch);
+        if !current.approved || &current != receipt {
+            return Err(continuity_receipt_conflict());
+        }
+        Ok(())
     }
 }
 
@@ -337,50 +368,66 @@ impl ArtifactPermissionRegistrationPort for RbacArtifactPermissionCatalog {
         verify_continuity_vocabulary(&transaction, &request, &pred_keys, &cand_keys).await?;
         transaction.commit().await.map_err(storage_error)?;
 
-        let candidate_fingerprint =
-            compute_canonical_authorization_fingerprint(&request.candidate_permissions);
-        let predecessor_fingerprint =
-            compute_canonical_authorization_fingerprint(&request.predecessor_permissions);
+        Ok(build_continuity_receipt(&request, &pred_keys, &cand_keys, current_epoch))
+    }
+}
 
-        let unchanged_keys: Vec<String> = pred_keys.intersection(&cand_keys).cloned().collect();
-        let added_keys: Vec<String> = cand_keys.difference(&pred_keys).cloned().collect();
-        let removed_dormant_keys: Vec<String> = pred_keys.difference(&cand_keys).cloned().collect();
-        let modified_keys = Vec::new();
+fn continuity_receipt_conflict() -> PortError {
+    PortError::conflict(
+        "rbac.artifact_permission_continuity_receipt_conflict",
+        "approved continuity receipt does not match the current exact release vocabulary and RBAC epoch",
+    )
+}
 
-        let diff = ArtifactPermissionDiff {
-            unchanged_keys,
-            modified_keys,
-            added_keys: added_keys.clone(),
-            removed_dormant_keys: removed_dormant_keys.clone(),
-        };
+fn build_continuity_receipt(
+    request: &PermissionContinuityEvaluationRequest,
+    pred_keys: &BTreeSet<String>,
+    cand_keys: &BTreeSet<String>,
+    current_epoch: u64,
+) -> ArtifactPermissionContinuityReceipt {
+    let candidate_fingerprint =
+        compute_canonical_authorization_fingerprint(&request.candidate_permissions);
+    let predecessor_fingerprint =
+        compute_canonical_authorization_fingerprint(&request.predecessor_permissions);
 
-        // Both releases now have explicit completeness witnesses, including
-        // zero-key releases. An equal empty set carries no grants.
-        let approved = (candidate_fingerprint == predecessor_fingerprint)
-            && added_keys.is_empty()
-            && removed_dormant_keys.is_empty()
-            && (current_epoch == request.expected_rbac_epoch);
+    let unchanged_keys: Vec<String> = pred_keys.intersection(cand_keys).cloned().collect();
+    let added_keys: Vec<String> = cand_keys.difference(pred_keys).cloned().collect();
+    let removed_dormant_keys: Vec<String> = pred_keys.difference(cand_keys).cloned().collect();
+    let modified_keys = Vec::new();
 
-        let receipt_digest = compute_receipt_digest(
-            &request.scope,
-            &request.predecessor_release_digest,
-            &request.candidate_release_digest,
-            &candidate_fingerprint,
-            current_epoch,
-            approved,
-            &diff,
-        );
+    let diff = ArtifactPermissionDiff {
+        unchanged_keys,
+        modified_keys,
+        added_keys: added_keys.clone(),
+        removed_dormant_keys: removed_dormant_keys.clone(),
+    };
 
-        Ok(ArtifactPermissionContinuityReceipt {
-            scope: request.scope,
-            predecessor_release_digest: request.predecessor_release_digest,
-            candidate_release_digest: request.candidate_release_digest,
-            authorization_fingerprint: candidate_fingerprint,
-            rbac_epoch: current_epoch,
-            diff,
-            approved,
-            receipt_digest,
-        })
+    // Both releases now have explicit completeness witnesses, including
+    // zero-key releases. An equal empty set carries no grants.
+    let approved = (candidate_fingerprint == predecessor_fingerprint)
+        && added_keys.is_empty()
+        && removed_dormant_keys.is_empty()
+        && (current_epoch == request.expected_rbac_epoch);
+
+    let receipt_digest = compute_receipt_digest(
+        &request.scope,
+        &request.predecessor_release_digest,
+        &request.candidate_release_digest,
+        &candidate_fingerprint,
+        current_epoch,
+        approved,
+        &diff,
+    );
+
+    ArtifactPermissionContinuityReceipt {
+        scope: request.scope.clone(),
+        predecessor_release_digest: request.predecessor_release_digest.clone(),
+        candidate_release_digest: request.candidate_release_digest.clone(),
+        authorization_fingerprint: candidate_fingerprint,
+        rbac_epoch: current_epoch,
+        diff,
+        approved,
+        receipt_digest,
     }
 }
 
@@ -1505,6 +1552,64 @@ mod tests {
         mismatch.permissions.clear();
         assert!(catalog.admit_release_permissions(mismatch).await.is_err());
         catalog.admit_release_permissions(request).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn commit_revalidation_checks_exact_receipt_without_advancing_generation() {
+        let database = Database::connect("sqlite::memory:").await.unwrap();
+        migrate_catalog(&database).await;
+        let catalog = RbacArtifactPermissionCatalog::new(database.clone());
+        let request = PermissionContinuityEvaluationRequest {
+            scope: ArtifactPermissionScope::Tenant { tenant_id: Uuid::new_v4() },
+            predecessor_release_digest: format!("sha256:{}", "1".repeat(64)),
+            candidate_release_digest: format!("sha256:{}", "2".repeat(64)),
+            predecessor_permissions: sample_permissions(),
+            candidate_permissions: sample_permissions(),
+            expected_rbac_epoch: 0,
+        };
+        for release_digest in [&request.predecessor_release_digest, &request.candidate_release_digest] {
+            catalog.admit_release_permissions(ReleasePermissionAdmissionRequest {
+                module_slug: "sample_module".into(),
+                release_digest: release_digest.clone(),
+                permissions: sample_permissions(),
+            }).await.unwrap();
+        }
+        let receipt = catalog.evaluate_permission_continuity(request.clone()).await.unwrap();
+        assert!(receipt.approved);
+        let tx = database.begin().await.unwrap();
+        RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on(
+            &tx, &request, &receipt,
+        ).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(read_permission_invalidation_generation(&database).await.unwrap(), 0);
+
+        let mut forged = receipt.clone();
+        forged.diff.modified_keys.push("sample_module.events.handle".into());
+        let mut wrong_scope = receipt.clone();
+        wrong_scope.scope = ArtifactPermissionScope::Platform;
+        let mut wrong_digest = receipt.clone();
+        wrong_digest.receipt_digest = "sha256:forged".into();
+        let mut denied = receipt.clone();
+        denied.approved = false;
+        for invalid in [forged, wrong_scope, wrong_digest, denied] {
+            let tx = database.begin().await.unwrap();
+            let error = RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on(
+                &tx, &request, &invalid,
+            ).await.unwrap_err();
+            assert_eq!(error.code, "rbac.artifact_permission_continuity_receipt_conflict");
+            tx.rollback().await.unwrap();
+        }
+
+        let tx = database.begin().await.unwrap();
+        crate::reserve_permission_invalidation_generation(&tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let tx = database.begin().await.unwrap();
+        let error = RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on(
+            &tx, &request, &receipt,
+        ).await.unwrap_err();
+        assert_eq!(error.code, "rbac.artifact_permission_continuity_receipt_conflict");
+        tx.rollback().await.unwrap();
+        assert_eq!(read_permission_invalidation_generation(&database).await.unwrap(), 1);
     }
 
     #[tokio::test]

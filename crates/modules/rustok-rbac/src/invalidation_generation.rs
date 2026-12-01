@@ -14,6 +14,8 @@ pub enum RbacInvalidationGenerationError {
     MissingOrExhausted,
     #[error("durable RBAC invalidation generation is negative: {0}")]
     Negative(i64),
+    #[error("RBAC commit revalidation requires current, complete generation visibility")]
+    CommitVisibility,
 }
 
 /// Reserve the next durable permission invalidation generation inside the
@@ -77,6 +79,51 @@ pub async fn flush_static_relation_invalidation_generation(
         }
     }
     read_permission_invalidation_generation(db).await
+}
+
+/// Lock the committed recovery watermark without advancing it. This is a
+/// late, transaction-tail observation fence, not a role or grant authorization.
+/// The caller must complete all earlier-ranked locks and perform no further
+/// RBAC mutation or earlier-ranked lock acquisition after this fence.
+pub(crate) async fn lock_permission_invalidation_generation_for_commit(
+    db: &DatabaseTransaction,
+) -> Result<u64, RbacInvalidationGenerationError> {
+    let backend = db.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            db.execute_unprepared("LOCK TABLE rbac_invalidation_state IN ROW EXCLUSIVE MODE NOWAIT")
+                .await
+                .map_err(RbacInvalidationGenerationError::Database)?;
+            let visibility = db.query_one_raw(Statement::from_string(
+                backend,
+                "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('rbac_invalidation_state'::regclass) AS complete",
+            )).await.map_err(RbacInvalidationGenerationError::Database)?
+                .ok_or(RbacInvalidationGenerationError::CommitVisibility)?;
+            if !visibility.try_get::<bool>("", "complete")
+                .map_err(RbacInvalidationGenerationError::Database)? {
+                return Err(RbacInvalidationGenerationError::CommitVisibility);
+            }
+            // Flush this transaction's queued owner generation effects before
+            // comparing the preview. Do not flush unrelated constraints.
+            const TRIGGERS: &str = "rbac_static_membership_generation_change, rbac_static_membership_generation_update, rbac_static_grant_generation_change, rbac_static_grant_generation_update, rbac_static_role_identity_generation, rbac_artifact_grant_generation_change, rbac_artifact_grant_generation_update";
+            db.execute_unprepared(&format!("SET CONSTRAINTS {TRIGGERS} IMMEDIATE"))
+                .await.map_err(RbacInvalidationGenerationError::Database)?;
+            let row = db.query_one_raw(Statement::from_string(
+                backend,
+                format!("SELECT generation FROM rbac_invalidation_state WHERE scope = '{RBAC_PERMISSION_INVALIDATION_SCOPE}' FOR UPDATE NOWAIT"),
+            )).await.map_err(RbacInvalidationGenerationError::Database)?
+                .ok_or(RbacInvalidationGenerationError::MissingOrExhausted)?;
+            decode_generation(&row)
+        }
+        DbBackend::Sqlite => {
+            // Reserve the writer without touching the protected singleton.
+            // A stale read snapshot cannot be upgraded to a writer.
+            db.execute_unprepared("UPDATE rbac_invalidation_state SET generation = generation WHERE 0")
+                .await.map_err(RbacInvalidationGenerationError::Database)?;
+            read_permission_invalidation_generation(db).await
+        }
+        _ => Err(RbacInvalidationGenerationError::UnsupportedBackend),
+    }
 }
 
 pub async fn read_permission_invalidation_generation<C>(

@@ -33,6 +33,11 @@
 - **Transaction-bound control-plane authority** (GraphQL feature):
   - `RbacLockedMutationAuthority::restrict_to` narrows live grants to admitted
     effective grants; a management alternative must remain in both sets.
+- **Artifact continuity revalidation**:
+  - `RbacArtifactPermissionCatalog::revalidate_permission_continuity_for_commit_on`
+    rechecks the exact approved receipt on a caller-owned SQL-only commit tail
+    after earlier authority fences; it locks the current durable generation
+    without advancing it. It neither transfers grants nor proves actor authority.
 - **Role & Invalidation Management**:
   - Standalone PostgreSQL replacements acquire the existing role union in UUID
     order after the user fence. Bootstrap fences the exact system role before

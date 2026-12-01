@@ -357,9 +357,12 @@ is mutation authority.
   Projection and preview verify the seal and actual definitions; preview
   observes the epoch in the same read snapshot. Regenerate older previews;
   version-2 receipt framing is unchanged. An explicit empty-to-empty
-  approval carries no grants. The transition owner's commit-time conflict
-  fence and verification of trusted manifest provenance remain separate
-  implementation gates. Source regressions are unrun.
+  approval carries no grants. The RBAC owner supplies transaction-tail
+  exact receipt revalidation under the current generation fence, including
+  flushing its named deferred generation effects; this is not grant carry
+  or actor authorization. Actual stable scope-grant carry/rollback
+  reconciliation, wiring the transaction-tail fence, and trusted manifest
+  provenance remain separate implementation gates. Source regressions are unrun.
 - A first enable/add has an explicit absent/disabled serving baseline. Failure
   before activation leaves the installation disabled without a rollback
   attempt. An eligible regression after activation may contain it back to that
