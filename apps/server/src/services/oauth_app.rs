@@ -4460,9 +4460,12 @@ mod tests {
                 .replace("CONSENT_ID", &consent.id.to_string());
             db.execute_unprepared(&fault).await.expect("install settlement fault");
             assert!(
-                OAuthAppService::update_app(&db, tenant.id, app.id, edit())
-                    .await
-                    .is_err(),
+                oauth_apps::scope_runtime_copy_locale(
+                    "en".to_string(),
+                    OAuthAppService::update_app(&db, tenant.id, app.id, edit()),
+                )
+                .await
+                .is_err(),
                 "policy mutation must fail when credential retirement is incomplete"
             );
             db.execute_unprepared("DROP TRIGGER app_revocation_fault")
@@ -4493,15 +4496,42 @@ mod tests {
             );
         }
 
-        OAuthAppService::update_app(&db, tenant.id, app.id, edit())
-            .await
-            .expect("policy change after fault remediation");
+        oauth_apps::scope_runtime_copy_locale(
+            "en".to_string(),
+            OAuthAppService::update_app(&db, tenant.id, app.id, edit()),
+        )
+        .await
+        .expect("policy change after fault remediation");
         let stored_app = OAuthAppsEntity::find_by_id(app.id)
             .one(&db).await.unwrap().expect("updated app");
         assert_eq!(stored_app.scopes, serde_json::json!(["profile"]));
-        assert!(OAuthTokens::find_by_id(token.id).one(&db).await.unwrap().unwrap().revoked_at.is_some());
-        assert!(oauth_authorization_codes::Entity::find_by_id(code_id).one(&db).await.unwrap().unwrap().used_at.is_some());
-        assert!(OAuthConsents::find_by_id(consent.id).one(&db).await.unwrap().unwrap().revoked_at.is_some());
+        assert!(
+            OAuthTokens::find_by_id(token.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_some()
+        );
+        assert!(
+            oauth_authorization_codes::Entity::find_by_id(code_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .used_at
+                .is_some()
+        );
+        assert!(
+            OAuthConsents::find_by_id(consent.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_some()
+        );
     }
 
     #[tokio::test]
