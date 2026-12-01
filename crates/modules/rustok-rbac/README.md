@@ -162,7 +162,14 @@ deletes or hides roles or their grants — the module's grants become
   permission snapshot at authentication time (`PermissionAvailability`), so
   disabling a module immediately revokes its capabilities everywhere, while
   the persisted grants reactivate unchanged when the module is re-enabled.
-  Platform-core permissions (no registered owner module) are always active.
+  Only resources with no registered owner are platform-core. Undeclared
+  actions inherit resource availability (including `messages:manage`).
+  A `manage` grant is dormant if any declared action on its exact resource
+  has a disabled owner; a plain permission set cannot represent a partially
+  active wildcard. Explicit active concrete grants remain usable. The status
+  reports a deterministic blocking module for a shared resource. Existing
+  persisted grants are not rewritten. This protects new filtered snapshots,
+  not a synchronous revocation fence for already admitted effects.
 - **Control plane:** `platformPermissions` annotates every permission with
   `moduleSlug` / `moduleStatus` (`core` / `enabled` / `disabled`), and
   `RoleInfo.inactivePermissions` lists a role's dormant grants so operators

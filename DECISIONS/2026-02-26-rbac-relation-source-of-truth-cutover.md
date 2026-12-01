@@ -81,3 +81,20 @@ same owner exact-assignment and continuity implementation as user administration
 SQLite runtime regressions are bounded evidence; PostgreSQL concurrency,
 transport parity, and transaction-spanning revocation fences remain separate
 completion gates.
+
+## Module availability closure (2026-12-01)
+
+Module availability filtering must be closed under the existing same-resource
+`manage` implication. Treating every unregistered permission key as core
+allowed an undeclared `messages:manage` to survive disabling Messenger,
+which declares concrete message actions. Explicit concrete keys retain their
+canonical owner. Undeclared actions inherit availability from declarations
+on the exact resource; any disabled owner blocks an undeclared action or a
+manage wildcard. No implicit prefix inheritance between resources is allowed.
+When all matching owners are enabled, prefer the exact owner, otherwise use
+the first deterministic matching owner for annotation; on denial report a
+blocking owner. This conservatively drops a partially unavailable wildcard
+rather than changing its meaning or synthesizing grants. Persisted role grants
+remain unchanged and reactivate on policy re-enablement. Existing active
+concrete grants remain usable. This is snapshot filtering and control-plane
+validation, not a new global revocation fence. Regression sources are unrun.

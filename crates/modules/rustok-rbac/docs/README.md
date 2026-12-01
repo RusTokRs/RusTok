@@ -52,6 +52,17 @@ role labels. The actual owner reads independently enforce admission. Next.js loa
 
 ## Administrative read parity
 
+Module availability is evaluated on the complete authority implied by each
+grant. An undeclared action inherits the exact resource's module ownership;
+a `manage` grant cannot remain active if a declared action on that resource
+belongs to a disabled module. Mixed-owner wildcards are conservatively
+dormant rather than projected into newly synthesized grants. Explicit enabled
+concrete grants survive. Catalog annotation, role dormancy and mutation guards
+share this owner decision with runtime snapshot filtering. Nested resources
+remain separate; no grant rows or generation are changed. Regression sources
+cover the Messenger missing-manage declaration and mixed-owner wildcard;
+host integration tests are pending.
+
 GraphQL and native Leptos share the owner catalog reader and read permission gate.
 The native adapter uses the Modules definition catalog and requires the composed
 policy reader, preserving all stored role grants and marking inactive keys.

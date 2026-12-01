@@ -1607,6 +1607,48 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
 }
 
 #[tokio::test]
+async fn undeclared_manage_of_disabled_resource_is_not_grantable() {
+    use rustok_rbac::graphql::{RbacModuleAvailabilityHandle, RbacModuleAvailabilityProvider};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    struct DisabledMessenger;
+    #[async_trait::async_trait]
+    impl RbacModuleAvailabilityProvider for DisabledMessenger {
+        async fn permission_availability(&self, _: &Uuid) -> Option<rustok_rbac::PermissionAvailability> {
+            Some(messenger_disabled())
+        }
+    }
+    fn messenger_disabled() -> rustok_rbac::PermissionAvailability {
+        rustok_rbac::PermissionAvailability::new(
+            BTreeMap::from([("messages:read".to_owned(), "messenger".to_owned())]),
+            BTreeSet::new(),
+        )
+    }
+
+    let db = setup_test_db().await;
+    let permissions = vec![Permission::SETTINGS_MANAGE, Permission::MESSAGES_MANAGE];
+    let schema = test_schema(db.clone(), Uuid::new_v4(), Uuid::new_v4(), permissions.clone());
+    let provider = RbacModuleAvailabilityHandle(std::sync::Arc::new(DisabledMessenger));
+    let catalog = schema.execute(async_graphql::Request::new(
+        "{ platformPermissions { id moduleSlug moduleStatus } }",
+    ).data(provider)).await;
+    assert!(catalog.errors.is_empty(), "{:?}", catalog.errors);
+    let json = catalog.data.into_json().unwrap();
+    let item = json["platformPermissions"].as_array().unwrap().iter()
+        .find(|item| item["id"] == "messages:manage").unwrap();
+    assert_eq!(item["moduleSlug"], "messenger");
+    assert_eq!(item["moduleStatus"], "disabled");
+    let response = schema.execute(async_graphql::Request::new(
+        r#"mutation { createRole(input: {slug: "chat", name: "Chat", permissions: ["messages:manage"]}) { success } }"#,
+    ).data(test_authority(permissions, Some(messenger_disabled()), false))).await;
+    assert!(!response.errors.is_empty());
+    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), 0);
+    let roles = schema.execute("{ roles { slug } }").await;
+    assert!(roles.errors.is_empty(), "{:?}", roles.errors);
+    assert!(roles.data.into_json().unwrap()["roles"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn system_role_copy_patch_preserves_null_and_rejects_bad_revision_effects() {
     use sea_orm::{DbBackend, Statement};
     let db = setup_test_db().await;
