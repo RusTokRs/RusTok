@@ -451,20 +451,33 @@ impl OutboxRelay {
         self.metrics.snapshot()
     }
 
+    // A positive bounded pause gives competing processes a chance to
+    // reserve released capacity and avoids synchronized polling. This is
+    // deliberately not a distributed fairness guarantee.
+    fn admission_delay(minimum: Duration, sample: u128) -> Duration {
+        let span_ms = (minimum.as_millis() / 10).clamp(8, 100);
+        minimum.saturating_add(Duration::from_millis(1 + (sample % span_ms) as u64))
+    }
+
+    /// Delay between background passes. Preserve the caller's minimum
+    /// polling interval and apply bounded independent jitter even on success.
+    /// Call outside any transaction; one-shot operator calls need no delay.
+    pub fn next_poll_delay(minimum: Duration) -> Duration {
+        Self::admission_delay(minimum, Uuid::new_v4().as_u128())
+    }
+
     pub async fn run(&self) -> Result<()> {
         self.validate_config()?;
         loop {
-            match self.process_pending_once(None).await {
-                Ok(count) => {
-                    if count == 0 {
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    }
-                }
+            let minimum = match self.process_pending_once(None).await {
+                Ok(0) => Duration::from_millis(100),
+                Ok(_) => Duration::ZERO,
                 Err(e) => {
                     tracing::error!("Relay processing error: {}", e);
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    Duration::from_secs(1)
                 }
-            }
+            };
+            tokio::time::sleep(Self::next_poll_delay(minimum)).await;
         }
     }
 
@@ -498,12 +511,20 @@ impl OutboxRelay {
 
         let mut tasks = tokio::task::JoinSet::new();
         let mut first_error = None;
+        let mut attempted_admission = false;
         loop {
             if first_error.is_none() && report.claimed_count < batch_size
                 && tasks.len() < self.config.max_concurrency
             {
                 let limit = (batch_size - report.claimed_count)
                     .min(self.config.max_concurrency - tasks.len());
+                // A hot sliding window must not immediately reacquire
+                // every newly released slot. The pause is outside SQL
+                // ownership; existing dispatch tasks continue independently.
+                if attempted_admission {
+                    tokio::time::sleep(Self::next_poll_delay(Duration::ZERO)).await;
+                }
+                attempted_admission = true;
                 // A claim error must not abort already running publications.
                 match self.claim_batch(limit as u64, eligible_at, cursor).await {
                     Ok(claimed) => {
@@ -1919,6 +1940,20 @@ mod tests {
         config.verify_execution_admission(&db).await.unwrap();
     }
 
+
+
+    #[test]
+    fn admission_jitter_is_positive_bounded_and_preserves_poll_minimum() {
+        for (minimum, span) in [(0, 8), (5, 8), (100, 10), (1000, 100), (60000, 100)] {
+            let minimum = Duration::from_millis(minimum);
+            assert_eq!(OutboxRelay::admission_delay(minimum, 0), minimum + Duration::from_millis(1));
+            assert_eq!(OutboxRelay::admission_delay(minimum, span - 1), minimum + Duration::from_millis(span as u64));
+            assert_eq!(OutboxRelay::admission_delay(minimum, span), minimum + Duration::from_millis(1));
+            let sampled = OutboxRelay::next_poll_delay(minimum);
+            assert!(sampled > minimum && sampled <= minimum + Duration::from_millis(span as u64));
+        }
+        assert_eq!(OutboxRelay::admission_delay(Duration::MAX, 0), Duration::MAX);
+    }
 
     #[tokio::test]
     async fn live_capacity_uses_fresh_clock_without_advancing_pass_eligibility() {

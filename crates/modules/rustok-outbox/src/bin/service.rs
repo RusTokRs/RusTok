@@ -210,7 +210,7 @@ async fn run_until_shutdown(relay: &OutboxRelay) -> Result<()> {
             _ = tokio::time::sleep(delay) => {}
         }
         // Complete the current bounded batch before accepting shutdown.
-        delay = match relay.process_pending_once(None).await {
+        let minimum = match relay.process_pending_once(None).await {
             Ok(0) => Duration::from_millis(100),
             Ok(_) => Duration::ZERO,
             Err(error) => {
@@ -218,6 +218,7 @@ async fn run_until_shutdown(relay: &OutboxRelay) -> Result<()> {
                 Duration::from_secs(1)
             }
         };
+        delay = OutboxRelay::next_poll_delay(minimum);
     }
 }
 

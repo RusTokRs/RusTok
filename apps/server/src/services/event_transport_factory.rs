@@ -425,7 +425,7 @@ pub fn spawn_outbox_relay_worker(
                         break;
                     }
                     tokio::select! {
-                        _ = tokio::time::sleep(interval) => {}
+                        _ = tokio::time::sleep(OutboxRelay::next_poll_delay(interval)) => {}
                         changed = inner_stop_rx.changed() => {
                             if changed.is_err() || *inner_stop_rx.borrow() {
                                 break;
