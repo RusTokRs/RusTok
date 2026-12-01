@@ -32,8 +32,16 @@ with host samples. The read must finish within one monotonic second; the
 database time must lie within the host wall interval plus/minus 500 ms.
 An out-of-window timestamp latches the authority fault; an inconclusive
 slow sample refuses the operation without claiming a detected clock jump.
-Both host samples must pass the lifetime clock guard. The same rules apply
-to operational observation. A grant response is checked again before local
+Both host samples must pass the lifetime clock guard. Checked JWT authority
+loads and application timestamp SELECTs also enforce the remaining original
+one-second deadline while awaiting the observation, rather than only
+rejecting a late result. An expired deadline never starts a fresh read.
+Timeout is inconclusive, not itself proof of a clock jump; the post-wait
+local clock check still applies. If a checked witnessed read is cancelled
+during an uncertain commit, its existing commit-outcome guard fences the
+witness. Caller-side cancellation does not certify server-side SQL
+cancellation or bound unrelated transaction phases or emergency raw
+revocation. The same clock validation rules apply to operational observation. A grant response is checked again before local
 installation. CAS predicates, registry and conservative drain semantics
 remain unchanged: a delayed mutation based on a previously valid sample
 cannot advance the sampled expiry time. Never retry with an unverified

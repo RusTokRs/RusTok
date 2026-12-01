@@ -9,11 +9,14 @@
 
 //! Bounded clock observations for the managed JWT lease and credential admission,
 //! not a distributed time service.
+use std::future::Future;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use rustok_core::resilience::with_timeout;
 
 const MAX_DIVERGENCE: Duration = Duration::from_secs(1);
 const MAX_DB_READ: Duration = Duration::from_secs(1);
@@ -34,6 +37,22 @@ impl ClockSample {
             mono: Instant::now(),
             wall: SystemTime::now(),
         }
+    }
+
+    /// Bound the asynchronous observation by the remaining original sample
+    /// budget, including pool acquisition and any already elapsed time.
+    /// A timeout is inconclusive; callers still check the live clock and
+    /// must never use a missing database observation as authority.
+    pub(crate) async fn read_with_deadline<T>(
+        self,
+        read: impl Future<Output = T>,
+    ) -> Option<T> {
+        let elapsed = Instant::now().checked_duration_since(self.mono)?;
+        let remaining = MAX_DB_READ.checked_sub(elapsed)?;
+        if remaining.is_zero() {
+            return None;
+        }
+        with_timeout(remaining, || read).await.ok()
     }
 
     pub(crate) fn checked_add(self, duration: Duration) -> Option<Self> {
@@ -231,6 +250,48 @@ impl LeaseDeadline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn database_read_deadline_cancels_pending_observation_without_clock_fault() {
+        struct MarkDropped<'a>(&'a std::cell::Cell<bool>);
+        impl Drop for MarkDropped<'_> {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+
+        let guard = ClockGuard::new();
+        let before = guard.credential_sample(ClockSample::now).unwrap();
+        let dropped = std::cell::Cell::new(false);
+        let result = before
+            .read_with_deadline(async {
+                let _mark = MarkDropped(&dropped);
+                std::future::pending::<()>().await
+            })
+            .await;
+        assert!(result.is_none());
+        assert!(dropped.get());
+        assert!(guard.credential_sample(ClockSample::now).is_some());
+        assert!(!guard.faulted());
+    }
+
+    #[tokio::test]
+    async fn database_read_deadline_never_restarts_expired_budget() {
+        let now = ClockSample::now();
+        let expired = ClockSample {
+            mono: now.mono - MAX_DB_READ,
+            wall: now.wall - MAX_DB_READ,
+        };
+        let polled = std::cell::Cell::new(false);
+        assert!(
+            expired
+                .read_with_deadline(async { polled.set(true) })
+                .await
+                .is_none()
+        );
+        assert!(!polled.get());
+        assert_eq!(now.read_with_deadline(async { 42 }).await, Some(42));
+    }
 
     #[test]
     fn credential_clock_rejects_small_rollback_and_never_reopens() {

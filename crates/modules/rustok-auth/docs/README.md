@@ -914,7 +914,17 @@ credential deadline decisions; it does not perform durable DB corroboration.
 The application clock latch is shared with retention within one process,
 assuming a single trusted application primary; it is independent of the
 JWT authority latch. Slow/inconclusive DB observations deny the operation
-without asserting a discontinuity; observed faults remain sticky. Committed application admission now persists host and database high-water
+without asserting a discontinuity; observed faults remain sticky. Application
+timestamp SELECTs and checked JWT authority loads enforce the remaining
+one-second observation deadline while awaiting IO, including pool acquisition.
+A timed-out future cannot provide admission evidence. The local clock is still
+checked after the wait; cancellation during an uncertain witnessed commit
+retains its sticky fault behavior. This is a caller-side deadline, not proof
+that a database statement was cancelled on the server. Other transaction
+phases and emergency raw revocation are not covered by this deadline.
+Focused deadline cancellation regressions are authored, unrun.
+
+Committed application admission now persists host and database high-water
 marks in the trusted application primary before selected operations. The
 independent transaction survives domain rollback; in-domain observations
 check but do not advance the durable floor. This is partial cross-restart

@@ -85,17 +85,20 @@ pub(crate) async fn observe(
     let before = clock
         .credential_sample(ClockSample::now)
         .ok_or_else(clock_unavailable)?;
-    let row = db
-        .query_one_raw(Statement::from_string(
+    let observation = before
+        .read_with_deadline(db.query_one_raw(Statement::from_string(
             backend,
             format!("SELECT {expression} AS now_ms{identity}"),
-        ))
-        .await
-        .map_err(|_| clock_unavailable())?;
+        )))
+        .await;
+    // Even an inconclusive or failed read must not hide a local clock fault.
     let after = clock
         .credential_sample(ClockSample::now)
         .ok_or_else(clock_unavailable)?;
-    let row = row.ok_or_else(clock_unavailable)?;
+    let row = observation
+        .ok_or_else(clock_unavailable)?
+        .map_err(|_| clock_unavailable())?
+        .ok_or_else(clock_unavailable)?;
     let db_ms: i64 = row.try_get("", "now_ms").map_err(|_| clock_unavailable())?;
     let postgres_identity = if backend == DbBackend::Postgres {
         if row

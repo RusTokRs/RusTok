@@ -508,14 +508,23 @@ impl JwtGenerationFence {
         if !self.clock.healthy_at(before) {
             return Err(unavailable());
         }
-        let stored = match &self.witness {
-            Some(witness) => witness.read_checked(self, before).await?,
-            None => self.read_on(&self.db, false, false).await?,
-        };
-        if !self
-            .clock
-            .validate_db(before, ClockSample::now(), stored.now_ms)
-        {
+        // A checked witnessed read may persist time evidence. Its existing
+        // commit-outcome guard fences the witness if cancellation interrupts
+        // an uncertain commit; a timeout alone grants no authority.
+        let observation = before
+            .read_with_deadline(async {
+                match &self.witness {
+                    Some(witness) => witness.read_checked(self, before).await,
+                    None => self.read_on(&self.db, false, false).await,
+                }
+            })
+            .await;
+        let after = ClockSample::now();
+        if !self.clock.healthy_at(after) {
+            return Err(unavailable());
+        }
+        let stored = observation.ok_or_else(unavailable)??;
+        if !self.clock.validate_db(before, after, stored.now_ms) {
             return Err(unavailable());
         }
         Ok(stored)
