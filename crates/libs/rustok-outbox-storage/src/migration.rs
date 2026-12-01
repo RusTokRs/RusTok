@@ -1918,7 +1918,12 @@ pub async fn add_sys_events_integrity_checks(manager: &SchemaManager<'_>) -> Res
     ] {
         // A duplicate DDL error otherwise poisons the enclosing transaction.
         db.execute_unprepared(&format!(
-            "DO $ BEGIN ALTER TABLE sys_events ADD CONSTRAINT {name} CHECK ({check}) NOT VALID; EXCEPTION WHEN duplicate_object THEN NULL; END $"
+            "DO $outbox_integrity$
+             BEGIN
+                 ALTER TABLE sys_events ADD CONSTRAINT {name} CHECK ({check}) NOT VALID;
+             EXCEPTION WHEN duplicate_object THEN NULL;
+             END;
+             $outbox_integrity$"
         )).await?;
     }
     Ok(())

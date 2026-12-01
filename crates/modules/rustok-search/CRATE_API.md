@@ -16,6 +16,9 @@
   - `SearchProjector` and `SearchProjectionSource` registry
   - Cross-module projectors (`blog`, `forum`, `pages`, `docs`) and registered
     embedded owner sources that opt in to the `source:<module-slug>` reindex target
+  - Registered sources provide their own document keys. The legacy direct
+    `node:<uuid>:<locale>` and `product:<uuid>:<locale>` shapes are reserved;
+    the entity type itself is local to the source.
 - **Search Ports & Transports**:
   - `SearchQueryPort` (`execute_search`)
   - `TableSearch` for embedded owner-table filtering before count and paging

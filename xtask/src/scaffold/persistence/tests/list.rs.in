@@ -11,7 +11,7 @@ use rustok_api::{
     StaticModuleSettingsReader, StaticModuleSettingsSnapshot,
 };
 use rustok_core::{SecurityContext, UserRole};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend};
+use sea_orm::{DatabaseConnection, DbBackend};
 use uuid::Uuid;
 
 use super::fixtures::{seed, title};

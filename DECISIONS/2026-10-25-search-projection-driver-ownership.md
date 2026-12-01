@@ -69,6 +69,11 @@ would force every module to reimplement the same transactional replacement.
   whose `source_module` matches its own `source_module()`; a foreign or
   non-public document fails the whole scope replacement.
 - A scope replacement is atomic and can never remove another module's documents.
+- The legacy direct Content and Commerce projectors identify their rows by the
+  canonical `node:<uuid>:<locale>` and `product:<uuid>:<locale>` keys, together
+  with their entity type and, for Commerce, its source module. These key shapes
+  are reserved at the generic driver boundary. Entity-type names remain local to
+  each source, so a native module can project its own `node` or `product`.
 - A bounded page that returns a non-advancing cursor fails closed.
 - A document whose entity type is blank or longer than 64 bytes fails closed.
 
@@ -123,8 +128,8 @@ A scope replacement is one database transaction on the caller's connection:
    DEFAULTS) ON COMMIT DROP`;
 2. bounded pages from `source.list_public_documents` are validated and inserted
    into that stage table;
-3. `DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2`
-   removes only this module's previous scope;
+3. the driver deletes this module's previous scope by tenant and source module,
+   excluding the rows identified by the direct projector keys;
 4. the staged rows are inserted into `search_documents` and the transaction
    commits.
 
@@ -143,8 +148,9 @@ serialisation for the Forum projection lives in `forum_inbox`
 
 - tenant: every query and every validation is tenant-scoped; a document for
   another tenant fails closed;
-- source module: the only scope predicate used for deletes and validation, taken
-  from the source rather than from a caller argument;
+- source module: taken from the source rather than from a caller argument.
+  The delete also excludes direct projector rows and key validation reserves
+  their identity before writing;
 - entity: `(entity_type, document_id)` for `Entity` refreshes; `entity_type` is
   owner-defined but must be non-empty and bounded;
 - locale: a source returns one document per locale; the driver never derives a
@@ -165,9 +171,9 @@ with the module ingestion path:
 - module disable and tenant deletion call `delete_tenant`, which deletes only
   that module's rows.
 
-Search's own core scopes (`node`, `product`) and the Blog scope keep their own
-projectors; the driver never touches them because every delete is
-`source_module`-scoped.
+Search's direct Content and Commerce projectors use the same stored identity for
+deletion, bootstrap, diagnostics, and channel repair. Registered sources,
+including Blog, replace scopes through the module-scoped driver.
 
 ## Failure semantics
 
@@ -180,7 +186,8 @@ Everything fails closed:
   same cursor twice: `Validation`, transaction rolled back;
 - a foreign tenant, a foreign `source_module`, a non-public document, a blank
   entity type, an oversized entity type, an empty or oversized document key, an
-  empty locale or status: `Validation`, transaction rolled back;
+  empty locale or status, or a reserved direct projector key: `Validation`,
+  transaction rolled back;
 - a source that changes the target identity mid-refresh
   (`document.entity_type` / `document.document_id` no longer match the request):
   `Validation`, transaction rolled back;

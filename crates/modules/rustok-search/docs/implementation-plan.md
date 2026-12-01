@@ -655,10 +655,16 @@ read transaction. It rejects non-representable offsets and breaks rank ties on
 the unique projection key. Typo admission uses Unicode character counts and
 the SQL session's case-folding semantics for the stored text and the query.
 
-## Verification
+On PostgreSQL 18.6, the scoped checks exercised literal punctuation, Cyrillic
+and non-adjacent full-text terms, tie ordering across pages, stable facets,
+uppercase typo fallback and out-of-range offsets. The projection regression
+verified that direct Content and Commerce deletes preserve generated `node`
+and `product` rows and that core diagnostics and channel repair exclude those
+external rows from their own scopes.
 
-Execution is intentionally not recorded by this source-only update. Maintainers
-should run the relevant subset, including:
+## Further verification
+
+Run the relevant subset for the remaining integration boundaries:
 
 - `cargo test -p rustok-server settings_service`
 - `cargo test -p rustok-search engine::tests::canonical_url`

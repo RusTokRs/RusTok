@@ -263,7 +263,7 @@ requireAll(
   [
     ".list_public_documents(",
     "self.delete_scope(&tx, tenant_id).await?",
-    "DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2",
+    "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2",
     "INSERT INTO search_documents",
     "tx.commit().await",
   ],

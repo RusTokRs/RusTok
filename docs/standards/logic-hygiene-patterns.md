@@ -3279,6 +3279,19 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
 - **Fast detection:** inspect every `DataGrid` / `DataTableShell` with server pagination and trace each filter control to the request input. Confirm that `count` and page rows share the same filter set and that the UI does not run a local-only second filter.
 - **Verification:** seed matching and nonmatching products across multiple pages; filter on page 2; verify total, last page, Back/Forward restoration, clear-all, and parity between native and GraphQL/Next transports. Tests added for this case have not been executed.
 
+### P-SEARCH-PROJECTION-OWNER-IDENTITY — Scope shared projection writes by stored owner identity
+
+- **Category / logic dimensions:** projection ownership, destructive side effects, diagnostics correctness.
+- **Observed failure:** the direct Content and Commerce projectors deleted by tenant and entity type. A generated module's `node` or `product` could disappear during a core refresh or count as a core document in diagnostics.
+- **Canonical remediation:** share the stored owner predicate across deletion, bootstrap, diagnostics and repair. Reserve the direct key shapes at the generic source boundary and preserve direct rows on module-scope deletes.
+
+  ```sql
+  sd.entity_type = 'node'
+    AND sd.document_key = CONCAT('node:', sd.document_id::text, ':', sd.locale)
+  ```
+
+- **Fast detection:** `rg -n 'DELETE FROM search_documents|CORE_(NODE|PRODUCT)_SCOPE_SQL' crates/modules/rustok-search/src`. Verify that each delete uses a writer identity in addition to tenant and any entity filters.
+
 ### P-FLY-DOCUMENT-CACHE-INVALIDATION — Invalidate document caches at every public mutation boundary
 
 - **Category / logic dimensions:** cached read-model consistency; side-effect completeness, mutation ownership and order of operations.

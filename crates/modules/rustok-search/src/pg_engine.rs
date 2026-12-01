@@ -1214,23 +1214,17 @@ mod tests {
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         db.execute_unprepared(
             r#"
-            CREATE TEMP TABLE search_documents (
-                document_key text PRIMARY KEY, tenant_id uuid, document_id uuid,
-                entity_type text, source_module text, status text, locale text,
-                title text, snippet text, subtitle text, slug text, handle text,
-                body text, keywords_text text, payload jsonb, facets jsonb,
-                is_public boolean, created_at timestamptz, updated_at timestamptz,
-                published_at timestamptz, search_vector tsvector
-            );
-            INSERT INTO search_documents (
-                document_key, tenant_id, document_id, entity_type, source_module,
-                status, locale, title, body, payload, facets, is_public, updated_at,
-                search_vector
-            )
-            SELECT key, '00000000-0000-0000-0000-000000000001'::uuid, id::uuid,
-                'article', 'fixture', 'published', 'en', 'quantum', '',
-                '{}'::jsonb, '{}'::jsonb, TRUE, '2026-01-01'::timestamptz,
-                to_tsvector('simple', 'quantum')
+            CREATE TEMP TABLE search_documents AS
+            SELECT key::text AS document_key,
+                '00000000-0000-0000-0000-000000000001'::uuid AS tenant_id,
+                id::uuid AS document_id, 'article'::text AS entity_type,
+                'fixture'::text AS source_module, 'published'::text AS status,
+                'en'::text AS locale, 'quantum'::text AS title, ''::text AS body,
+                NULL::text AS subtitle, NULL::text AS slug, NULL::text AS handle,
+                NULL::text AS keywords_text, '{}'::jsonb AS payload, '{}'::jsonb AS facets,
+                TRUE AS is_public, '2026-01-01'::timestamptz AS updated_at,
+                NULL::timestamptz AS created_at, NULL::timestamptz AS published_at,
+                to_tsvector('simple', 'quantum') AS search_vector
             FROM (VALUES
                 ('b', '00000000-0000-0000-0000-000000000003'),
                 ('a', '00000000-0000-0000-0000-000000000002')

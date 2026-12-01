@@ -3,19 +3,13 @@ use uuid::Uuid;
 
 use rustok_core::{Error, Result};
 
-use crate::SearchProjector;
+use crate::{
+    SearchProjector,
+    projector::{CORE_PRODUCT_SCOPE_SQL, LEGACY_CHANNEL_VISIBILITY_SQL},
+};
 
 pub const DEFAULT_PRODUCT_CHANNEL_REPAIR_TENANT_LIMIT: usize = 32;
 const MAX_PRODUCT_CHANNEL_REPAIR_TENANT_LIMIT: usize = 256;
-
-const LEGACY_PRODUCT_CHANNEL_TENANTS_SQL: &str = r#"
-SELECT DISTINCT tenant_id
-FROM search_documents
-WHERE entity_type = 'product'
-  AND payload #> '{channel_visibility,allowed_channel_slugs}' IS NULL
-ORDER BY tenant_id
-LIMIT $1
-"#;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProductChannelProjectionSweepReport {
@@ -54,7 +48,11 @@ impl ProductChannelProjectionReconciler {
         let tenant_limit = tenant_limit.clamp(1, MAX_PRODUCT_CHANNEL_REPAIR_TENANT_LIMIT);
         let statement = Statement::from_sql_and_values(
             DbBackend::Postgres,
-            LEGACY_PRODUCT_CHANNEL_TENANTS_SQL,
+            format!(
+                "SELECT DISTINCT sd.tenant_id FROM search_documents sd
+                 WHERE {CORE_PRODUCT_SCOPE_SQL} AND {LEGACY_CHANNEL_VISIBILITY_SQL}
+                 ORDER BY sd.tenant_id LIMIT $1"
+            ),
             vec![(tenant_limit as i64).into()],
         );
         let tenant_ids = self
@@ -86,15 +84,7 @@ impl ProductChannelProjectionReconciler {
 
 #[cfg(test)]
 mod tests {
-    use super::{LEGACY_PRODUCT_CHANNEL_TENANTS_SQL, MAX_PRODUCT_CHANNEL_REPAIR_TENANT_LIMIT};
-
-    #[test]
-    fn reconciliation_selects_only_missing_legacy_projection() {
-        assert!(LEGACY_PRODUCT_CHANNEL_TENANTS_SQL.contains("entity_type = 'product'"));
-        assert!(LEGACY_PRODUCT_CHANNEL_TENANTS_SQL.contains("allowed_channel_slugs"));
-        assert!(LEGACY_PRODUCT_CHANNEL_TENANTS_SQL.contains("IS NULL"));
-        assert!(!LEGACY_PRODUCT_CHANNEL_TENANTS_SQL.contains("IS DISTINCT FROM"));
-    }
+    use super::MAX_PRODUCT_CHANNEL_REPAIR_TENANT_LIMIT;
 
     #[test]
     fn tenant_batch_is_bounded() {

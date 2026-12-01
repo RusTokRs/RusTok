@@ -4,6 +4,8 @@ use uuid::Uuid;
 
 use rustok_core::{Error, Result};
 
+use crate::projector::{CORE_NODE_SCOPE_SQL, CORE_PRODUCT_SCOPE_SQL};
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchDiagnosticsSnapshot {
     pub tenant_id: Uuid,
@@ -69,12 +71,13 @@ impl SearchDiagnosticsService {
 
         let stmt = Statement::from_sql_and_values(
             DbBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT
                 COUNT(*)::bigint AS total_documents,
                 COUNT(*) FILTER (WHERE is_public)::bigint AS public_documents,
-                COUNT(*) FILTER (WHERE entity_type = 'node')::bigint AS content_documents,
-                COUNT(*) FILTER (WHERE entity_type = 'product')::bigint AS product_documents,
+                COUNT(*) FILTER (WHERE {CORE_NODE_SCOPE_SQL})::bigint AS content_documents,
+                COUNT(*) FILTER (WHERE {CORE_PRODUCT_SCOPE_SQL})::bigint AS product_documents,
                 COUNT(*) FILTER (WHERE indexed_at < updated_at)::bigint AS stale_documents,
                 (
                     SELECT COUNT(*)::bigint
@@ -82,7 +85,7 @@ impl SearchDiagnosticsService {
                     JOIN node_translations nt ON nt.node_id = n.id
                     LEFT JOIN search_documents sd
                         ON sd.tenant_id = n.tenant_id
-                       AND sd.entity_type = 'node'
+                       AND {CORE_NODE_SCOPE_SQL}
                        AND sd.document_id = n.id
                        AND sd.locale = nt.locale
                     WHERE n.tenant_id = $1
@@ -95,7 +98,7 @@ impl SearchDiagnosticsService {
                     JOIN product_translations pt ON pt.product_id = p.id
                     LEFT JOIN search_documents sd
                         ON sd.tenant_id = p.tenant_id
-                       AND sd.entity_type = 'product'
+                       AND {CORE_PRODUCT_SCOPE_SQL}
                        AND sd.document_id = p.id
                        AND sd.locale = pt.locale
                     WHERE p.tenant_id = $1
@@ -112,7 +115,7 @@ impl SearchDiagnosticsService {
                         ON nt.node_id = sd.document_id
                        AND nt.locale = sd.locale
                     WHERE sd.tenant_id = $1
-                      AND sd.entity_type = 'node'
+                      AND {CORE_NODE_SCOPE_SQL}
                       AND (n.id IS NULL OR nt.id IS NULL)
                 ) AS orphaned_content_documents,
                 (
@@ -125,7 +128,7 @@ impl SearchDiagnosticsService {
                         ON pt.product_id = sd.document_id
                        AND pt.locale = sd.locale
                     WHERE sd.tenant_id = $1
-                      AND sd.entity_type = 'product'
+                      AND {CORE_PRODUCT_SCOPE_SQL}
                       AND (p.id IS NULL OR pt.id IS NULL)
                 ) AS orphaned_product_documents,
                 MAX(indexed_at) AS newest_indexed_at,
@@ -144,9 +147,10 @@ impl SearchDiagnosticsService {
                     JOIN product_translations pt ON pt.product_id = p.id
                     WHERE p.tenant_id = $1
                 ) AS has_product_sources
-            FROM search_documents
+            FROM search_documents sd
             WHERE tenant_id = $1
-            "#,
+            "#
+            ),
             vec![tenant_id.into()],
         );
 
@@ -329,7 +333,8 @@ impl SearchDiagnosticsService {
 
         let stmt = Statement::from_sql_and_values(
             DbBackend::Postgres,
-            r#"
+            format!(
+                r#"
             SELECT
                 issue_kind,
                 document_key,
@@ -357,7 +362,7 @@ impl SearchDiagnosticsService {
                 JOIN node_translations nt ON nt.node_id = n.id
                 LEFT JOIN search_documents sd
                     ON sd.tenant_id = n.tenant_id
-                   AND sd.entity_type = 'node'
+                   AND {CORE_NODE_SCOPE_SQL}
                    AND sd.document_id = n.id
                    AND sd.locale = nt.locale
                 WHERE n.tenant_id = $1
@@ -381,7 +386,7 @@ impl SearchDiagnosticsService {
                 JOIN product_translations pt ON pt.product_id = p.id
                 LEFT JOIN search_documents sd
                     ON sd.tenant_id = p.tenant_id
-                   AND sd.entity_type = 'product'
+                   AND {CORE_PRODUCT_SCOPE_SQL}
                    AND sd.document_id = p.id
                    AND sd.locale = pt.locale
                 WHERE p.tenant_id = $1
@@ -409,7 +414,7 @@ impl SearchDiagnosticsService {
                     ON nt.node_id = sd.document_id
                    AND nt.locale = sd.locale
                 WHERE sd.tenant_id = $1
-                  AND sd.entity_type = 'node'
+                  AND {CORE_NODE_SCOPE_SQL}
                   AND (n.id IS NULL OR nt.id IS NULL)
 
                 UNION ALL
@@ -433,12 +438,13 @@ impl SearchDiagnosticsService {
                     ON pt.product_id = sd.document_id
                    AND pt.locale = sd.locale
                 WHERE sd.tenant_id = $1
-                  AND sd.entity_type = 'product'
+                  AND {CORE_PRODUCT_SCOPE_SQL}
                   AND (p.id IS NULL OR pt.id IS NULL)
             ) issues
             ORDER BY updated_at DESC, issue_kind ASC, document_key ASC
             LIMIT $2
-            "#,
+            "#
+            ),
             vec![tenant_id.into(), (limit.clamp(1, 100) as i64).into()],
         );
 

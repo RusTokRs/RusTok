@@ -99,7 +99,7 @@ for (const marker of [
   "fn validate_entity_type(",
   "document.document_id.is_nil()",
   "self.source.refresh_scope(entity_type)",
-  "DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2",
+  "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2",
   "self.source.source_module()",
 ]) {
   if (!driver.includes(marker)) {

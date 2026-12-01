@@ -14,6 +14,9 @@ use rustok_core::search_projection::{
 use rustok_core::{Error, Result};
 use rustok_telemetry::metrics;
 
+use crate::projector::{
+    CORE_NODE_SCOPE_SQL, CORE_PRODUCT_SCOPE_SQL, is_reserved_core_document_key,
+};
 use crate::{MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionSource};
 
 /// Temporary staging table used to make one scope replacement atomic.
@@ -339,21 +342,25 @@ impl SearchProjectionDriver {
                 "Search projection document exceeded storage bounds".to_string(),
             ));
         }
+        if is_reserved_core_document_key(&document.document_key) {
+            return Err(Error::Validation(
+                "Search projection document used a reserved legacy key".to_owned(),
+            ));
+        }
         Ok(())
     }
 
-    /// Deletes every stored document of this source module for one tenant.
-    ///
-    /// Scoping by `source_module` (instead of a hard-coded module name and entity
-    /// list) is what keeps a rebuild of one owner from touching another owner's
-    /// documents.
+    /// Deletes one registered source's rows while preserving direct projector rows.
     async fn delete_scope<C>(&self, conn: &C, tenant_id: Uuid) -> Result<()>
     where
         C: ConnectionTrait,
     {
         let statement = Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2",
+            format!(
+                "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2
+                 AND NOT ({CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL})"
+            ),
             vec![tenant_id.into(), self.source_module().into()],
         );
         conn.execute_raw(statement).await.map_err(Error::Database)?;
@@ -372,7 +379,11 @@ impl SearchProjectionDriver {
     {
         let statement = Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "DELETE FROM search_documents WHERE tenant_id = $1 AND source_module = $2 AND entity_type = $3 AND document_id = $4",
+            format!(
+                "DELETE FROM search_documents sd WHERE sd.tenant_id = $1 AND sd.source_module = $2
+                 AND sd.entity_type = $3 AND sd.document_id = $4
+                 AND NOT ({CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL})"
+            ),
             vec![
                 tenant_id.into(),
                 self.source_module().into(),

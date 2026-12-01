@@ -370,6 +370,12 @@ fallback display, tenant and permission scope, and default page size changes
 through a test implementation of the settings port. The settings write flow
 and both mounted admin hosts remain to be exercised.
 
+The generated `scaffold_search_table_proof` compiled with GraphQL and ran the
+owner list scenario on SQLite and PostgreSQL 18.6. This also exercised the
+standalone Outbox and owner migrations on a fresh PostgreSQL database. The
+list scenario ran independently of the generated full `record` suite, whose
+`rustok-modules` test dependency failed to compile in `security_epoch.rs`.
+
 The persisted profile can now publish the authenticated admin GraphQL
 contribution with `--admin-resource <Variant>`. The generator checks the
 resource against the platform permission catalog, forwards the GraphQL
