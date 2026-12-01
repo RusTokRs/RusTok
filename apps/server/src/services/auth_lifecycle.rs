@@ -1757,6 +1757,7 @@ impl AuthLifecycleService {
             tenant_id,
             user_id,
             Some(current_session_id),
+            now,
         )
         .await?;
         let _revoked_oauth_tokens =
@@ -2051,7 +2052,7 @@ impl AuthLifecycleService {
             tx.execute_unprepared("LOCK TABLE sessions IN ROW EXCLUSIVE MODE NOWAIT")
                 .await?;
         }
-        let (proving_session, _) = Self::lock_admitted_direct_session_in_tx(
+        let (proving_session, now) = Self::lock_admitted_direct_session_in_tx(
             &tx, tenant_id, user_id, session_id, expires_at,
         ).await?;
         let count = if let Some(target_id) = target_session_id {
@@ -2062,7 +2063,6 @@ impl AuthLifecycleService {
                     [tenant_id.into(), user_id.into(), target_id.into()],
                 )).await?;
             }
-            let now = Utc::now();
             sessions::Entity::update_many()
                 .col_expr(sessions::Column::RevokedAt, Expr::value(now))
                 .col_expr(sessions::Column::UpdatedAt, Expr::value(now))
@@ -2074,7 +2074,7 @@ impl AuthLifecycleService {
                 .await?
                 .rows_affected
         } else {
-            Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user_id, Some(session_id))
+            Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user_id, Some(session_id), now)
                 .await?
         };
 
@@ -2242,11 +2242,13 @@ impl AuthLifecycleService {
     /// Revoke sessions under the caller's user mutation fence. A late
     /// session lock must not wait while the transaction holds other owner
     /// identities (including RBAC roles during administrative changes).
+    /// Use the caller's checked transition timestamp for all invalidations.
     pub(crate) async fn revoke_user_sessions_db_with_connection(
         db: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
         except_session_id: Option<uuid::Uuid>,
+        now: chrono::DateTime<Utc>,
     ) -> std::result::Result<u64, AuthLifecycleError> {
         match db.get_database_backend() {
             DatabaseBackend::Postgres => {
@@ -2279,7 +2281,6 @@ impl AuthLifecycleService {
                 "unsupported session revocation database".into(),
             ).into()),
         }
-        let now = Utc::now();
         let mut query = sessions::Entity::update_many()
             .col_expr(sessions::Column::RevokedAt, Expr::value(now))
             .col_expr(sessions::Column::UpdatedAt, Expr::value(now))
@@ -2305,7 +2306,7 @@ impl AuthLifecycleService {
         Self::find_user_for_update_in_tx(&tx, tenant_id, user_id)
             .await?
             .ok_or(AuthLifecycleError::UserNotFound)?;
-        let count = Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user_id, None)
+        let count = Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user_id, None, Utc::now())
             .await?;
         tx.commit().await.map_err(AuthLifecycleError::from)?;
         Ok(count)
@@ -5216,6 +5217,7 @@ mod tests {
         let target = Uuid::new_v4();
         let excluded = Uuid::new_v4();
         let unrelated = Uuid::new_v4();
+        let transition_at = chrono::DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
         db.execute_unprepared(&format!(
             "CREATE SCHEMA {schema};
              CREATE TABLE {schema}.sessions (
@@ -5240,7 +5242,7 @@ mod tests {
             let writer = db.begin().await.unwrap();
             writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
             assert!(AuthLifecycleService::revoke_user_sessions_db_with_connection(
-                &writer, tenant, user, Some(excluded),
+                &writer, tenant, user, Some(excluded), transition_at,
             ).await.is_err());
             writer.rollback().await.unwrap();
         }
@@ -5261,7 +5263,7 @@ mod tests {
             let error = tokio::time::timeout(
                 StdDuration::from_secs(3),
                 AuthLifecycleService::revoke_user_sessions_db_with_connection(
-                    &writer, tenant, user, Some(excluded),
+                    &writer, tenant, user, Some(excluded), transition_at,
                 ),
             ).await.expect("late session fence must not wait").unwrap_err();
             let AuthLifecycleError::Internal(Error::Database(error)) = error else {
@@ -5285,7 +5287,7 @@ mod tests {
         writer.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
             .await.unwrap();
         assert_eq!(AuthLifecycleService::revoke_user_sessions_db_with_connection(
-            &writer, tenant, user, Some(excluded),
+            &writer, tenant, user, Some(excluded), transition_at,
         ).await.unwrap(), 1);
         writer.commit().await.unwrap();
         holder.rollback().await.unwrap();
@@ -5294,7 +5296,7 @@ mod tests {
         retry.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
             .await.unwrap();
         assert_eq!(AuthLifecycleService::revoke_user_sessions_db_with_connection(
-            &retry, tenant, user, Some(excluded),
+            &retry, tenant, user, Some(excluded), transition_at,
         ).await.unwrap(), 0);
         retry.rollback().await.unwrap();
         let row = db.query_one_raw(sea_orm::Statement::from_string(
@@ -5302,6 +5304,13 @@ mod tests {
             format!("SELECT COUNT(*) AS remaining FROM {schema}.sessions WHERE revoked_at IS NULL"),
         )).await.unwrap().unwrap();
         assert_eq!(row.try_get::<i64>("", "remaining").unwrap(), 2);
+        let persisted = db.query_one_raw(sea_orm::Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            format!("SELECT revoked_at, updated_at FROM {schema}.sessions WHERE id = $1"),
+            [target.into()],
+        )).await.unwrap().unwrap();
+        assert_eq!(persisted.try_get::<chrono::DateTime<Utc>>("", "revoked_at").unwrap(), transition_at);
+        assert_eq!(persisted.try_get::<chrono::DateTime<Utc>>("", "updated_at").unwrap(), transition_at);
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
     }
 

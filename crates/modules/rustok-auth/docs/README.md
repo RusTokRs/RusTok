@@ -923,6 +923,13 @@ the same lockout-clearing behavior. Administrative credential mutations and
 password reset reuse the lifecycle's tenant/user-scoped bulk session
 revocation; the shared writer updates both revocation and modification
 timestamps and does not rewrite previously revoked rows.
+The bulk session writer takes the caller's checked transition timestamp.
+Password replacement/reset, email change, administrative credential changes
+and bearer-authorized session revocation no longer sample an independent
+wall clock for session invalidation. Password epochs, session revocation and
+OAuth invalidation share the same transition instant where applicable.
+Independent logout and replay protection contracts are unchanged. Source
+regressions for timestamp equality are unrun.
 
 ## Account recovery revision
 

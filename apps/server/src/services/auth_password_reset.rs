@@ -141,7 +141,7 @@ impl AuthLifecycleService {
         }
 
         let revoked_sessions =
-            Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user.id, None).await?;
+            Self::revoke_user_sessions_db_with_connection(&tx, tenant_id, user.id, None, now).await?;
 
         let _revoked_oauth_tokens =
             crate::services::oauth_token_service::revoke_user_delegated_tokens_in_tx(
@@ -488,6 +488,18 @@ mod tests {
             .await
             .expect("failed to count sessions");
         assert_eq!(active_sessions, 0);
+        let changed_at = updated.password_changed_at.expect("password epoch");
+        let revoked = sessions::Entity::find()
+            .filter(sessions::Column::TenantId.eq(tenant.id))
+            .filter(sessions::Column::UserId.eq(user.id))
+            .all(&db)
+            .await
+            .expect("revoked sessions");
+        assert_eq!(revoked.len(), 2);
+        for session in revoked {
+            assert_eq!(session.revoked_at, Some(changed_at));
+            assert_eq!(session.updated_at, changed_at);
+        }
 
         let metrics_after = AuthLifecycleService::metrics_snapshot();
         assert!(

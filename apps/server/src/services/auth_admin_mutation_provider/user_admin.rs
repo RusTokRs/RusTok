@@ -804,9 +804,9 @@ async fn revoke_active_sessions(
     db: &sea_orm::DatabaseTransaction,
     tenant_id: Uuid,
     user_id: Uuid,
+    now: DateTime<Utc>,
 ) -> Result<(), AuthAdminMutationError> {
-    let now = Utc::now();
-    AuthLifecycleService::revoke_user_sessions_db_with_connection(db, tenant_id, user_id, None)
+    AuthLifecycleService::revoke_user_sessions_db_with_connection(db, tenant_id, user_id, None, now)
         .await
         .map_err(map_lifecycle_error)?;
     let _revoked_oauth_tokens =
@@ -1303,9 +1303,18 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 prepared.metadata.is_some(),
                 prepared.localized_values.is_some(),
             );
+            // Use one corroborated transition time for identity/security
+            // changes and all credential invalidation in this transaction.
+            let transition_at = if password_changed || status_changed || email_changed {
+                rustok_auth::application_clock::verified_now(&tx)
+                    .await
+                    .map_err(super::internal_admin_error)?
+            } else {
+                Utc::now()
+            };
             let mut active: users::ActiveModel = locked_user.clone().into();
             if user_row_update_requested {
-                active.updated_at = Set(Utc::now().into());
+                active.updated_at = Set(transition_at.into());
             }
             if email_changed {
                 // A different address has not proven mailbox control; never carry
@@ -1322,7 +1331,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 active.status = Set(status.clone());
             }
             if let Some(password_hash) = new_password_hash.clone() {
-                active.set_replacement_password(password_hash, Utc::now());
+                active.set_replacement_password(password_hash, transition_at);
             }
             if let Some(metadata) = prepared.metadata {
                 active.metadata = Set(metadata);
@@ -1392,7 +1401,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // mailbox is verified. Revoke browser sessions and delegated OAuth
             // credentials in the same transaction as the identity change.
             if password_changed || status_disables_user || email_changed {
-                revoke_active_sessions(&tx, context.tenant_id, user.id).await?;
+                revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
                 auth_email_change_requests::Entity::delete_many()
                     .filter(auth_email_change_requests::Column::TenantId.eq(context.tenant_id))
                     .filter(auth_email_change_requests::Column::UserId.eq(user.id))
@@ -1580,7 +1589,10 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             )
             .await
             .map_err(super::internal_admin_error)?;
-            revoke_active_sessions(&tx, context.tenant_id, user.id).await?;
+            let transition_at = rustok_auth::application_clock::verified_now(&tx)
+                .await
+                .map_err(super::internal_admin_error)?;
+            revoke_active_sessions(&tx, context.tenant_id, user.id, transition_at).await?;
             auth_email_change_requests::Entity::delete_many()
                 .filter(auth_email_change_requests::Column::TenantId.eq(context.tenant_id))
                 .filter(auth_email_change_requests::Column::UserId.eq(user.id))

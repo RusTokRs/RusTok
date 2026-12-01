@@ -370,6 +370,13 @@ Bulk session and OAuth revocation reject late PostgreSQL relation and row
 contention with ROW EXCLUSIVE NOWAIT and UUID-ordered FOR UPDATE NOWAIT.
 Session revocation remains tenant/user scoped and excludes the proving session
 when requested. Source regressions cover contention and idempotent retry; unrun.
+The bulk session writer takes the caller's checked transition timestamp.
+Password replacement/reset, email change, administrative credential changes
+and bearer-authorized session revocation no longer sample an independent
+wall clock for session invalidation. Password epochs, session revocation and
+OAuth invalidation share the same transition instant where applicable.
+Independent logout and replay protection contracts are unchanged. Source
+regressions for timestamp equality are unrun.
 PostgreSQL session revocation and exact/bulk OAuth credential revocation
 set transaction-local `row_security = off` before their scope probes. This
 rejects RLS-filtered statements instead of silently leaving hidden credentials

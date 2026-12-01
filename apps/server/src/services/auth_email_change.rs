@@ -418,6 +418,7 @@ impl AuthLifecycleService {
             tenant_id,
             user.id,
             current_session_id,
+            transition_at,
         )
         .await?;
         let _revoked_oauth_tokens =
