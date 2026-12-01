@@ -117,6 +117,8 @@ const SQLITE: &str = r#"
 CREATE TRIGGER rbac_role_natural_identity_insert
 BEFORE INSERT ON roles
 BEGIN
+    SELECT RAISE(ABORT, 'RBAC role system flag must be boolean')
+      WHERE NEW.is_system IS NOT 0 AND NEW.is_system IS NOT 1;
     SELECT RAISE(ABORT, 'RBAC super administrator identity is reserved')
       WHERE lower(NEW.slug) = 'super_admin'
         AND (NEW.slug <> 'super_admin' OR NEW.is_system IS NOT 1);
@@ -145,6 +147,8 @@ END;
 CREATE TRIGGER rbac_role_lifecycle_update
 BEFORE UPDATE ON roles
 BEGIN
+    SELECT RAISE(ABORT, 'RBAC role system flag must be boolean')
+      WHERE NEW.is_system IS NOT 0 AND NEW.is_system IS NOT 1;
     SELECT RAISE(ABORT, 'RBAC role system identity is immutable')
       WHERE NEW.is_system IS NOT OLD.is_system;
     SELECT RAISE(ABORT, 'RBAC system role identity is immutable')
@@ -175,7 +179,7 @@ async fn validate_existing_identity(db: &impl ConnectionTrait, backend: Database
         DatabaseBackend::Postgres =>
             "SELECT COUNT(*) AS invalid_count FROM roles WHERE lower(slug) = 'super_admin' AND (slug <> 'super_admin' OR is_system IS NOT TRUE)",
         DatabaseBackend::Sqlite =>
-            "SELECT COUNT(*) AS invalid_count FROM roles WHERE lower(slug) = 'super_admin' AND (slug <> 'super_admin' OR is_system IS NOT 1)",
+            "SELECT COUNT(*) AS invalid_count FROM roles WHERE (is_system IS NOT 0 AND is_system IS NOT 1) OR (lower(slug) = 'super_admin' AND (slug <> 'super_admin' OR is_system IS NOT 1))",
         _ => return Err(DbErr::Migration("unsupported RBAC parent identity backend".into())),
     };
     let row = db.query_one_raw(Statement::from_string(backend, sql.to_owned()))
@@ -184,7 +188,7 @@ async fn validate_existing_identity(db: &impl ConnectionTrait, backend: Database
     let invalid_count: i64 = row.try_get("", "invalid_count")?;
     if invalid_count != 0 {
         return Err(DbErr::Migration(
-            "RBAC cutover found a noncanonical or non-system super_admin role".into(),
+            "RBAC cutover found an invalid system flag or noncanonical super_admin role".into(),
         ));
     }
     Ok(())
@@ -299,6 +303,9 @@ mod tests {
         assert!(db.execute_unprepared("UPDATE roles SET tenant_id = 'other' WHERE slug = 'super_admin'").await.is_err());
         assert!(db.execute_unprepared("UPDATE roles SET is_system = 0 WHERE slug = 'super_admin'").await.is_err());
         assert!(db.execute_unprepared("UPDATE roles SET is_system = 1 WHERE slug = 'custom'").await.is_err());
+        assert!(db.execute_unprepared(&format!(
+            "INSERT INTO roles VALUES ('invalid-flag','{TENANT}','Invalid','invalid_flag','true')"
+        )).await.is_err());
         assert!(db.execute_unprepared("UPDATE roles SET slug = 'super_admin' WHERE slug = 'custom'").await.is_err());
         assert!(db.execute_unprepared("UPDATE OR REPLACE roles SET slug = 'admin' WHERE slug = 'custom'").await.is_err());
 
