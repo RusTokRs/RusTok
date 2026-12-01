@@ -591,6 +591,11 @@ Local documentation for the main RusToK backend host application. This file capt
   than keyed globally across all hosts in the process. A dependency failure
   in one runtime no longer prevents another runtime from testing its own
   healthy dependency. Clones of the same runtime still share the breaker.
+  Each check name serializes admission, I/O and observation with a
+  cancellation-safe async lock; overlapping callers can reuse the same
+  observation. Failed half-open recovery immediately reopens the breaker
+  instead of resetting the failure streak. See [health.md](./health.md#dependency-circuit-recovery).
+  Source regressions authored, not run.
 - HTTP readiness and GraphQL `systemHealth` use one shared storage-probe service.
   Its non-nil object identity and operation lock are scoped to the
   `ServerRuntimeContext`, so concurrent probes cannot overwrite or delete

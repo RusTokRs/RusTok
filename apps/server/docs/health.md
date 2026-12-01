@@ -118,6 +118,22 @@ readiness:
 Exceeding the threshold moves `/health/ready` to `degraded`, but not to `unhealthy`: lag requires operator action,
 but by itself does not mean the process should be removed from service discovery as hard failure.
 
+### Dependency circuit recovery
+
+Guarded dependency and module checks share a breaker per runtime and check
+name. Three consecutive actual failures (including the two-second per-check
+timeout) open it for 30 seconds. During that interval the dependency is not
+called and the existing criticality determines the reported failure status.
+After the cooldown, one check at a time may attempt recovery. A failed
+recovery immediately reopens the circuit; a successful one clears the streak.
+Overlapping callers reuse a completed observation made during their own
+invocation rather than counting it twice. Independent check names remain
+concurrent. The five-second overall readiness deadline still bounds waiting
+for another check; cancellation releases the per-check guard without recording
+a synthetic outcome or clearing recovery state. This is process-local
+readiness observation, not a distributed circuit breaker. Source regression
+tests are authored, not run.
+
 ### Runtime worker checks
 
 Every non-registry runtime host also verifies the cache-reconciliation supervisors
