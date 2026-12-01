@@ -533,6 +533,18 @@ fn build_rate_limit_key_cannot_be_changed_by_spoofing_a_leftmost_proxy_hop() {
 }
 
 #[test]
+fn mapped_ipv4_cannot_partition_http_or_websocket_ip_quota() {
+    let headers = HeaderMap::new();
+    let settings = RequestTrustSettings::default();
+    let v4: IpAddr = "192.0.2.1".parse().unwrap();
+    let mapped: IpAddr = "::ffff:192.0.2.1".parse().unwrap();
+    let request = request_with_peer_ip(mapped);
+    assert_eq!(extract_client_id_for_request(&headers, &request, &settings), "ip:192.0.2.1");
+    assert_eq!(rate_limit_ip_key(&headers, Some(mapped), &settings),
+        rate_limit_ip_key(&headers, Some(v4), &settings));
+}
+
+#[test]
 fn redis_rate_limit_key_is_bounded_stable_and_redacts_identity() {
     let identity = "ip:1.2.3.4|tenant:550e8400-e29b-41d4-a716-446655440000";
     let first = redis_rate_limit_key("rustok:rate-limit:api", identity);

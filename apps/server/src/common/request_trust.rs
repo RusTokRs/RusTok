@@ -29,11 +29,38 @@ fn trusted_proxy_nets(settings: &RequestTrustSettings) -> Vec<IpNet> {
     nets
 }
 
+/// IPv4-mapped IPv6 is another representation of the same IPv4 peer,
+/// not an independent rate-limit identity or proxy trust domain.
+fn canonical_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+        IpAddr::V4(_) => ip,
+    }
+}
+
+fn proxy_network_contains(network: &IpNet, ip: IpAddr) -> bool {
+    let ip = canonical_ip(ip);
+    if network.contains(&ip) {
+        return true;
+    }
+    // Preserve explicitly configured mapped IPv4 ranges. A broad native
+    // IPv6 CIDR (including ::/0) must not implicitly trust IPv4 peers.
+    match (network, ip) {
+        (IpNet::V6(net), IpAddr::V4(v4))
+            if net.prefix_len() >= 96 && net.network().to_ipv4_mapped().is_some() =>
+        {
+            net.contains(&v4.to_ipv6_mapped())
+        }
+        _ => false,
+    }
+}
+
 pub fn peer_ip_from_extensions(extensions: &Extensions) -> Option<IpAddr> {
     extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|connect_info| connect_info.0.ip())
         .or_else(|| extensions.get::<SocketAddr>().map(SocketAddr::ip))
+        .map(canonical_ip)
 }
 
 pub fn peer_ip_from_headers(headers: &HeaderMap) -> Option<IpAddr> {
@@ -41,6 +68,7 @@ pub fn peer_ip_from_headers(headers: &HeaderMap) -> Option<IpAddr> {
         .get("x-real-ip")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| IpAddr::from_str(value.trim()).ok())
+        .map(canonical_ip)
 }
 
 pub fn forwarded_headers_trusted(peer_ip: Option<IpAddr>, settings: &RequestTrustSettings) -> bool {
@@ -53,7 +81,7 @@ pub fn forwarded_headers_trusted(peer_ip: Option<IpAddr>, settings: &RequestTrus
 
             trusted_proxy_nets(settings)
                 .into_iter()
-                .any(|network| network.contains(&peer_ip))
+                .any(|network| proxy_network_contains(&network, peer_ip))
         }
     }
 }
@@ -231,7 +259,7 @@ fn client_ip_from_forwarded_chain(
     }
 
     let trusted_nets = trusted_proxy_nets(settings);
-    let mut current = peer_ip;
+    let mut current = canonical_ip(peer_ip);
     for field in fields.into_iter().rev() {
         // Decode each hop only after establishing that it belongs to the
         // trusted side of the chain. An opaque byte in a caller-controlled
@@ -241,13 +269,13 @@ fn client_ip_from_forwarded_chain(
             b',',
             header_name.eq_ignore_ascii_case(FORWARDED.as_str()),
         ) {
-            if !trusted_nets.iter().any(|net| net.contains(&current)) {
+            if !trusted_nets.iter().any(|net| proxy_network_contains(net, current)) {
                 return Some(current);
             }
             if !entry.is_ascii() {
                 return None;
             }
-            current = parse_hop(std::str::from_utf8(entry).ok()?.trim())?;
+            current = canonical_ip(parse_hop(std::str::from_utf8(entry).ok()?.trim())?);
         }
     }
     Some(current)
@@ -258,6 +286,28 @@ fn parse_forwarded_element_ip(element: &str) -> Option<IpAddr> {
         .ok()
         .flatten()
         .and_then(parse_forwarded_for_ip)
+}
+
+fn valid_host_authority(value: &str) -> Option<axum::http::uri::Authority> {
+    if value.contains('@') || value.contains(',') {
+        return None;
+    }
+    let authority = value.parse::<axum::http::uri::Authority>().ok()?;
+    if authority.host().is_empty() {
+        return None;
+    }
+    // Authority parsing alone may accept a nonnumeric or empty port.
+    let suffix = value.strip_prefix(authority.host())?;
+    if !suffix.is_empty()
+        && !suffix.strip_prefix(':').is_some_and(|port| {
+            !port.is_empty()
+                && port.bytes().all(|byte| byte.is_ascii_digit())
+                && port.parse::<u16>().is_ok()
+        })
+    {
+        return None;
+    }
+    Some(authority)
 }
 
 /// Normalize the HTTP request-target authority into the header snapshot used
@@ -274,22 +324,14 @@ pub(crate) fn normalize_request_authority<B>(
     }
     if let Some(host) = host {
         let host = host.to_str().map_err(|_| ())?;
-        let parsed = host.parse::<axum::http::uri::Authority>().map_err(|_| ())?;
-        if parsed.host().is_empty() || host.contains('@') || host.contains(',') {
-            return Err(());
-        }
+        let parsed = valid_host_authority(host).ok_or(())?;
         if let Some(authority) = authority.as_ref()
             && !authority.as_str().eq_ignore_ascii_case(parsed.as_str())
         {
             return Err(());
         }
     } else if let Some(authority) = authority {
-        if authority.host().is_empty()
-            || authority.as_str().contains('@')
-            || authority.as_str().contains(',')
-        {
-            return Err(());
-        }
+        valid_host_authority(authority.as_str()).ok_or(())?;
         let value = axum::http::HeaderValue::from_str(authority.as_str()).map_err(|_| ())?;
         request.headers_mut().insert(HOST, value);
     }
@@ -311,7 +353,7 @@ pub fn extract_effective_host(
         direct_host
             .and_then(|value| value.to_str().ok())
             .map(str::trim)
-            .filter(|value| !value.is_empty())
+            .filter(|value| valid_host_authority(value).is_some())
             .map(ToOwned::to_owned)
     };
 
@@ -320,10 +362,11 @@ pub fn extract_effective_host(
         // last hop must fail closed instead of switching to a potentially
         // conflicting Forwarded or Host value from another authority.
         if headers.contains_key("x-forwarded-host") {
-            return last_forwarded_header_value(headers, "x-forwarded-host");
+            return last_forwarded_header_value(headers, "x-forwarded-host")
+                .filter(|value| valid_host_authority(value).is_some());
         }
         return match last_forwarded_pair(headers, "host") {
-            Ok(Some(host)) => Some(host),
+            Ok(Some(host)) => valid_host_authority(&host).map(|_| host),
             Ok(None) => direct_host(),
             Err(()) => None,
         };
@@ -338,6 +381,7 @@ pub fn extract_effective_client_ip(
     peer_ip: Option<IpAddr>,
     settings: &RequestTrustSettings,
 ) -> Option<IpAddr> {
+    let peer_ip = peer_ip.map(canonical_ip);
     if forwarded_headers_trusted(peer_ip, settings) {
         let peer = peer_ip?;
         // A malformed X-Forwarded-For must not fall through to a potentially
@@ -469,6 +513,50 @@ mod tests {
             .unwrap();
         request.headers_mut().append(HOST, HeaderValue::from_static("tenant.test"));
         assert!(normalize_request_authority(&mut request).is_err());
+    }
+
+    #[test]
+    fn mapped_ipv4_peers_and_hops_share_canonical_identity_and_trust() {
+        let mapped: IpAddr = "::ffff:10.1.2.3".parse().unwrap();
+        let client: IpAddr = "203.0.113.8".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", HeaderValue::from_static(
+            "198.51.100.1, ::ffff:203.0.113.8, ::ffff:10.0.0.4",
+        ));
+        assert!(forwarded_headers_trusted(Some(mapped), &trusted_settings()));
+        assert_eq!(extract_effective_client_ip(&headers, Some(mapped), &trusted_settings()), Some(client));
+        headers.remove("x-forwarded-for");
+        headers.insert(FORWARDED, HeaderValue::from_static("for=\"[::ffff:203.0.113.8]:443\""));
+        assert_eq!(extract_effective_client_ip(&headers, Some(mapped), &trusted_settings()), Some(client));
+        assert_eq!(extract_effective_client_ip(&headers, Some(mapped), &RequestTrustSettings::default()),
+            Some("10.1.2.3".parse().unwrap()));
+        let mut settings = trusted_settings();
+        settings.trusted_proxy_cidrs = vec!["::ffff:10.0.0.0/104".into()];
+        assert!(forwarded_headers_trusted(Some("10.1.2.3".parse().unwrap()), &settings));
+        assert!(forwarded_headers_trusted(Some(mapped), &settings));
+        settings.trusted_proxy_cidrs = vec!["::/0".into()];
+        assert!(!forwarded_headers_trusted(Some(mapped), &settings));
+        assert!(forwarded_headers_trusted(Some("2001:db8::1".parse().unwrap()), &settings));
+    }
+
+    #[test]
+    fn forwarded_and_direct_hosts_require_valid_authority() {
+        let peer = Some("10.1.2.3".parse().unwrap());
+        let settings = trusted_settings();
+        let mut headers = HeaderMap::new();
+        headers.insert(HOST, HeaderValue::from_static("backend.internal"));
+        headers.insert(FORWARDED, HeaderValue::from_static("host=other.test"));
+        for value in ["user@tenant.test", "tenant.test:bad", "tenant.test:", "tenant.test:65536", "tenant.test/path", "tenant.test?query"] {
+            headers.insert("x-forwarded-host", HeaderValue::from_str(value).unwrap());
+            assert_eq!(extract_effective_host(&headers, peer, &settings), None, "{value}");
+        }
+        headers.remove("x-forwarded-host");
+        headers.insert(FORWARDED, HeaderValue::from_static("host=\"user@tenant.test\""));
+        assert_eq!(extract_effective_host(&headers, peer, &settings), None);
+        for value in ["tenant.test:443", "[2001:db8::1]:443", "[2001:db8::1]", "Tenant.Example.test"] {
+            headers.insert("x-forwarded-host", HeaderValue::from_str(value).unwrap());
+            assert_eq!(extract_effective_host(&headers, peer, &settings).as_deref(), Some(value));
+        }
     }
 
     #[test]

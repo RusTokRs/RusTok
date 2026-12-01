@@ -57,3 +57,15 @@ No new backend, namespace or configuration switch is introduced.
 Source regressions are unrun.
 
 The common HTTP edge normalizes request-target authority (including HTTP/2 `:authority`) into Host before request trust resolution. Duplicate or conflicting direct authorities fail closed; trusted forwarding remains a separate policy. Explicit blank tenant headers are invalid, not missing. In the single-tenant profile, self-resolving WebSocket handshakes select the configured default UUID and verify the provided slug against that tenant, never use it to select another tenant.
+
+## Canonical network identity (2026-12-01)
+
+Normalize IPv4-mapped IPv6 peers and forwarding hops to IPv4 before trust
+matching and rate-limit identity construction. Explicit mapped IPv4 CIDRs
+remain equivalent to IPv4 ranges; a broad native IPv6 CIDR does not imply
+IPv4 trust. Direct and selected forwarded host authorities share syntax
+validation, including numeric ports and no userinfo. Invalid selected
+forwarded host does not switch authority. Preserve the trusted nearest-hop
+append/overwrite contract and header family precedence. Existing mapped
+IPv6 counter keys expire naturally; no migration or mixed-version parity
+is implied. Source regressions are unrun.

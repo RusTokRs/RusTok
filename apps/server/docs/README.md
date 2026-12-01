@@ -1,5 +1,20 @@
 # Documentation: `apps/server`
 
+## Canonical network identity and forwarded authority
+
+IPv4-mapped IPv6 peer and forwarding hop addresses normalize to IPv4 before
+proxy trust decisions and client identity construction. Explicit mapped
+IPv4 CIDRs (prefix at least 96 within the mapped range) retain equivalent
+IPv4 trust; broad native IPv6 CIDRs do not grant IPv4 trust. Native IPv6
+remains unchanged. HTTP and deferred WebSocket share the canonical IP key.
+Direct and trusted forwarded hosts use the same authority syntax validation,
+including numeric in-range ports and rejection of userinfo. Malformed
+forwarded host values do not fall through to another host source. Existing
+nearest-proxy append/overwrite requirements and header precedence remain.
+Previously separate mapped-IPv6 Redis counters expire naturally; they are
+not merged into IPv4 counters. All replicas must cut over consistently.
+Focused regression sources are unrun.
+
 ## Mandatory IP rate-limit budget
 
 Both HTTP rate-limit middleware entrypoints charge the selected namespace's
