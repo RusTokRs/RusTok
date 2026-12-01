@@ -1747,6 +1747,17 @@ mod tests {
             .await
             .unwrap();
         assert!(rows.is_empty());
+        // A privileged raw INSERT with otherwise matching authority cannot
+        // manufacture an audit timestamp before its parents or in the future.
+        for timestamp in [0_i64, i64::MAX] {
+            let sql = format!(
+                "INSERT INTO outbox_dlq_replay_audit
+                 (operation_id,event_id,tenant_id,actor_id,client_id,replay_generation,recorded_at_ms)
+                 VALUES ('{}','{}','{}','{}','{}',0,{timestamp})",
+                lease.operation_id, id, tenant, actor, client,
+            );
+            assert!(txn.execute_unprepared(&sql).await.is_err());
+        }
         let record = replay_audit::append(&txn, lease, exact).await.unwrap();
         idempotency::complete(
             &txn,

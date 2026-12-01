@@ -955,7 +955,11 @@ No foreign-key cascade or ordinary retention removes audit records.
 Replayed retained receipts do not append another audit record. This is
 successful HTTP operator-command evidence, not proof of every privileged
 direct SQL state transition, rejected command, or historical replay before
-installation. No historical evidence is fabricated. A separate bounded
+installation. No historical evidence is fabricated. Migration
+`m20261201_000233_fence_outbox_replay_audit_time` additionally rejects audit
+birth before either retained parent or after SQL time, and rejects invalid
+historical timestamps wherever the parent evidence is still retained. It
+never reconstructs missing parents or edits immutable audit records. A separate bounded
 audit-read API, retention/privacy policy and operator reason codes remain
 follow-ups. Permanent audit stores pseudonymous identifiers; restricted
 database access and an explicit administrative data governance policy are

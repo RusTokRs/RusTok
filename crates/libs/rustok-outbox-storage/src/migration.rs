@@ -52,10 +52,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_admission_waiter_integrity(manager).await?;
         create_outbox_live_claim_integrity(manager).await?;
         create_outbox_ack_time_integrity(manager).await?;
+        create_outbox_replay_audit_time_integrity(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_replay_audit_time_integrity(manager).await?;
         drop_outbox_ack_time_integrity(manager).await?;
         drop_outbox_live_claim_integrity(manager).await?;
         drop_outbox_admission_waiter_integrity(manager).await?;
@@ -5508,4 +5510,116 @@ pub async fn create_outbox_ack_time_integrity(manager: &SchemaManager<'_>) -> Re
 
 pub async fn drop_outbox_ack_time_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     set_outbox_ack_time_integrity(manager, false).await
+}
+
+
+// The identity guard runs first in PostgreSQL and pins both parent rows.
+// SQLite serializes writers; the additional guard only reads parent history.
+const POSTGRES_REPLAY_AUDIT_TIME_GUARD: &str = r#"
+CREATE OR REPLACE FUNCTION outbox_guard_replay_audit_time() RETURNS TRIGGER LANGUAGE plpgsql AS $body$
+DECLARE
+    valid_time boolean;
+BEGIN
+    EXECUTE format('LOCK TABLE %I.owner_operation_receipts, %I.sys_events, %I.outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA, TG_TABLE_SCHEMA);
+    EXECUTE format('SELECT EXISTS (
+        SELECT 1 FROM %I.owner_operation_receipts r, %I.sys_events e, %I.outbox_temporal_clock c
+        WHERE r.id = $1::uuid AND e.id = $2::uuid AND c.id = 1
+          AND isfinite(r.created_at) AND isfinite(e.created_at)
+          AND $3 >= floor(extract(epoch from r.created_at) * 1000)
+          AND $3 >= floor(extract(epoch from e.created_at) * 1000)
+          AND $3 <= floor(extract(epoch from clock_timestamp()) * 1000)
+          AND c.high_water_ms <= floor(extract(epoch from clock_timestamp()) * 1000)
+    )', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA, TG_TABLE_SCHEMA)
+        INTO valid_time USING NEW.operation_id, NEW.event_id, NEW.recorded_at_ms;
+    IF valid_time IS DISTINCT FROM true THEN
+        RAISE EXCEPTION 'invalid outbox replay audit time' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $body$;
+CREATE TRIGGER outbox_dlq_replay_audit_time_guard BEFORE INSERT ON outbox_dlq_replay_audit
+FOR EACH ROW EXECUTE FUNCTION outbox_guard_replay_audit_time();
+"#;
+
+const SQLITE_REPLAY_AUDIT_TIME_GUARD: &str = r#"
+CREATE TRIGGER outbox_dlq_replay_audit_time_guard BEFORE INSERT ON outbox_dlq_replay_audit
+WHEN NOT EXISTS (
+    SELECT 1 FROM owner_operation_receipts r, sys_events e, outbox_temporal_clock c
+    WHERE replace(lower(CASE WHEN typeof(r.id) = 'blob' THEN hex(r.id) ELSE CAST(r.id AS TEXT) END), '-', '') = replace(NEW.operation_id, '-', '')
+      AND replace(lower(CASE WHEN typeof(e.id) = 'blob' THEN hex(e.id) ELSE CAST(e.id AS TEXT) END), '-', '') = replace(NEW.event_id, '-', '')
+      AND c.id = 1
+      AND NEW.recorded_at_ms >= CAST(ROUND((julianday(r.created_at) - 2440587.5) * 86400000) AS INTEGER)
+      AND NEW.recorded_at_ms >= CAST(ROUND((julianday(e.created_at) - 2440587.5) * 86400000) AS INTEGER)
+      AND NEW.recorded_at_ms <= CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)
+      AND c.high_water_ms <= CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)
+)
+BEGIN SELECT RAISE(ABORT, 'invalid outbox replay audit time'); END;
+"#;
+
+async fn set_outbox_replay_audit_time_integrity(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let backend = txn.get_database_backend();
+    let (drop_trigger, invalid_sql) = match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("LOCK TABLE owner_operation_receipts, sys_events, outbox_dlq_replay_audit IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT").await?;
+            (
+                "DROP TRIGGER IF EXISTS outbox_dlq_replay_audit_time_guard ON outbox_dlq_replay_audit",
+                "SELECT COUNT(*) AS invalid FROM outbox_dlq_replay_audit a
+                 LEFT JOIN owner_operation_receipts r ON r.id::text = a.operation_id
+                 LEFT JOIN sys_events e ON e.id::text = a.event_id
+                 WHERE a.recorded_at_ms > floor(extract(epoch from clock_timestamp()) * 1000)
+                   OR (r.id IS NOT NULL AND (NOT isfinite(r.created_at)
+                       OR a.recorded_at_ms < floor(extract(epoch from r.created_at) * 1000)))
+                   OR (e.id IS NOT NULL AND (NOT isfinite(e.created_at)
+                       OR a.recorded_at_ms < floor(extract(epoch from e.created_at) * 1000)))",
+            )
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            (
+                "DROP TRIGGER IF EXISTS outbox_dlq_replay_audit_time_guard",
+                "SELECT COUNT(*) AS invalid FROM outbox_dlq_replay_audit a
+                 LEFT JOIN owner_operation_receipts r ON replace(lower(CASE WHEN typeof(r.id) = 'blob' THEN hex(r.id) ELSE CAST(r.id AS TEXT) END), '-', '') = replace(a.operation_id, '-', '')
+                 LEFT JOIN sys_events e ON replace(lower(CASE WHEN typeof(e.id) = 'blob' THEN hex(e.id) ELSE CAST(e.id AS TEXT) END), '-', '') = replace(a.event_id, '-', '')
+                 WHERE a.recorded_at_ms > CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)
+                   OR (r.id IS NOT NULL AND COALESCE(a.recorded_at_ms >= CAST(ROUND((julianday(r.created_at) - 2440587.5) * 86400000) AS INTEGER), 0) = 0)
+                   OR (e.id IS NOT NULL AND COALESCE(a.recorded_at_ms >= CAST(ROUND((julianday(e.created_at) - 2440587.5) * 86400000) AS INTEGER), 0) = 0)",
+            )
+        }
+        _ => return Err(DbErr::Migration("unsupported outbox replay audit time backend".into())),
+    };
+    if install {
+        let row = txn.query_one_raw(Statement::from_string(backend, invalid_sql))
+            .await?.ok_or_else(|| DbErr::Migration("outbox replay audit time validation unavailable".into()))?;
+        if row.try_get::<i64>("", "invalid")? != 0 {
+            return Err(DbErr::Migration(
+                "invalid historical outbox replay audit time; offline reconciliation required".into(),
+            ));
+        }
+    }
+    txn.execute_unprepared(drop_trigger).await?;
+    match backend {
+        DbBackend::Postgres if install => {
+            txn.execute_unprepared(POSTGRES_REPLAY_AUDIT_TIME_GUARD).await?;
+        }
+        DbBackend::Postgres => {
+            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_replay_audit_time()").await?;
+        }
+        DbBackend::Sqlite if install => {
+            txn.execute_unprepared(SQLITE_REPLAY_AUDIT_TIME_GUARD).await?;
+        }
+        _ => {}
+    }
+    txn.commit().await
+}
+
+pub async fn create_outbox_replay_audit_time_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_replay_audit_time_integrity(manager, true).await
+}
+
+pub async fn drop_outbox_replay_audit_time_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_replay_audit_time_integrity(manager, false).await
 }
