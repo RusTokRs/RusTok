@@ -634,6 +634,17 @@ const AUTH_RATE_LIMIT_PREFIXES: &[&str] = &[
     "/api/auth/reset",
     "/api/auth/verify",
     "/api/auth/invite",
+    // Revocation has a dynamic session ID; protect the entire session-management family.
+    "/api/auth/sessions",
+    // Native credential functions relay to Auth over HTTP. Charge the original
+    // request's IP before dispatch, independently of the relay's own admission.
+    // Keep the read-only current-user function on the general API budget.
+    "/api/fn/auth/sign-in",
+    "/api/fn/auth/sign-up",
+    "/api/fn/auth/sign-out",
+    "/api/fn/auth/refresh-token",
+    "/api/fn/auth/accept-invite",
+    "/api/fn/auth/forgot-password",
     // The credential is supplied in connection_init, after the HTTP middleware runs.
     "/api/graphql/ws",
 ];
@@ -1457,6 +1468,118 @@ mod tests {
                 .iter()
                 .any(|prefix| "/api/auth/invite/accept".starts_with(prefix))
         );
+    }
+
+    #[tokio::test]
+    async fn native_and_rest_credential_routes_share_original_ip_budget() {
+        use super::*;
+        use axum::{
+            Router,
+            body::Body,
+            extract::ConnectInfo,
+            http::{Method, Request, StatusCode},
+            middleware::from_fn_with_state,
+        };
+        use std::net::SocketAddr;
+        use tower::ServiceExt;
+
+        let mut settings = RustokSettings::default();
+        settings.rate_limit.enabled = true;
+        settings.rate_limit.backend = crate::common::settings::RateLimitBackendKind::Memory;
+        settings.rate_limit.auth_requests_per_minute = 1;
+        settings.rate_limit.auth_burst = 0;
+        settings.rate_limit.requests_per_minute = 10;
+        settings.rate_limit.burst = 0;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let cache = ensure_cache_service(&ctx);
+        let layers = init_rate_limit_layers(&ctx, ctx.settings(), &cache, None)
+            .expect("initialize canonical limiter policies");
+        let app = Router::new()
+            .fallback(|| async { StatusCode::OK })
+            .layer(from_fn_with_state(
+                layers.combined_state,
+                crate::middleware::rate_limit::rate_limit_for_paths,
+            ));
+
+        let request = |method: Method, path: &str, peer: SocketAddr| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            request.extensions_mut().insert(ConnectInfo(peer));
+            request
+        };
+        for (index, path) in [
+            "/api/fn/auth/sign-in",
+            "/api/fn/auth/sign-up",
+            "/api/fn/auth/sign-out",
+            "/api/fn/auth/refresh-token",
+            "/api/fn/auth/accept-invite",
+            "/api/fn/auth/forgot-password",
+            "/api/auth/sessions/revoke-all",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let peer = SocketAddr::from(([192, 0, 2, index as u8 + 1], 12345));
+            let first = app
+                .clone()
+                .oneshot(request(Method::POST, path, peer))
+                .await
+                .unwrap();
+            assert_eq!(first.status(), StatusCode::OK, "{path}");
+            assert_eq!(first.headers()["x-ratelimit-limit"], "1", "{path}");
+
+            let blocked = app
+                .clone()
+                .oneshot(request(
+                    Method::DELETE,
+                    "/api/auth/sessions/550e8400-e29b-41d4-a716-446655440000",
+                    peer,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS, "{path}");
+
+            for unrelated in [
+                "/api/fn/auth/current-user",
+                "/api/fn/auth/sign-in-other",
+                "/api/auth/sessions-other",
+            ] {
+                let response = app
+                    .clone()
+                    .oneshot(request(Method::POST, unrelated, peer))
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK, "{unrelated}");
+                assert_eq!(response.headers()["x-ratelimit-limit"], "10");
+            }
+        }
+
+        // A direct REST credential attempt must also exhaust the same budget
+        // before a native request reaches its relay.
+        let peer = SocketAddr::from(([192, 0, 2, 100], 12345));
+        assert_eq!(
+            app.clone()
+                .oneshot(request(Method::POST, "/api/auth/login", peer))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            app.oneshot(request(Method::POST, "/api/fn/auth/sign-in", peer))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        let registry = ctx.shared_get::<RateLimitCleanupTaskRegistry>().unwrap();
+        for task in registry.close_and_take_tasks() {
+            task.abort();
+            assert!(task.await.unwrap_err().is_cancelled());
+        }
     }
 
     #[test]

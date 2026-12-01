@@ -37,10 +37,11 @@ Current wiring in `apps/server/src/services/app_runtime.rs` uses separate limite
 
 - `/health/ready` -> `api`
 - `/api/*` -> `api`
-- `/api/auth/login`, `/api/auth/register`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/change-password`, `/api/auth/session/*`, `/api/auth/reset/*`, `/api/auth/verify/*`, `/api/auth/invite/*`, `/api/graphql/ws` -> `auth`
+- `/api/auth/login`, `/api/auth/register`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/change-password`, `/api/auth/session/*`, `/api/auth/reset/*`, `/api/auth/verify/*`, `/api/auth/invite/*`, `/api/auth/sessions/*` (including the root), `/api/graphql/ws` -> `auth`
+- `/api/fn/auth/sign-in`, `/api/fn/auth/sign-up`, `/api/fn/auth/sign-out`, `/api/fn/auth/refresh-token`, `/api/fn/auth/accept-invite`, `/api/fn/auth/forgot-password` -> `auth`
 - `/api/oauth/token`, `/api/oauth/revoke`, `/api/oauth/authorize`, `/api/oauth/consent`, `/api/oauth/browser-session` -> `oauth`
 
-This lets runtime guardrails, metrics, and backend health be tracked separately per limiter policy.
+This lets runtime guardrails, metrics, and backend health be tracked separately per limiter policy. Native current-user remains on the general API quota. The native credential request spends the original caller's Auth IP budget before any server-to-server relay. An upstream REST request still spends its independent admission budget for the resolved upstream peer; no trust exception or deduplication is implied, and the same resolved IP can be charged twice across the two HTTP requests. Session listing shares the session-management family quota.
 
 ## Configuration
 

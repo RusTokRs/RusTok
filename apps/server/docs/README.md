@@ -127,6 +127,22 @@ Previously separate mapped-IPv6 Redis counters expire naturally; they are
 not merged into IPv4 counters. All replicas must cut over consistently.
 Focused regression sources are unrun.
 
+## Credential transport rate-limit parity
+
+Native Auth credential functions (sign-in/up/out, refresh-token, accept-invite
+and forgot-password) use the existing Auth IP-only namespace before the
+native dispatcher. REST session management, including the dynamic
+single-session revocation and revoke-all paths, uses that namespace as well;
+the path-family rule also includes session listing. Native current-user and
+unrelated API paths retain the general API quota. This protects the browser
+peer before the native HTTP relay can replace it with a server peer. The
+upstream REST request still independently spends its normal budget using
+its own trusted network identity; no forwarded identity or quota bypass is
+introduced. A co-located relay may therefore consume the same IP budget
+twice if both requests resolve to the same IP, and shared server peers can
+remain a separate bottleneck. Independent standalone UI hosts require their
+own admission. Focused composed-policy regression source is unrun.
+
 ## Mandatory IP rate-limit budget
 
 Both HTTP rate-limit middleware entrypoints charge the selected namespace's

@@ -69,3 +69,15 @@ forwarded host does not switch authority. Preserve the trusted nearest-hop
 append/overwrite contract and header family precedence. Existing mapped
 IPv6 counter keys expire naturally; no migration or mixed-version parity
 is implied. Source regressions are unrun.
+
+## Native credential and REST session management admission (2026-12-01)
+
+Classify the six native Auth credential-changing endpoints and the REST
+session-management route family under the existing Auth IP-only namespace.
+Keep native current-user on the API budget. The native admission uses the
+original trusted peer before any HTTP relay; a subsequent upstream REST
+request remains independently charged, including when both peers resolve
+to the same IP. The path-family policy includes session listing; do not
+introduce a forwarded-IP exception, a new limiter or an upstream bypass.
+Standalone UI hosts and end-to-end relay accounting remain separate
+boundaries. Composed policy regression source is unrun.
