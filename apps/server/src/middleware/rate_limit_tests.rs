@@ -493,14 +493,29 @@ fn redis_window_millis_saturate_at_i64_max() {
 
 #[test]
 fn redis_rate_limit_result_rejects_invalid_counters_and_expiry() {
-    for (count, ttl) in [(-1, 1000), (0, 1000), (1, -1), (1, -2)] {
+    for (count, ttl) in [(-1, 1000), (0, 1000), (1, -1), (1, -2), (1, 2001)] {
         assert!(matches!(
-            decode_redis_rate_limit_result(count, ttl),
+            decode_redis_rate_limit_result(count, ttl, 2000),
             Err(RateLimitCheckError::BackendUnavailable(_))
         ));
     }
-    assert_eq!(decode_redis_rate_limit_result(1, 0).unwrap(), (1, 0));
-    assert_eq!(decode_redis_rate_limit_result(2, 1501).unwrap(), (2, 2));
+    assert_eq!(decode_redis_rate_limit_result(1, 0, 2000).unwrap(), (1, 0));
+    assert_eq!(decode_redis_rate_limit_result(2, 1501, 2000).unwrap(), (2, 2));
+}
+
+#[test]
+fn redis_health_probe_requires_creation_increment_and_nonextended_expiry() {
+    assert!(validate_redis_health_probe((1, 5000), (2, 4999)).is_ok());
+    assert!(validate_redis_health_probe((1, 5000), (2, 5000)).is_ok());
+    for (first, second) in [
+        ((2, 5000), (3, 4999)),
+        ((1, 5000), (1, 4999)),
+        ((1, 4998), (2, 4999)),
+        ((1, 5001), (2, 4999)),
+        ((1, 5000), (2, -1)),
+    ] {
+        assert!(validate_redis_health_probe(first, second).is_err());
+    }
 }
 
 #[tokio::test]
@@ -548,6 +563,28 @@ async fn real_redis_rate_limit_preserves_precision_and_rejects_corrupt_counters(
         .await
         .unwrap();
     assert!(ttl > 0 && ttl <= 60_000);
+
+    // A longer configured window from another writer must not be silently
+    // shortened, renewed, or charged under the local policy.
+    let _: () = redis::cmd("SET")
+        .arg(&key).arg(2).arg("PX").arg(120_000)
+        .query_async(&mut connection).await.unwrap();
+    assert!(matches!(
+        limiter.check_rate_limit("client").await,
+        Err(RateLimitCheckError::BackendUnavailable(_))
+    ));
+    let stored: i64 = redis::cmd("GET").arg(&key)
+        .query_async(&mut connection).await.unwrap();
+    assert_eq!(stored, 2);
+    let ttl: i64 = redis::cmd("PTTL").arg(&key)
+        .query_async(&mut connection).await.unwrap();
+    assert!(ttl > 60_000 && ttl <= 120_000);
+
+    // Probe exercises real writes without charging the existing user key.
+    limiter.check_backend_health().await.unwrap();
+    let stored: i64 = redis::cmd("GET").arg(&key)
+        .query_async(&mut connection).await.unwrap();
+    assert_eq!(stored, 2);
 
     // Overflow must not leave persistent counters blocked indefinitely.
     for invalid in ["9223372036854775807", "9223372036854775808"] {

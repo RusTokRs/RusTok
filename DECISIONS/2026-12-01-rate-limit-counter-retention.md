@@ -42,7 +42,9 @@ inside the critical section. Retained identity size is fixed.
 No persisted schema changes. The memory backend uses one async mutex per
 limiter; each expiry record is inserted and removed once. A large expiry
 batch may require bounded work proportional to the namespace capacity.
-Redis script atomicity is unchanged.
+Redis retains atomic script execution. Creation of a new counter and its
+expiry now use one SET NX PX command, so partial script failure cannot leave
+a newly created persistent counter. Existing expiries are not extended.
 
 ## Context dimensions
 
@@ -60,13 +62,21 @@ At capacity, unseen identities fail closed rather than resetting an
 existing budget. This can temporarily reject legitimate new identities.
 Memory is not restart-durable or distributed. Redis deployments must
 prevent eviction of live counters; use adequate memory and preferably
-dedicated noeviction Redis. PING does not prove retention or failover
-durability; the server does not enforce Redis configuration through CONFIG.
+dedicated noeviction Redis. Readiness exercises two charges on a short-lived probe key and validates
+the resulting counter and TTL; PING alone is no longer sufficient. This
+does not prove retention or failover durability, and the server does not
+enforce Redis configuration through CONFIG. Explicit TTL above the local
+window fails closed without changing the existing counter. Shorter windows
+and missing keys cannot always be attributed to mismatched settings or
+lost state.
 
 ## Migration and cutover
 
 Replace the in-process backend without a persistent migration. Existing
 process restart semantics are unchanged. Keep Redis key format and windows.
+Restricted Redis ACLs must also permit SET for atomic counter creation;
+the probe uses the same script and a five-second TTL, without DEL or CONFIG.
+Use identical rate-limit settings across replicas sharing a namespace.
 
 ## Alternatives considered
 
@@ -78,7 +88,8 @@ Sharded quotas would change capacity semantics and are not introduced here.
 
 Add deterministic fixed-deadline/capacity regression, saturation regression
 through the public limiter, and concurrent same-identity quota regression.
-Compilation, tests and gatekeeper evidence remain pending.
+Redis regressions cover overlong TTL, health probe evidence and isolated
+real-Redis admission. Compilation, tests and gatekeeper evidence remain pending.
 
 ## Consequences
 

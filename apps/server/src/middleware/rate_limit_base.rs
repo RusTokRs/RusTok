@@ -33,13 +33,36 @@ use crate::common::{
 };
 
 const RATE_LIMIT_REDIS_OPERATION_TIMEOUT: Duration = Duration::from_secs(2);
+const RATE_LIMIT_REDIS_HEALTH_WINDOW_MS: i64 = 5_000;
 
 // Repair legacy or restored counters that exist without an expiry. A counter
 // that cannot be given a TTL must fail closed rather than rate-limit forever.
 const RATE_LIMIT_REDIS_SCRIPT_SOURCE: &str = r#"
--- Repair a persistent key before GET or INCR can fail. Redis does not
--- roll back script writes on error. Never extend an existing expiry.
+-- New counters must be born with an expiry in the same Redis command.
+-- A script error is not a transaction rollback; INCR followed by a failed
+-- PEXPIRE could leave a permanent key, including for a health probe.
+local window = tonumber(ARGV[1])
+if not window or window < 1 or window > 31536000000 or window ~= math.floor(window) then
+    return redis.error_reply('invalid rate-limit window')
+end
 local previous_ttl = redis.call('PTTL', KEYS[1])
+if previous_ttl == -2 then
+    if not redis.call('SET', KEYS[1], '1', 'PX', ARGV[1], 'NX') then
+        return redis.error_reply('rate-limit key creation failed')
+    end
+    local ttl = redis.call('PTTL', KEYS[1])
+    if ttl < 0 or ttl > window then
+        return redis.error_reply('invalid rate-limit expiry')
+    end
+    return {1, ttl}
+end
+-- A longer existing expiry may come from incompatible replica settings
+-- or restored/corrupt state. Do not silently shorten the window or charge it.
+if previous_ttl > window then
+    return redis.error_reply('rate-limit expiry exceeds configured window')
+end
+-- Repair persistent legacy keys before GET or INCR can fail. Never extend
+-- an existing expiry.
 if previous_ttl == -1 then
     if redis.call('PEXPIRE', KEYS[1], ARGV[1]) ~= 1 then
         return redis.error_reply('rate-limit key expiry could not be established')
@@ -52,15 +75,14 @@ if previous and not string.match(previous, '^[1-9][0-9]*$') then
 end
 local current = redis.call('INCR', KEYS[1])
 local ttl = redis.call('PTTL', KEYS[1])
-if ttl == -1 then
-    redis.call('PEXPIRE', KEYS[1], ARGV[1])
-    ttl = redis.call('PTTL', KEYS[1])
-end
-if ttl < 0 then
-    return redis.error_reply('rate-limit key expiry could not be established')
+if ttl < 0 or ttl > window then
+    return redis.error_reply('invalid rate-limit expiry')
 end
 return {current, ttl}
 "#;
+
+static RATE_LIMIT_REDIS_SCRIPT: Lazy<Script> =
+    Lazy::new(|| Script::new(RATE_LIMIT_REDIS_SCRIPT_SOURCE));
 
 /// Configuration for rate limiting
 #[derive(Clone, Debug)]
@@ -396,9 +418,6 @@ impl RateLimiter {
         key_prefix: &str,
         key: &str,
     ) -> Result<RateLimitInfo, RateLimitCheckError> {
-        static RATE_LIMIT_REDIS_SCRIPT: Lazy<Script> =
-            Lazy::new(|| Script::new(RATE_LIMIT_REDIS_SCRIPT_SOURCE));
-
         let redis_key = redis_rate_limit_key(key_prefix, key);
         let window_ms = bounded_redis_window_millis(self.config.window);
         let mut connection = self
@@ -417,7 +436,7 @@ impl RateLimiter {
         .await
         .map_err(RateLimitCheckError::BackendUnavailable)?;
 
-        let (current, reset_after) = decode_redis_rate_limit_result(current, ttl)?;
+        let (current, reset_after) = decode_redis_rate_limit_result(current, ttl, window_ms)?;
         let retry_after = reset_after.max(1);
 
         if current > self.config.max_requests {
@@ -457,22 +476,36 @@ impl RateLimiter {
         match &self.backend {
             RateLimiterBackend::Memory { .. } => Ok(()),
             RateLimiterBackend::Redis {
-                client, connection, ..
+                client, connection, key_prefix,
             } => {
+                // PING proves connectivity, not the ability to charge an
+                // actual quota. Exercise both creation and increment using
+                // the same script and key format as real admission. Every
+                // probe has a unique short-lived key, even if cancelled
+                // after the first command has reached Redis.
                 let mut connection = self.redis_connection(client, connection).await?;
-
-                let response: String = redis_with_timeout(
+                let probe_key = redis_rate_limit_key(
+                    key_prefix,
+                    &format!("rustok-rate-limit-health-probe:{}", uuid::Uuid::new_v4()),
+                );
+                let (first, second) = redis_with_timeout(
                     RATE_LIMIT_REDIS_OPERATION_TIMEOUT,
-                    "redis rate-limit health PING",
-                    redis::cmd("PING").query_async(&mut connection),
-                )
-                .await?;
-
-                if response.eq_ignore_ascii_case("PONG") {
-                    Ok(())
-                } else {
-                    Err("unexpected redis rate-limit ping response".to_string())
-                }
+                    "redis rate-limit health counter",
+                    async {
+                        let first: (i64, i64) = RATE_LIMIT_REDIS_SCRIPT
+                            .key(&probe_key)
+                            .arg(RATE_LIMIT_REDIS_HEALTH_WINDOW_MS)
+                            .invoke_async(&mut connection)
+                            .await?;
+                        let second: (i64, i64) = RATE_LIMIT_REDIS_SCRIPT
+                            .key(&probe_key)
+                            .arg(RATE_LIMIT_REDIS_HEALTH_WINDOW_MS)
+                            .invoke_async(&mut connection)
+                            .await?;
+                        Ok::<_, redis::RedisError>((first, second))
+                    },
+                ).await?;
+                validate_redis_health_probe(first, second)
             }
         }
     }
@@ -784,6 +817,7 @@ fn redis_rate_limit_key(key_prefix: &str, identity: &str) -> String {
 fn decode_redis_rate_limit_result(
     current: i64,
     ttl: i64,
+    window_ms: i64,
 ) -> Result<(usize, u64), RateLimitCheckError> {
     let current = usize::try_from(current)
         .ok()
@@ -791,10 +825,29 @@ fn decode_redis_rate_limit_result(
         .ok_or_else(|| {
             RateLimitCheckError::BackendUnavailable("invalid Redis rate-limit counter".to_string())
         })?;
-    let ttl = u64::try_from(ttl).map_err(|_| {
-        RateLimitCheckError::BackendUnavailable("invalid Redis rate-limit expiry".to_string())
-    })?;
-    Ok((current, ttl.div_ceil(1_000)))
+    if ttl < 0 || ttl > window_ms {
+        return Err(RateLimitCheckError::BackendUnavailable(
+            "invalid Redis rate-limit expiry".to_string(),
+        ));
+    }
+    Ok((current, (ttl as u64).div_ceil(1_000)))
+}
+
+fn validate_redis_health_probe(
+    first: (i64, i64),
+    second: (i64, i64),
+) -> Result<(), String> {
+    let invalid = || "redis rate-limit health counter returned invalid evidence".to_string();
+    let (first_count, _) = decode_redis_rate_limit_result(
+        first.0, first.1, RATE_LIMIT_REDIS_HEALTH_WINDOW_MS,
+    ).map_err(|_| invalid())?;
+    let (second_count, _) = decode_redis_rate_limit_result(
+        second.0, second.1, RATE_LIMIT_REDIS_HEALTH_WINDOW_MS,
+    ).map_err(|_| invalid())?;
+    if first_count != 1 || second_count != 2 || second.1 > first.1 {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 fn bounded_redis_window_millis(window: Duration) -> i64 {
@@ -1103,7 +1156,8 @@ mod diagnostic_tests {
 
     #[test]
     fn redis_rate_limit_script_repairs_counters_without_expiry() {
-        assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("if ttl == -1 then"));
+        assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("if previous_ttl == -1 then"));
+        assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("redis.call('SET', KEYS[1], '1', 'PX', ARGV[1], 'NX')"));
         assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("redis.call('PEXPIRE'"));
         assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("redis.call('PTTL'"));
         assert!(RATE_LIMIT_REDIS_SCRIPT_SOURCE.contains("if ttl < 0 then"));

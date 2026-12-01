@@ -119,7 +119,7 @@ selector. See [FBA scope](../backend/module-backend-architecture.md#fba-contract
 | Key | Environment Variable | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `settings.rustok.rate_limit.enabled` | `RATE_LIMIT_ENABLED` | `true` | Global toggle for ingress rate limiting. |
-| `settings.rustok.rate_limit.backend` | `RATE_LIMIT_BACKEND` | `memory` | Rate limit storage backend: `memory` (in-process, 100,000 live keys per namespace; new keys receive 503 at capacity) or `redis` (distributed; prevent eviction of unexpired counters, preferably dedicated noeviction Redis). |
+| `settings.rustok.rate_limit.backend` | `RATE_LIMIT_BACKEND` | `memory` | Rate limit storage backend: `memory` (in-process, 100,000 live keys per namespace; new keys receive 503 at capacity) or `redis` (distributed; prevent eviction of unexpired counters, preferably dedicated noeviction Redis; ACL must permit SET NX PX, PTTL, GET, INCR, PEXPIRE and Lua script execution). |
 | `settings.rustok.rate_limit.requests_per_minute` | — | `60` | General API request quota per IP (optionally verified tenant/app) window; GraphQL WebSocket operation starts share its IP-only bucket. |
 | `settings.rustok.rate_limit.burst` | — | `10` | Allowable burst capacity for standard requests. |
 | `settings.rustok.rate_limit.auth_requests_per_minute` | — | `20` | Shared IP-only quota for REST and GraphQL credential operations (including password change and logout), verification, reset, invite, and GraphQL WebSocket authentication endpoints. Trusted bearer dimensions do not partition this budget. |

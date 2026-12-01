@@ -1,5 +1,23 @@
 # Documentation: `apps/server`
 
+## Redis rate-limit counter creation and readiness
+
+A missing counter is created with SET NX PX in one command, avoiding an
+unexpired orphan if setting a TTL fails after a write. Existing positive
+counters retain their expiry; persistent legacy keys still receive the
+configured expiry before GET/INCR. TTL above the configured window denies
+admission before charging, and the host independently checks returned TTL.
+Redis readiness and runtime metrics now exercise the admission script
+twice on a unique hashed probe identity with a five-second expiry, checking
+creation, increment and nonextended TTL rather than PING. No DEL or CONFIG
+permission is added; deployments with restricted Redis ACLs must permit
+SET as well as the existing script, PTTL, GET, INCR and PEXPIRE commands.
+Probe keys expire even when the host cancels after creation.
+This detects some incompatible window settings but not every shorter TTL,
+counter deletion, eviction, or rollback after failover. Redis key format,
+request quotas and existing counter representation are unchanged.
+Focused regression sources are unrun.
+
 ## Non-evicting memory rate-limit authority
 
 The process-local memory limiter retains active fixed-window counters in a
@@ -14,7 +32,8 @@ trades admission of new identities under saturation for preservation of
 existing limits. Memory state is not distributed or restart-durable.
 Redis retains its atomic counter script; distributed deployments must
 prevent early key eviction (prefer a dedicated Redis with noeviction and
-adequate memory). PING alone cannot attest retention or failover durability.
+adequate memory). The active health probe described below tests counter
+writes, not retention or failover durability.
 See [ADR](../../../DECISIONS/2026-12-01-rate-limit-counter-retention.md).
 Focused regression sources are unrun.
 
