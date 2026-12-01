@@ -186,23 +186,27 @@ impl OutboxRetention {
 
     async fn lock_event_retention_policy(&self, txn: &DatabaseTransaction) -> Result<()> {
         let backend = txn.get_database_backend();
-        let locked = txn.execute_unprepared(
-            "UPDATE outbox_event_retention_policy SET delivered_retention_ms = delivered_retention_ms WHERE id = 1"
-        ).await?;
-        if locked.rows_affected() != 1 {
-            return Err(Error::External("outbox event retention policy is missing".into()));
+        match backend {
+            DatabaseBackend::Postgres => {
+                // Reserve the eventual write mode before the row lock. An
+                // already-bound policy is read-only, not a synthetic update.
+                txn.execute_unprepared("LOCK TABLE outbox_event_retention_policy IN ROW EXCLUSIVE MODE").await?;
+                let locked = txn.query_one_raw(Statement::from_string(backend,
+                    "SELECT id FROM outbox_event_retention_policy WHERE id = 1 FOR UPDATE",
+                )).await?;
+                if locked.is_none() {
+                    return Err(Error::External("outbox event retention policy is missing".into()));
+                }
+            }
+            DatabaseBackend::Sqlite => {
+                txn.execute_unprepared(
+                    "UPDATE outbox_event_retention_policy SET delivered_retention_ms = delivered_retention_ms WHERE 1 = 0",
+                ).await?;
+            }
+            _ => return Err(Error::Validation("unsupported outbox retention backend".into())),
         }
-        let read = || async {
-            let row = txn.query_one_raw(Statement::from_string(backend,
-                "SELECT delivered_retention_ms, failed_retention_ms FROM outbox_event_retention_policy WHERE id = 1",
-            )).await?.ok_or_else(|| Error::External("outbox event retention policy is missing".into()))?;
-            let delivered: Option<i64> = row.try_get("", "delivered_retention_ms")?;
-            let failed: Option<i64> = row.try_get("", "failed_retention_ms")?;
-            Ok::<_, Error>((delivered, failed))
-        };
-        let expected = (Some(self.config.retention.num_milliseconds()),
-            self.config.failed_retention.map(|window| window.num_milliseconds()));
-        match read().await? {
+        let expected = self.expected_event_retention_policy();
+        match Self::read_event_retention_policy(txn).await? {
             (None, None) => {
                 let sql = match backend {
                     DatabaseBackend::Postgres => "UPDATE outbox_event_retention_policy SET delivered_retention_ms = $1, failed_retention_ms = $2 WHERE id = 1 AND delivered_retention_ms IS NULL",
@@ -211,7 +215,7 @@ impl OutboxRetention {
                 };
                 let changed = txn.execute_raw(Statement::from_sql_and_values(backend, sql,
                     [expected.0.into(), expected.1.into()])).await?;
-                if changed.rows_affected() != 1 || read().await? != expected {
+                if changed.rows_affected() != 1 || Self::read_event_retention_policy(txn).await? != expected {
                     return Err(Error::External("outbox event retention policy binding failed".into()));
                 }
             }
@@ -219,6 +223,18 @@ impl OutboxRetention {
             _ => return Err(Error::Validation("outbox event retention windows differ from durable policy; coordinated reconfiguration required".into())),
         }
         Ok(())
+    }
+
+    fn expected_event_retention_policy(&self) -> (Option<i64>, Option<i64>) {
+        (Some(self.config.retention.num_milliseconds()),
+            self.config.failed_retention.map(|window| window.num_milliseconds()))
+    }
+
+    async fn read_event_retention_policy(txn: &DatabaseTransaction) -> Result<(Option<i64>, Option<i64>)> {
+        let row = txn.query_one_raw(Statement::from_string(txn.get_database_backend(),
+            "SELECT delivered_retention_ms, failed_retention_ms FROM outbox_event_retention_policy WHERE id = 1",
+        )).await?.ok_or_else(|| Error::External("outbox event retention policy is missing".into()))?;
+        Ok((row.try_get("", "delivered_retention_ms")?, row.try_get("", "failed_retention_ms")?))
     }
 
     // PostgreSQL's statement snapshot does not see an uncommitted new
@@ -310,6 +326,11 @@ impl OutboxRetention {
             .filter(required_consumers_acknowledged_predicate())
             .filter(no_open_dispatch_attempt_predicate())
             .exec(&txn).await?.rows_affected;
+        // A DELETE trigger (including a cascade) may rewrite the policy in
+        // this very transaction despite the policy row lock.
+        if Self::read_event_retention_policy(&txn).await? != self.expected_event_retention_policy() {
+            return Err(Error::External("outbox event retention policy changed during deletion".into()));
+        }
         txn.commit().await?;
         Ok((deleted, batch_exhausted))
     }
@@ -581,6 +602,13 @@ mod tests {
         let db = test_db().await;
         let stale = Utc::now() - chrono::Duration::days(40);
 
+        db.execute_unprepared(
+            "CREATE TRIGGER reject_synthetic_retention_update BEFORE UPDATE ON outbox_event_retention_policy
+             WHEN NEW.delivered_retention_ms IS OLD.delivered_retention_ms
+              AND NEW.failed_retention_ms IS OLD.failed_retention_ms
+             BEGIN SELECT RAISE(ABORT, 'synthetic retention update'); END",
+        ).await.unwrap();
+
         // Default configuration never touches the DLQ.
         // Failed retention is measured from immutable creation time.
         let failed = insert_event_at(&db, SysEventStatus::Failed, stale).await;
@@ -620,6 +648,15 @@ mod tests {
             .acknowledge_existing("consumer.dlq", failed)
             .await
             .expect("terminal consumer receipt");
+        db.execute_unprepared(
+            "CREATE TRIGGER rewrite_policy_on_event_delete AFTER DELETE ON sys_events
+             BEGIN UPDATE outbox_event_retention_policy SET failed_retention_ms = 1 WHERE id = 1; END",
+        ).await.unwrap();
+        assert!(retention.prune_once().await.is_err());
+        assert!(crate::entity::Entity::find_by_id(failed)
+            .one(&db).await.unwrap().is_some());
+        db.execute_unprepared("DROP TRIGGER rewrite_policy_on_event_delete").await.unwrap();
+        // The policy mutation and source/receipt cascades must have rolled back.
         let report = retention.prune_once().await.expect("failed prune");
         assert_eq!(report.pruned_failed, 1);
         assert!(

@@ -721,3 +721,15 @@ No migration or HTTP wire change. SQLite regression source injects otherwise
 legal ACK writes at both mutation boundaries. PostgreSQL fixture regression
 source covers nonempty histories, multiple pages and same-count rewrites.
 Compilation and runtime verification remain pending.
+
+## Retention policy lock and settlement (2026-12-01; source only)
+
+Event and owner-receipt retention reserve the policy writer before reading its
+binding: PostgreSQL reserves ROW EXCLUSIVE relation mode then locks the singleton
+with FOR UPDATE; SQLite reserves its writer with a zero-row UPDATE. Neither fires
+row UPDATE triggers for an already-bound policy. Receipt pruning reserves its
+DELETE and temporal-read relation modes with NOWAIT before candidate row locks.
+Both deletion paths compare the complete configured policy again before commit,
+so a same-transaction trigger rewrite rolls back the deletion and its cascades.
+SQLite fault-injection regression sources cover synthetic updates and policy
+rewrites during deletion; compilation and runtime/contention checks are unrun.

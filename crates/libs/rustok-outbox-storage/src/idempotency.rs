@@ -650,21 +650,24 @@ async fn lock_receipt_retention_policy(
     }
     let expected = window.map(|w| w.num_milliseconds());
     let backend = txn.get_database_backend();
-    if backend == DbBackend::Postgres {
-        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await.map_err(database_error)?;
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await.map_err(database_error)?;
+            txn.execute_unprepared("LOCK TABLE outbox_owner_receipt_retention_policy IN ROW EXCLUSIVE MODE").await.map_err(database_error)?;
+            let locked = txn.query_one_raw(sea_orm::Statement::from_string(backend,
+                "SELECT id FROM outbox_owner_receipt_retention_policy WHERE id = 1 FOR UPDATE",
+            )).await.map_err(database_error)?;
+            if locked.is_none() {
+                return Err(database_error(DbErr::Custom("missing receipt retention policy".into())));
+            }
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared("UPDATE outbox_owner_receipt_retention_policy SET bound = bound WHERE 1 = 0")
+                .await.map_err(database_error)?;
+        }
+        _ => return Err(database_error(DbErr::Custom("unsupported receipt retention backend".into()))),
     }
-    let locked = txn.execute_unprepared("UPDATE outbox_owner_receipt_retention_policy SET bound = bound WHERE id = 1")
-        .await.map_err(database_error)?;
-    if locked.rows_affected() != 1 { return Err(database_error(DbErr::Custom("missing receipt retention policy".into()))); }
-    let read = || async {
-        let row = txn.query_one_raw(sea_orm::Statement::from_string(backend,
-            "SELECT bound, retention_ms FROM outbox_owner_receipt_retention_policy WHERE id = 1"))
-            .await.map_err(database_error)?.ok_or_else(|| database_error(DbErr::Custom("missing receipt retention policy".into())))?;
-        let bound: i32 = row.try_get("", "bound").map_err(database_error)?;
-        let retention: Option<i64> = row.try_get("", "retention_ms").map_err(database_error)?;
-        Ok::<_, PortError>((bound, retention))
-    };
-    match read().await? {
+    match read_receipt_retention_policy(txn).await? {
         (0, None) => {
             let sql = match backend {
                 DbBackend::Postgres => "UPDATE outbox_owner_receipt_retention_policy SET bound = 1, retention_ms = $1 WHERE id = 1 AND bound = 0",
@@ -673,7 +676,7 @@ async fn lock_receipt_retention_policy(
             };
             let changed = txn.execute_raw(sea_orm::Statement::from_sql_and_values(backend, sql, [expected.into()]))
                 .await.map_err(database_error)?;
-            if changed.rows_affected() != 1 || read().await? != (1, expected) {
+            if changed.rows_affected() != 1 || read_receipt_retention_policy(txn).await? != (1, expected) {
                 return Err(database_error(DbErr::Custom("receipt retention policy binding failed".into())));
             }
         }
@@ -682,6 +685,14 @@ async fn lock_receipt_retention_policy(
             "receipt retention differs from durable policy; coordinated reconfiguration required")),
     }
     Ok(())
+}
+
+async fn read_receipt_retention_policy(txn: &DatabaseTransaction) -> Result<(i32, Option<i64>), PortError> {
+    let row = txn.query_one_raw(sea_orm::Statement::from_string(txn.get_database_backend(),
+        "SELECT bound, retention_ms FROM outbox_owner_receipt_retention_policy WHERE id = 1"))
+        .await.map_err(database_error)?.ok_or_else(|| database_error(DbErr::Custom("missing receipt retention policy".into())))?;
+    Ok((row.try_get("", "bound").map_err(database_error)?,
+        row.try_get("", "retention_ms").map_err(database_error)?))
 }
 
 /// Deletes up to `batch_size` terminal (`completed`/`failed`) receipts
@@ -720,6 +731,14 @@ pub async fn prune_terminal_receipts(
         ))?.fixed_offset();
     let txn = database.begin().await.map_err(database_error)?;
     lock_receipt_retention_policy(&txn, Some(older_than)).await?;
+    if txn.get_database_backend() == DbBackend::Postgres {
+        // SKIP LOCKED is only a row-level guarantee. Reserve DELETE and
+        // temporal read relation modes before acquiring candidate rows.
+        txn.execute_unprepared("LOCK TABLE owner_operation_receipts IN ROW EXCLUSIVE MODE NOWAIT")
+            .await.map_err(database_error)?;
+        txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+            .await.map_err(database_error)?;
+    }
     let candidates = entity::Entity::find()
         .select_only()
         .column(entity::Column::Id)
@@ -748,6 +767,9 @@ pub async fn prune_terminal_receipts(
         .exec(&txn)
         .await
         .map_err(database_error)?;
+    if read_receipt_retention_policy(&txn).await? != (1, Some(older_than.num_milliseconds())) {
+        return Err(database_error(DbErr::Custom("receipt retention policy changed during deletion".into())));
+    }
     txn.commit().await.map_err(database_error)?;
     Ok(removed.rows_affected)
 }
@@ -1169,6 +1191,11 @@ mod tests {
             .await
             .expect("receipt should complete");
 
+        database.execute_unprepared(
+            "CREATE TRIGGER reject_synthetic_receipt_policy_update BEFORE UPDATE ON outbox_owner_receipt_retention_policy
+             WHEN NEW.bound IS OLD.bound AND NEW.retention_ms IS OLD.retention_ms
+             BEGIN SELECT RAISE(ABORT, 'synthetic receipt policy update'); END",
+        ).await.unwrap();
         // Nothing is old enough yet.
         assert_eq!(
             prune_terminal_receipts(&database, Duration::days(90), 10)
@@ -1202,7 +1229,15 @@ mod tests {
             .exec(&database)
             .await
             .expect("age receipt");
+        database.execute_unprepared("DROP TRIGGER reject_synthetic_receipt_policy_update").await.unwrap();
         crate::migration::create_outbox_owner_receipt_integrity(&SchemaManager::new(&database)).await.unwrap();
+        database.execute_unprepared(
+            "CREATE TRIGGER rewrite_policy_on_receipt_delete AFTER DELETE ON owner_operation_receipts
+             BEGIN UPDATE outbox_owner_receipt_retention_policy SET retention_ms = 1 WHERE id = 1; END",
+        ).await.unwrap();
+        assert!(prune_terminal_receipts(&database, Duration::days(90), 10).await.is_err());
+        assert!(entity::Entity::find_by_id(lease.operation_id).one(&database).await.unwrap().is_some());
+        database.execute_unprepared("DROP TRIGGER rewrite_policy_on_receipt_delete").await.unwrap();
         assert_eq!(
             prune_terminal_receipts(&database, Duration::days(90), 10)
                 .await
