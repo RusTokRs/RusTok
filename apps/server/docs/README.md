@@ -297,6 +297,13 @@ Fatal JWT supervision now signals the same HTTP shutdown path and awaits
 Axum's connection drain before worker teardown; a secondary drain failure
 does not replace the original supervisor error. The OS signal and supervisor
 remain independently polled during normal serving and graceful drain.
+Failure to register or receive the required OS shutdown signals is fatal,
+not an ordinary successful stop. Unix installs both SIGINT and SIGTERM
+handlers before asynchronous startup advances. A signal-handling failure
+during migration waits for the migration to finish; during serving it
+closes admission and drains HTTP before worker teardown. The initial
+failure remains the returned error even if drain also fails. Regression
+sources for signal failure and ordinary signal completion are unrun.
 The router-wide semaphore is acquired inside the request deadline and
 retained through response body completion, error or drop, including streaming
 responses. Body frames, trailers and size hints remain unchanged; this is

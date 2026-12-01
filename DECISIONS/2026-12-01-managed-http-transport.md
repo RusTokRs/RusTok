@@ -64,7 +64,10 @@ ordering is retained after HTTP drain.
 
 ## Failure semantics
 
-Malformed explicit transport settings fail startup. Accept errors retry with
+Malformed explicit transport settings or OS shutdown-handler registration
+fail startup. A shutdown signal stream failure is a host error: drain
+accepted work and preserve the original failure. Unix requires both SIGINT
+and SIGTERM handlers. Accept errors retry with
 bounded backoff. Shutdown timeout aborts remaining transport tasks and reports
 a failure; a separate abort-join deadline bounds waiting for cooperative tasks.
 A non-yielding task cannot be guaranteed to stop. Upgraded GraphQL and build-stream sockets use
