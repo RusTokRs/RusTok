@@ -30,6 +30,11 @@ permission reader as runtime authorization before comparison or presentation.
 Accepted noncanonical spellings do not create extra catalog entries or hide
 module dormancy; grant replacements can retain an existing dormant alias.
 Malformed static rows return an error, not a misleading successful projection.
+Role delegation and system-role consistency diagnostics use this same persisted
+column decoder. A malformed resource/action pair cannot be repaired by joining
+its columns into a valid wire permission; delegation rejects it and diagnostics
+count it as invalid. Valid multi-segment resources and action aliases remain
+supported. The focused SQLite regression is authored; execution is pending.
 The static catalog prefers canonical-row metadata on alias collisions and
 includes the built-in `messages:manage` grant. The advertised base comes from
 `rustok_api::Permission::CATALOG`; the generic tenant catalog consumes the same
@@ -77,6 +82,16 @@ before receipt lookup and activation locks. Exact terminal replay requires
 current admitted authority, and each commit checks the credential deadline.
 Operational drain, legal holds and global lock-order execution evidence are
 separate gates.
+
+## Exact role-replacement effects
+
+Built-in and slug-based replacement verify that the persisted tenant membership
+set contains exactly the requested role before reporting success. A suppressed
+insert or delete cannot be acknowledged as a successful replacement or reach
+the host's role event and invalidation generation publication. The existing
+transaction owner must roll back on error; no additional identity locks or
+generation writes are introduced. SQLite regression sources exercise ignored
+inserts and deletes with rollback for both writers. Execution is pending.
 
 ## Standalone role lock ordering
 

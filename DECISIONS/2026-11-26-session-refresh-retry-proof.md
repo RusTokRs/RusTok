@@ -176,7 +176,13 @@ tenant row and requires a matching current, previous or retained historical
 digest; an already expired/revoked matching lineage is idempotent in the cookie
 transport. A mismatched or missing credential with an expected logout ID is
 a conflict and cannot produce a clearing cookie. Existing token-only logout
-retains its current/previous digest contract.
+retains its current/previous digest contract at the routing snapshot. The
+current and previous digest lookup uses one statement. If an admitted
+digest moves into older history before the user/session locks are acquired,
+logout must revalidate that digest against the exact locked lineage and
+revoke it, rather than misclassifying the in-flight request as absent.
+A new token-only request presenting an already older digest remains invalid.
+The routing snapshot is never sufficient authority without the locked check.
 
 Leptos provider renewal/logout with a retained session sends the ID from the
 access projection through CSR and hydrate; a malformed projected ID fails

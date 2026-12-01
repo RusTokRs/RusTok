@@ -935,6 +935,12 @@ mod tests {
                 outbox_event_id uuid NOT NULL, consumer_key text NOT NULL,
                 event_type text NOT NULL, acknowledged_at timestamptz NOT NULL,
                 PRIMARY KEY (outbox_event_id, consumer_key)
+             ) ON COMMIT DROP;
+             CREATE TEMP TABLE outbox_attempt_settlements (
+                attempt_id uuid PRIMARY KEY, event_id uuid NOT NULL, expected_state text NOT NULL
+             ) ON COMMIT DROP;
+             CREATE TEMP TABLE outbox_primary_attempts (
+                event_id uuid PRIMARY KEY, attempt_id uuid NOT NULL, legacy_inferred boolean NOT NULL
              ) ON COMMIT DROP",
         )
         .await
@@ -1020,7 +1026,7 @@ mod tests {
         txn.execute_unprepared("DROP TRIGGER suppress_requeue ON sys_events")
             .await
             .unwrap();
-        // Exercise all three nonempty projections and a page boundary in
+        // Exercise all five nonempty projections and a page boundary in
         // the transaction-local fixture. Changing content without changing
         // row counts must be detected.
         txn.execute_raw(Statement::from_sql_and_values(
@@ -1038,6 +1044,20 @@ mod tests {
             "INSERT INTO sys_event_consumer_receipts (outbox_event_id, consumer_key, event_type, acknowledged_at) SELECT $1, i::text, 'sample.failed', clock_timestamp() FROM generate_series(1, 257) AS series(i)",
             [ids[0].into()],
         )).await.unwrap();
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO outbox_attempt_settlements (attempt_id, event_id, expected_state) SELECT id, event_id, state FROM outbox_dispatch_attempts WHERE event_id = $1",
+            [ids[0].into()],
+        ))
+        .await
+        .unwrap();
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO outbox_primary_attempts (event_id, attempt_id, legacy_inferred) VALUES ($1, md5('1')::uuid, false)",
+            [ids[0].into()],
+        ))
+        .await
+        .unwrap();
         let history = rustok_outbox::replay_audit::ReplayHistorySnapshot::capture(&txn, ids[0])
             .await
             .unwrap();
@@ -1045,6 +1065,11 @@ mod tests {
             "UPDATE outbox_dispatch_attempts SET state = 'not_started' WHERE claim_token = '257'",
             "UPDATE outbox_delivery_checkpoints SET route_key = 'unexpected'",
             "UPDATE sys_event_consumer_receipts SET event_type = 'unexpected' WHERE consumer_key = '99'",
+            "UPDATE outbox_attempt_settlements SET expected_state = 'confirmed' WHERE attempt_id = md5('257')::uuid",
+            "UPDATE outbox_primary_attempts SET legacy_inferred = true",
+            "UPDATE outbox_primary_attempts SET attempt_id = md5('2')::uuid",
+            "DELETE FROM outbox_attempt_settlements WHERE attempt_id = md5('257')::uuid",
+            "DELETE FROM outbox_primary_attempts",
         ] {
             let nested = txn.begin().await.unwrap();
             nested.execute_unprepared(sql).await.unwrap();

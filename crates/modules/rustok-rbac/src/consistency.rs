@@ -7,7 +7,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use rustok_api::Permission;
+use crate::services::relation_permission_resolver::decode_permission;
 use rustok_core::UserRole;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -76,7 +76,7 @@ async fn load_system_role_permission_drift(
     let rows = db
         .query_all_raw(Statement::from_string(
             db.get_database_backend(),
-            "SELECT r.id AS role_id, r.slug AS role_slug, p.resource AS permission_resource, p.action AS permission_action \
+            "SELECT r.id AS role_id, r.slug AS role_slug, p.id AS permission_id, p.resource AS resource, p.action AS action \
              FROM roles r \
              LEFT JOIN role_permissions rp ON rp.role_id = r.id \
              LEFT JOIN permissions p ON p.id = rp.permission_id AND p.tenant_id = r.tenant_id \
@@ -100,13 +100,14 @@ async fn load_system_role_permission_drift(
             invalid_permission_rows: 0,
         });
 
-        let resource: Option<String> = row.try_get("", "permission_resource")?;
-        let action: Option<String> = row.try_get("", "permission_action")?;
-        let (Some(resource), Some(action)) = (resource, action) else {
+        // The LEFT JOIN also emits rows for roles without a matching grant.
+        if row.try_get::<Option<Uuid>>("", "permission_id")?.is_none() {
             continue;
-        };
-        if Permission::from_str(&format!("{resource}:{action}")).is_err() {
-            snapshot.invalid_permission_rows += 1;
+        }
+        match decode_permission(&row) {
+            Ok(_) => {}
+            Err(sea_orm::DbErr::Type(_)) => snapshot.invalid_permission_rows += 1,
+            Err(error) => return Err(error),
         }
     }
 

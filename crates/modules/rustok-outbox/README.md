@@ -1035,8 +1035,8 @@ Compilation and runtime verification remain pending.
 ### Replay delivery-history preservation (source only)
 
 Under the existing source lock, the replay owner captures the selected
-source's full dispatch-attempt, route/checkpoint and consumer-receipt history,
-including absent rows. PostgreSQL reserves read relation modes with NOWAIT;
+source's full dispatch-attempt, route/checkpoint, consumer-receipt,
+attempt-settlement and exact primary-attribution history, including absent rows. PostgreSQL reserves read relation modes with NOWAIT;
 SQLite uses its existing writer reservation. Each history has a separate
 length-framed SHA-256 comparison witness over complete ordered row projections,
 read in keyset pages of at most 256 rows. These transient witnesses bound
@@ -1049,8 +1049,10 @@ the exact receipt can be retried after confirmed rollback. Normal ACK and
 attempt writers already share the source ownership fence. This guards the
 selected event, not arbitrary cross-event changes by privileged triggers.
 No migration or HTTP wire change. SQLite regression source injects otherwise
-legal ACK writes at both mutation boundaries. PostgreSQL fixture regression
-source covers nonempty histories, multiple pages and same-count rewrites.
+legal ACK writes at both mutation boundaries. SQLite witness regression
+source covers new settlement/attribution rows, absence, same-count rewrites,
+deletion and event isolation. PostgreSQL fixture regression source covers all
+five nonempty histories, multiple pages and same-count rewrites/deletion.
 Compilation and runtime verification remain pending.
 
 ### Live operator authority at DLQ replay settlement (source only)
@@ -1135,6 +1137,15 @@ exact claim and checks its lease, attempt and checkpoint before atomically
 settling the original attempt as confirmed and the event as dispatched. No
 new publication, attempt or retry charge is made; success metrics follow commit.
 Failed route verification leaves the claim and open intent for later recovery.
+The same recovery authority also handles a current publication error or
+timeout after its checkpoint commit: require the exact non-inferred open
+attempt, confirmation between its start and the observed SQL time, and
+revalidate the route before confirmed settlement. Verification is bounded by
+the remaining claim lease and the publication timeout; recheck live authority
+after network I/O. A verification failure leaves the open intent recoverable
+rather than charging the retry budget. No SQL or wire change. SQLite source
+regressions exercise error, timeout, rejected route, missing confirmation
+and generic target isolation; runtime execution remains pending.
 Older inherited confirmations and generic targets retain the conservative path.
 Migration `m20261201_000222_allow_outbox_broker_recovery` permits this narrow
 reclaimed-token transition on PostgreSQL and SQLite, preserving ordinary ACK,
@@ -1261,3 +1272,16 @@ provenance. Downgrade drops that provenance; re-upgrade marks historical
 matches inferred. This is not proof of broker truth or a privilege boundary.
 Drain writers before upgrade. SQLite and PostgreSQL regression sources
 extended; compilation, migration execution and tests remain unrun.
+
+### Pre-transition intent readback (2026-12-01; source only)
+
+Capture the exact open intent or its absence under source ownership before
+any parent settlement mutation. Compare its full original projection again
+after the parent UPDATE, before closing it and checking the recorded
+outcome. Topology admission and primary confirmation independently preserve
+the live intent across checkpoint writes; intent admission also preserves
+existing primary attribution. Reject cross-trigger rewrites and roll back
+the entire transition; do not adopt a rewritten child as the expected state.
+No schema or wire change. SQLite fault-injection regression sources isolate
+runtime readback from structural guards across topology, confirmation,
+success, failure and unpublished release. Compilation and execution pending.

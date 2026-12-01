@@ -169,6 +169,7 @@ impl RbacRoleAssignmentDbWriter {
     }
 
     /// Replace memberships after the caller has obtained an owner mutation plan.
+    /// The caller must retain the user/role fences and roll back on error.
     /// Host commit and post-commit invalidation remain outside this operation.
     pub async fn replace_role_on<C>(
         db: &C,
@@ -196,7 +197,23 @@ impl RbacRoleAssignmentDbWriter {
             "Replacing role on db"
         );
         Self::remove_tenant_role_assignments_on(db, tenant_id, user_id).await?;
-        Self::assign_role_on(db, tenant_id, user_id, role).await
+        Self::assign_role_on(db, tenant_id, user_id, role.clone()).await?;
+        // A successful SQL statement is not proof of the requested effect:
+        // a trigger can suppress deletion or insertion without a driver error.
+        let exact = crate::has_exact_tenant_role_assignment_on(db, tenant_id, user_id, &role)
+            .await
+            .map_err(|error| match error {
+                crate::RbacRolePersistenceError::Database(error) => {
+                    RbacRoleAssignmentError::Statement(error)
+                }
+                other => RbacRoleAssignmentError::Database(other.to_string()),
+            })?;
+        if !exact {
+            return Err(RbacRoleAssignmentError::MissingPersistedRecord(
+                "exact tenant role assignment",
+            ));
+        }
+        Ok(())
     }
 
     /// Remove the user's tenant role memberships inside the caller's transaction.

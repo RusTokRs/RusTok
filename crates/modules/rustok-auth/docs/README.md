@@ -849,6 +849,13 @@ after admission. This applies to bearer-authorized commands, not logout,
 refresh replay cleanup or OAuth RFC 7009 revocation, which retain independent
 protective semantics. Source regressions authored, unrun.
 
+Token-only logout observes current/previous digests in a single routing
+snapshot. A later rotation cannot erase that admission: under the original
+user and session fences it must revalidate the digest against current,
+previous or retained history of that exact session. Fresh token-only
+requests with an already older digest remain invalid. Regression source
+covers a committed rotation between routing and locking; unrun.
+
 Direct refresh and both logout paths reserve PostgreSQL session UPDATE
 relation mode with NOWAIT before acquiring the exact session row. History
 reads under that row lock use ACCESS SHARE NOWAIT; only an actual rotation
@@ -908,7 +915,14 @@ also persist the earlier of the configured sliding TTL and the absolute cap,
 rather than storing a deadline that cannot be used. REST session lists and
 login history, and the GraphQL/native lifecycle session projection, report
 that same effective expiry, including for existing rows with a longer stored
-sliding deadline. Existing history and retention rules are unchanged; no
+sliding deadline. The shared session read path orders by creation instant
+then ID before applying the bounded limit; SQLite compares normalized
+instants rather than offset-bearing text, and active lists conservatively
+recheck exact model liveness after SQLite's millisecond-resolution filter.
+REST login history uses the same scoped ordering without excluding expired
+or revoked sessions. Unparseable creation instants are excluded on SQLite;
+near-boundary rounding can conservatively shorten the active page. Existing
+history and retention rules are unchanged; no
 legacy data rewrite is required for credential admission or presentation.
 Source regressions for the persisted cap and effective expiry are authored,
 not executed. Both response lifetimes are measured after commit, and a closed local gate or elapsed

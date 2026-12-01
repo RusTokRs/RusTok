@@ -1872,25 +1872,35 @@ impl AuthLifecycleService {
                 .map_err(AuthLifecycleError::from)?
                 .ok_or(AuthLifecycleError::SessionLineageMismatch)?
         } else {
-            let current = sessions::Entity::find()
+            // Observe current and previous digests in one routing snapshot.
+            sessions::Entity::find()
                 .filter(sessions::Column::TenantId.eq(tenant_id))
-                .filter(sessions::Column::TokenHash.eq(&token_hash))
+                .filter(
+                    Condition::any()
+                        .add(sessions::Column::TokenHash.eq(&token_hash))
+                        .add(
+                            Condition::all()
+                                .add(sessions::Column::PreviousTokenHash.eq(&token_hash))
+                                .add(sessions::Column::RevokedAt.is_null()),
+                        ),
+                )
                 .one(db)
                 .await
-                .map_err(AuthLifecycleError::from)?;
-            match current {
-                Some(session) => session,
-                None => sessions::Entity::find()
-                    .filter(sessions::Column::TenantId.eq(tenant_id))
-                    .filter(sessions::Column::PreviousTokenHash.eq(&token_hash))
-                    .filter(sessions::Column::RevokedAt.is_null())
-                    .one(db)
-                    .await
-                    .map_err(AuthLifecycleError::from)?
-                    .ok_or(AuthLifecycleError::InvalidRefreshToken)?,
-            }
+                .map_err(AuthLifecycleError::from)?
+                .ok_or(AuthLifecycleError::InvalidRefreshToken)?
         };
 
+        Self::logout_observed_session(ctx, tenant_id, &token_hash, expected_session_id, observed)
+            .await
+    }
+
+    async fn logout_observed_session(
+        ctx: &ServerRuntimeContext,
+        tenant_id: uuid::Uuid,
+        token_hash: &str,
+        expected_session_id: Option<uuid::Uuid>,
+        observed: sessions::Model,
+    ) -> Result<(), AuthLifecycleError> {
         let invalid = || {
             if expected_session_id.is_some() {
                 AuthLifecycleError::SessionLineageMismatch
@@ -1898,7 +1908,18 @@ impl AuthLifecycleService {
                 AuthLifecycleError::InvalidRefreshToken
             }
         };
-        let txn = db.begin().await.map_err(AuthLifecycleError::from)?;
+        // Token-only callers must have matched the original projection.
+        // An expected ID is a hint, never a substitute for digest evidence.
+        if observed.tenant_id != tenant_id
+            || expected_session_id.is_some_and(|id| id != observed.id)
+            || (expected_session_id.is_none()
+                && observed.token_hash != token_hash
+                && !(observed.revoked_at.is_none()
+                    && observed.previous_token_hash.as_deref() == Some(token_hash)))
+        {
+            return Err(invalid());
+        }
+        let txn = ctx.db().begin().await.map_err(AuthLifecycleError::from)?;
         Self::lock_user_for_mutation(&txn, tenant_id, observed.user_id)
             .await
             .map_err(AuthLifecycleError::from)?
@@ -1909,19 +1930,20 @@ impl AuthLifecycleService {
                 .filter(|session| session.user_id == observed.user_id)
                 .ok_or_else(invalid)?;
         let known = if session.token_hash == token_hash
-            || session.previous_token_hash.as_deref() == Some(token_hash.as_str())
+            || session.previous_token_hash.as_deref() == Some(token_hash)
         {
             true
-        } else if expected_session_id.is_some() {
+        } else {
+            // An admitted digest may move into older history while waiting
+            // for the locks. Revalidate it against the exact locked lineage.
+            // Fresh token-only requests with older digests fail preflight.
             Self::reserve_refresh_history_relation(&txn, false).await?;
-            session_refresh_history::Entity::find_by_id(token_hash.clone())
+            session_refresh_history::Entity::find_by_id(token_hash.to_owned())
                 .filter(session_refresh_history::Column::SessionId.eq(session.id))
                 .one(&txn)
                 .await
                 .map_err(AuthLifecycleError::from)?
                 .is_some()
-        } else {
-            false
         };
         if !known {
             return Err(invalid());
@@ -2046,24 +2068,63 @@ impl AuthLifecycleService {
         let original_cutoff = now
             .checked_sub_signed(Duration::days(sessions::SESSION_ABSOLUTE_LIFETIME_DAYS))
             .ok_or(AuthLifecycleError::Internal(Error::InternalServerError))?;
-        let rows = sessions::Entity::find()
-            .filter(sessions::Column::TenantId.eq(tenant_id))
-            .filter(sessions::Column::UserId.eq(user_id))
-            .filter(sessions::Column::RevokedAt.is_null())
-            .filter(sessions::Column::CreatedAt.gt(original_cutoff))
-            .filter(sessions::Column::CreatedAt.lte(now.clone()))
-            .filter(sessions::Column::ExpiresAt.gt(now.clone()))
-            .filter(
-                Condition::any()
-                    .add(sessions::Column::AbsoluteExpiresAt.gt(now.clone()))
-                    .add(sessions::Column::AbsoluteExpiresAt.is_null()),
-            )
-            .order_by_desc(sessions::Column::CreatedAt)
-            .limit(limit)
-            .all(db)
-            .await
-            .map_err(AuthLifecycleError::from)?;
+        let query = Self::session_read_query(db, tenant_id, user_id)?
+            .filter(sessions::Column::RevokedAt.is_null());
+        let query = match db.get_database_backend() {
+            DatabaseBackend::Sqlite => query.filter(Expr::cust_with_values(
+                "julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?) \
+                 AND julianday(expires_at) > julianday(?) \
+                 AND (absolute_expires_at IS NULL OR julianday(absolute_expires_at) > julianday(?))",
+                [original_cutoff, now, now, now],
+            )),
+            _ => query
+                .filter(sessions::Column::CreatedAt.gt(original_cutoff))
+                .filter(sessions::Column::CreatedAt.lte(now))
+                .filter(sessions::Column::ExpiresAt.gt(now))
+                .filter(
+                    Condition::any()
+                        .add(sessions::Column::AbsoluteExpiresAt.gt(now))
+                        .add(sessions::Column::AbsoluteExpiresAt.is_null()),
+                ),
+        };
+        let mut rows = query.limit(limit).all(db).await?;
+        // SQLite date functions have millisecond resolution. Keep the
+        // exact model predicate as a final conservative check at the boundary.
+        rows.retain(|session| session.is_active_at(now));
         Ok(rows)
+    }
+
+    /// Retained login history includes expired and revoked sessions.
+    pub(crate) async fn login_history_runtime(
+        ctx: &ServerRuntimeContext,
+        tenant_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        limit: u64,
+    ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
+        Ok(Self::session_read_query(ctx.db(), tenant_id, user_id)?
+            .limit(Self::clamp_session_list_limit(limit))
+            .all(ctx.db())
+            .await?)
+    }
+
+    fn session_read_query(
+        db: &DatabaseConnection,
+        tenant_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+    ) -> Result<sea_orm::Select<sessions::Entity>, AuthLifecycleError> {
+        let query = sessions::Entity::find()
+            .filter(sessions::Column::TenantId.eq(tenant_id))
+            .filter(sessions::Column::UserId.eq(user_id));
+        let query = match db.get_database_backend() {
+            // SQLite stores offset-bearing timestamps as text; lexicographic
+            // ordering is not chronological. Normalize before applying LIMIT.
+            DatabaseBackend::Sqlite => query
+                .filter(Expr::cust("julianday(created_at) IS NOT NULL"))
+                .order_by_desc(Expr::cust("julianday(created_at)")),
+            DatabaseBackend::Postgres => query.order_by_desc(sessions::Column::CreatedAt),
+            _ => return Err(AuthLifecycleError::Internal(Error::InternalServerError)),
+        };
+        Ok(query.order_by_desc(sessions::Column::Id))
     }
 
     /// Revoke a specific session under the original admitted credential.
@@ -6240,6 +6301,53 @@ mod tests {
 
     #[tokio::test]
     #[serial]
+    async fn token_only_logout_revalidates_preflight_digest_after_concurrent_rotation() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Logout race", "logout-race")
+            .insert(&db).await.expect("tenant");
+        let user = users::ActiveModel::new(tenant.id, "logout-race@example.com", "hash")
+            .insert(&db).await.expect("user");
+        let original = "logout-race-original";
+        let original_hash = hash_refresh_token(original);
+        let at = Utc::now() - Duration::seconds(5);
+        let observed = rotated_session_fixture(
+            &db, &user, original_hash.clone(),
+            hash_refresh_token("logout-race-successor"), at,
+        ).await;
+
+        // Interleave a committed rotation between routing and locking.
+        let mut next: sessions::ActiveModel = observed.clone().into();
+        let rotated_at = at + Duration::seconds(1);
+        next.token_hash = Set(hash_refresh_token("logout-race-latest"));
+        next.previous_token_hash = Set(Some(observed.token_hash.clone()));
+        next.previous_token_revoked_at = Set(Some(rotated_at.into()));
+        next.last_used_at = Set(Some(rotated_at.into()));
+        next.updated_at = Set(rotated_at.into());
+        let latest = next.update(&db).await.expect("concurrent rotation");
+
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        assert!(matches!(
+            AuthLifecycleService::logout_by_refresh_token_runtime(
+                &ctx, tenant.id, original, None,
+            ).await,
+            Err(AuthLifecycleError::InvalidRefreshToken)
+        ));
+        assert_eq!(
+            sessions::Entity::find_by_id(latest.id).one(&db).await.unwrap().unwrap(),
+            latest,
+        );
+        AuthLifecycleService::logout_observed_session(
+            &ctx, tenant.id, &original_hash, None, observed,
+        ).await.expect("in-flight logout follows exact lineage");
+        let revoked = sessions::Entity::find_by_id(latest.id)
+            .one(&db).await.unwrap().unwrap();
+        assert!(revoked.revoked_at.is_some());
+        assert_eq!(revoked.token_hash, latest.token_hash);
+        assert_eq!(revoked.previous_token_hash, latest.previous_token_hash);
+    }
+
+    #[tokio::test]
+    #[serial]
     async fn logout_by_refresh_token_revokes_expired_unrevoked_sessions() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
         let tenant = tenants::ActiveModel::new("Expired Logout Tenant", "expired-logout-tenant")
@@ -6350,10 +6458,19 @@ mod tests {
         .insert(&db)
         .await
         .expect("create tenant A session");
-        let session_b = sessions::ActiveModel::new(
+        // Permanent digest witnesses are global, not tenant-local.
+        assert!(sessions::ActiveModel::new(
             tenant_b.id,
             user_b.id,
             token_hash,
+            now + Duration::hours(1),
+            None,
+            None,
+        ).insert(&db).await.is_err());
+        let session_b = sessions::ActiveModel::new(
+            tenant_b.id,
+            user_b.id,
+            hash_refresh_token("logout-refresh-token-b"),
             now + Duration::hours(1),
             None,
             None,
@@ -6390,6 +6507,12 @@ mod tests {
         )
         .await
         .expect("tenant A logout should succeed");
+        assert!(matches!(
+            AuthLifecycleService::logout_by_refresh_token_runtime(
+                &runtime, tenant_b.id, refresh_token, None,
+            ).await,
+            Err(AuthLifecycleError::InvalidRefreshToken)
+        ));
 
         let session_a = sessions::Entity::find_by_id(session_a.id)
             .one(&db)
@@ -6540,6 +6663,54 @@ mod tests {
 
         assert_eq!(rows.len(), 1, "only the active session should be returned");
         assert_eq!(rows[0].id, active.id);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn sqlite_session_reads_compare_offset_instants_before_limiting() {
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Offset sessions", "offset-sessions")
+            .insert(&db).await.expect("tenant");
+        let user = users::ActiveModel::new(tenant.id, "offset@example.com", "hash")
+            .insert(&db).await.expect("user");
+        let now = Utc::now();
+        let east = chrono::FixedOffset::east_opt(14 * 3600).unwrap();
+        let west = chrono::FixedOffset::west_opt(12 * 3600).unwrap();
+        let mut ids = Vec::new();
+
+        for (digest, birth, expiry, offset) in [
+            ("offset-older", now - Duration::hours(2), now + Duration::hours(2), east),
+            ("offset-newer", now - Duration::hours(1), now + Duration::hours(2), west),
+            ("offset-expired", now - Duration::minutes(30), now - Duration::minutes(10), east),
+            ("offset-future", now + Duration::hours(1), now + Duration::hours(2), west),
+        ] {
+            let mut session = sessions::ActiveModel::new(
+                tenant.id, user.id, hash_refresh_token(digest), expiry, None, None,
+            );
+            session.created_at = Set(birth.with_timezone(&offset));
+            session.updated_at = Set(birth.with_timezone(&offset));
+            session.expires_at = Set(expiry.with_timezone(&offset));
+            session.absolute_expires_at = Set(Some(
+                (birth + Duration::days(sessions::SESSION_ABSOLUTE_LIFETIME_DAYS))
+                    .with_timezone(&offset),
+            ));
+            ids.push(session.insert(&db).await.expect("session").id);
+        }
+
+        let rows = AuthLifecycleService::list_sessions_db(&db, tenant.id, user.id, 1)
+            .await.expect("active sessions");
+        assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), vec![ids[1]]);
+        let rows = AuthLifecycleService::list_sessions_db(&db, tenant.id, user.id, 100)
+            .await.expect("active sessions");
+        assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), vec![ids[1], ids[0]]);
+
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        let history = AuthLifecycleService::login_history_runtime(&ctx, tenant.id, user.id, 4)
+            .await.expect("retained history");
+        assert_eq!(
+            history.iter().map(|row| row.id).collect::<Vec<_>>(),
+            vec![ids[3], ids[2], ids[1], ids[0]],
+        );
     }
 
     #[tokio::test]
