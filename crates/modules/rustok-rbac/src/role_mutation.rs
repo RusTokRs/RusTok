@@ -127,6 +127,8 @@ pub enum RbacRoleMutationPolicyError {
         role_slug: String,
         permission: rustok_api::Permission,
     },
+    #[error("assigning a role with artifact permissions requires direct-session module administration authority")]
+    ArtifactRoleDelegationForbidden,
     #[error("RBAC role mutation durable generation must be greater than zero")]
     InvalidDurableGeneration,
 }
@@ -818,7 +820,70 @@ async fn load_role_permissions_on<C: sea_orm::ConnectionTrait>(
     Ok(permissions)
 }
 
-/// Validate a persisted role's current grants against the request authority
+/// Check the separate artifact authorization plane before delegating a role.
+///
+/// The host must already hold the exact destination role in its ordered
+/// role lock set (SQLite: writer fence) and retain it through the effect.
+/// Artifact grant mutations take that same role fence. Only an authenticated
+/// direct session with both admitted and live modules:manage may delegate
+/// such grants. Invitations pass no direct-session authority: their binding
+/// witnesses only static grants, not dynamic artifact grants.
+pub async fn ensure_role_artifact_delegation_on(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    role_slug: &str,
+    principal_kind: Option<rustok_api::AuthPrincipalKind>,
+    admitted_permissions: &[rustok_api::Permission],
+    live_permissions: &[rustok_api::Permission],
+) -> Result<(), RbacRolePersistenceError> {
+    use sea_orm::{ConnectionTrait, DbBackend};
+    validate_identity("tenant_id", tenant_id)?;
+    let modules_manage = rustok_api::Permission::MODULES_MANAGE;
+    if principal_kind == Some(rustok_api::AuthPrincipalKind::DirectUser)
+        && crate::has_effective_permission_in_set(admitted_permissions, &modules_manage)
+        && crate::has_effective_permission_in_set(live_permissions, &modules_manage)
+    {
+        return Ok(());
+    }
+
+    // A row lock alone does not refresh an older repeatable-read snapshot
+    // because artifact grants do not increment the static role revision.
+    // Also reject partial visibility rather than interpreting it as absence.
+    if tx.get_database_backend() == DbBackend::Postgres {
+        tx.execute_unprepared(
+            "LOCK TABLE rbac_artifact_role_permissions IN ACCESS SHARE MODE NOWAIT",
+        )
+        .await?;
+        let visibility = tx
+            .query_one_raw(role_statement(
+                tx,
+                "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('roles'::regclass) AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AS safe",
+                vec![],
+            )?)
+            .await?
+            .ok_or(RbacRolePersistenceError::InconsistentAuthority)?;
+        if !visibility.try_get::<bool>("", "safe")? {
+            return Err(sea_orm::DbErr::Custom(
+                "RBAC artifact delegation requires current and complete grant visibility".into(),
+            ).into());
+        }
+    }
+
+    let row = tx
+        .query_one_raw(role_statement(
+            tx,
+            "SELECT EXISTS (SELECT 1 FROM rbac_artifact_role_permissions grant_row WHERE grant_row.role_id = r.id AND grant_row.tenant_id = r.tenant_id) AS has_grants FROM roles r WHERE r.tenant_id = ? AND r.slug = ?",
+            vec![tenant_id.into(), role_slug.to_owned().into()],
+        )?)
+        .await?
+        .ok_or_else(|| RbacRolePersistenceError::RoleNotFound(role_slug.to_owned()))?;
+    if row.try_get::<bool>("", "has_grants")? {
+        return Err(RbacRoleMutationPolicyError::ArtifactRoleDelegationForbidden.into());
+    }
+    Ok(())
+}
+
+/// Validate a persisted role's current static grants against the request authority
 /// before assigning or delegating it. Built-in roles are tenant records too:
 /// their grant set may have been edited, so checking only the canonical seed
 /// permissions would let an actor assign persisted grants it does not hold.
@@ -1040,6 +1105,83 @@ pub async fn replace_persisted_user_role_by_slug_on(
 mod tests {
     use super::*;
     use rustok_events::{RBAC_EVENT_USER_ROLE_ASSIGNMENT_REPAIRED, RBAC_EVENT_USER_ROLE_REPLACED};
+
+    #[tokio::test]
+    async fn artifact_role_delegation_requires_both_direct_session_ceilings() {
+        use rustok_api::{AuthPrincipalKind, Permission};
+        use sea_orm::{ConnectionTrait, Database, TransactionTrait};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, slug TEXT NOT NULL, UNIQUE(tenant_id, slug));
+             CREATE TABLE rbac_artifact_role_permissions (tenant_id BLOB NOT NULL, role_id BLOB NOT NULL);",
+        ).await.unwrap();
+        let tenant = Uuid::new_v4();
+        let foreign = Uuid::new_v4();
+        let role = Uuid::new_v4();
+        let foreign_role = Uuid::new_v4();
+        let clean_role = Uuid::new_v4();
+        let tx = db.begin().await.unwrap();
+        for (tenant_id, role_id, slug) in [
+            (tenant, role, "editor"),
+            (tenant, clean_role, "clean"),
+            (foreign, foreign_role, "clean"),
+        ] {
+            tx.execute_raw(role_statement(
+                &tx,
+                "INSERT INTO roles VALUES (?, ?, ?)",
+                vec![role_id.into(), tenant_id.into(), slug.to_owned().into()],
+            ).unwrap()).await.unwrap();
+        }
+        for (tenant_id, role_id) in [(tenant, role), (foreign, foreign_role)] {
+            tx.execute_raw(role_statement(
+                &tx,
+                "INSERT INTO rbac_artifact_role_permissions VALUES (?, ?)",
+                vec![tenant_id.into(), role_id.into()],
+            ).unwrap()).await.unwrap();
+        }
+        let manage = [Permission::MODULES_MANAGE];
+        let users = [Permission::USERS_MANAGE];
+        for (principal, admitted, live) in [
+            (None, &manage[..], &manage[..]),
+            (Some(AuthPrincipalKind::DelegatedUser), &manage[..], &manage[..]),
+            (Some(AuthPrincipalKind::Service), &manage[..], &manage[..]),
+            (Some(AuthPrincipalKind::DirectUser), &manage[..], &users[..]),
+            (Some(AuthPrincipalKind::DirectUser), &users[..], &manage[..]),
+        ] {
+            assert!(matches!(
+                ensure_role_artifact_delegation_on(
+                    &tx, tenant, "editor", principal, admitted, live,
+                ).await,
+                Err(RbacRolePersistenceError::Policy(
+                    RbacRoleMutationPolicyError::ArtifactRoleDelegationForbidden
+                ))
+            ));
+        }
+        ensure_role_artifact_delegation_on(
+            &tx, tenant, "editor", Some(AuthPrincipalKind::DirectUser), &manage, &manage,
+        ).await.unwrap();
+        // A same-slug foreign role is not the local destination.
+        ensure_role_artifact_delegation_on(&tx, tenant, "clean", None, &[], &[])
+            .await.unwrap();
+        assert!(matches!(
+            ensure_role_artifact_delegation_on(&tx, tenant, "missing", None, &[], &[]).await,
+            Err(RbacRolePersistenceError::RoleNotFound(_))
+        ));
+        // An invite cannot inherit a grant added since issuance.
+        tx.execute_raw(role_statement(
+            &tx,
+            "INSERT INTO rbac_artifact_role_permissions VALUES (?, ?)",
+            vec![tenant.into(), clean_role.into()],
+        ).unwrap()).await.unwrap();
+        assert!(matches!(
+            ensure_role_artifact_delegation_on(&tx, tenant, "clean", None, &[], &[]).await,
+            Err(RbacRolePersistenceError::Policy(
+                RbacRoleMutationPolicyError::ArtifactRoleDelegationForbidden
+            ))
+        ));
+        tx.rollback().await.unwrap();
+    }
 
     #[tokio::test]
     async fn persisted_role_mutations_preserve_tenant_and_active_admin_authority() {

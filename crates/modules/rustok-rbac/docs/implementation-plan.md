@@ -375,6 +375,15 @@ close the component.
 
 ### Artifact permission identity, mutation, and events
 
+- Membership delegation now applies the direct-session artifact control-plane
+  rule to user-admin creation and replacement of artifact-bearing roles,
+  independently of their static grant ceiling. Invitations cannot delegate
+  dynamic grants until a durable artifact binding exists; both issuance and
+  acceptance check the locked destination. Source regression covers direct,
+  OAuth, missing ceilings, tenant isolation and a grant added after an initial
+  empty observation; unrun. PostgreSQL concurrency and end-to-end account
+  management coverage remain open.
+
 - Source runtime admission now requires an admitted direct session, using
   the host credential transaction with tenant/user/session and ordered role
   locks. One RBAC query returns exact scope/installation/module/release keys

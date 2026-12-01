@@ -74,6 +74,13 @@ regression evidence is authored but unrun.
   the caller's user mutation fence. Relation insert/delete/changed identity
   advances affected users atomically, independent of cache invalidation.
   See the [membership epoch ADR](../../../../DECISIONS/2026-11-27-rbac-membership-revision.md).
+- `ensure_role_artifact_delegation_on` checks the exact locked destination for
+  dynamic artifact grants. Admin creation/replacement requires direct-session
+  `modules:manage` in both admitted and live ceilings if any are present.
+  Invitations refuse such destinations at issuance and acceptance because the
+  static role revision binding cannot witness dynamic grants. PostgreSQL
+  restricted reads require READ COMMITTED and complete visibility; SQLite
+  uses its writer fence. Source regression unrun.
 - `lock_invite_role_grant_binding_on` locks all issuer membership roles and
   the requested role in stable identity order and returns their canonical
   revision binding. Static grants and role identity changes advance the role

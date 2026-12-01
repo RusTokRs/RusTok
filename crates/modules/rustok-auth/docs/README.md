@@ -672,7 +672,11 @@ registration ID. Delegated and service JWTs require non-nil client and durable
 registration IDs, a nil session and an admitted OAuth access grant. The
 `refresh_token` exchange still issues an `authorization_code` access grant.
 Signature admission does not replace the host's live session or OAuth row
-checks. Invite issuance and verification share the same custom-role predicate:
+checks. User-admin provisioning of an artifact-bearing role additionally
+requires direct-session module administration in both request and live
+ceilings. Invite issuance and acceptance deny such roles because the ledger
+binds only static role grants; a grant attached after issuance cannot be
+inherited through the invitation. Invite issuance and verification share the same custom-role predicate:
 custom roles require the Customer baseline and a nonblank slug of at most 64
 bytes. New invitation JWTs carry a random non-nil `jti` so independent issuances
 with identical claims and timestamps cannot collide in the unique token-digest

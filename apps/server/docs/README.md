@@ -738,7 +738,11 @@ cannot be retroactively revoked, and replayed revocations do not publish another
 snapshot before opening the transaction to avoid waiting for a second pooled
 connection while holding the first. This snapshot is not a transactional module
 policy fence; persisted issuer and role authority are checked in the transaction.
-Storage failures during role authority validation remain internal errors rather
+The locked destination's dynamic artifact grants are checked separately from
+static permission delegation. User creation/replacement requires admitted
+direct-session `modules:manage` in both request and live ceilings for an
+artifact-bearing role; invite issuance and acceptance reject such destinations
+until the ledger can witness dynamic authority. Storage failures during role authority validation remain internal errors rather
 than being reported as invalid invitations. Administrative user creation and
 password replacement enforce the runtime's configured minimum password length,
 matching public account lifecycle operations.

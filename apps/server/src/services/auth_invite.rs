@@ -658,7 +658,7 @@ pub(crate) async fn validate_invite_role_grant_on(
     role: &rustok_core::UserRole,
     custom_role_slug: Option<&str>,
 ) -> Result<String, rustok_rbac::RbacRolePersistenceError> {
-    if let Some(slug) = custom_role_slug {
+    let validated_slug = if let Some(slug) = custom_role_slug {
         rustok_rbac::validate_custom_role_grant_on(
             tx,
             tenant_id,
@@ -678,7 +678,15 @@ pub(crate) async fn validate_invite_role_grant_on(
             &role.to_string(),
         )
         .await
-    }
+    }?;
+    // The invite ledger binds static grant revisions, not dynamic artifact
+    // authority. Never delegate a dynamic grant through this bearer workflow,
+    // including one attached after issuance but before acceptance.
+    rustok_rbac::ensure_role_artifact_delegation_on(
+        tx, tenant_id, &validated_slug, None, &[], &[],
+    )
+    .await?;
+    Ok(validated_slug)
 }
 
 fn map_invite_role_authority_error(

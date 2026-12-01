@@ -286,6 +286,7 @@ pub(super) fn map_role_mutation_policy_error(
         RbacRoleMutationPolicyError::CannotAssignPeerOrHigherRole
         | RbacRoleMutationPolicyError::RequestAuthorityCeiling { .. }
         | RbacRoleMutationPolicyError::CustomRequestAuthorityCeiling { .. }
+        | RbacRoleMutationPolicyError::ArtifactRoleDelegationForbidden
         | RbacRoleMutationPolicyError::BuiltInRoleRequiresCanonicalPath(_)
         | RbacRoleMutationPolicyError::CannotManagePeerOrHigherUser
         | RbacRoleMutationPolicyError::ActorTenantMismatch
@@ -698,6 +699,23 @@ impl ServerAuthAdminMutationProvider {
             return Err(AuthAdminMutationError::Forbidden(
                 "current user administration permission is required".to_string(),
             ));
+        }
+        if let Some(slug) = requested_slug {
+            // The destination is already locked in the ordered role union.
+            // A static role grant check cannot witness dynamic permissions.
+            let principal_kind = credential_for_admin(context)?
+                .map(|evidence| evidence.principal_kind);
+            let admitted_permissions = self.request_permissions(context)?;
+            rustok_rbac::ensure_role_artifact_delegation_on(
+                tx,
+                context.tenant_id,
+                slug,
+                principal_kind,
+                &admitted_permissions,
+                &permissions,
+            )
+            .await
+            .map_err(super::super_admin_guard::persistence_error)?;
         }
         let role =
             RbacService::get_user_role_authoritative(tx, &context.tenant_id, &context.actor_id)

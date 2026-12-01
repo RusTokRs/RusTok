@@ -107,6 +107,12 @@ roles must fit within the token's effective permissions, while Customer remains
 the baseline account role. The server reads the immutable request snapshot and
 delegates this rule to the owner. `require_role_assignment` and
 `require_user_management` share the same hierarchy policy with the role planner.
+The static ceiling is not sufficient for artifact-bearing roles. The host calls
+`ensure_role_artifact_delegation_on` under the exact destination role fence:
+both admitted and live `modules:manage` plus an admitted direct session are
+required. Invitations refuse dynamic-grant destinations until their ledger
+can bind that separate authority. Low-level trusted writers are not bearer
+authorization entrypoints.
 
 `authorize_current_permission` uses the canonical persisted relation reader and
 tenant policy engine on the caller's connection or transaction. Transaction-local

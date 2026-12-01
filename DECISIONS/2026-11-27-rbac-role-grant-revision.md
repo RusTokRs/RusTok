@@ -149,3 +149,24 @@ cannot then wait on a conflicting table lock upgrade after acquiring a
 child row. Contention remains 55P03; retry the complete owner transaction.
 Existing row order, triggers, deferred generation and SQLite are unchanged.
 Quiesce relation writers for cutover. PostgreSQL source regression unrun.
+
+## Artifact-bearing role delegation (2026-12-01)
+
+Membership assignment also delegates the role's separate dynamic artifact grants.
+The existing direct-session `modules:manage` control-plane rule therefore
+applies to administrative user creation and role replacement for an
+artifact-bearing destination, in addition to the static grant/hierarchy checks.
+Both admitted and locked live ceilings must cover it; OAuth and grant-only
+internal request snapshots cannot supply that direct-session authority.
+The invitation ledger does not witness dynamic grants, so issuance and
+acceptance reject artifact-bearing destinations even for a module administrator.
+This deliberately leaves invitation delegation of dynamic grants unsupported
+until an explicit durable artifact authority binding exists. Use ordinary
+admin provisioning instead. Existing account bootstrap and trusted internal
+membership writers keep their separate contracts.
+The owner checks the exact tenant/destination while its role fence is held;
+artifact relation changes share that fence. The restricted PostgreSQL read
+requires READ COMMITTED, complete RLS visibility and a nonwaiting relation
+lock; SQLite uses its existing writer serialization. No new schema or wire
+contract. The change is not a full account-management or cross-owner lock-order
+proof. Source regressions authored, unrun.
