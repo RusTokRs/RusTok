@@ -17,8 +17,18 @@ server on loopback and `External` connects to an independently managed broker.
 metadata before decoding and returns either a validated `ConsumedContractEvent` or an
 exact-byte `ConsumedContractDecodeFailure`. Deserialization and registered-schema
 failures retain partition, offset, opaque acknowledgement token, and exact payload but
-do not invent a tenant or domain event id. The decode-failure path does not invent a tenant or domain event id. The compatibility `receive` API maps that
+do not invent a tenant or domain event id. The compatibility `receive` API maps that
 typed result to a bounded validation error and leaves the offset uncommitted.
+
+`PersistentConsumerGroup::receive_delivery` provides the corresponding
+root-only poison path: it returns a validated root event or an exact-byte
+`ConsumedEventDecodeFailure` with the same source coordinates and cursor token.
+Its UUIDv8 uses a separate versioned domain from contract decode failures.
+Valid sealed contracts are rejected by the root-only API rather than
+misclassified as poison; use `PersistentContractConsumerGroup` for mixed
+root/sealed topics. The compatibility root `receive` method also returns a
+bounded error and leaves the source offset uncommitted; poison-aware callers
+must use `receive_delivery` from the first read.
 
 A decode failure derives one versioned RFC 9562 UUIDv8 from length-framed stream,
 topic, partition, offset, and exact payload. Error kind, retry count, time, process

@@ -28,6 +28,8 @@ implements `EventTransport` and holds transport-level abstractions over
 - exposes `PersistentConsumerGroup`, which retains the same remote cursor for
   receive and offset acknowledgement; callers must acknowledge a delivery
   before receiving another one;
+- exposes typed root poison delivery through `receive_delivery`, preserving
+  exact bytes and source cursor metadata for owner-directed DLQ publication;
 - does not expose an in-memory consumer-group registry or a per-partition
   re-subscribe acknowledgement path, because either could acknowledge on a
   different broker cursor than the one that received the delivery;
@@ -141,3 +143,17 @@ numeric UUID modulo mapping (one-based connector number), with explicit
 zero-count rejection and fixed vectors. It is not changed to tenant routing.
 Source tests added; compilation, live Iggy tests and old/new deployment
 equivalence verification remain pending.
+
+## Root consumer poison-delivery boundary
+
+The root-only `PersistentConsumerGroup::receive_delivery` validates
+stream/topic metadata before decoding. It returns either a validated root
+event or a typed `ConsumedEventDecodeFailure` with exact bytes, partition,
+offset and opaque acknowledgement token. The stable UUIDv8 identifies the
+connector delivery, not a decoded domain event. Owner code persists or
+publishes its terminal poison result before calling
+`acknowledge_decode_failure`. Valid sealed contracts are not misclassified
+as poison; they require `PersistentContractConsumerGroup`. The legacy
+`receive` method is a compatibility projection and discards the typed
+failure from its return value, so poison-aware callers must use
+`receive_delivery` from the first read.

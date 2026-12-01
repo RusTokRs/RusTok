@@ -90,7 +90,10 @@ pub use config::{
     BundledConfig, ExternalConfig, IggyConfig, IggyMode, RetentionConfig, SerializationFormat,
     TopologyConfig,
 };
-pub use consumer::{ConsumedEvent, PersistentConsumerGroup};
+pub use consumer::{
+    ConsumedEvent, ConsumedEventDecodeFailure, PersistentConsumerGroup, PersistentEventDelivery,
+    RootDecodeFailureKind,
+};
 pub use contract_consumer::{
     ConsumedContractEvent, PersistentContractConsumerGroup, PersistentContractDelivery,
 };
