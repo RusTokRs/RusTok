@@ -345,7 +345,7 @@ async fn requeue_failed_event(
         backend, sql, [id.into(), tenant_id.into(), tenant_id.to_string().into(), generation.into()],
     )).await.map_err(Error::Database)?;
 
-    if result.rows_affected != 1 {
+    if result.rows_affected() != 1 {
         txn.rollback().await.map_err(Error::Database)?;
         return Err(Error::BadRequest(
             "Only failed (DLQ) events without unresolved attempts can be replayed".to_string(),
