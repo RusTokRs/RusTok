@@ -32,6 +32,11 @@ requireMarkers(controller, [
   "CASE WHEN payload->'tenant_id' IS NOT NULL THEN payload->>'tenant_id' ELSE payload->'event'->>'tenant_id' END) = $1",
   "CASE WHEN json_type(payload, '$.tenant_id') IS NOT NULL THEN json_extract(payload, '$.tenant_id') ELSE json_extract(payload, '$.event.tenant_id') END) = ?",
   'replay_readback_mismatch_rolls_back_on_plain_connection',
+  'retained_replay_receipt_does_not_requeue_a_later_dlq_cycle',
+  'replay_refusal_is_retained_after_event_fails_again',
+  'optional_uuid_header(&headers)',
+  'idempotency::lock_current(&txn, lease)',
+  'idempotency::complete(&txn, lease, &response)',
   'dlq_replay_permission_is_manage_not_read',
   'tenant_condition_covers_current_and_legacy_envelope_shapes',
 ], controllerPath);
@@ -65,7 +70,7 @@ requireMarkers(helperRegion, [
 if (/find_by_id\(id\)/u.test(replayRegion + helperRegion)) {
   fail('DLQ replay performs an unqualified event lookup');
 }
-if (!controller.includes('.ok_or(Error::NotFound)?;')) {
+if (!helperRegion.includes('return Err(Error::NotFound);')) {
   fail('cross-tenant or missing replay targets must fail closed as not found');
 }
 

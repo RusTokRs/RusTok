@@ -854,3 +854,21 @@ idempotency key across subsequent distinct DLQ cycles. Regression source
 checks rollback after a trigger rewrite even through a plain connection.
 The tenant/RBAC source gate tracks the current grouped native counters and
 transaction-bound replay. Compilation and runtime checks remain pending.
+
+## Durable operator replay command receipts (source only)
+
+REST POST `/api/admin/events/dlq/{id}/replay` now requires a non-nil UUID
+`Idempotency-Key` header. Reuse the same key for retries of the same command;
+use a new key for a deliberate new replay. Authorization is checked on every
+request, and the existing owner receipt binds tenant, actor, operation, client
+and event. The receipt lease is locked before the event. Successful requeue
+and receipt completion commit atomically, and terminal missing/not-failed
+refusals are retained without changing the event. Retryable errors release
+only after confirmed rollback; an ambiguous commit is resolved on retry.
+The retained receipt returns the original outcome even after a later DLQ
+cycle. This is bounded by the configured owner receipt retention window; it
+is not an indefinite replay generation fence or a guarantee for requests
+that never reached durable admission. Operators must not reuse keys after
+receipt expiry. The existing read-only admin UI is unchanged. Regression
+sources cover success/refusal replay across later cycles and key conflict;
+compilation and runtime checks are pending.

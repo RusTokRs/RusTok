@@ -2,13 +2,14 @@ use crate::error::{Error, Result, http_error};
 use axum::{
     Json,
     extract::{Path, Query, State},
+    http::HeaderMap,
 };
 use chrono::{DateTime, Utc};
-use rustok_api::{Action, Permission, Resource, has_effective_permission};
-use rustok_outbox::entity::{self, SysEventStatus};
+use rustok_api::{Action, Permission, PortError, Resource, has_effective_permission};
+use rustok_outbox::{entity::{self, SysEventStatus}, idempotency::{self, Admission, OwnerOperationScope}};
 use rustok_telemetry::metrics;
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, TransactionTrait, sea_query::{Expr, LockBehavior, LockType},
 };
 use serde::{Deserialize, Serialize};
@@ -155,6 +156,7 @@ pub async fn list_dlq(
     path = "/api/admin/events/dlq/{id}/replay",
     params(
         ("id" = Uuid, Path, description = "Tenant-owned DLQ event UUID to replay"),
+        ("Idempotency-Key" = Uuid, Header, description = "Required non-nil UUID; reuse for retries of the same operator command"),
     ),
     responses(
         (status = 200, description = "Event requeued for processing", body = DlqReplayResponse),
@@ -162,6 +164,8 @@ pub async fn list_dlq(
         (status = 401, description = "Unauthorized"),
         (status = 403, description = "logs:manage required"),
         (status = 404, description = "Tenant-owned event not found"),
+        (status = 409, description = "Idempotency key conflicts with another command"),
+        (status = 503, description = "Replay admission or settlement is temporarily unavailable"),
     ),
     security(("bearer_auth" = [])),
     tag = "admin"
@@ -171,6 +175,7 @@ pub async fn replay_dlq_event(
     CurrentTenant(tenant): CurrentTenant,
     user: CurrentUser,
     Path(id): Path<Uuid>,
+    headers: HeaderMap,
 ) -> Result<Json<DlqReplayResponse>> {
     tracing::debug!(
         tenant_id = %tenant.id,
@@ -183,12 +188,77 @@ pub async fn replay_dlq_event(
         return Err(forbidden_error("Permission denied: logs:manage required"));
     }
 
-    requeue_failed_event(ctx.db(), tenant.id, id).await?;
+    let key = crate::common::idempotency::optional_uuid_header(&headers)?
+        .ok_or_else(|| Error::BadRequest("Idempotency-Key header is required".into()))?;
+    replay_with_receipt(ctx.db(), tenant.id, user.user.id, user.client_id, id, key)
+        .await.map_err(|error| http_error(rustok_web::port_error_to_http_error(error)))?;
 
     Ok(Json(DlqReplayResponse {
         id,
         status: "requeued",
     }))
+}
+
+// Lock receipt before event; commit command outcome and requeue together.
+async fn replay_with_receipt(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    client_id: Option<Uuid>,
+    id: Uuid,
+    key: Uuid,
+) -> std::result::Result<(), PortError> {
+    if tenant_id.is_nil() || actor_id.is_nil() || id.is_nil() || key.is_nil() {
+        return Err(PortError::validation("outbox.dlq_replay_identity_invalid", "DLQ replay identities must not be nil"));
+    }
+    let receipt_key = idempotency::scoped_caller_idempotency_key(
+        "outbox", tenant_id, actor_id, "dlq-replay", None, &key.to_string(),
+    );
+    // Bind the key to the event and OAuth client; a changed subject is a
+    // conflict, not a second command under the same actor's key.
+    let request = serde_json::json!({"event_id": id, "actor_id": actor_id, "client_id": client_id});
+    let response = serde_json::json!({"id": id, "status": "requeued"});
+    let lease = match idempotency::admit(
+        db, OwnerOperationScope::Tenant(tenant_id), "outbox", &receipt_key, "dlq-replay", &request,
+    ).await? {
+        Admission::Replay(stored) if stored == response => return Ok(()),
+        Admission::Replay(_) => return Err(PortError::invariant_violation(
+            "outbox.dlq_replay_receipt_invalid", "Unexpected stored DLQ replay response",
+        )),
+        Admission::ReplayError(error) => return Err(error),
+        Admission::Run(lease) => lease,
+    };
+    let unavailable = || PortError::unavailable("outbox.dlq_replay_unavailable", "DLQ replay is temporarily unavailable");
+    let txn = db.begin().await.map_err(|_| unavailable())?;
+    idempotency::lock_current(&txn, lease).await?;
+    match requeue_failed_event(&txn, tenant_id, id).await {
+        Ok(()) => {
+            idempotency::complete(&txn, lease, &response).await?;
+            txn.commit().await.map_err(|_| unavailable())?;
+            tracing::info!(tenant_id = %tenant_id, event_id = %id, actor_id = %actor_id,
+                operation_id = %lease.operation_id, "DLQ replay committed");
+            Ok(())
+        }
+        Err(error @ (Error::NotFound | Error::BadRequest(_))) => {
+            // The nested requeue transaction has rolled back. Record the
+            // terminal refusal before releasing the receipt lock.
+            let terminal = match error {
+                Error::NotFound => PortError::not_found("outbox.dlq_replay_not_found", "Not found"),
+                _ => PortError::validation("outbox.dlq_replay_not_failed", "Only failed (DLQ) events without unresolved attempts can be replayed"),
+            };
+            idempotency::fail(&txn, lease, &terminal).await?;
+            txn.commit().await.map_err(|_| unavailable())?;
+            Err(terminal)
+        }
+        Err(_) => {
+            // Release only after confirmed rollback; ambiguous commit is
+            // resolved by a later receipt admission.
+            txn.rollback().await.map_err(|_| unavailable())?;
+            let error = unavailable();
+            idempotency::release_retryable(db, lease, &error).await?;
+            Err(error)
+        }
+    }
 }
 
 async fn requeue_failed_event(
@@ -218,7 +288,11 @@ async fn requeue_failed_event(
             .one(&txn).await
     } else {
         scoped().one(&txn).await
-    }.map_err(Error::Database)?.ok_or(Error::NotFound)?;
+    }.map_err(Error::Database)?;
+    let Some(model) = model else {
+        txn.rollback().await.map_err(Error::Database)?;
+        return Err(Error::NotFound);
+    };
 
     if model.status != SysEventStatus::Failed
         || model.claimed_by.is_some() || model.claimed_at.is_some()
@@ -665,6 +739,48 @@ mod tests {
                 .status,
             SysEventStatus::Pending
         );
+    }
+
+    #[tokio::test]
+    async fn retained_replay_receipt_does_not_requeue_a_later_dlq_cycle() {
+        let db = Database::connect("sqlite::memory:").await.expect("connect sqlite");
+        SysEventsMigration.up(&SchemaManager::new(&db)).await.expect("create sys_events");
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let key = Uuid::new_v4();
+        let id = seed_failed_event(
+            &db, Some(tenant), "sample.failed", serde_json::json!({"tenant_id": tenant}),
+        ).await;
+        super::replay_with_receipt(&db, tenant, actor, None, id, key).await.unwrap();
+        let relay = OutboxRelay::new(db.clone(), Arc::new(OutboxTransport::new(db.clone())));
+        assert_eq!(relay.process_pending_once(Some(1)).await.unwrap(), 1);
+        let failed = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+        assert_eq!(failed.status, SysEventStatus::Failed);
+        super::replay_with_receipt(&db, tenant, actor, None, id, key).await.unwrap();
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap(), Some(failed));
+        assert!(super::replay_with_receipt(&db, tenant, actor, None, Uuid::new_v4(), key).await.is_err());
+        super::replay_with_receipt(&db, tenant, actor, None, id, Uuid::new_v4()).await.unwrap();
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap().status, SysEventStatus::Pending);
+    }
+
+    #[tokio::test]
+    async fn replay_refusal_is_retained_after_event_fails_again() {
+        let db = Database::connect("sqlite::memory:").await.expect("connect sqlite");
+        SysEventsMigration.up(&SchemaManager::new(&db)).await.expect("create sys_events");
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let id = seed_failed_event(
+            &db, Some(tenant), "sample.failed", serde_json::json!({"tenant_id": tenant}),
+        ).await;
+        requeue_failed_event(&db, tenant, id).await.unwrap();
+        let key = Uuid::new_v4();
+        let first = super::replay_with_receipt(&db, tenant, actor, None, id, key).await.unwrap_err();
+        assert_eq!(first.kind, rustok_api::PortErrorKind::Validation);
+        let relay = OutboxRelay::new(db.clone(), Arc::new(OutboxTransport::new(db.clone())));
+        assert_eq!(relay.process_pending_once(Some(1)).await.unwrap(), 1);
+        let again = super::replay_with_receipt(&db, tenant, actor, None, id, key).await.unwrap_err();
+        assert_eq!(again.code, first.code);
+        assert_eq!(entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap().status, SysEventStatus::Failed);
     }
 
     #[tokio::test]
