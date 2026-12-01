@@ -70,8 +70,10 @@ pub enum ArtifactPermissionAssignmentError {
 /// Host-neutral publisher used by the RBAC owner while its transaction is live.
 ///
 /// Implementations must persist the typed event through the configured durable
-/// transport using the supplied owner transaction. Returning an error causes
-/// RBAC to roll back both the mutation and its idempotency receipt.
+/// transport using the supplied owner transaction. This is the Outbox tail:
+/// do not acquire any new earlier-ranked domain identity or perform an
+/// irreversible external effect. Returning an error requires rollback of the
+/// mutation, its generation and its idempotency receipt.
 #[async_trait]
 pub trait ArtifactPermissionEventPublisher: Send + Sync {
     async fn publish_assignment_changed(
@@ -129,7 +131,10 @@ impl RbacArtifactPermissionAssignmentService {
 
     /// Host control-plane adapters supply an owner transaction on which
     /// credential and actor/target role authority has already been locked.
-    /// The receipt, state and event remain owned by RBAC.
+    /// The receipt, state and event remain owned by RBAC. Call before any
+    /// Outbox-tail writes or late generation fence in the enclosing operation;
+    /// after success, acquire no new earlier-ranked identity. Roll back the
+    /// entire transaction on error.
     pub async fn assign_in_transaction(
         &self,
         transaction: &DatabaseTransaction,
@@ -184,9 +189,14 @@ impl RbacArtifactPermissionAssignmentService {
             revoke_permission(transaction, &artifact_permission, &command).await?
         };
         if changed {
-            // The owner schema advances the durable watermark on actual grant
-            // mutations (deferred to commit on PostgreSQL). Reserving it again
-            // here would double count. A failed event or commit rolls back both.
+            // Flush the actual queued owner increments before taking Outbox
+            // locks. A contended generation now fails before publication,
+            // not at commit. Never reserve a second marker for the same DML.
+            crate::invalidation_generation::flush_artifact_grant_invalidation_generation(
+                transaction,
+            )
+            .await
+            .map_err(database_error)?;
             self.event_publisher
                 .publish_assignment_changed(
                     transaction,

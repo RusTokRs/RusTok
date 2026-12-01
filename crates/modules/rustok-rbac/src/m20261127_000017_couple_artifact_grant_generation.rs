@@ -332,6 +332,61 @@ mod tests {
         );
         holder.rollback().await.unwrap();
 
+        // The owner path flushes the same deferred constraints before the
+        // publisher runs. Contention must surface as a statement failure
+        // and the enclosing transaction must discard the grant mutation.
+        let holder = tx(&db, &schema).await;
+        holder
+            .execute_unprepared("SELECT 1 FROM rbac_invalidation_state FOR UPDATE")
+            .await
+            .unwrap();
+        let writer = tx(&db, &schema).await;
+        writer
+            .execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+            .await
+            .unwrap();
+        let error = tokio::time::timeout(
+            Duration::from_secs(2),
+            crate::invalidation_generation::flush_artifact_grant_invalidation_generation(&writer),
+        )
+        .await
+        .expect("pre-publication generation fence must not wait")
+        .unwrap_err();
+        let crate::RbacInvalidationGenerationError::Database(error) = error else {
+            panic!("expected typed generation contention");
+        };
+        assert_eq!(
+            rustok_core::resilience::retry::PostgresTransactionConflict::classify(
+                DatabaseBackend::Postgres,
+                &error,
+            ),
+            Some(rustok_core::resilience::retry::PostgresTransactionConflict::LockUnavailable)
+        );
+        writer.rollback().await.unwrap();
+        holder.rollback().await.unwrap();
+
+        // A fresh successful flush observes exactly one increment inside
+        // the transaction, before event persistence. Rollback restores it.
+        let writer = tx(&db, &schema).await;
+        assert_eq!(
+            writer
+                .execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+                .await
+                .unwrap()
+                .rows_affected(),
+            1
+        );
+        crate::invalidation_generation::flush_artifact_grant_invalidation_generation(&writer)
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::read_permission_invalidation_generation(&writer)
+                .await
+                .unwrap(),
+            2
+        );
+        writer.rollback().await.unwrap();
+
         let holder = tx(&db, &schema).await;
         holder
             .execute_unprepared("LOCK TABLE rbac_invalidation_state IN SHARE MODE")

@@ -269,3 +269,17 @@ existing checked replacement and trigger-owned generation path.
 Metadata changes remain independently writable. This is state idempotency,
 not a mutation receipt or protection against a replay after an intervening
 different edit. Regression sources authored; execution pending.
+
+## Artifact grant generation before Outbox (2026-12-01)
+
+The canonical artifact assignment owner flushes only its two named deferred
+PostgreSQL generation constraints after actual grant DML and before invoking
+the transactional publisher. The constraints are restored to deferred timing;
+raw DML keeps its existing default. SQLite has already advanced on row DML.
+No extra reservation, generation receipt field or schema change is introduced.
+The publisher is a terminal transactional port, not a new domain lock boundary.
+Generation contention now fails before publication, and rollback discards the
+grant, receipt and any queued generation increment. Uncertain commits are not
+retried; callers must retain their existing idempotency key. This is not a
+proof of complete cross-owner lock order, nor does it introduce automatic
+artifact assignment retries. PostgreSQL regression source authored, unrun.

@@ -113,14 +113,15 @@ for (const marker of [
   "validate_permission_key(&command.permission_key)?",
   "scope_key(command.scope, command.tenant_id)",
   "WHERE scope_key = {scope_key} AND installation_id = {installation_id} AND permission_key = {permission_key}",
-  "resolve_artifact_permission_identity(&transaction, &command).await?",
-  "insert_operation(&transaction, &artifact_permission, &command)",
-  "grant_permission(&transaction, &artifact_permission, &command)",
+  "resolve_artifact_permission_identity(transaction, &command).await?",
+  "insert_operation(transaction, &artifact_permission, &command)",
+  "grant_permission(transaction, &artifact_permission, &command)",
   "assignment_event(operation_id, &artifact_permission, &command)",
   "artifact_permission_id: artifact_permission.id",
   "permission_scope_key",
   "let changed = if command.granted",
   "if changed",
+  "flush_artifact_grant_invalidation_generation(",
   ".publish_assignment_changed(",
   "transaction.rollback().await.map_err(database_error)?",
   "transaction.commit().await.map_err(database_error)?",
@@ -132,12 +133,16 @@ for (const forbidden of [
   "pub artifact_permission_id: Uuid",
 ]) forbidMarker(content.owner, forbidden, `${paths.owner}: obsolete or hidden-identity path returned: ${forbidden}`);
 
+const wrapper = between(content.owner, "pub async fn assign(", "pub async fn assign_in_transaction(");
+const delegated = wrapper.indexOf("self.assign_in_transaction(&transaction, command).await");
+const commitIndex = wrapper.indexOf("transaction.commit().await.map_err(database_error)?");
+const rollbackIndex = wrapper.indexOf("transaction.rollback().await.map_err(database_error)?");
 const changedIndex = content.owner.indexOf("if changed");
+const flushIndex = content.owner.indexOf("flush_artifact_grant_invalidation_generation(", changedIndex);
 const publishIndex = content.owner.indexOf(".publish_assignment_changed(", changedIndex);
-const rollbackIndex = content.owner.indexOf("transaction.rollback().await.map_err(database_error)?", publishIndex);
-const commitIndex = content.owner.indexOf("transaction.commit().await.map_err(database_error)?", publishIndex);
-if (!(changedIndex >= 0 && publishIndex > changedIndex && rollbackIndex > publishIndex && commitIndex > rollbackIndex)) {
-  failures.push(`${paths.owner}: expected state change -> publisher port -> failure rollback -> commit order`);
+if (!(delegated >= 0 && commitIndex > delegated && rollbackIndex > delegated &&
+      changedIndex >= 0 && flushIndex > changedIndex && publishIndex > flushIndex)) {
+  failures.push(`${paths.owner}: expected state change -> generation flush -> publisher port, with owner commit or rollback in the transaction wrapper`);
 }
 const existingIndex = content.owner.indexOf("if let Some(existing) = find_operation");
 if (!(existingIndex >= 0 && existingIndex < publishIndex)) {

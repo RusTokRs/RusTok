@@ -599,12 +599,16 @@ SQLite uses immediate row triggers under its single writer; both artifact and
 static triggers abort the domain statement if the watermark UPDATE affects
 anything other than one row. Source regressions model suppressed updates and
 PostgreSQL watermark table contention; execution is pending.
-The owner assignment no longer performs a second explicit reservation; event,
-receipt, state and watermark roll back together on transaction failure. The
+The owner assignment does not perform a second explicit reservation. It flushes
+only the two artifact generation constraints before the publisher enters the
+Outbox tail, restoring deferred timing afterward. A conflicting generation
+fence fails before publication; event, receipt, state and watermark roll back
+together on transaction failure. Raw SQL still defers increments by default.
+The
 migration invalidates pre-cutover continuity receipts by advancing once and
 requires a valid existing watermark. Drain old writers and deploy the matching
-owner together. Direct static relation writes still do not advance the global
-watermark; exact static reads/revisions remain separate. Arbitrary bulk SQL and
+owner together. Static relation writes now have their own generation coupling
+(000207); exact static reads/revisions remain separate. Arbitrary bulk SQL and
 whole-transaction retry policy remain open. Regression sources are unrun.
 
 ## Process-local request snapshot revocation

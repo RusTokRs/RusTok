@@ -97,6 +97,31 @@ pub async fn flush_static_relation_invalidation_generation(
     read_permission_invalidation_generation(db).await
 }
 
+/// Flush actual artifact-grant generation effects before entering the
+/// Outbox tail. Only these two owner constraints are made immediate; restore
+/// their default deferred timing for subsequent statements. SQLite has
+/// already applied the row triggers. This does not reserve an extra marker.
+/// The caller holds all required earlier identity fences and must roll back
+/// the whole transaction on failure.
+pub(crate) async fn flush_artifact_grant_invalidation_generation(
+    db: &DatabaseTransaction,
+) -> Result<(), RbacInvalidationGenerationError> {
+    match db.get_database_backend() {
+        DbBackend::Postgres => {
+            const TRIGGERS: &str =
+                "rbac_artifact_grant_generation_change, rbac_artifact_grant_generation_update";
+            for timing in ["IMMEDIATE", "DEFERRED"] {
+                db.execute_unprepared(&format!("SET CONSTRAINTS {TRIGGERS} {timing}"))
+                    .await
+                    .map_err(RbacInvalidationGenerationError::Database)?;
+            }
+            Ok(())
+        }
+        DbBackend::Sqlite => Ok(()),
+        _ => Err(RbacInvalidationGenerationError::UnsupportedBackend),
+    }
+}
+
 /// Lock the committed recovery watermark without advancing it. This is a
 /// late, transaction-tail observation fence, not a role or grant authorization.
 /// The caller must complete all earlier-ranked locks and perform no further
