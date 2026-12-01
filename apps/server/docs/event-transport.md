@@ -163,6 +163,11 @@ Tokio's broadcast ring to overwrite an event that the publisher was told it
 accepted. When enabled, the configured queue depth is capped at the ring
 capacity. Permits are released after persistence, for explicitly reported
 lagged messages, and when queued messages are discarded during task teardown.
+Core serializes owner-checked slot release with primary/fallback ownership
+changes; a stale consumer cannot decrement depth after the successor claims
+ownership. Batched lag release uses one saturating atomic update. This is
+release-authority fencing, not a replay or per-envelope handoff protocol.
+Source regressions unrun.
 A defensive lag observation records monotonic runtime shutdown failure evidence
 before releasing permits. Successfully persisting the remaining tail does not
 erase the lost prefix. Unexpected supervisor unwinds outside the per-envelope

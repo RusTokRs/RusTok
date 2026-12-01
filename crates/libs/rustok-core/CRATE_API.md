@@ -162,6 +162,11 @@ This avoids a handler-to-bus ownership cycle. The generic `EventBus.publish_enve
 API remains best-effort; only the Outbox relay's root path uses the acknowledged registry method.
 Admitted broadcast envelopes hold one RAII backpressure slot shared with concurrent handlers;
 pre-poll cancellation and unwind release it, without releasing a preempting primary owner's slot.
+Ownership claim, preemption, drop and owner-checked depth decrement share a short synchronous
+fence; claim identity uses a distinct Arc token rather than a packed wrapping counter.
+A batch release is one saturating atomic depth update, while concurrent publishers retain
+atomic admission. This fences stale release operations, not historical per-envelope ownership
+transfer across subscriptions; the broadcast API remains best-effort.
 The dispatcher retains child panic evidence and rethrows the original unwind after draining peers
 and direct deliveries. Exhausted root-handler retries are counted once at the common retry boundary;
 ordinary broadcast handler errors remain best-effort, not durable acknowledgement failures.
