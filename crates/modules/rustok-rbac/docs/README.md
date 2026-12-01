@@ -902,3 +902,20 @@ Migration `m20261201_000241_verify_static_relation_revision_successors` replaces
 ### Exact role identity revision successor
 
 Migration `m20261201_000242_verify_role_identity_revision_successor` binds each actual change of role tenant, slug or system flag to exactly OLD.grant_revision + 1. Identity mutation must not supply a separate revision change; presentation updates and exact identity replays do not advance it. PostgreSQL retains the same-row BEFORE guard, validates the final row and revision in an AFTER trigger, and rejects incomplete RLS visibility. SQLite reuses the 000241 revision-step command view for the checked nested write. Overflow, suppression of the nested update, or detected rewritten revision rolls back the identity change and associated generation effect. Direct monotonic revision-only maintenance remains separate. No extra durable counter, no new lock rank; quiesce role writers at cutover. This is not a DDL/restore boundary or proof of arbitrary custom-trigger ordering. SQLite and opt-in PostgreSQL regression sources are unrun.
+
+
+## Direct SQL parent identity and role lifecycle
+
+The database protects the same role lifecycle invariants as the GraphQL owner.
+A role cannot be deleted while any user membership remains; the canonical
+`super_admin` row cannot be deleted or re-keyed; system-role tenant/slug and
+`is_system` identity are immutable. Unassigned non-break-glass roles remain
+deletable, including seeded defaults. Role updates cannot replace another row
+through SQLite `UPDATE OR REPLACE`.
+
+SQLite `INSERT OR REPLACE` and PostgreSQL conflict-upsert attempts cannot
+replace an existing role or permission natural key with a different UUID.
+The insert becomes a no-op, allowing bootstrap's existing winner-readback
+contract to reuse the canonical row. Explicit deletion followed by a separate
+new insert remains a distinct operation; permission deletion continues to
+cascade grant removal through the existing revision and generation triggers.

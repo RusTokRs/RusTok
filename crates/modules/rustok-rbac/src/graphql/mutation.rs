@@ -584,6 +584,22 @@ impl RbacMutation {
                     Err(error) => return Err(error.into()),
                 };
                 if inserted.rows_affected() != 1 {
+                    // The database's natural-identity guard may deliberately
+                    // suppress a concurrent replacement attempt. Re-read the
+                    // key in this transaction and report the same conflict as
+                    // the preflight/unique-index paths; never claim creation.
+                    let existing = tx
+                        .query_one_raw(prepare_statement(
+                            backend,
+                            check_sql,
+                            vec![tenant.id.into(), slug.clone().into()],
+                        ))
+                        .await?;
+                    if existing.is_some() {
+                        return Err(<FieldError as GraphQLError>::bad_user_input(&format!(
+                            "A role with slug '{slug}' already exists in this tenant"
+                        )).into());
+                    }
                     return Err(internal_db_error("rbac role insert", "role was not inserted").into());
                 }
 
