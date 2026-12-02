@@ -160,10 +160,11 @@ impl RolePlan {
     fn integration_event(
         &self,
         durable_generation: u64,
-    ) -> Result<rustok_events::RbacRoleMutationEvent, AuthAdminMutationError> {
+    ) -> Result<Option<rustok_events::RbacRoleMutationEvent>, AuthAdminMutationError> {
         match self {
             RolePlan::Builtin(plan) => plan
                 .integration_event(durable_generation)
+                .map(Some)
                 .map_err(map_role_mutation_policy_error),
             RolePlan::Custom(plan) => plan
                 .integration_event(durable_generation)
@@ -1585,23 +1586,29 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                         "RBAC role mutation did not reserve a durable generation".to_string(),
                     )
                 })?;
-                let event = plan.integration_event(generation)?;
-                if let Err(error) = event_bus
-                    .publish_contract_in_tx(&tx, plan.tenant_id(), Some(plan.actor_id()), event)
-                    .await
-                {
-                    let rollback_error = tx.rollback().await.err();
-                    tracing::error!(
-                        %error,
-                        ?rollback_error,
-                        tenant_id = %context.tenant_id,
-                        actor_id = %context.actor_id,
-                        user_id = %user.id,
-                        "Durable RBAC role mutation event publication failed; user update rolled back"
-                    );
-                    return Err(AuthAdminMutationError::Internal(
-                        "durable RBAC role mutation event is unavailable".to_string(),
-                    ));
+                if let Some(event) = plan.integration_event(generation)? {
+                    if let Err(error) = event_bus
+                        .publish_contract_in_tx(
+                            &tx,
+                            plan.tenant_id(),
+                            Some(plan.actor_id()),
+                            event,
+                        )
+                        .await
+                    {
+                        let rollback_error = tx.rollback().await.err();
+                        tracing::error!(
+                            %error,
+                            ?rollback_error,
+                            tenant_id = %context.tenant_id,
+                            actor_id = %context.actor_id,
+                            user_id = %user.id,
+                            "Durable RBAC role mutation event publication failed; user update rolled back"
+                        );
+                        return Err(AuthAdminMutationError::Internal(
+                            "durable RBAC role mutation event is unavailable".to_string(),
+                        ));
+                    }
                 }
             }
 
@@ -2253,7 +2260,9 @@ mod tests {
         use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
         use crate::services::server_runtime_context::ServerRuntimeContext;
         use rustok_api::Permission;
-        use rustok_auth::{AuthAdminMutationContext, CreateUserCommand, UserAdminMutationPort};
+        use rustok_auth::{
+            AuthAdminMutationContext, CreateUserCommand, UpdateUserCommand, UserAdminMutationPort,
+        };
         use rustok_migrations::SqliteTestMigrator;
         use rustok_outbox::entity as sys_events;
         use rustok_test_utils::db::setup_test_db_with_migrations;
@@ -2277,6 +2286,19 @@ mod tests {
             tenant_id: Set(tenant.id),
             name: Set("Content editor".to_string()),
             slug: Set("content_editor".to_string()),
+            description: Set(None),
+            is_system: Set(false),
+            created_at: Set(chrono::Utc::now().into()),
+            updated_at: Set(chrono::Utc::now().into()),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let second_role = roles::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            tenant_id: Set(tenant.id),
+            name: Set("Content moderator".to_string()),
+            slug: Set("content_moderator".to_string()),
             description: Set(None),
             is_system: Set(false),
             created_at: Set(chrono::Utc::now().into()),
@@ -2395,6 +2417,42 @@ mod tests {
             1
         );
         tx.rollback().await.unwrap();
+
+        let updated = with_rbac_request_scope(Some(scope()), async {
+            provider
+                .update_user(
+                    &context,
+                    UpdateUserCommand {
+                        id: created.id,
+                        email: None,
+                        password: None,
+                        name: None,
+                        role: Some(second_role.slug.clone()),
+                        status: None,
+                        custom_fields: None,
+                    },
+                )
+                .await
+        })
+        .await
+        .expect("custom role replacement must not use the built-in role event contract");
+        assert_eq!(updated.role, second_role.slug);
+        let updated_memberships = user_roles::Entity::find()
+            .filter(user_roles::Column::UserId.eq(created.id))
+            .all(&db)
+            .await
+            .unwrap();
+        assert_eq!(updated_memberships.len(), 1);
+        assert_eq!(updated_memberships[0].role_id, second_role.id);
+        assert_eq!(
+            sys_events::Entity::find()
+                .filter(sys_events::Column::TenantId.eq(tenant.id))
+                .count(&db)
+                .await
+                .unwrap(),
+            2,
+            "custom role replacement must publish UserUpdated without a built-in-only RBAC event"
+        );
 
         users::ActiveModel {
             id: Set(actor.id),

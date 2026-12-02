@@ -665,28 +665,18 @@ impl RbacCustomRoleAssignmentPlan {
         self.change
     }
 
+    /// The sealed v1 event family is intentionally limited to canonical built-in
+    /// role slugs. Custom-role changes use the host's transactional UserUpdated
+    /// event and durable generation instead of manufacturing an invalid built-in
+    /// role event.
     pub fn integration_event(
         &self,
         durable_generation: u64,
-    ) -> Result<RbacRoleMutationEvent, RbacRoleMutationPolicyError> {
+    ) -> Result<Option<RbacRoleMutationEvent>, RbacRoleMutationPolicyError> {
         if durable_generation == 0 {
             return Err(RbacRoleMutationPolicyError::InvalidDurableGeneration);
         }
-        Ok(match self.change {
-            RbacRoleMutationChange::RoleReplaced => RbacRoleMutationEvent::user_role_replaced(
-                self.target_user_id,
-                self.previous_role_slug.clone().unwrap_or_default(),
-                self.role_slug.clone(),
-                durable_generation,
-            ),
-            RbacRoleMutationChange::AssignmentRepaired => {
-                RbacRoleMutationEvent::user_role_assignment_repaired(
-                    self.target_user_id,
-                    self.role_slug.clone(),
-                    durable_generation,
-                )
-            }
-        })
+        Ok(None)
     }
 }
 
@@ -2147,6 +2137,7 @@ mod tests {
         .unwrap()
         .expect("custom role assignment should plan");
         assert_eq!(plan.role_slug(), "content_editor");
+        assert_eq!(plan.integration_event(1).unwrap(), None);
         assert!(
             replace_persisted_user_role_by_slug_on(&tx, tenant, target, "content_editor")
                 .await

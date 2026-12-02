@@ -70,15 +70,25 @@ one transaction:
 4. replace or repair the role relation through
    `RbacService::replace_user_role_in_transaction`;
 5. reserve the durable RBAC invalidation generation;
-6. build the typed event from the owner plan using that exact generation;
-7. insert the registered typed event into the canonical outbox through
+6. build the typed event from the owner plan when the plan is for a canonical
+   built-in role;
+7. insert that built-in event into the canonical outbox through
    `TransactionalEventBus::publish_contract_in_tx`;
-8. commit;
-9. invalidate the local snapshot and attempt fast local/Redis fan-out.
+8. publish the generic transactional `UserUpdated` event for every role change;
+9. commit;
+10. invalidate the local snapshot and attempt fast local/Redis fan-out.
 
-Typed event insertion failure explicitly rolls back the user row, relation
-mutation and generation reservation. Post-commit fan-out remains best-effort;
-the committed database generation remains the recovery authority.
+Custom-role changes deliberately do not manufacture a built-in RBAC event:
+their committed generation and `UserUpdated` event are the durable mutation
+signals until a separate custom-role event contract is accepted. Failure to
+insert a built-in event or the generic user event rolls back the user row,
+relation mutation and generation reservation. Post-commit fan-out remains
+best-effort; the committed database generation remains the recovery authority.
+
+The GraphQL role-writer port must explicitly implement local invalidation and
+committed-generation handling. Its defaults fail closed rather than silently
+acknowledging missing cache wiring; a host with no cache must opt into that
+behavior explicitly.
 
 ## Typed events
 
@@ -98,9 +108,12 @@ committed durable generation. Both events accept only the four canonical built-i
 role slugs and reject nil users or generation zero.
 
 Durable publication uses the registered sealed `rustok-events` contracts.
-The unused parallel source event payload, its constructors, exports, and tests
-were deleted during the ownership cutover. There is one canonical event family
-per mutation capability.
+The v1 family is intentionally built-in-only. Tenant-defined custom-role
+assignments are represented by the generic transactional `UserUpdated` event
+plus the committed durable generation; they must not be encoded as built-in
+replacement or repair events. The unused parallel source event payload, its
+constructors, exports, and tests were deleted during the ownership cutover.
+There is one canonical event family per mutation capability.
 
 `require_request_role_grant` owns the privilege-delegation ceiling: privileged
 roles must fit within the token's effective permissions, while Customer remains

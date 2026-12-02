@@ -99,10 +99,13 @@ separate gates.
 Built-in and slug-based replacement verify that the persisted tenant membership
 set contains exactly the requested role before reporting success. A suppressed
 insert or delete cannot be acknowledged as a successful replacement or reach
-the host's role event and invalidation generation publication. The existing
-transaction owner must roll back on error; no additional identity locks or
-generation writes are introduced. SQLite regression sources exercise ignored
-inserts and deletes with rollback for both writers. Execution is pending.
+the corresponding host event and invalidation generation publication. Built-in
+changes use the sealed v1 RBAC role event; custom-role changes use the generic
+transactional UserUpdated event plus the durable generation and are never
+coerced into the built-in-only event family. The existing transaction owner
+must roll back on error; no additional identity locks or generation writes are
+introduced. SQLite regression sources exercise ignored inserts and deletes with
+rollback for both writers. Execution is pending.
 
 Initial built-in assignment also verifies the requested membership exists
 (conflict-do-nothing remains idempotent). Bootstrap reconciliation verifies
