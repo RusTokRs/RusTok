@@ -251,3 +251,38 @@ fn zoned_datetime_literals_fail_catalog_admission_when_they_are_ambiguous_or_inv
         assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidDateTime { .. })), "{source}");
     }
 }
+
+#[test]
+fn datetime_integral_decimal_literals_match_runtime_milliseconds() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    const SOURCE: &str = r#"
+epoch = { DATETIME(0.0, timeZone: "Asia/Tokyo", timeStyle: "medium") }
+before = { DATETIME(-1000.000, timeZone: "UTC", timeStyle: "medium") }
+runtime = { DATETIME($instant, timeZone: "UTC", timeStyle: "medium") }
+"#;
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let prepared = messages.prepare().unwrap();
+    let formatter = UiDateTimeFormatter::new("en", None, Some(UiTimeStyle::Medium)).unwrap();
+    assert_eq!(
+        prepared.try_format(Some("en"), "epoch", None).unwrap(),
+        formatter.format_unix_millis_in_time_zone(0, "Asia/Tokyo").unwrap(),
+    );
+    let args = fluent_args!(instant = -1000.0);
+    assert_eq!(
+        prepared.try_format(Some("en"), "before", None).unwrap(),
+        prepared.try_format(Some("en"), "runtime", Some(&args)).unwrap(),
+    );
+
+    // A fractional millisecond must not become integral merely because the
+    // source literal rounded to an f64 integer during Fluent parsing.
+    let source = "value = { DATETIME(1.0000000000000001) }\n";
+    assert!(matches!(
+        build_fluent_bundle("en", source),
+        Err(BundleBuildError::InvalidDateTime { .. })
+    ));
+    assert!(matches!(
+        extract_locale_entry_schemas("en", source),
+        Err(BundleBuildError::InvalidDateTime { .. })
+    ));
+}

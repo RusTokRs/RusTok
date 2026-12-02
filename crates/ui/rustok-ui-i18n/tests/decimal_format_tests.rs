@@ -258,3 +258,32 @@ overflow = { NUMBER($n, minimumSignificantDigits: 21) }
     let valid = fluent_args!(n = 2);
     assert_eq!(eager.try_format(Some("en"), "value", Some(&valid)).unwrap(), "2");
 }
+
+#[test]
+fn ftl_numeric_literals_must_preserve_their_decimal_value() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    for source in [
+        "value = { 9007199254740993 }\n",
+        "value = { NUMBER(1.0000000000000001) }\n",
+        "value = { NUMBER($n, maximumFractionDigits: 2.0000000000000001) }\n",
+        "value = { NUMBER(0.1234567890123456789, style: \"percent\") }\n",
+        "value = { $n ->\n    [9007199254740993] wrong\n   *[other] other\n}\n",
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ), "{source}");
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ), "{source}");
+    }
+
+    const SOURCE: &str = "scaled = { 1.00 }\nlarge = { 9007199254740992 }\nordinary = { 0.1 }\n";
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let prepared = messages.prepare().unwrap();
+    assert_eq!(prepared.try_format(Some("en"), "scaled", None).unwrap(), "1.00");
+    assert_eq!(prepared.try_format(Some("en"), "large", None).unwrap(), "9,007,199,254,740,992");
+    assert_eq!(prepared.try_format(Some("en"), "ordinary", None).unwrap(), "0.1");
+}

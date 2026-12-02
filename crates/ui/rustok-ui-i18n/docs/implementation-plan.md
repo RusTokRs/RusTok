@@ -240,7 +240,10 @@ including grouping and supported Unicode numbering-system preferences. Its bound
 preserve scale without a binary-float round trip; callers pass display text separately from numeric
 plural selectors. Fluent numeric interpolation and the supported subset of `NUMBER` now use cached ICU4X
 decimal formatters in the source catalog locale. Numeric arguments, literals and NUMBER options are
-bounded before unchecked upstream plural operand conversion. Explicit fraction and significant
+bounded before unchecked upstream plural operand conversion. Catalog admission also rejects
+numeric literals whose decimal value changes through Fluent's f64 conversion, including numeric
+selector keys and named function arguments. Integral DATETIME literals share the runtime
+millisecond conversion (including trailing fractional zeroes). Explicit fraction and significant
 digit rounding uses ICU4X half-expand semantics, normalizes the numeric selector and scale, and
 reports unrepresentable results through scoped callback failure handling. Mixed fraction/significant
 options are rejected; this is not the full ECMA-402 option model. Exact percentage and currency

@@ -176,7 +176,9 @@ and are **not** implemented by the current runtime:
   Explicit rounding uses half-expand and updates the selector value and visible
   fraction scale before plural selection. Fraction and significant digit options
   cannot be mixed in the same call. Rounded values must remain representable by
-  Fluent's bounded f64/u64 plural contract; strict lookup reports callback failures
+  Fluent's bounded f64/u64 plural contract. Numeric FTL literals (including selector keys and
+  function arguments) must preserve their decimal value through Fluent's f64 conversion;
+  trailing fractional zeroes remain valid. Strict lookup reports callback failures
   instead of accepting partial output or a default branch. Direct caller-supplied
   FluentNumber options must not contain unprocessed rounding options. Unsupported
   options are rejected. Use `UiDecimalFormatter` for exact
@@ -198,7 +200,8 @@ and are **not** implemented by the current runtime:
   options, significant-digit percent rounding and full ECMA-402 parity remain pending.
 - **Date/time formatting is a bounded ICU4X subset.** `UiDateTimeFormatter` and
   Fluent `DATETIME` support ISO dates, ISO wall times (optionally UTC Z), and UTC Unix
-  milliseconds, with date styles short/medium/long/full and time styles short/medium.
+  milliseconds (integral numeric literals such as `0.0` are also accepted), with date styles
+  short/medium/long/full and time styles short/medium.
   No options means medium date. Without a zone the existing ISO wall-time/UTC
   behavior is unchanged. An explicit IANA `timeZone` or Rust
   `format_in_time_zone` / `format_unix_millis_in_time_zone` uses bundled chrono-tz

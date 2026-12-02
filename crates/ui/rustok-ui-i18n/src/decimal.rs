@@ -355,7 +355,31 @@ pub(crate) fn format_fluent_value(value: &FluentValue<'_>, memoizer: &IntlLangMe
 }
 
 pub(crate) fn valid_number_literal(raw: &str) -> bool {
-    raw.parse::<FluentNumber>().is_ok_and(|number| is_safe_fluent_number(&number))
+    if raw.len() > MAX_DECIMAL_INPUT_LEN || !is_exact_decimal(raw) {
+        return false;
+    }
+    let Ok(number) = raw.parse::<FluentNumber>() else {
+        return false;
+    };
+    if !is_safe_fluent_number(&number) {
+        return false;
+    }
+
+    // Fluent parses literals through f64 before plural matching or formatting.
+    // Reject changes in their decimal value, while retaining authored scale
+    // (e.g. 1.00) in Fluent's minimum_fraction_digits option.
+    fn decimal_parts(value: &str) -> (bool, &str, &str) {
+        let negative = value.starts_with('-');
+        let unsigned = value.strip_prefix('-').unwrap_or(value);
+        let (integer, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+        (
+            negative,
+            integer.trim_start_matches('0'),
+            fraction.trim_end_matches('0'),
+        )
+    }
+
+    decimal_parts(raw) == decimal_parts(&number.value.to_string())
 }
 
 pub(crate) fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
