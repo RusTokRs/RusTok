@@ -244,3 +244,9 @@ The limit remains 100 per resolution; failure does not affect later lookups.
 Raw Fluent runtime cycle tracking uses the identity of an active pattern, not its
 contents. UI catalog admission remains deliberately stricter: every static
 message/term reference cycle is rejected, whether or not a branch is selected.
+
+FTL resource admission and standalone schema extraction both use the patched
+`fluent-syntax` parser with a 64-frame combined expression nesting bound.
+Excessive nesting is reported via `BundleBuildError::FluentParse` with a
+`NestingLimitExceeded` diagnostic; ordinary sibling expressions do not count
+against this depth bound. The runtime placeable budget is independent.

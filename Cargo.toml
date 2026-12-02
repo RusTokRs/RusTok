@@ -118,12 +118,14 @@ exclude = [
     "crates/integration/rustok-content-revisions",
     "crates/utils/serde-columnar-vendored",
     "crates/utils/fluent-bundle-vendored",
+    "crates/utils/fluent-syntax-vendored",
 ]
 
 [patch.crates-io]
 utoipa-swagger-ui-vendored = { path = "crates/utils/utoipa-swagger-ui-vendored" }
 serde_columnar = { path = "crates/utils/serde-columnar-vendored" }
 fluent-bundle = { path = "crates/utils/fluent-bundle-vendored" }
+fluent-syntax = { path = "crates/utils/fluent-syntax-vendored" }
 
 # Shared lint policy for the Fly crates.
 #

@@ -1,0 +1,31 @@
+[package]
+name = "fluent-syntax"
+version = "0.12.0"
+edition = "2021"
+rust-version = "1.64.0"
+description = "A low-level parser, AST, and serializer API for Project Fluent"
+homepage = "https://www.projectfluent.org"
+repository = "https://github.com/projectfluent/fluent-rs"
+license = "Apache-2.0 OR MIT"
+readme = "README.md"
+
+[dependencies]
+memchr = "2.0"
+serde = { version = "1.0", optional = true, features = ["derive"] }
+serde_json = { version = "1.0", optional = true }
+thiserror = "2.0"
+
+[features]
+default = []
+serde = ["dep:serde"]
+json = ["serde", "dep:serde_json"]
+all-benchmarks = []
+
+[[bin]]
+name = "parser"
+path = "src/bin/parser.rs"
+
+[[bin]]
+name = "update_fixtures"
+path = "src/bin/update_fixtures.rs"
+required-features = ["json"]

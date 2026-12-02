@@ -459,3 +459,14 @@ on every root validation or at export; it moves validated message variable sets
 out of the memo after the full graph pass. Regression sources cover raw cycle
 identity, true cycles, shared dependencies and isolated term parameters.
 Runtime verification remains open.
+
+### FTL parser nesting bound
+
+The pinned fluent-syntax 0.12.0 source is patched workspace-wide to limit
+combined active placeable and call-argument recursion to 64 frames before
+recursive descent. Both parser modes share the bound, including attributes;
+error recovery restores the counter. No dependency version changes. Regression
+sources cover exact boundaries, large malformed input, recovered entries,
+nested calls and select variants, flat siblings and literal/comment contents.
+Cargo.lock source metadata is updated to the existing-version path patch.
+Runtime, lockfile and build verification remain open.

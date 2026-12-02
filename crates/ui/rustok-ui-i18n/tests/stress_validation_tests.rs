@@ -192,3 +192,100 @@ after = { root } { root.label }
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(output.replace(['\u{2068}', '\u{2069}'], ""), "External L External R External Local Inner");
 }
+
+#[test]
+fn parser_nesting_limit_applies_before_ast_construction_and_recovers() {
+    use fluent_syntax::parser::{self, ErrorKind};
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    fn nested(depth: usize) -> String {
+        format!("{}\"x\"{}", "{ ".repeat(depth), " }".repeat(depth))
+    }
+
+    let at_limit = format!("value = {}\n", nested(64));
+    assert!(parser::parse(at_limit.as_str()).is_ok());
+    assert!(parser::parse_runtime(at_limit.as_str()).is_ok());
+    assert!(build_fluent_bundle("en", &at_limit).is_ok());
+    assert!(extract_locale_entry_schemas("en", &at_limit).is_ok());
+
+    for depth in [65, 10_000] {
+        let source = format!("value = {}\nsafe = Safe\n", nested(depth));
+        for (resource, errors) in [
+            parser::parse(source.as_str()).unwrap_err(),
+            parser::parse_runtime(source.as_str()).unwrap_err(),
+        ] {
+            assert!(errors.iter().any(|error| matches!(
+                &error.kind,
+                ErrorKind::NestingLimitExceeded { max_depth: 64 }
+            )));
+            assert!(resource.body.iter().any(|entry| matches!(
+                entry,
+                fluent_syntax::ast::Entry::Message(message) if message.id.name == "safe"
+            )));
+        }
+        assert!(matches!(
+            build_fluent_bundle("en", &source),
+            Err(BundleBuildError::FluentParse { errors, .. })
+                if errors.iter().any(|error| error.contains("NestingLimitExceeded"))
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en", &source),
+            Err(BundleBuildError::FluentParse { errors, .. })
+                if errors.iter().any(|error| error.contains("NestingLimitExceeded"))
+        ));
+        let report = build_fluent_catalog_report(&[("fr", &source), ("en", "value = Safe\n")]);
+        assert!(report.catalog().contains_key("en"));
+        assert!(!report.catalog().contains_key("fr"));
+    }
+}
+
+#[test]
+fn parser_bounds_function_calls_and_attributes_without_counting_flat_siblings() {
+    use fluent_syntax::parser::{self, ErrorKind};
+
+    let nested_calls = |count: usize| {
+        format!("{{ {}1{} }}", "NUMBER(".repeat(count), ")".repeat(count))
+    };
+    let at_limit = format!("value = {}\n", nested_calls(63));
+    assert!(parser::parse(at_limit.as_str()).is_ok());
+    assert!(parser::parse_runtime(at_limit.as_str()).is_ok());
+
+    let over = format!(
+        "value = Label\n    .detail = {}\nsafe = Safe\n",
+        nested_calls(64)
+    );
+    for (_, errors) in [
+        parser::parse(over.as_str()).unwrap_err(),
+        parser::parse_runtime(over.as_str()).unwrap_err(),
+    ] {
+        assert!(errors.iter().any(|error| matches!(
+            &error.kind,
+            ErrorKind::NestingLimitExceeded { max_depth: 64 }
+        )));
+    }
+
+    let flat = format!(
+        "# {}\nvalue = {{ \"{}\" }} {}\n",
+        "{(".repeat(200),
+        "{()}".repeat(200),
+        "{ NUMBER(1) }".repeat(200),
+    );
+    assert!(parser::parse(flat.as_str()).is_ok());
+    assert!(parser::parse_runtime(flat.as_str()).is_ok());
+
+    // A select's variant body keeps its enclosing placeable frame active.
+    let mut select = "End".to_string();
+    for _ in 0..65 {
+        select = format!("{{ 1 ->\n    *[other] {select}\n}}");
+    }
+    let source = format!("value = {select}\n");
+    for (_, errors) in [
+        parser::parse(source.as_str()).unwrap_err(),
+        parser::parse_runtime(source.as_str()).unwrap_err(),
+    ] {
+        assert!(errors.iter().any(|error| matches!(
+            &error.kind,
+            ErrorKind::NestingLimitExceeded { max_depth: 64 }
+        )));
+    }
+}

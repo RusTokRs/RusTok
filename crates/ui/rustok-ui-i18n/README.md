@@ -291,3 +291,10 @@ set into the exported message schema. The patched raw Fluent resolver detects
 cycles by active AST node identity rather than structural equality; strict UI
 catalog admission still rejects all static reference cycles, including unselected
 branches.
+
+The workspace-patched `fluent-syntax` parser limits combined recursive
+placeable and function/term argument-list nesting to 64 active frames in both
+full and runtime parsing. Excessive nesting fails admission as `FluentParse`
+with a `NestingLimitExceeded` parser diagnostic before a deeply recursive AST
+can be constructed. Flat sibling expressions, comments and quoted literals
+are unaffected; the separate runtime resolver limit remains 100 placeables.
