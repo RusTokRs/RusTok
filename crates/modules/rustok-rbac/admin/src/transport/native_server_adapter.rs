@@ -248,8 +248,12 @@ async fn execute_owner_mutation(
     let authority = runtime
         .shared_get::<RbacMutationAuthorityHandle>()
         .ok_or_else(|| ServerFnError::new("RBAC mutation authority is temporarily unavailable"))?;
-    let role_writer = runtime.shared_get::<RbacGraphqlRoleWriterHandle>();
-    let module_availability = runtime.shared_get::<RbacModuleAvailabilityHandle>();
+    let role_writer = runtime
+        .shared_get::<RbacGraphqlRoleWriterHandle>()
+        .ok_or_else(|| ServerFnError::new("RBAC role writer is temporarily unavailable"))?;
+    let module_availability = runtime
+        .shared_get::<RbacModuleAvailabilityHandle>()
+        .ok_or_else(|| ServerFnError::new("RBAC module availability is temporarily unavailable"))?;
 
     let builder = Schema::build(RbacQuery::default(), RbacMutation::default(), EmptySubscription)
         .data(auth)
@@ -257,17 +261,9 @@ async fn execute_owner_mutation(
         .data(tenant)
         .data(runtime.db().clone())
         .data(authority)
+        .data(role_writer)
+        .data(module_availability)
         .data(locale);
-    let builder = if let Some(role_writer) = role_writer {
-        builder.data(role_writer)
-    } else {
-        builder
-    };
-    let builder = if let Some(module_availability) = module_availability {
-        builder.data(module_availability)
-    } else {
-        builder
-    };
 
     let response = builder
         .finish()
