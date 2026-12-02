@@ -201,8 +201,25 @@ Next.js. Leptos uses the native reader when mounted in `apps/server`. Next.js
 uses the generated GraphQL documents, which are also used by the Leptos CSR
 adapter. Search consumes the owner Outbox events and verifies publication
 against the same read-only owner endpoint. The storefront search form uses
-numbered Search pages. Browse uses Index cursors. Cache and delegated
-administration remain separate capabilities.
+numbered Search pages. Browse uses Index cursors.
+
+The standalone publication owner provides an administrative list with
+tenant-wide `List` permission. It searches live drafts and published records
+through the shared table predicate. A trusted gateway can use the separate
+`RecordAdminPort` and its `ExecuteAdmin` RPC for list, detail, create, edit
+and publication. Configure `KNOWLEDGE_BASE_ADMIN_TOKEN` on the owner only
+when such a gateway is deployed. Use an independent secret for administration,
+Index replay and service operations. The gateway must check live Auth and RBAC
+for every delegated call or retry. Pass an exact permission, actor UUID and,
+for writes, a non-nil operation UUID. The generated platform admin routes
+still require the gateway binding for this profile.
+
+Add `--with-public-cache` to this standalone storefront to cache public detail
+on the host. Each lookup first checks publication and the exact-locale revision
+through the dedicated read-only gRPC port. A miss fetches the title from the
+owner. Edits and withdrawals take effect even before the next Outbox delivery.
+If Cache is unavailable, the reader uses the owner directly. This flag adds no
+Cache runtime dependency to the standalone service.
 
 ```powershell
 cargo xtask scaffold knowledge_base --with-db --entity article --no-ui
@@ -216,13 +233,13 @@ creates drafts and writes Search refresh requests to the platform Outbox in
 the same transaction as publication, edits to published copy, and withdrawal.
 The module registers the localized Search projection through the neutral owner
 source contract. Storefront corpus admission belongs to the host.
-Add `--with-public-cache` to a mounted storefront profile to cache record
+For the embedded profile, add `--with-public-cache` to a mounted storefront to cache record
 details through the host's Cache service. Native and GraphQL use the same
 reader. It checks Channel, tenant discovery and the live owner revision before
 lookup. Missing cache infrastructure or a failed cache read falls back to the
 owner repository. Embedded callers may use `with_public_cache` to supply a
 backend explicitly.
-The admin list uses `rustok-search::TableSearch` over the current owner titles,
+The admin list uses `rustok_core::table_search::TableSearch` over the current owner titles,
 including drafts and all translations. PostgreSQL supports the platform's
 full-text syntax and literal substrings. SQLite supports literal substrings.
 Publication filters, a distinct record count and stable sorting apply before

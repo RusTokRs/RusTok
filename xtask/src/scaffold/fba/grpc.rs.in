@@ -19,6 +19,9 @@ mod proto {
 
 const LIMIT: usize = 32 * 1024;
 // @publication
+mod admin;
+#[cfg(feature = "grpc-client")]
+pub use admin::GrpcAdminRecords;
 mod replay;
 // A replay page can contain 1,000 exact copies with up to 200 Unicode characters per title.
 const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;

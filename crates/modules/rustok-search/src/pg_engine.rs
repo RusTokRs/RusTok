@@ -5,7 +5,7 @@ use sea_orm::{
 };
 
 use rustok_api::search_publication::SearchPublicationCopy;
-use rustok_core::{Error, Result};
+use rustok_core::{Error, Result, table_search::postgres_web_query};
 
 use crate::TrustedStorefrontChannel;
 use crate::engine::{
@@ -14,7 +14,6 @@ use crate::engine::{
 };
 use crate::ranking::SearchRankingProfile;
 use crate::storefront_product_channel_visibility::storefront_channel_visibility_sql;
-use crate::table_search::postgres_web_query;
 
 /// Per-request audience scope applied inside the SQL filter.
 ///
@@ -724,7 +723,7 @@ fn build_fts_cte(profile: SearchRankingProfile) -> String {
               AND sd.search_vector @@ q.ts_query
         )
     "#
-    .replace("__TEXT_QUERY__", &postgres_web_query("$3"))
+    .replace("__TEXT_QUERY__", &postgres_web_query(3))
     .replace("__SCORE_SQL__", score_sql)
 }
 

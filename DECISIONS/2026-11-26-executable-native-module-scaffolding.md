@@ -53,7 +53,8 @@ through GraphQL and an optional storefront profile. The generated Leptos
 native transport and the GraphQL contribution share the host-facing reader.
 Leptos CSR and Next.js consume the same GraphQL documents. Ranked Search
 uses the shared Search projection and audience runtime with an exact
-owner-copy check. Delegated administration and Cache remain separate bindings.
+owner-copy check. Cache is an optional storefront binding. Delegated
+administration remains a separate binding.
 
 ## Sources of truth and ownership
 
@@ -86,19 +87,43 @@ The wired persisted profile registers its source in the canonical composed
 migrator for the server and migration CLI. The generated migration date and
 sequence place the new step after the existing inventory.
 
-The administration table uses the Search-owned embedded table predicate on
-the owner's current localized titles. PostgreSQL shares the Search engine's
+The administration table uses the shared foundation table predicate on the
+owner's current localized titles in either deployment profile. PostgreSQL shares the Search engine's
 full-text query syntax and also supports literal substrings. The SQLite
 development profile supports literal substrings. For both profiles, the owner
 applies tenant and publication filters, counts distinct records and reads the
 page and translations in one snapshot. This query includes draft records and
 never uses the public discovery projection as its administrative corpus.
+The compact local-records profile omits the list. The standalone owner can run
+the list without linking the Search runtime or a host database.
 
 ## Context dimensions
 
 Embedded owner calls consume tenant identity and an explicit locale. Published
 adapters derive tenant, channel, principal and locale from the platform context
 and apply the owner permission contract. Read fallback has no write authority.
+
+The standalone administration port trusts an explicitly configured gateway
+credential over TLS. The gateway is the Auth and RBAC enforcement point. It
+revalidates the original user credential, tenant membership, module enablement
+and tenant-wide permission immediately before forwarding each operation or
+retry. It sends one exact owner permission with the user UUID and the request.
+It never forwards browser-supplied authority, role labels or wildcard grants.
+The owner authenticates the gateway separately from service and replay
+credentials and checks its tenant allowlist and the permission for the
+decoded operation. Send correlation, trace context and a bounded deadline.
+This boundary delegates one admitted operation. Revocation blocks subsequent
+admissions and retries. A mutation already admitted can still settle in the
+owner database. A call deadline limits waiting and a timeout has an uncertain
+outcome. Operations that require
+transactional revocation against host state must remain co-located until they
+have an explicit cross-owner consistency contract.
+
+Writes use a non-nil operation UUID supplied by the caller. The owner uses a
+separate receipt key namespace for delegated users and binds tenant, user,
+operation, subject and key. It verifies permission before admitting or
+replaying the receipt. One owner transaction commits the effect, receipt and
+required Outbox fact. Facts attribute the user who authorized the write.
 
 ## Events and projections
 
@@ -146,6 +171,19 @@ Detail reads the current exact locale directly from the owner. Both operations
 require an active tenant, explicit module opt-in and Channel availability.
 The host rechecks its policy after any owner result that it could return.
 An owner or keyring failure is an operation error.
+
+A standalone storefront generated with `--with-public-cache` can cache public
+detail through the host Cache runtime at the existing Distribution read boundary.
+The dedicated replay credential authorizes an exact-locale revision probe. The
+owner checks current publication without loading the title. Only that admitted
+revision permits a cache lookup. The key includes the deployment, module,
+tenant, Channel, record, locale and revision. A miss reads the exact published
+copy and only fills the key when the revision matches the probe. A newer copy
+observed during the fill is returned directly after the host policy recheck.
+A withdrawn copy, missing locale, or owner outage cannot be served from cache.
+Cache failure or absence falls back to the exact owner read. An older owner
+without the probe RPC supplies the revision through its existing exact read.
+Browse and ranked Search follow their normal owner admission paths.
 
 Browse tokens are confidential and authenticated by the deployment's Index
 continuation keyring. Scope includes tenant, owner schema, exact locale and

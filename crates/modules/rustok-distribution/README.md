@@ -91,6 +91,18 @@ reader. It checks tenant discovery and the Channel owner port, then verifies
 exact candidate revisions and current titles through the remote owner. Its
 continuation token protects the identity of inspected but inadmissible rows.
 
+The remote registration also contributes a Search source and audience
+policy. Search and Index consume the same sealed refresh fact and use the
+same read-only gRPC owner. Search keeps its ranked corpus in the host
+database and verifies exact current owner copies before serving them.
+
+The optional storefront Cache binding stores only detail titles in the host's
+bounded Cache runtime. Each request first checks tenant and Channel policy and
+asks the owner for the current published revision of the exact locale. A hit
+matches that revision and request identity. A miss fills only from a matching
+owner copy. The host rechecks tenant and Channel policy before returning data.
+An owner outage remains a public operation error even with a warm cache.
+
 ## Selected Inventory Index bridge
 
 When the actual Inventory module is selected, Distribution contributes its native

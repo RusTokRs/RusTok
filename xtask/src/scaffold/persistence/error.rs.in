@@ -10,11 +10,13 @@ pub enum RecordError {
     InvalidLocale,
     #[error("title is empty or exceeds its length bound")]
     InvalidTitle,
-    // @embedded-projections
+    // @publication
     #[error("page and page size must be within the supported range")]
     InvalidPage,
     #[error("search text exceeds the supported length or contains a null character")]
     InvalidSearch,
+    // @end-publication
+    // @embedded-projections
     #[error("the configured admin page size is invalid")]
     InvalidAdminPageSize,
     #[error("the configured public discovery policy is invalid")]

@@ -740,10 +740,12 @@ adds publish, withdrawal, published detail and exact batch admission. The
 standalone owner depends on the event and receipt storage libraries. Search,
 Index and Cache runtimes are composed on the host's side. The generated
 `scaffold_publication_checked` passed strict FBA lint, SQLite and the same
-two-database PostgreSQL 18.6 fixture. The fixture verifies that publish,
-published edit and withdrawal commit Search and Index refresh events and
-that duplicate commands do not append a second pair. The real Outbox relay
-drained six envelopes from the owner database into a recording transport.
+two-database PostgreSQL 18.6 fixture. That version emitted separate Search
+and Index refresh events. The fixture verified that publish, published edit
+and withdrawal committed both events and that duplicate commands did not
+append a second pair. The real Outbox relay drained the six envelopes from
+the owner database into a recording transport. The shared refresh contract
+described below supersedes that event pair for standalone owners.
 Batch admission rejects a draft, a stale revision, a missing locale and a
 withdrawn record, before projection refresh. Published detail is denied
 after withdrawal.
@@ -787,8 +789,82 @@ checks. The generated Next.js application passed type checking and a focused
 continuation and transport test. A two-database PostgreSQL fixture exercised
 the Leptos server-function HTTP endpoint beside GraphQL. Both returned the
 published French copy, hid the absent German copy and hid the record after
-withdrawal. Ranked Search, Cache and delegated administration remain open
-for this profile.
+withdrawal.
+
+The standalone profile now projects ranked Search from the sealed localized
+refresh fact. Search acquires its host-side write scope before reading the
+owner and requires at least the revision carried by the event. The public
+reader checks current tenant and Channel policy and only admits exact
+owner-confirmed copies. The final ranked query binds those copies across
+results, totals and facets. Next.js and Leptos use matching Search page
+parameters.
+
+The generated `scaffold_remote_search` passed a two-database PostgreSQL 18
+run with an independent gRPC owner, the real Outbox relay and acknowledged
+in-process dispatch. The shared event stayed pending during an outage and
+updated both projections after the owner started. The generated owner test
+also verified on PostgreSQL that publish, edit and withdrawal each commit one
+sealed event, duplicate writes append no events and the relay drains all
+three. GraphQL and the native Leptos HTTP handler returned exact French
+results and empty lists for the
+second page, an inactive Channel and a withdrawn record. GraphQL also rejected
+the previous title before refresh and returned the new title after delivery.
+Next.js passed type checking and a focused test for GraphQL variables and
+Search page links. Browser navigation and deployment through a separate
+broker remain unverified.
+
+The standalone storefront's `--with-public-cache` binding caches titles in
+the host's Cache runtime and asks the owner for the current published revision
+before lookup. The owner reads one exact locale through the dedicated gRPC
+replay credential. A fill checks that revision again when it reads the
+payload. Edits and withdrawals take effect before the next Outbox delivery.
+Browse and ranked Search keep their normal owner admission paths.
+
+The generated `scaffold_remote_cache` passed FBA layout and publish metadata
+checks. The generated owner scenario passed on SQLite and with separate
+PostgreSQL 18 databases, covering draft, exact locale, credential and tenant
+denial, revision changes and withdrawal. A separate two-database fixture used
+the standalone owner process and the host's in-memory Cache backend. It
+verified a GraphQL hit on a title filled by the Leptos HTTP handler, direct
+reads when the cache runtime is absent, Channel isolation and tenant opt-out.
+It also checked edited and withdrawn records before projection refresh and
+rejected a warm-cache request during an owner outage. Distribution tests
+cover cross-tenant, Channel and locale key isolation and a revision change
+between probe and fill. The fixture did not exercise Redis.
+
+### Delegated administration for the standalone owner
+
+The owner list now uses the same repository query in both deployment
+profiles. `rustok_core::table_search::TableSearch` shares the ranked engine's
+PostgreSQL text query syntax without importing the Search runtime into the
+owner. The list requires tenant-wide `List`, checks current owner rows
+including drafts, and reads the total, page and localized views from one
+snapshot. The compact profile omits this capability.
+
+Generated `scaffold_fba_list` passed native and FBA layout checks. The same
+list contract passed for the generated embedded owner on SQLite and for the
+standalone owner package on SQLite and PostgreSQL. It exercised draft and
+publication filtering, literal punctuation, PostgreSQL full-text matching,
+distinct records across translations, locale fallback, tenant isolation and
+separate Read and List permissions.
+
+The existing Product gRPC command credential attributes writes to its
+configured service UUID. Before mounting delegated administration, define
+the separate user authority contract with Auth and RBAC. The host must derive
+the tenant, effective permission and user from its authenticated request and
+revalidate the original authority through the existing
+[host request scope](../../apps/server/src/services/rbac_request_scope.rs).
+The owner must verify delegated authority for the exact operation before
+reading, writing or replaying a receipt, and attribute the receipt and Outbox
+event to the verified user. Specify revocation and in-flight write semantics
+across the host and owner databases. Service and replay credentials must
+remain isolated from the user path.
+
+Then wire both administration hosts to the same owner operations and retain
+the existing settings and enabled-module navigation contracts. Verify custom
+roles, scope ceilings, tenant isolation, permission loss, key reuse, list
+filtering, edits and lost-response recovery with the standalone process.
+The new local owner list has no delegated RPC or generated admin route.
 
 - [ ] Retain live Blog reference execution before certifying it for propagation.
   The current source-layout, admin and storefront boundaries, Next GraphQL client

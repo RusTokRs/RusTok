@@ -17,6 +17,8 @@ and other invariants that the remaining RusToK modules rely on.
 - foundation event contracts: canonical event re-exports, in-memory transport, bus stats, observability for backpressure, dispatcher retry semantics, dispatch delay hooks, and cooperative dispatcher stop/drain (`request_stop` + `join`, with abort as the emergency fallback);
 - reject invalid root envelopes at the in-memory event-bus ingress through the canonical `rustok-events` validation contract;
 - flex/custom-fields schema contracts (`field_schema`);
+- live owner-table text predicates (`table_search`). The caller supplies the
+  schema column and applies authorization, filters, count and pagination.
 - shared API surface for the foundation layer;
 - migration assessment facts shared by schema tooling and module preflight,
   with explicit unknown evidence and conservative diagnostic projection;

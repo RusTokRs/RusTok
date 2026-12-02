@@ -1794,6 +1794,14 @@ let category = self.taxonomy()?
   SQL predicate used for the page, total and facets. Detect the binding with
   `rg -n 'exact_copies|module_record,revision' crates/modules/rustok-search/src`.
   [Search execution](../../crates/modules/rustok-search/src/pg_engine.rs)
+* **Standalone detail cache:** An existing value cannot establish current
+  publication. Probe the owner for the exact tenant, record and locale before
+  cache lookup. Scope keys by the full request identity and admitted revision.
+  Fill only when the authoritative payload still carries that revision. If a
+  concurrent edit or withdrawal wins between probe and fill, return the new
+  owner outcome without writing the previous key. Detect the gates with
+  `rg -n 'published_revision|current_title' crates/modules/rustok-distribution/src/localized_record_index`.
+  [Cache binding](../../crates/modules/rustok-distribution/src/localized_record_index/cache.rs)
 
 ---
 

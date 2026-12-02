@@ -27,12 +27,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     database.execute_unprepared("SELECT 1 FROM __SLUG___record_translations WHERE 1 = 0").await?;
     rustok_outbox_storage::idempotency::verify_readable_schema(&database).await?;
     let owner = Arc::new(EmbeddedRecords::new(database, actor, tenants)?);
+    // @compact
     let adapter = RecordsGrpcService::new(owner, &secret, actor)?;
+    // @end-compact
     // @publication
+    let adapter = RecordsGrpcService::new(owner.clone(), &secret, actor)?;
     let adapter = match env::var("__ENV___INDEX_TOKEN") {
         Ok(token) => adapter.with_index_token(&token)?,
         Err(env::VarError::NotPresent) => adapter,
         Err(env::VarError::NotUnicode(_)) => return Err(invalid("Invalid __ENV___INDEX_TOKEN").into()),
+    };
+    let adapter = match env::var("__ENV___ADMIN_TOKEN") {
+        Ok(token) => adapter.with_admin_token(owner, &token)?,
+        Err(env::VarError::NotPresent) => adapter,
+        Err(env::VarError::NotUnicode(_)) => return Err(invalid("Invalid __ENV___ADMIN_TOKEN").into()),
     };
     // @end-publication
     let mut server = Server::builder();

@@ -52,10 +52,9 @@ RusToK.
   module-specific code inside the generic storefront engine.
 - Publish transport-neutral `SearchQueryPort` and `SearchSuggestionPort` provider
   boundaries.
-- Provide `TableSearch` for current owner tables. It binds a bounded text
-  predicate to an owner-selected column so the owner can apply it before count
-  and pagination. PostgreSQL uses shared full-text syntax and literal matches.
-  SQLite supports literal matches for embedded development and tests.
+- Share PostgreSQL full-text query syntax with the foundation's
+  [live owner-table filter](../../libs/rustok-core/README.md#responsibilities).
+  Owner tables keep their authorization, SQL snapshot, count and paging.
 
 Ranked PostgreSQL search reads the total, items and facets in one read-only
 repeatable-read transaction. Equal scores and timestamps are ordered by the

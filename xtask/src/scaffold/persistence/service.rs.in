@@ -4,10 +4,8 @@
 // __PUBLIC_ADAPTER__
 mod commands;
 // __RECORD_PORT_MODULE__
-// @embedded-projections
-mod list;
-// @end-embedded-projections
 // @publication
+mod list;
 mod publication;
 // @end-publication
 mod queries;

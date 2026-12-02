@@ -286,9 +286,8 @@ fn scaffold_in_workspace(
         );
     }
     anyhow::ensure!(
-        !options.with_public_cache
-            || (options.mounts_record_storefront() && options.fba_resource.is_none()),
-        "--with-public-cache requires a mounted embedded storefront"
+        !options.with_public_cache || options.mounts_record_storefront(),
+        "--with-public-cache requires a mounted record storefront"
     );
     options::validate_local_records(
         options.local_records,

@@ -291,10 +291,6 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
     )?;
 
     let fba_resource = cli_option_value(args, "--fba-resource");
-    anyhow::ensure!(
-        !with_public_cache || fba_resource.is_none(),
-        "--with-public-cache is available for the embedded storefront profile"
-    );
     validate_fba(
         with_db && entity.is_some(),
         ui,
@@ -557,7 +553,9 @@ mod tests {
         let options = parse(&storefront).unwrap();
         assert!(options.mounts_record_storefront() && options.has_fba_public_graphql());
         assert!(!options.has_record_graphql());
-        for unavailable in ["--local-records", "--with-public-cache", "--skip-server-wire"] {
+        let cached = [storefront.as_slice(), &["--with-public-cache"]].concat();
+        assert!(parse(&cached).unwrap().with_public_cache);
+        for unavailable in ["--local-records", "--skip-server-wire"] {
             assert!(parse(&[storefront.as_slice(), &[unavailable]].concat()).is_err());
         }
         let mismatch = [&full[..], &["--admin-resource", "Pages"]].concat();

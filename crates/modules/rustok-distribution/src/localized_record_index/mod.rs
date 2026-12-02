@@ -1,3 +1,4 @@
+mod cache;
 mod consumer;
 mod public_reader;
 mod search;
@@ -31,6 +32,7 @@ pub(super) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core:
             reader,
             discovery_key,
             storefront_route,
+            public_cache,
         } = &source.binding
         {
             if !is_valid_module_slug(discovery_key) {
@@ -38,6 +40,9 @@ pub(super) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core:
             }
             if storefront_route.is_some_and(|route| route != source.module_slug.replace('_', "-")) {
                 return Err(invalid("invalid localized storefront route"));
+            }
+            if *public_cache && storefront_route.is_none() {
+                return Err(invalid("public detail cache requires a storefront route"));
             }
             search::register(
                 extensions,
@@ -58,6 +63,7 @@ pub(super) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core:
                         schema: reference.clone(),
                         module: source.module_slug,
                         discovery_key,
+                        public_cache: *public_cache,
                     }),
                 )
                 .map_err(invalid)?;

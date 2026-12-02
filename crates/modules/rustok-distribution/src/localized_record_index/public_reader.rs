@@ -28,6 +28,8 @@ use rustok_search::{
 };
 use uuid::Uuid;
 
+use super::cache::DetailCache;
+
 const READ_TIMEOUT: Duration = Duration::from_secs(6);
 const WINDOW: u16 = MAX_LOCALIZED_INDEX_LOAD as u16;
 
@@ -36,6 +38,7 @@ pub(super) struct PublicReader {
     pub schema: SchemaRef,
     pub module: &'static str,
     pub discovery_key: &'static str,
+    pub public_cache: bool,
 }
 
 #[async_trait::async_trait]
@@ -83,11 +86,7 @@ impl LocalizedIndexPublicReader for PublicReader {
             if id.is_nil() || !self.allowed(host, scope).await? {
                 return Ok(None);
             }
-            let mut records = self.read_exact(scope, &locale, vec![id]).await?;
-            let record = records.remove(&id).and_then(|row| {
-                row.published_title
-                    .map(|title| LocalizedIndexPublicRecord { id, title })
-            });
+            let record = self.read_detail(host, scope, &locale, id).await?;
             if record.is_some() && !self.allowed(host, scope).await? {
                 return Ok(None);
             }
@@ -217,6 +216,54 @@ fn invalid_search() -> PortError {
 }
 
 impl PublicReader {
+    async fn read_detail(
+        &self,
+        host: &HostRuntimeContext,
+        scope: &LocalizedIndexPublicScope,
+        locale: &LocaleKey,
+        id: Uuid,
+    ) -> Result<Option<LocalizedIndexPublicRecord>, PortError> {
+        let fetch = || async {
+            let mut rows = self.read_exact(scope, locale, vec![id]).await?;
+            Ok::<_, PortError>(
+                rows.remove(&id)
+                    .and_then(|row| row.published_title.map(|title| (row.revision, title))),
+            )
+        };
+        if self.public_cache
+            && let Some(runtime) = host.shared_get::<rustok_cache::CacheRuntime>()
+        {
+            let revision = self
+                .reader
+                .published_revision(
+                    scope.tenant_id,
+                    LocalizedIndexKey {
+                        id,
+                        locale: locale.as_str().to_owned(),
+                    },
+                )
+                .await
+                .map_err(internal)?;
+            let Some(revision) = revision else {
+                return Ok(None);
+            };
+            let cache = DetailCache {
+                module: self.module,
+                scope,
+                locale,
+                id,
+                revision,
+            };
+            return Ok(cache
+                .load(&runtime, fetch)
+                .await?
+                .map(|title| LocalizedIndexPublicRecord { id, title }));
+        }
+        Ok(fetch()
+            .await?
+            .map(|(_, title)| LocalizedIndexPublicRecord { id, title }))
+    }
+
     async fn browse(
         &self,
         host: &HostRuntimeContext,

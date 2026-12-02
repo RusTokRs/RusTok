@@ -56,6 +56,98 @@ pub enum IndexReplay {
     },
     Load(Vec<rustok_api::localized_index::LocalizedIndexKey>),
 }
+
+#[derive(Clone, Debug)]
+pub struct AdminList {
+    pub fallback_locale: Option<String>,
+    pub page: u32,
+    pub per_page: Option<u16>,
+    pub search: Option<String>,
+    pub published: Option<bool>,
+    pub newest_first: bool,
+}
+
+#[derive(Debug)]
+pub struct AdminPage {
+    pub items: Vec<RecordView>,
+    pub total: u64,
+    pub page: u32,
+    pub per_page: u16,
+}
+
+#[derive(Clone, Debug)]
+pub enum AdminOperation {
+    Record(RecordOperation),
+    List(AdminList),
+}
+
+#[derive(Debug)]
+pub enum AdminResult {
+    Record(RecordView),
+    Page(AdminPage),
+}
+
+impl AdminOperation {
+    /// Resource/action selected by the owner, before invoking the host's RBAC gate.
+    pub fn permission(&self) -> Result<rustok_api::Permission, PortError> {
+        use rustok_api::{Action, Permission, Resource};
+        let action = match self {
+            Self::List(_) => Action::List,
+            Self::Record(RecordOperation::Get { .. }) => Action::Read,
+            Self::Record(RecordOperation::Create(_)) => Action::Create,
+            Self::Record(RecordOperation::SaveTitle { .. }) => Action::Update,
+            Self::Record(RecordOperation::SetPublication { .. }) => Action::Publish,
+            Self::Record(RecordOperation::ReadPublished { .. }) => return Err(invalid_delegation()),
+        };
+        Ok(Permission::new(Resource::__RESOURCE__, action))
+    }
+
+    /// An authenticated gateway attests one tenant-wide permission, with no role inheritance.
+    pub fn validate_admin_context(
+        &self,
+        context: &PortContext,
+    ) -> Result<(Uuid, u64, rustok_api::Permission), PortError> {
+        let permission = self.permission()?;
+        let actor = Uuid::parse_str(&context.actor.id)
+            .ok()
+            .filter(|id| !id.is_nil() && context.actor == PortActor::user(id.to_string()))
+            .ok_or_else(invalid_delegation)?;
+        if context.claims.as_slice() != [permission.to_string()]
+            || !context.roles.is_empty()
+            || context.channel.is_some()
+            || context.causation_id.is_some()
+        {
+            return Err(invalid_delegation());
+        }
+        let policy = match self {
+            Self::List(_) | Self::Record(RecordOperation::Get { .. }) => PortCallPolicy::read(),
+            _ => PortCallPolicy::write(),
+        };
+        let deadline = validate_context(context, policy)?;
+        if deadline > 5_000 {
+            return Err(PortError::timeout("record.admin_deadline_invalid", "Invalid admin operation deadline"));
+        }
+        if policy.requires_idempotency_key && !context.idempotency_key.as_ref().is_some_and(|key| {
+            Uuid::parse_str(key).is_ok_and(|id| !id.is_nil() && id.to_string() == *key)
+        }) {
+            return Err(PortError::validation("record.admin_key_invalid", "Expected a non-nil operation UUID"));
+        }
+        Ok((actor, deadline, permission))
+    }
+}
+
+fn invalid_delegation() -> PortError {
+    PortError::forbidden("record.admin_authority_invalid", "Invalid delegated record authority")
+}
+
+/// The caller delegates current, tenant-wide user authority. A network adapter
+/// must establish the trusted gateway identity before accepting this context.
+#[async_trait::async_trait]
+pub trait RecordAdminPort: Send + Sync {
+    async fn execute_admin(
+        &self, context: PortContext, operation: AdminOperation,
+    ) -> Result<AdminResult, PortError>;
+}
 // @end-publication
 
 const MAX_DEADLINE_MS: u64 = 15_000;
@@ -114,5 +206,10 @@ pub trait RecordPort: Send + Sync {
     async fn replay_index(
         &self, context: PortContext, operation: IndexReplay,
     ) -> Result<rustok_api::localized_index::LocalizedIndexPage, PortError>;
+
+    /// Check the live revision of one exact public copy through the replay credential.
+    async fn published_revision(
+        &self, context: PortContext, key: rustok_api::localized_index::LocalizedIndexKey,
+    ) -> Result<Option<std::num::NonZeroU64>, PortError>;
     // @end-publication
 }

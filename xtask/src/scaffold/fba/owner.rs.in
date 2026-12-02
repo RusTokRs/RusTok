@@ -9,12 +9,21 @@ use uuid::Uuid;
 
 use super::__ENTITY__Service;
 // @publication
-use __OWNER___ports::{IndexReplay, PublishedKey, validate_context};
+use __OWNER___ports::{AdminOperation, AdminPage, AdminResult, IndexReplay, PublishedKey, RecordAdminPort, validate_context};
 use rustok_api::PortCallPolicy;
-use rustok_api::localized_index::{LocalizedIndexPage, LocalizedIndexReader};
+use rustok_api::localized_index::{LocalizedIndexKey, LocalizedIndexPage, LocalizedIndexReader};
 use super::{index::reader::RecordIndexReader, visibility};
 // @end-publication
 use crate::RecordError;
+// @publication
+use crate::{List__ENTITY__Records, RecordOrder, RecordPublication};
+// @end-publication
+
+struct ScopedActor<'a> {
+    id: Uuid,
+    security: &'a SecurityContext,
+    receipt_namespace: &'static str,
+}
 
 pub struct EmbeddedRecords {
     service: __ENTITY__Service,
@@ -50,6 +59,10 @@ impl EmbeddedRecords {
 
     fn tenant(&self, context: &PortContext) -> Result<Uuid, PortError> {
         __OWNER___ports::validate_service_actor(context, self.actor)?;
+        self.allowed_tenant(context)
+    }
+
+    fn allowed_tenant(&self, context: &PortContext) -> Result<Uuid, PortError> {
         let tenant = Uuid::parse_str(&context.tenant_id)
             .map_err(|_| record_error(RecordError::InvalidTenant))?;
         if !self.tenants.contains(&tenant) {
@@ -59,15 +72,15 @@ impl EmbeddedRecords {
     }
 
     async fn execute_scoped(
-        &self, tenant: Uuid, context: PortContext, operation: RecordOperation,
+        &self, tenant: Uuid, context: PortContext, operation: RecordOperation, actor: ScopedActor<'_>,
     ) -> Result<RecordView, PortError> {
         if let RecordOperation::Get { id, fallback_locale } = operation {
-            return self.service.get(tenant, &self.security, id, &context.locale, fallback_locale.as_deref())
+            return self.service.get(tenant, actor.security, id, &context.locale, fallback_locale.as_deref())
                 .await.map_err(record_error);
         }
         // @publication
         if let RecordOperation::ReadPublished { id } = operation {
-            self.service.authorize(&self.security, Action::Read).map_err(record_error)?;
+            self.service.authorize(actor.security, Action::Read).map_err(record_error)?;
             super::repository::validate_scope(tenant, id).map_err(record_error)?;
             let locale = crate::domain::locale(&context.locale).map_err(record_error)?;
             return super::repository::load(
@@ -87,9 +100,9 @@ impl EmbeddedRecords {
             // @end-publication
             RecordOperation::Get { .. } => return Err(PortError::invariant_violation("record.write_route_invalid", "Invalid record write dispatch")),
         };
-        self.service.authorize(&self.security, action).map_err(record_error)?;
+        self.service.authorize(actor.security, action).map_err(record_error)?;
         let key = idempotency::scoped_caller_idempotency_key(
-            "__SLUG__", tenant, self.actor, name, subject,
+            actor.receipt_namespace, tenant, actor.id, name, subject,
             context.idempotency_key.as_deref().unwrap_or_default(),
         );
         let lease = match idempotency::admit(
@@ -110,14 +123,14 @@ impl EmbeddedRecords {
                 self.service.save_title_on(
                     &tx, tenant, id, revision, input,
                     // @publication
-                    Some(self.actor),
+                    Some(actor.id),
                     // @end-publication
                 ).await
             }
             // @publication
             RecordOperation::SetPublication { id, revision, published, locale } => {
                 self.service.set_publication_on(
-                    &tx, tenant, Some(self.actor), id, revision, published, &locale,
+                    &tx, tenant, Some(actor.id), id, revision, published, &locale,
                 ).await
             }
             // @end-publication
@@ -150,7 +163,8 @@ impl RecordPort for EmbeddedRecords {
     async fn execute(&self, context: PortContext, operation: RecordOperation) -> Result<RecordView, PortError> {
         let deadline = operation.validate_context(&context)?;
         let tenant = self.tenant(&context)?;
-        tokio::time::timeout(Duration::from_millis(deadline), self.execute_scoped(tenant, context, operation))
+        let actor = ScopedActor { id: self.actor, security: &self.security, receipt_namespace: "__SLUG__" };
+        tokio::time::timeout(Duration::from_millis(deadline), self.execute_scoped(tenant, context, operation, actor))
             .await.map_err(|_| PortError::timeout("record.deadline", "Record service deadline expired"))?
     }
 
@@ -179,8 +193,61 @@ impl RecordPort for EmbeddedRecords {
             Ok(LocalizedIndexPage { rows, next: None })
         }).await.map_err(|_| PortError::timeout("record.deadline", "Record service deadline expired"))?
     }
+
+    async fn published_revision(
+        &self, context: PortContext, key: LocalizedIndexKey,
+    ) -> Result<Option<std::num::NonZeroU64>, PortError> {
+        let deadline = validate_context(&context, PortCallPolicy::read())?;
+        let tenant = self.tenant(&context)?;
+        self.service.authorize(&self.security, Action::Read).map_err(record_error)?;
+        let reader = RecordIndexReader::new(self.service.db.clone());
+        tokio::time::timeout(Duration::from_millis(deadline), reader.published_revision(tenant, key))
+            .await.map_err(|_| PortError::timeout("record.deadline", "Record service deadline expired"))?
+    }
     // @end-publication
 }
+
+// @publication
+#[async_trait::async_trait]
+impl RecordAdminPort for EmbeddedRecords {
+    async fn execute_admin(
+        &self, context: PortContext, operation: AdminOperation,
+    ) -> Result<AdminResult, PortError> {
+        let (id, deadline, permission) = operation.validate_admin_context(&context)?;
+        let tenant = self.allowed_tenant(&context)?;
+        // The gateway attests tenant-wide scope for this exact permission.
+        // The local role is a scope marker and contributes no implicit grants.
+        let security = SecurityContext::from_permissions(UserRole::Admin, Some(id), [permission]);
+        tokio::time::timeout(Duration::from_millis(deadline), async {
+            match operation {
+                AdminOperation::Record(operation) => self.execute_scoped(
+                    tenant, context, operation,
+                    ScopedActor { id, security: &security, receipt_namespace: "__SLUG__:admin" },
+                ).await.map(AdminResult::Record),
+                AdminOperation::List(input) => {
+                    let page = self.service.list(
+                        tenant, &security, &context.locale, input.fallback_locale.as_deref(),
+                        List__ENTITY__Records {
+                            page: input.page,
+                            per_page: input.per_page,
+                            search: input.search,
+                            publication: input.published.map(|published| if published {
+                                RecordPublication::Published
+                            } else {
+                                RecordPublication::Draft
+                            }),
+                            order: if input.newest_first { RecordOrder::NewestFirst } else { RecordOrder::OldestFirst },
+                        },
+                    ).await.map_err(record_error)?;
+                    Ok(AdminResult::Page(AdminPage {
+                        items: page.items, total: page.total, page: page.page, per_page: page.per_page,
+                    }))
+                }
+            }
+        }).await.map_err(|_| PortError::timeout("record.deadline", "Record service deadline expired"))?
+    }
+}
+// @end-publication
 
 pub(super) fn storage_error(_: sea_orm::DbErr) -> PortError {
     PortError::unavailable("record.storage_unavailable", "Record storage unavailable")

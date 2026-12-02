@@ -17,9 +17,11 @@ does not define or re-export `Port*` types.
 - Define the shared retention-policy vocabulary and deadline validation used by evidence-owning domains.
 - Provide custom-fields schema decoding, validation, and attached-value locale
   resolution using field definitions and values supplied by the caller.
+- Provide `table_search::TableSearch` for a bounded text predicate over a
+  caller-selected column and share the PostgreSQL query syntax with ranked Search.
 - Re-export canonical foundational runtime contracts from dedicated modules.
 - Expose event foundation contracts, including EventBus stats, in-memory transport reliability, and backpressure observability controls, dispatcher retry semantics, and dispatch latency hooks.
-- Stay free from host-specific transport, ORM, and UI concerns.
+- Keep host transports, owner persistence and UI out of shared helpers.
 - Remain free from domain-specific orchestration logic (auth lifecycle, user CRUD, commerce flows).
 
 ## Entry points

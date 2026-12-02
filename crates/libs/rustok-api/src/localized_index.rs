@@ -48,6 +48,26 @@ pub struct LocalizedIndexPage {
 /// Rows retain exact locale identities and never synthesize missing copies.
 #[async_trait]
 pub trait LocalizedIndexReader: Send + Sync {
+    /// Read the live published revision of one exact locale. Providers can
+    /// override the default full read with a metadata-only probe.
+    async fn published_revision(
+        &self,
+        tenant_id: Uuid,
+        key: LocalizedIndexKey,
+    ) -> Result<Option<NonZeroU64>, PortError> {
+        let mut rows = self.load(tenant_id, vec![key.clone()]).await?;
+        let Some(row) = rows.pop() else {
+            return Ok(None);
+        };
+        if !rows.is_empty() || row.tenant_id != tenant_id || row.key != key {
+            return Err(PortError::invariant_violation(
+                "localized_index.invalid_revision_scope",
+                "Invalid exact publication response",
+            ));
+        }
+        Ok(row.published_title.map(|_| row.revision))
+    }
+
     /// Load every exact copy of a single record from one owner snapshot.
     /// Refresh requires at least one copy, all at the same revision.
     async fn load_record(
@@ -95,6 +115,8 @@ pub enum LocalizedIndexBinding {
         discovery_key: &'static str,
         /// Public route from the owner manifest, when a storefront is mounted.
         storefront_route: Option<&'static str>,
+        /// Enable the host's bounded revision-keyed public detail cache.
+        public_cache: bool,
     },
 }
 

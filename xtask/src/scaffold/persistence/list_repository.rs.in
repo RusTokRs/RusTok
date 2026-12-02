@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use rustok_search::TableSearch;
+use rustok_core::table_search::TableSearch;
 use sea_orm::{
     AccessMode, ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, IsolationLevel,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, TransactionTrait,

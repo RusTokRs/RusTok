@@ -1,11 +1,13 @@
 use rustok_api::Action;
-use rustok_core::SecurityContext;
-use rustok_search::TableSearch;
+use rustok_core::{SecurityContext, table_search::TableSearch};
 use uuid::Uuid;
 
 use crate::{__ENTITY__Page, List__ENTITY__Records, RecordError, domain};
 
-use super::{__ENTITY__Service, repository::ListPageQuery, settings::MAX_PAGE_SIZE};
+use super::{__ENTITY__Service, repository::ListPageQuery};
+
+pub(super) const DEFAULT_PAGE_SIZE: u16 = __DEFAULT_PAGE_SIZE__;
+pub(super) const MAX_PAGE_SIZE: u16 = __MAX_PAGE_SIZE__;
 
 impl __ENTITY__Service {
     /// Searches the owner's current titles in any locale, including drafts.
@@ -30,7 +32,7 @@ impl __ENTITY__Service {
         let per_page = match input.per_page {
             Some(size) if (1..=MAX_PAGE_SIZE).contains(&size) => size,
             Some(_) => return Err(RecordError::InvalidPage),
-            None => self.default_page_size(tenant_id).await?,
+            None => __LIST_DEFAULT_PAGE_SIZE__,
         };
         let offset = u64::from(previous_pages) * u64::from(per_page);
 

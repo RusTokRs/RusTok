@@ -8,8 +8,8 @@ use rustok_api::localized_index::{
 use rustok_api::{PortError, TenantLocale};
 use rustok_core::search_projection::MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY;
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    SelectTwo,
+    ColumnTrait, Condition, DatabaseConnection, EntityTrait, JoinType, QueryFilter, QueryOrder,
+    QuerySelect, SelectTwo,
 };
 use uuid::Uuid;
 
@@ -27,6 +27,30 @@ impl RecordIndexReader {
 
 #[async_trait]
 impl LocalizedIndexReader for RecordIndexReader {
+    async fn published_revision(
+        &self,
+        tenant_id: Uuid,
+        key: LocalizedIndexKey,
+    ) -> Result<Option<NonZeroU64>, PortError> {
+        if tenant_id.is_nil() || !valid_key(&key) {
+            return Err(invalid_scope());
+        }
+        translation::Entity::find()
+            .select_only()
+            .column(record::Column::Revision)
+            .join(JoinType::InnerJoin, translation::record_relation())
+            .filter(translation::Column::TenantId.eq(tenant_id))
+            .filter(translation::Column::RecordId.eq(key.id))
+            .filter(translation::Column::Locale.eq(key.locale))
+            .filter(record::Column::PublishedAt.is_not_null())
+            .into_tuple::<i64>()
+            .one(&self.db)
+            .await
+            .map_err(|error| storage_unavailable(tenant_id, error))?
+            .map(revision)
+            .transpose()
+    }
+
     async fn load_record(
         &self,
         tenant_id: Uuid,
@@ -149,10 +173,7 @@ fn map_rows(
         .into_iter()
         .map(|(copy, record)| {
             let record = record.ok_or_else(invalid_record)?;
-            let revision = u64::try_from(record.revision)
-                .ok()
-                .and_then(NonZeroU64::new)
-                .ok_or_else(invalid_record)?;
+            let revision = revision(record.revision)?;
             let key = LocalizedIndexKey {
                 id: copy.record_id,
                 locale: copy.locale,
@@ -175,6 +196,13 @@ fn map_rows(
             })
         })
         .collect()
+}
+
+fn revision(value: i64) -> Result<NonZeroU64, PortError> {
+    u64::try_from(value)
+        .ok()
+        .and_then(NonZeroU64::new)
+        .ok_or_else(invalid_record)
 }
 
 fn invalid_scope() -> PortError {

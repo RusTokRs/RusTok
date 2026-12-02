@@ -1,7 +1,9 @@
-// @embedded-projections
+// @publication
 mod list;
-use sea_orm::QuerySelect;
 pub(super) use list::ListPageQuery;
+// @end-publication
+// @embedded-projections
+use sea_orm::QuerySelect;
 // @end-embedded-projections
 
 use rustok_api::locale::{available_locales_from, resolve_by_locale_with_fallback};

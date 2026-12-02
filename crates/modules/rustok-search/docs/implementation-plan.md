@@ -644,8 +644,9 @@ rebuild behavior through replayable event transport.
 
 ## Owner table search
 
-The generated record list consumes the embedded `TableSearch` contract on
-current owner titles. PostgreSQL uses the same full-text query syntax as the
+The generated record list in both deployment profiles uses the foundation's
+`rustok_core::table_search::TableSearch` on current owner titles. PostgreSQL
+uses the same full-text query syntax as the
 ranked engine and supports exact literal substrings. The SQLite profile
 matches literal substrings. The owner applies its authorization, tenant scope
 and publication filter before the distinct record count, ordering and page.

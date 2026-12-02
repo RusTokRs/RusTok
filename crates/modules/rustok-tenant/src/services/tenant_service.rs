@@ -736,15 +736,12 @@ impl TenantService {
         Ok(projection)
     }
 
-    async fn publish_event_in_tx<C>(
+    async fn publish_event_in_tx(
         &self,
-        txn: &C,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         event: DomainEvent,
-    ) -> TenantResult<()>
-    where
-        C: sea_orm::ConnectionTrait,
-    {
+    ) -> TenantResult<()> {
         TransactionalEventBus::publish_root_in_tx(txn, tenant_id, None, event)
             .await
             .map_err(|error| TenantError::EventPublish(error.to_string()))

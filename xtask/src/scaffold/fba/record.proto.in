@@ -6,6 +6,8 @@ service Records {
   // @publication
   rpc FilterPublished (PublicationRequest) returns (PublicationResponse);
   rpc ReplayIndex (IndexRequest) returns (IndexPage);
+  rpc ReadPublishedRevision (PublishedRevisionRequest) returns (PublishedRevisionResponse);
+  rpc ExecuteAdmin (AdminRequest) returns (AdminResponse);
   // @end-publication
 }
 
@@ -44,6 +46,36 @@ message Edit {
 }
 
 // @publication
+message AdminRequest {
+  RecordRequest request = 1;
+  string user_id = 2;
+  string permission = 3;
+  AdminList list = 4;
+}
+
+message AdminList {
+  optional string fallback_locale = 1;
+  uint32 page = 2;
+  optional uint32 per_page = 3;
+  optional string search = 4;
+  optional bool published = 5;
+  bool newest_first = 6;
+}
+
+message AdminPage {
+  repeated Record items = 1;
+  uint64 total = 2;
+  uint32 page = 3;
+  uint32 per_page = 4;
+}
+
+message AdminResponse {
+  oneof result {
+    Record record = 1;
+    AdminPage page = 2;
+  }
+}
+
 message Publication {
   string id = 1;
   int64 revision = 2;
@@ -84,6 +116,20 @@ message IndexRequest {
 message IndexKey {
   string id = 1;
   string locale = 2;
+}
+
+message PublishedRevisionRequest {
+  string tenant_id = 1;
+  string correlation_id = 2;
+  optional string traceparent = 3;
+  uint64 deadline_ms = 4;
+  IndexKey key = 5;
+}
+
+message PublishedRevisionResponse {
+  string tenant_id = 1;
+  IndexKey key = 2;
+  optional uint64 revision = 3;
 }
 
 message IndexScan {

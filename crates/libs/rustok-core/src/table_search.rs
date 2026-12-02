@@ -1,4 +1,4 @@
-use rustok_core::{Error, Result};
+use crate::{Error, Result};
 use sea_orm::{
     DbBackend, DbErr,
     sea_query::{Alias, Condition, Expr, ExprTrait, Func, IntoColumnRef},
@@ -42,7 +42,7 @@ impl<'a> TableSearch<'a> {
         .gt(0);
         let predicate = Condition::any().add(substring);
         if backend == DbBackend::Postgres {
-            let query = postgres_web_query("$2");
+            let query = postgres_web_query(2);
             Ok(predicate.add(Expr::cust_with_exprs(
                 format!("to_tsvector('simple', $1) @@ {query}"),
                 [column, Expr::value(self.0)],
@@ -53,9 +53,9 @@ impl<'a> TableSearch<'a> {
     }
 }
 
-/// The argument is a SQL placeholder supplied by a query builder.
-pub(crate) fn postgres_web_query(placeholder: &str) -> String {
-    format!("websearch_to_tsquery('simple', {placeholder})")
+/// The platform's PostgreSQL web query over a bound value at a one-based parameter position.
+pub fn postgres_web_query(parameter: u16) -> String {
+    format!("websearch_to_tsquery('simple', ${parameter})")
 }
 
 #[cfg(test)]

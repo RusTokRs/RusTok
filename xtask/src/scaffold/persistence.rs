@@ -191,6 +191,7 @@ pub(super) fn render(
             .replace("__ENTITY_SLUG__", entity)
             .replace("__PAGE_SIZE_KEY__", PAGE_SIZE_KEY)
             .replace("__PUBLIC_DISCOVERY_KEY__", PUBLIC_DISCOVERY_KEY)
+            .replace("__LIST_DEFAULT_PAGE_SIZE__", if embedded_projections { "self.default_page_size(tenant_id).await?" } else { "DEFAULT_PAGE_SIZE" })
             .replace("__DEFAULT_PAGE_SIZE__", &DEFAULT_PAGE_SIZE.to_string())
             .replace("__MAX_PAGE_SIZE__", &MAX_PAGE_SIZE.to_string())
             .replace("__MAX_TITLE_CHARS__", &MAX_TITLE_CHARS.to_string())
@@ -275,16 +276,8 @@ pub(super) fn render(
             include_str!("persistence/search_visibility.rs.in"),
         ),
         (
-            "src/services/record/list.rs",
-            include_str!("persistence/list.rs.in"),
-        ),
-        (
             "src/services/record/settings.rs",
             include_str!("persistence/settings.rs.in"),
-        ),
-        (
-            "src/services/record/repository/list.rs",
-            include_str!("persistence/list_repository.rs.in"),
         ),
         (
             "tests/record/main.rs",
@@ -297,10 +290,6 @@ pub(super) fn render(
         (
             "tests/record/lifecycle.rs",
             include_str!("persistence/tests/lifecycle.rs.in"),
-        ),
-        (
-            "tests/record/list.rs",
-            include_str!("persistence/tests/list.rs.in"),
         ),
         (
             "tests/record/rollback.rs",
@@ -316,10 +305,13 @@ pub(super) fn render(
         ),
     ];
     owner.into_iter()
-    .chain(publication.then_some((
-        "src/services/record/publication.rs",
-        include_str!("persistence/publication.rs.in"),
-    )))
+    .chain(publication.then_some([
+        ("src/services/record/publication.rs", include_str!("persistence/publication.rs.in")),
+        ("src/services/record/list.rs", include_str!("persistence/list.rs.in")),
+        ("src/services/record/repository/list.rs", include_str!("persistence/list_repository.rs.in")),
+        ("src/dto/list.rs", include_str!("persistence/list_dto.rs.in")),
+        ("tests/record/list.rs", include_str!("persistence/tests/list.rs.in")),
+    ]).into_iter().flatten())
     .chain(embedded_projections.then_some(rich).into_iter().flatten())
     .chain((!embedded_projections).then_some(("tests/record/main.rs", include_str!("persistence/tests/local.rs.in"))))
     .chain(options.has_record_graphql().then_some([
@@ -351,6 +343,11 @@ pub(super) fn render(
                 "pub use {crate_path}_ports::{{RecordView as {entity_type}View, SaveTitle as Save{entity_type}Title}};\n"
             );
             exports
+        } else { source };
+        let source = if path == "src/dto/mod.rs" && publication {
+            source + &format!(
+                "\nmod list;\npub use list::{{List{entity_type}Records, {entity_type}Page, RecordOrder, RecordPublication}};\n"
+            )
         } else { source };
         let source = if options.has_graphql() {
             source.replace("// __PUBLIC_ADAPTER__", "#[cfg(feature = \"storefront\")]\npub(super) mod public_list;")
@@ -502,7 +499,7 @@ Platform identity owns tenant records. The generated owner owns record identity 
 
 `Save{name}Title` contains a required locale and title. Use `create` for a draft, `save_title` for explicit-locale edits, `set_publication` for lifecycle changes, and `get` or `get_published` for reads.
 
-`List{name}Records` accepts a one-based page, optional page size, publication filter, order by update time, and title search through `rustok-search::TableSearch`. PostgreSQL supports shared full-text syntax and literal substrings. SQLite supports literal substrings. The service searches the stored titles in every locale, then returns the requested or fallback title for each result. The total counts each matching record once. Count and rows share one read snapshot. An explicit page size overrides the tenant setting.
+`List{name}Records` accepts a one-based page, optional page size, publication filter, order by update time, and title search through `rustok_core::table_search::TableSearch`. PostgreSQL supports shared full-text syntax and literal substrings. SQLite supports literal substrings. The service searches the stored titles in every locale, then returns the requested or fallback title for each result. The total counts each matching record once. Count and rows share one read snapshot. An explicit page size overrides the tenant setting.
 
 `get_published` checks `public_discovery_allowed` before reading records or cache entries. The check requires an explicit enablement intent and a true `public_discovery_enabled` setting from the same static settings snapshot. Missing configuration denies public access. A read error or malformed enabled policy is reported to the caller.
 
@@ -532,7 +529,7 @@ pub(super) fn local_documentation(
     let slug = &options.slug;
     let environment = slug.to_ascii_uppercase();
     let publication = if options.has_publication() {
-        "The published port also supports publication, withdrawal and exact current publication checks. Lifecycle changes commit a sealed refresh fact with the owner write. Search and Index consume the fact through the same read-only owner port."
+        "The published port supports publication, withdrawal and exact current publication checks. Lifecycle changes commit a sealed refresh fact with the owner write. Search and Index consume the fact through the same read-only owner port. The owner service's list requires tenant-wide List permission and filters live drafts and published records through the shared table predicate. The separate administration port accepts authenticated gateway delegation for list, detail, create, edit and publication. Writes carry the delegated user's UUID into the owner receipt identity and Outbox fact."
     } else {
         ""
     };
@@ -548,8 +545,20 @@ pub(super) fn local_documentation(
         )
     };
     let index = if options.has_publication() && options.fba_resource.is_some() {
+        let cache = if options.with_public_cache {
+            "The mounted storefront shares the host's detail cache between the native and GraphQL adapters. The host probes the exact published revision with the Index read credential before a cache hit. A miss fills only from the matching owner revision. A cache outage falls back to the owner. An owner outage is returned as a read error even if the title was cached.\n"
+        } else {
+            ""
+        };
         format!(
-            "\nFor a separate owner, set `{environment}_INDEX_TOKEN` on both processes to a dedicated read-only credential. On the host set `{environment}_INDEX_PROVIDER=grpc`, `{environment}_INDEX_ENDPOINT` to the owner HTTPS origin, and `{environment}_GRPC_ACTOR` to the owner service actor. The owner relay sends the committed facts to Index. The host reads the exact locale copies from the owner. Public browse requires explicit tenant and Channel enablement, the `public_discovery_enabled` setting, and the host Index continuation keyring. Continue from `nextCursor` even when a stale-only page is empty. Generic Index queries keep remote rows hidden.\n"
+            "\nFor a separate owner, set `{environment}_INDEX_TOKEN` on both processes to a dedicated read-only credential. On the host set `{environment}_INDEX_PROVIDER=grpc`, `{environment}_INDEX_ENDPOINT` to the owner HTTPS origin, and `{environment}_GRPC_ACTOR` to the owner service actor. Search and Index consume the committed facts. The host reads the exact locale copies from the owner. Public browse requires explicit tenant and Channel enablement, the `public_discovery_enabled` setting, and the host Index continuation keyring. Continue from `nextCursor` even when a stale-only page is empty. Generic Index queries keep remote rows hidden.\n{cache}"
+        )
+    } else {
+        String::new()
+    };
+    let admin = if options.has_publication() && options.fba_resource.is_some() {
+        format!(
+            "\nThe optional `{environment}_ADMIN_TOKEN` enables the gRPC admin port for a trusted gateway. Use a secret distinct from the service and replay credentials. Revalidate the authenticated user and tenant-wide owner permission for each attempt before forwarding it. Pass the original operation UUID on an uncertain write retry. The generated platform admin routes require a gateway binding.\n"
         )
     } else {
         String::new()
@@ -588,6 +597,7 @@ Keep the locale-neutral owner identity and localized titles in separate tenant-s
 ## Integration
 Compose the service with its platform permission resource. The caller supplies the resolved tenant and principal. See the [capability integration guide](../../../../docs/backend/module-backend-implementation.md#connecting-platform-capabilities) when a consumer requires an additional adapter.
 {index}
+{admin}
 
 ## Verification
 Run `cargo test -p {package} --test record`.

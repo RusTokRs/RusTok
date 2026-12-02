@@ -435,16 +435,19 @@ Native runtime owner identity for {title}. No business API is published yet.
     {
         Some(entity) => {
             let name = crate::manifest_validation::to_pascal_case(entity);
-            let (integrations, exports, outbox_dependency) = if !embedded_projections {
+            let exports = if opts.has_publication() {
+                format!("List{name}Records, {name}Page, {name}View, RecordOrder, RecordPublication, Save{name}Title")
+            } else {
+                format!("{name}View, Save{name}Title")
+            };
+            let (integrations, outbox_dependency) = if !embedded_projections {
                 (
                     "",
-                    format!("{name}View, Save{name}Title"),
                     if opts.fba_resource.is_some() { ", \"m20260211_000002_create_sys_events\"" } else { "" },
                 )
             } else {
                 (
                     "mod integrations;\n",
-                    format!("List{name}Records, {name}Page, {name}View, RecordOrder, RecordPublication, Save{name}Title"),
                     ", \"m20260211_000002_create_sys_events\"",
                 )
             };
@@ -537,10 +540,8 @@ mod tests;
         .map_or_else(String::new, |resource| {
             let actions: &[&str] = if opts.fba_resource.is_some() && opts.local_records {
                 &["Read", "Create", "Update"]
-            } else if embedded_projections {
-                &["List", "Read", "Create", "Update", "Publish"]
             } else {
-                &["Read", "Create", "Update", "Publish"]
+                &["List", "Read", "Create", "Update", "Publish"]
             };
             let permissions = actions
                 .iter()
@@ -841,6 +842,27 @@ mod tests {
         let settings = manifest["settings"].as_table().unwrap();
         assert_eq!(settings.len(), 1);
         assert_eq!(settings["public_discovery_enabled"]["default"].as_bool(), Some(false));
+        let source = |relative: &str| {
+            files
+                .iter()
+                .find(|(path, _)| path == std::path::Path::new(relative))
+                .map(|(_, source)| source.as_str())
+                .unwrap()
+        };
+        assert!(!source("Cargo.toml").contains("rustok-search"));
+        assert!(source("src/module.rs").contains("Resource::Posts, Action::List"));
+        let persistence = super::super::persistence::render(
+            &options,
+            "article",
+            "ExampleModule",
+            "m20261126_000001",
+        );
+        assert!(persistence.iter().any(|(path, source)| path.ends_with("src/dto/mod.rs")
+            && source.contains("pub use list::{ListArticleRecords, ArticlePage")));
+        assert!(persistence.iter().any(|(path, source)| {
+            path.ends_with("src/services/record/list.rs")
+                && source.contains("table_search::TableSearch")
+        }));
 
         let files = super::super::fba::render(&options, "Example");
         assert!(files.iter().any(|(path, source)| path.ends_with("src/graphql/mod.rs")

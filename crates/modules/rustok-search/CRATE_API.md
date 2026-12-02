@@ -21,7 +21,6 @@
     the entity type itself is local to the source.
 - **Search Ports & Transports**:
   - `SearchQueryPort` (`execute_search`)
-  - `TableSearch` for embedded owner-table filtering before count and paging
   - `SearchSuggestionPort` (`suggest`)
   - Storefront channel authority & category scoping
 - **Search Tuning & Diagnostics**:

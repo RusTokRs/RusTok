@@ -3,10 +3,10 @@ use uuid::Uuid;
 
 use crate::RecordError;
 
-use super::__ENTITY__Service;
-
-const DEFAULT_PAGE_SIZE: u16 = __DEFAULT_PAGE_SIZE__;
-pub(super) const MAX_PAGE_SIZE: u16 = __MAX_PAGE_SIZE__;
+use super::{
+    __ENTITY__Service,
+    list::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
+};
 
 async fn settings_snapshot(
     reader: Option<&SharedStaticModuleSettingsReader>,

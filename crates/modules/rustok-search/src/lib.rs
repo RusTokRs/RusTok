@@ -36,7 +36,6 @@ pub mod storefront_category_scope;
 pub mod storefront_channel_authority;
 mod storefront_product_channel_visibility;
 pub mod suggestions;
-mod table_search;
 
 #[cfg(test)]
 mod contract_tests;
@@ -115,4 +114,3 @@ pub use suggestions::{
     SearchSuggestion, SearchSuggestionKind, SearchSuggestionQuery, SearchSuggestionService,
     StorefrontSuggestionAudience,
 };
-pub use table_search::TableSearch;

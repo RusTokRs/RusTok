@@ -67,6 +67,7 @@ fn remote() -> Result<LocalizedIndexBinding> {
         reader: Arc::new(reader),
         discovery_key: "__PUBLIC_DISCOVERY_KEY__",
         storefront_route: __STOREFRONT_ROUTE__,
+        public_cache: __PUBLIC_CACHE_ENABLED__,
     })
 }
 

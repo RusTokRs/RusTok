@@ -52,6 +52,7 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
                         include_str!("persistence/index_reader.rs.in"),
                     ),
                     ("ports/src/grpc/replay.rs", include_str!("fba/replay.rs.in")),
+                    ("ports/src/grpc/admin.rs", include_str!("fba/admin_grpc.rs.in")),
                 ])
                 .into_iter()
                 .flatten(),
@@ -61,7 +62,10 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
                 .has_fba_public_graphql()
                 .then_some([
                     ("src/graphql/mod.rs", include_str!("fba/storefront.rs.in")),
-                    ("src/services/record/public_list.rs", include_str!("fba/storefront_reader.rs.in")),
+                    (
+                        "src/services/record/public_list.rs",
+                        include_str!("fba/storefront_reader.rs.in"),
+                    ),
                     (
                         "contracts/graphql/storefront_records.graphql",
                         include_str!("persistence/graphql/storefront_records.graphql.in"),
@@ -88,7 +92,23 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
                     options.entity.as_deref().unwrap_or_default(),
                 )
                 .replace("__RESOURCE__", resource)
-                .replace("__STOREFRONT_ROUTE__", &format!("{:?}", options.mounts_record_storefront().then(|| options.kebab_name())))
+                .replace(
+                    "__STOREFRONT_ROUTE__",
+                    &format!(
+                        "{:?}",
+                        options
+                            .mounts_record_storefront()
+                            .then(|| options.kebab_name())
+                    ),
+                )
+                .replace(
+                    "__PUBLIC_CACHE_ENABLED__",
+                    if options.with_public_cache {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                )
                 .replace(
                     "__PUBLIC_DISCOVERY_KEY__",
                     super::persistence::PUBLIC_DISCOVERY_KEY,
