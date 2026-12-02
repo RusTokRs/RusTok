@@ -196,6 +196,15 @@ mod tests {
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
         setup.commit().await.unwrap();
 
+        let unfenced = transaction(&db, &schema).await;
+        assert!(
+            crate::installation::acquire_registry_release_authority_fence(
+                &unfenced, "sample", "1.0.0",
+            ).await.is_err(),
+            "the witness fence must not be acquired before the platform slug fence"
+        );
+        unfenced.rollback().await.unwrap();
+
         let raw_insert = transaction(&db, &schema).await;
         let error = raw_insert.execute_unprepared(
             "INSERT INTO registry_module_releases
@@ -246,6 +255,35 @@ mod tests {
         let revision: i64 = witness.try_get("", "revision").unwrap();
         assert_eq!(revision, 2);
         update.commit().await.unwrap();
+
+        let raw_delete = transaction(&db, &schema).await;
+        let error = raw_delete.execute_unprepared(
+            "DELETE FROM registry_module_releases
+             WHERE slug = 'sample' AND version = '1.0.0'",
+        ).await.unwrap_err();
+        assert!(error.to_string().contains("Registry release owner fence must be acquired"), "{error}");
+        raw_delete.rollback().await.unwrap();
+
+        let delete = transaction(&db, &schema).await;
+        crate::installation::acquire_artifact_activation_lock(
+            &delete, &ModuleInstallationScope::Platform, "sample",
+        ).await.unwrap();
+        crate::installation::acquire_registry_release_authority_fence(
+            &delete, "sample", "1.0.0",
+        ).await.unwrap();
+        let deleted = delete.execute_unprepared(
+            "DELETE FROM registry_module_releases
+             WHERE slug = 'sample' AND version = '1.0.0'",
+        ).await.unwrap();
+        assert_eq!(deleted.rows_affected(), 1);
+        let witness = delete.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT revision FROM registry_release_authority_revisions
+             WHERE slug = 'sample' AND version = '1.0.0'",
+        )).await.unwrap().unwrap();
+        let revision: i64 = witness.try_get("", "revision").unwrap();
+        assert_eq!(revision, 3);
+        delete.commit().await.unwrap();
 
         let maintenance = transaction(&db, &schema).await;
         maintenance.execute_unprepared("LOCK TABLE registry_release_authority_revisions IN SHARE MODE").await.unwrap();

@@ -7550,6 +7550,56 @@ pub(crate) async fn acquire_registry_release_authority_fence<C: ConnectionTrait>
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
 
     if backend == SupportedBackend::Postgres {
+        let platform_fence = connection
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                "SELECT
+                    EXISTS (
+                        SELECT 1 FROM pg_locks
+                        WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+                          AND granted AND mode = 'ExclusiveLock' AND objsubid = 1
+                          AND classid::bigint = ((hashtextextended('rustok:module-artifact-platform:' || $1, 0) >> 32) & 4294967295)
+                          AND objid::bigint = (hashtextextended('rustok:module-artifact-platform:' || $1, 0) & 4294967295)
+                    ) AS advisory_held,
+                    EXISTS (
+                        SELECT 1 FROM pg_locks
+                        WHERE locktype = 'relation' AND pid = pg_backend_pid()
+                          AND relation = 'module_artifact_activation_locks'::regclass
+                          AND mode = 'RowExclusiveLock' AND granted
+                    ) AS activation_table_held,
+                    EXISTS (
+                        SELECT 1 FROM module_artifact_activation_locks
+                        WHERE scope_kind = 'platform' AND scope_tenant_key = 'platform'
+                          AND slug = $1
+                    ) AS activation_row_exists,
+                    NOT row_security_active('module_artifact_activation_locks'::regclass) AS visible",
+                vec![slug.to_owned().into()],
+            ))
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+            .ok_or_else(|| {
+                ModuleInstallationError::Store(
+                    "platform slug fence visibility unavailable".into(),
+                )
+            })?;
+        let advisory_held: bool = platform_fence
+            .try_get("", "advisory_held")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let activation_table_held: bool = platform_fence
+            .try_get("", "activation_table_held")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let activation_row_exists: bool = platform_fence
+            .try_get("", "activation_row_exists")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let visible: bool = platform_fence
+            .try_get("", "visible")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        if !advisory_held || !activation_table_held || !activation_row_exists || !visible {
+            return Err(ModuleInstallationError::Store(
+                "platform slug advisory and activation fences must be acquired before the release authority fence".into(),
+            ));
+        }
+
         connection
             .execute_unprepared(
                 "LOCK TABLE registry_release_authority_revisions IN ROW EXCLUSIVE MODE NOWAIT",
@@ -7574,6 +7624,21 @@ pub(crate) async fn acquire_registry_release_authority_fence<C: ConnectionTrait>
         {
             return Err(ModuleInstallationError::Store(
                 "registry release authority witness visibility incomplete".into(),
+            ));
+        }
+    } else {
+        let platform_fence = connection
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                "SELECT 1 AS held FROM module_artifact_activation_locks
+                 WHERE scope_kind = 'platform' AND scope_tenant_key = 'platform' AND slug = ?1",
+                vec![slug.to_owned().into()],
+            ))
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        if platform_fence.is_none() {
+            return Err(ModuleInstallationError::Store(
+                "platform activation fence must exist before the release authority fence".into(),
             ));
         }
     }
