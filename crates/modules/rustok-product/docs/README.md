@@ -67,6 +67,13 @@
   selecting a candidate. A tags-only edit with no submitted translations chooses the
   lexicographically first stored Product locale; supplied translation order retains
   precedence. This avoids unspecified database row order on both backends.
+- Storefront visibility rejects malformed persisted channel-visibility containers before
+  returning a detail, SEO identity, list item, or facet count. Only an absent visibility key
+  or an explicit empty allowlist means unrestricted visibility; malformed nested shapes
+  cannot collapse into the unrestricted default. The native Rust predicate and PostgreSQL/
+  SQLite query predicates enforce the same shape requirement. Existing write normalization
+  and Index's stricter element validation remain separate boundaries. The SQLite regression
+  source was added but not executed.
 - Product editorial revision refusal classification requires the complete owner
   message, not a matching substring in arbitrary validation text. The shared public
   error and command-port classifiers retain their existing codes for genuine conflicts.

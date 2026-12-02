@@ -80,17 +80,21 @@ pub fn is_metadata_visible_for_public_channel(
     metadata: &Value,
     public_channel_slug: Option<&str>,
 ) -> bool {
-    let allowed_channel_slugs = extract_allowed_channel_slugs(metadata);
-    let explicit_allowlist = metadata
-        .as_object()
-        .and_then(|object| object.get("channel_visibility"))
-        .and_then(Value::as_object)
-        .and_then(|object| object.get("allowed_channel_slugs"));
-    let malformed_nonempty_allowlist = match explicit_allowlist {
-        Some(Value::Array(values)) => !values.is_empty() && allowed_channel_slugs.is_empty(),
-        Some(_) => true,
-        None => false,
+    let Some(object) = metadata.as_object() else {
+        return false;
     };
+    let Some(visibility) = object.get("channel_visibility") else {
+        return true;
+    };
+    let Some(values) = visibility
+        .as_object()
+        .and_then(|object| object.get("allowed_channel_slugs"))
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let allowed_channel_slugs = extract_allowed_channel_slugs(metadata);
+    let malformed_nonempty_allowlist = !values.is_empty() && allowed_channel_slugs.is_empty();
 
     // A malformed non-empty allowlist must not collapse to the empty-list
     // "visible everywhere" default.
@@ -757,28 +761,38 @@ pub fn product_channel_visibility_condition(
     backend: DbBackend,
     public_channel_slug: Option<&str>,
 ) -> Condition {
+    // Only an absent channel_visibility key or an explicit empty array denotes
+    // unrestricted visibility. Missing/malformed nested fields are not absence.
     if backend == DbBackend::Sqlite {
-        return match normalize_public_channel_slug(public_channel_slug) {
+        let shape = Condition::all().add(Expr::cust(
+            "json_type(metadata) = 'object'
+             AND (json_type(metadata, '$.channel_visibility') IS NULL
+                  OR (json_type(metadata, '$.channel_visibility') = 'object'
+                      AND json_type(metadata, '$.channel_visibility.allowed_channel_slugs') = 'array'))",
+        ));
+        return shape.add(match normalize_public_channel_slug(public_channel_slug) {
             None => Condition::all().add(Expr::cust(
-                "COALESCE(json_type(metadata, '$.channel_visibility.allowed_channel_slugs'), 'array') = 'array'
-                 AND COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'",
+                "COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'",
             )),
             Some(slug) => Condition::all().add(Expr::cust_with_values(
-                "COALESCE(json_type(metadata, '$.channel_visibility.allowed_channel_slugs'), 'array') = 'array'
-                 AND (
-                     COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'
-                     OR EXISTS (
-                         SELECT 1
-                         FROM json_each(COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]'))
-                         WHERE value = ?
-                     )
+                "COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'
+                 OR EXISTS (
+                     SELECT 1
+                     FROM json_each(metadata, '$.channel_visibility.allowed_channel_slugs')
+                     WHERE type = 'text' AND value = ?
                  )",
                 vec![SqlValue::from(slug)],
             )),
-        };
+        });
     }
 
-    match normalize_public_channel_slug(public_channel_slug) {
+    let shape = Condition::all().add(Expr::cust(
+        "jsonb_typeof(metadata) = 'object'
+         AND (metadata -> 'channel_visibility' IS NULL
+              OR (jsonb_typeof(metadata -> 'channel_visibility') = 'object'
+                  AND jsonb_typeof(metadata #> '{channel_visibility,allowed_channel_slugs}') = 'array'))",
+    ));
+    shape.add(match normalize_public_channel_slug(public_channel_slug) {
         None => Condition::all().add(Expr::cust(
             "COALESCE(metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb",
         )),
@@ -792,7 +806,7 @@ pub fn product_channel_visibility_condition(
                 vec![SqlValue::from(slug)],
             ))
         }
-    }
+    })
 }
 
 pub(super) fn resolve_variant_inventory_quantity(
@@ -1470,6 +1484,70 @@ mod product_handle_and_visibility_tests {
             product_translation_handle(Some("custom-handle"), "Chair"),
             "custom-handle"
         );
+    }
+
+    #[tokio::test]
+    async fn sqlite_channel_visibility_matches_owner_for_malformed_shapes() {
+        use sea_orm::{
+            ConnectionTrait, Database, DatabaseBackend, EntityTrait, QueryFilter, QuerySelect,
+            QueryTrait, Statement,
+        };
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "CREATE TABLE products (id TEXT PRIMARY KEY, metadata TEXT NOT NULL)",
+        ))
+        .await
+        .unwrap();
+
+        let cases = [
+            (json!({}), true, true),
+            (json!({"channel_visibility": {"allowed_channel_slugs": []}}), true, true),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web"]}}), false, true),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["mobile"]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": "web"}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": null}}), false, false),
+            (json!({"channel_visibility": {}}), false, false),
+            (json!({"channel_visibility": null}), false, false),
+            (json!({"channel_visibility": "web"}), false, false),
+            (json!({"channel_visibility": []}), false, false),
+            (json!(null), false, false),
+            (json!([]), false, false),
+        ];
+
+        for (metadata, without_channel, with_web) in cases {
+            db.execute_raw(Statement::from_string(DatabaseBackend::Sqlite, "DELETE FROM products"))
+                .await
+                .unwrap();
+            db.execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                "INSERT INTO products (id, metadata) VALUES ('fixture', ?)",
+                [metadata.to_string().into()],
+            ))
+            .await
+            .unwrap();
+            for (channel, expected) in [(None, without_channel), (Some("web"), with_web)] {
+                assert_eq!(
+                    is_metadata_visible_for_public_channel(&metadata, channel),
+                    expected,
+                    "{metadata}, {channel:?}"
+                );
+                let query = super::entities::product::Entity::find()
+                    .select_only()
+                    .column(super::entities::product::Column::Id)
+                    .filter(super::product_channel_visibility_condition(
+                        DatabaseBackend::Sqlite,
+                        channel,
+                    ))
+                    .build(DatabaseBackend::Sqlite);
+                assert_eq!(
+                    db.query_one_raw(query).await.unwrap().is_some(),
+                    expected,
+                    "{metadata}, {channel:?}"
+                );
+            }
+        }
     }
 
     #[test]
