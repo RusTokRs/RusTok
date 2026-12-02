@@ -12,15 +12,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fluent_bundle::FluentResource;
 use fluent_bundle::concurrent::FluentBundle;
-use fluent_syntax::ast;
 use unic_langid::LanguageIdentifier;
 
 use crate::datetime::DateTimeCache;
 use crate::decimal::{checked_number, format_fluent_value};
 use crate::dimension::DimensionCache;
-use crate::formatting::validate_pattern_formatting;
 use crate::error::BundleBuildError;
 use crate::locale::parse_language_identifier;
+use crate::messages::{CatalogSchemas, LocaleSchema, extract_entry_schemas};
 
 /// Registered function identities shared with strict catalog schema validation.
 pub(crate) const NUMBER_FUNCTION: &str = "NUMBER";
@@ -77,6 +76,15 @@ pub(crate) fn build_fluent_bundle_from_parsed(
     normalized_locale: &str,
     ftl_source: &str,
 ) -> Result<FluentBundle<FluentResource>, BundleBuildError> {
+    build_fluent_bundle_with_schema(langid, normalized_locale, ftl_source)
+        .map(|(bundle, _)| bundle)
+}
+
+fn build_fluent_bundle_with_schema(
+    langid: LanguageIdentifier,
+    normalized_locale: &str,
+    ftl_source: &str,
+) -> Result<(FluentBundle<FluentResource>, LocaleSchema), BundleBuildError> {
     let mut bundle = FluentBundle::new_concurrent(vec![langid]);
     bundle.set_use_isolating(true);
     bundle.set_formatter(Some(format_fluent_value));
@@ -102,40 +110,34 @@ pub(crate) fn build_fluent_bundle_from_parsed(
             errors: errors.into_iter().map(|e| format!("{e:?}")).collect(),
         }
     })?;
-    validate_resource_formatting(normalized_locale, &resource)?;
+    // The runtime parser strips comments without checking their syntax. Keep
+    // full-parser diagnostics for suspicious comment declarations without
+    // re-parsing ordinary resources.
+    if ftl_source.lines().any(|line| {
+        line.starts_with('#')
+            && !["#", "##", "###"].iter().any(|prefix| {
+                line.strip_prefix(*prefix)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            })
+    }) {
+        fluent_syntax::parser::parse(ftl_source).map_err(|(_, errors)| {
+            BundleBuildError::FluentParse {
+                locale: normalized_locale.to_string(),
+                errors: errors.into_iter().map(|e| format!("{e:?}")).collect(),
+            }
+        })?;
+    }
+
+    let schemas = extract_entry_schemas(normalized_locale, resource.entries());
+    // Retain Fluent's established AddResource diagnostic for conflicts in
+    // its identifier namespace, including registered functions.
     bundle
         .add_resource(resource)
         .map_err(|errors| BundleBuildError::AddResource {
             locale: normalized_locale.to_string(),
             errors,
         })?;
-    Ok(bundle)
-}
-
-fn validate_resource_formatting(locale: &str, resource: &FluentResource) -> Result<(), BundleBuildError> {
-    let check = |pattern: &ast::Pattern<&str>, message: String| {
-        validate_pattern_formatting(locale, &message, pattern)
-    };
-    for entry in resource.entries() {
-        match entry {
-            ast::Entry::Message(message) => {
-                if let Some(value) = &message.value {
-                    check(value, message.id.name.to_string())?;
-                }
-                for attribute in &message.attributes {
-                    check(&attribute.value, format!("{}.{}", message.id.name, attribute.id.name))?;
-                }
-            }
-            ast::Entry::Term(term) => {
-                check(&term.value, format!("-{}", term.id.name))?;
-                for attribute in &term.attributes {
-                    check(&attribute.value, format!("-{}.{}", term.id.name, attribute.id.name))?;
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+    Ok((bundle, schemas?))
 }
 
 /// Builds a concurrent `FluentBundle` from raw FTL source string.
@@ -166,7 +168,14 @@ pub fn build_fluent_bundle(
 pub fn try_build_fluent_catalog(
     bundles: &[(&str, &str)],
 ) -> Result<FluentCatalog, BundleBuildError> {
+    try_build_fluent_catalog_with_schemas(bundles).map(|(catalog, _)| catalog)
+}
+
+pub(crate) fn try_build_fluent_catalog_with_schemas(
+    bundles: &[(&str, &str)],
+) -> Result<(FluentCatalog, CatalogSchemas), BundleBuildError> {
     let mut catalog = FluentCatalog::new();
+    let mut schemas = CatalogSchemas::new();
 
     for (locale, ftl_source) in bundles {
         let langid = parse_language_identifier(locale)?;
@@ -175,11 +184,12 @@ pub fn try_build_fluent_catalog(
             return Err(BundleBuildError::DuplicateLocale { locale: normalized });
         }
 
-        let bundle = build_fluent_bundle_from_parsed(langid, &normalized, ftl_source)?;
+        let (bundle, schema) = build_fluent_bundle_with_schema(langid, &normalized, ftl_source)?;
+        schemas.insert(normalized.clone(), schema);
         catalog.insert(normalized, bundle);
     }
 
-    Ok(catalog)
+    Ok((catalog, schemas))
 }
 
 /// Builds an immutable, concurrent `FluentCatalog` using lenient UI semantics.
