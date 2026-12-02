@@ -250,3 +250,10 @@ FTL resource admission and standalone schema extraction both use the patched
 Excessive nesting is reported via `BundleBuildError::FluentParse` with a
 `NestingLimitExceeded` diagnostic; ordinary sibling expressions do not count
 against this depth bound. The runtime placeable budget is independent.
+
+`MAX_SCHEMA_EXPANSION_UNITS` bounds per-resource expanded variable schema work
+(64 units plus UTF-8 name length per attempted insertion). All admission and
+schema extraction paths report `BundleBuildError::SchemaExpansionLimit` when
+the budget is exhausted. Lenient loading skips that resource and retains the
+diagnostic; other resources have independent budgets. Units are an explicit
+work/allocation proxy, not measured memory bytes.

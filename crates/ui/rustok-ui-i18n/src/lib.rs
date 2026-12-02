@@ -73,7 +73,8 @@ pub use locale::{
     locale_text_direction, normalize_admin_locale, normalize_locale_tag, normalize_unicode_locale,
 };
 pub use messages::{
-    MAX_MESSAGE_KEY_LEN, MessageEntrySchema, MessageSchema, PreparedUiMessages, ResolvedMessage,
+    MAX_MESSAGE_KEY_LEN, MAX_SCHEMA_EXPANSION_UNITS, MessageEntrySchema, MessageSchema,
+    PreparedUiMessages, ResolvedMessage,
     UiLocaleTranslator, UiMessages, UiTranslator, extract_locale_entry_schemas,
     extract_locale_schemas, resolve_fluent_attribute, resolve_fluent_attribute_with_locale,
     resolve_fluent_message, resolve_fluent_message_with_locale, try_resolve_fluent_attribute,

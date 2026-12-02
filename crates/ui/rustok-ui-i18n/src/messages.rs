@@ -596,11 +596,33 @@ fn insert_schema_node(
     Ok(())
 }
 
+/// Per-resource budget for materializing transitive variable schemas.
+/// Each attempted variable insertion costs 64 units plus its UTF-8 byte length.
+/// This bounds both retained names and repeated union work; units are not
+/// measured heap bytes. The budget is independent of reference-chain depth.
+pub const MAX_SCHEMA_EXPANSION_UNITS: usize = 16 * 1024 * 1024;
+
+fn charge_schema_variable(
+    locale: &str,
+    remaining: &mut usize,
+    variable: &str,
+) -> Result<(), BundleBuildError> {
+    let cost = 64usize.saturating_add(variable.len());
+    *remaining = remaining.checked_sub(cost).ok_or_else(|| {
+        BundleBuildError::SchemaExpansionLimit {
+            locale: locale.to_string(),
+            max_units: MAX_SCHEMA_EXPANSION_UNITS,
+        }
+    })?;
+    Ok(())
+}
+
 fn resolve_node_variables(
     locale: &str,
     root: &SchemaNodeId,
     nodes: &BTreeMap<SchemaNodeId, PatternContract>,
     memo: &mut BTreeMap<SchemaNodeId, BTreeSet<String>>,
+    remaining: &mut usize,
 ) -> Result<(), BundleBuildError> {
     // Acyclic reference chains can be arbitrarily deep. Use explicit enter/exit
     // frames so validation does not consume one native stack frame per node.
@@ -620,7 +642,14 @@ fn resolve_node_variables(
         };
 
         if exiting {
-            let mut variables = contract.direct_variables.clone();
+            let mut variables = BTreeSet::new();
+            for variable in &contract.direct_variables {
+                charge_schema_variable(locale, remaining, variable)?;
+                variables.insert(variable.clone());
+            }
+            // Repeated references in a pattern have the same schema. Preserve
+            // graph validation order but merge each referenced set only once.
+            let mut merged = BTreeSet::new();
             for reference in &contract.references {
                 // Fluent terms resolve variables against their own call arguments,
                 // not the caller's external arguments. Still traverse term edges
@@ -631,6 +660,9 @@ fn resolve_node_variables(
                 ) {
                     continue;
                 }
+                if !merged.insert(&reference.target) {
+                    continue;
+                }
                 let Some(referenced) = memo.get(&reference.target) else {
                     return Err(BundleBuildError::UnresolvedReference {
                         locale: locale.to_string(),
@@ -638,7 +670,12 @@ fn resolve_node_variables(
                         reference: reference.target.display_name(),
                     });
                 };
-                variables.extend(referenced.iter().cloned());
+                for variable in referenced {
+                    charge_schema_variable(locale, remaining, variable)?;
+                    if !variables.contains(variable) {
+                        variables.insert(variable.clone());
+                    }
+                }
             }
             visiting.remove(node);
             memo.insert(node.clone(), variables);
@@ -789,8 +826,9 @@ pub(crate) fn extract_entry_schemas<'a, 's: 'a>(
     }
 
     let mut memo = BTreeMap::new();
+    let mut remaining = MAX_SCHEMA_EXPANSION_UNITS;
     for node in nodes.keys() {
-        resolve_node_variables(locale, node, &nodes, &mut memo)?;
+        resolve_node_variables(locale, node, &nodes, &mut memo, &mut remaining)?;
     }
 
     let mut result = BTreeMap::new();

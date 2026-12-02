@@ -134,6 +134,9 @@ pub enum BundleBuildError {
     InvalidNumber { locale: String, message: String },
     /// A pattern contains an invalid DATETIME literal or unsupported options.
     InvalidDateTime { locale: String, message: String },
+    /// A resource exceeds the bounded work budget for expanded variable schemas.
+    /// The diagnostic does not retain the variable name or source payload.
+    SchemaExpansionLimit { locale: String, max_units: usize },
     /// A message/term reference graph contains a cycle.
     CyclicReference { locale: String, reference: String },
 }
@@ -264,6 +267,10 @@ impl fmt::Display for BundleBuildError {
             ),
             Self::InvalidDateTime { locale, message } => write!(
                 f, "Fluent pattern '{message}' in locale '{locale}' contains an invalid DATETIME call"
+            ),
+            Self::SchemaExpansionLimit { locale, max_units } => write!(
+                f,
+                "Fluent schema expansion for locale '{locale}' exceeds the {max_units}-unit budget"
             ),
             Self::CyclicReference { locale, reference } => {
                 write!(

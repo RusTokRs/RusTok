@@ -289,3 +289,76 @@ fn parser_bounds_function_calls_and_attributes_without_counting_flat_siblings() 
         )));
     }
 }
+
+#[test]
+fn expanding_variable_graph_is_bounded_across_admission_paths() {
+    use std::fmt::Write as _;
+    use rustok_ui_i18n::{
+        LazyUiMessages, MAX_SCHEMA_EXPANSION_UNITS, UiMessages, build_fluent_bundle,
+        extract_locale_entry_schemas, extract_locale_schemas,
+    };
+
+    fn chain(count: usize) -> String {
+        let mut source = String::new();
+        writeln!(source, "node-0000 = {{ $var-0000 }}").unwrap();
+        for index in 1..count {
+            writeln!(
+                source,
+                "node-{index:04} = {{ node-{:04} }} {{ $var-{index:04} }}",
+                index - 1
+            ).unwrap();
+        }
+        source
+    }
+
+    // A compact graph adds one distinct name per node, giving a quadratic
+    // materialized schema. A smaller version remains fully supported.
+    let small = chain(128);
+    let schemas = extract_locale_entry_schemas("en", &small).unwrap();
+    assert_eq!(schemas["node-0127"].value.as_ref().unwrap().variables.len(), 128);
+    assert!(build_fluent_bundle("en", &small).is_ok());
+
+    let large = chain(1_000);
+    let entries = [("en", large.as_str())];
+    let is_limit = |error: &BundleBuildError| matches!(
+        error,
+        BundleBuildError::SchemaExpansionLimit { locale, max_units }
+            if locale == "en" && *max_units == MAX_SCHEMA_EXPANSION_UNITS
+    );
+    assert!(is_limit(&extract_locale_entry_schemas("en", &large).unwrap_err()));
+    assert!(is_limit(&extract_locale_schemas("en", &large).unwrap_err()));
+    assert!(is_limit(&build_fluent_bundle("en", &large).err().unwrap()));
+    assert!(is_limit(&try_build_fluent_catalog(&entries).err().unwrap()));
+    let report = build_fluent_catalog_report(&entries);
+    assert!(report.catalog().is_empty());
+    assert_eq!(report.diagnostics().len(), 1);
+    assert!(is_limit(&report.diagnostics()[0]));
+
+    // The budget is local to the resource; later locales and later builds
+    // still work. Leak only this generated source to exercise the static
+    // catalog facade contracts.
+    let large_static: &'static str = Box::leak(large.into_boxed_str());
+    let bundles: &'static [(&str, &str)] = Box::leak(Box::new([
+        ("en", large_static),
+        ("fr", "value = Safe\n"),
+    ]));
+    let eager = UiMessages::new("fr", bundles);
+    let lazy = LazyUiMessages::new("fr", bundles);
+    assert!(is_limit(&eager.validate().unwrap_err()));
+    assert!(is_limit(&lazy.prepare().unwrap_err()));
+    assert_eq!(eager.t(Some("en"), "value", "fallback"), "Safe");
+    assert_eq!(lazy.t(Some("en"), "value", "fallback"), "Safe");
+    assert!(eager.initialization_diagnostics().iter().any(is_limit));
+    assert!(lazy.loaded_bundle_diagnostics().any(is_limit));
+}
+
+#[test]
+fn repeated_references_do_not_repeat_schema_union_work() {
+    use rustok_ui_i18n::extract_locale_entry_schemas;
+
+    let names = (0..64).map(|index| format!("{{ $var-{index} }}")).collect::<Vec<_>>().join(" ");
+    let source = format!("base = {names}\nvalue = {}\n", "{ base }".repeat(10_000));
+    let schemas = extract_locale_entry_schemas("en", &source).unwrap();
+    assert_eq!(schemas["base"].value, schemas["value"].value);
+    assert_eq!(schemas["value"].value.as_ref().unwrap().variables.len(), 64);
+}

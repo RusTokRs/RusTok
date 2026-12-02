@@ -470,3 +470,14 @@ sources cover exact boundaries, large malformed input, recovered entries,
 nested calls and select variants, flat siblings and literal/comment contents.
 Cargo.lock source metadata is updated to the existing-version path patch.
 Runtime, lockfile and build verification remain open.
+
+### Bounded transitive schema materialization
+
+The per-resource variable expansion budget charges every attempted insertion
+before copying a name and merges repeated references to a target only once
+per pattern. The budget is independent of graph depth, preserving deep chains
+with small variable sets. A typed, payload-free SchemaExpansionLimit diagnostic
+is propagated through admission and schema extraction. Regression sources
+cover quadratic variable expansion, shared references, strict/lenient and lazy
+catalog paths. The limit is a work proxy; raw input size and aggregate catalog
+memory remain separate concerns. Runtime and performance verification remain open.

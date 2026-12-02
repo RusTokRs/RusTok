@@ -298,3 +298,11 @@ full and runtime parsing. Excessive nesting fails admission as `FluentParse`
 with a `NestingLimitExceeded` parser diagnostic before a deeply recursive AST
 can be constructed. Flat sibling expressions, comments and quoted literals
 are unaffected; the separate runtime resolver limit remains 100 placeables.
+
+Expanded variable schemas are bounded per FTL resource by
+`MAX_SCHEMA_EXPANSION_UNITS` (16,777,216). Each attempted insertion during
+transitive schema materialization charges 64 units plus the variable name's
+UTF-8 length, before allocating a copy. Repeated references to one target in
+a pattern merge its variables once. Exceeding the budget produces
+`BundleBuildError::SchemaExpansionLimit`; it is not a measured memory cap or
+a limit on reference depth, catalog count, or raw FTL source size.
