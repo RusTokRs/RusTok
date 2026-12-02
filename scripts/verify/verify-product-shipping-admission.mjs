@@ -30,6 +30,13 @@ export function run() {
     const transactionIndex = write.indexOf('ProductWriteTransaction::begin');
     if(policyIndex < 0 || transactionIndex < policyIndex) errors.push(`${name}: owner must validate shipping before transaction`);
   }
+  const updateStart = writes.indexOf('pub async fn update_product(');
+  const updateEnd = writes.indexOf('pub async fn ', updateStart + 1);
+  const update = writes.slice(updateStart, updateEnd);
+  check(update, /find_product_for_update_in_tx\([\s\S]*ensure_expected_revision\([\s\S]*ensure_metadata_shipping_profile_admitted\([\s\S]*product_active\.shipping_profile_slug/,
+    'Product metadata promotion must recheck shipping admission against the locked predecessor before mutation');
+  check(writes, /fn ensure_metadata_shipping_profile_admitted\([\s\S]*required\.is_some\(\) && required\.as_deref\(\) != admitted_slug[\s\S]*CommerceError::Database/,
+    'newly required unadmitted metadata profile must refuse with a retryable owner error');
   check(command, /Admission::Replay\(value\)[\s\S]*return serde_json::from_value[\s\S]*with_product_operation_receipt\(lease, future\)/,
     'completed replay must precede policy future polling');
   check(writes, /input\s*\.variants\s*\.iter\(\)[\s\S]*variant.shipping_profile_slug.as_deref\(\)/,

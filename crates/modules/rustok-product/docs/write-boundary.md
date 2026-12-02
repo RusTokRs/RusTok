@@ -312,8 +312,12 @@ Create validates both the Product profile and every initial Variant override. Di
 explicit slugs are normalized/deduplicated, bounded to 100 entries/100 bytes per slug,
 and read within a single two-second budget (or the caller's shorter deadline). Empty,
 omitted, cleared and inherited selections require no provider lookup. Update Product
-validates only Patch::Set; Variant patch semantics remain unchanged. No unrelated current
-profile lookup is added to lifecycle-only updates or completed replay.
+validates Patch::Set and a metadata-only profile promoted when the typed binding is absent.
+The metadata admission decision is rechecked against the locked Product row after its
+revision check: a newly required but unadmitted slug aborts with a retryable owner error,
+before mutation or receipt completion. A retry re-evaluates the owner preflight.
+Provider IO remains outside the transaction. Variant patch semantics remain unchanged.
+No unrelated current profile lookup is added to lifecycle-only updates or completed replay.
 
 Missing capability, timeout, protocol/authorization/configuration failures and retryable
 NotFound are retryable storage/capability outcomes; they must not finalize rejection.

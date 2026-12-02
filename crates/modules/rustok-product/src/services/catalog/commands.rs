@@ -44,6 +44,38 @@ async fn find_variant_for_update_in_tx(
     variant.ok_or(CommerceError::VariantNotFound(variant_id))
 }
 
+// A metadata mirror becomes a new assignment only when the typed binding is absent
+// and the caller is replacing the metadata document.
+fn metadata_shipping_profile_for_admission(
+    input: &UpdateProductInput,
+    existing_typed_slug: Option<&str>,
+) -> Option<String> {
+    if !input.shipping_profile_slug.is_keep() || existing_typed_slug.is_some() {
+        return None;
+    }
+    input
+        .metadata
+        .as_ref()
+        .and_then(|metadata| resolve_shipping_profile_slug(None, metadata))
+}
+
+fn ensure_metadata_shipping_profile_admitted(
+    input: &UpdateProductInput,
+    locked_typed_slug: Option<&str>,
+    admitted_slug: Option<&str>,
+) -> CommerceResult<()> {
+    let required = metadata_shipping_profile_for_admission(input, locked_typed_slug);
+    if required.is_some() && required.as_deref() != admitted_slug {
+        // The preflight intentionally runs outside the write transaction. Retry
+        // rather than persist an assignment that the Shipping Profile owner
+        // never admitted, or finalize a receipt for a transient race.
+        return Err(CommerceError::Database(sea_orm::DbErr::Custom(
+            "Product shipping profile admission changed during update".into(),
+        )));
+    }
+    Ok(())
+}
+
 fn validate_product_variant_count(
     current_count: usize,
     incoming_count: usize,
@@ -746,22 +778,18 @@ impl CatalogService {
         if let Some(brands) = input.brands.as_deref() {
             validate_product_brands(brands)?;
         }
-        let metadata_shipping_profile_slug = if matches!(&input.shipping_profile_slug, Patch::Keep)
+        let metadata_shipping_profile_slug = if input.shipping_profile_slug.is_keep()
+            && input.metadata.is_some()
         {
-            if let Some(metadata) = input.metadata.as_ref() {
-                let existing = entities::product::Entity::find_by_id(product_id)
-                    .filter(entities::product::Column::TenantId.eq(tenant_id))
-                    .one(&self.db)
-                    .await?
-                    .ok_or(CommerceError::ProductNotFound(product_id))?;
-                if existing.shipping_profile_slug.is_none() {
-                    resolve_shipping_profile_slug(None, metadata)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
+            let existing = entities::product::Entity::find_by_id(product_id)
+                .filter(entities::product::Column::TenantId.eq(tenant_id))
+                .one(&self.db)
+                .await?
+                .ok_or(CommerceError::ProductNotFound(product_id))?;
+            metadata_shipping_profile_for_admission(
+                &input,
+                existing.shipping_profile_slug.as_deref(),
+            )
         } else {
             None
         };
@@ -797,6 +825,11 @@ impl CatalogService {
             })?;
         let existing_product = product.clone();
         ensure_expected_revision(&existing_product, input.expected_revision)?;
+        ensure_metadata_shipping_profile_admitted(
+            &input,
+            existing_product.shipping_profile_slug.as_deref(),
+            metadata_shipping_profile_slug.as_deref(),
+        )?;
         let existing_status: rustok_product_ports::ProductStatus =
             existing_product.status.clone().into();
         // An input that changes neither the document nor the lifecycle state is a
@@ -3497,6 +3530,60 @@ mod tests {
             .await
             .expect_err("missing category must remain a validation error");
         assert!(matches!(missing_error, CommerceError::Validation(_)));
+    }
+
+    #[test]
+    fn metadata_shipping_profile_admission_cannot_be_bypassed_by_concurrent_clear() {
+        let input = UpdateProductInput {
+            metadata: Some(serde_json::json!({
+                "shipping_profile": {"slug": " EXPRESS "}
+            })),
+            ..Default::default()
+        };
+
+        // The preflight observed a typed profile, so it did not call the provider.
+        let admitted = metadata_shipping_profile_for_admission(&input, Some("standard"));
+        assert_eq!(admitted, None);
+        // A concurrent clear changes the metadata mirror into a new assignment.
+        assert!(matches!(
+            ensure_metadata_shipping_profile_admitted(&input, None, admitted.as_deref()),
+            Err(CommerceError::Database(_))
+        ));
+
+        // A fresh execution observes the cleared binding and admits the exact candidate.
+        let admitted = metadata_shipping_profile_for_admission(&input, None);
+        assert_eq!(admitted.as_deref(), Some("express"));
+        assert!(
+            ensure_metadata_shipping_profile_admitted(&input, None, admitted.as_deref()).is_ok()
+        );
+        // A concurrent typed assignment makes the mirror irrelevant again.
+        assert!(
+            ensure_metadata_shipping_profile_admitted(&input, Some("standard"), None).is_ok()
+        );
+        assert!(matches!(
+            ensure_metadata_shipping_profile_admitted(&input, None, Some("other")),
+            Err(CommerceError::Database(_))
+        ));
+    }
+
+    #[test]
+    fn metadata_shipping_profile_admission_ignores_explicit_and_omitted_patches() {
+        for patch in [Patch::Clear, Patch::Set("standard".to_owned())] {
+            let input = UpdateProductInput {
+                shipping_profile_slug: patch,
+                metadata: Some(serde_json::json!({"shipping_profile_slug": "express"})),
+                ..Default::default()
+            };
+            assert_eq!(metadata_shipping_profile_for_admission(&input, None), None);
+            assert!(ensure_metadata_shipping_profile_admitted(&input, None, None).is_ok());
+        }
+        for metadata in [None, Some(serde_json::json!({}))] {
+            let input = UpdateProductInput {
+                metadata,
+                ..Default::default()
+            };
+            assert!(ensure_metadata_shipping_profile_admitted(&input, None, None).is_ok());
+        }
     }
 
     #[test]
