@@ -1,4 +1,5 @@
 use crate::bundle::FluentBundle;
+use crate::entry::GetEntry;
 use crate::memoizer::MemoizerKind;
 use crate::resolver::{ResolveValue, ResolverError, WriteValue};
 use crate::types::FluentValue;
@@ -24,6 +25,8 @@ pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     traveled: smallvec::SmallVec<[&'ast ast::Pattern<&'bundle str>; 2]>,
     /// Track errors accumulated during resolving.
     pub errors: Option<&'errors mut Vec<FluentError>>,
+    /// Count failures even when the caller does not collect diagnostics.
+    pub(super) error_count: usize,
     /// Makes the resolver bail.
     pub dirty: bool,
 }
@@ -41,11 +44,13 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             placeables: 0,
             traveled: Default::default(),
             errors,
+            error_count: 0,
             dirty: false,
         }
     }
 
     pub fn add_error(&mut self, error: ResolverError) {
+        self.error_count = self.error_count.saturating_add(1);
         if let Some(errors) = self.errors.as_mut() {
             errors.push(error.into());
         }
@@ -134,6 +139,46 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         w.write_char('{')?;
         exp.write_error(w)?;
         w.write_char('}')
+    }
+
+    /// Resolve a registered function consistently for interpolation and selectors.
+    /// None denotes an unknown function; Error denotes a failed known call.
+    pub(super) fn resolve_function(
+        &mut self,
+        id: &'bundle str,
+        arguments: &'ast ast::CallArguments<&'bundle str>,
+    ) -> Option<FluentValue<'bundle>>
+    where
+        R: Borrow<FluentResource>,
+        M: MemoizerKind,
+    {
+        if self.dirty {
+            return Some(FluentValue::Error);
+        }
+        let before = self.error_count;
+        let (positional, named) = self.get_arguments(Some(arguments));
+        if self.dirty || self.error_count != before {
+            // Preserve the original diagnostic instead of cascading failures
+            // or passing a placeholder into another callback.
+            return Some(FluentValue::Error);
+        }
+        let Some(function) = self.bundle.get_entry_function(id) else {
+            self.add_error(ResolverError::Reference(
+                super::errors::ReferenceKind::Function { id: id.to_string() },
+            ));
+            return None;
+        };
+        if positional.iter().any(|value| matches!(value, FluentValue::Error))
+            || named.iter().any(|(_, value)| matches!(value, FluentValue::Error))
+        {
+            self.add_error(ResolverError::FunctionFailed { id: id.to_string() });
+            return Some(FluentValue::Error);
+        }
+        let result = function(&positional, &named);
+        if matches!(result, FluentValue::Error) {
+            self.add_error(ResolverError::FunctionFailed { id: id.to_string() });
+        }
+        Some(result)
     }
 
     pub fn get_arguments(

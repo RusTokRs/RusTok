@@ -481,3 +481,13 @@ is propagated through admission and schema extraction. Regression sources
 cover quadratic variable expansion, shared references, strict/lenient and lazy
 catalog paths. The limit is a work proxy; raw input size and aggregate catalog
 memory remain separate concerns. Runtime and performance verification remain open.
+
+### Nested Fluent function diagnostics
+
+Interpolation and selector function resolution now share a diagnostic-aware
+callback path. Failed arguments or referenced patterns do not become successful
+inputs to enclosing functions; unknown functions and failed registered callbacks
+report raw resolver errors. Specific high-level NUMBER/DATETIME error variants
+remain stable when the only resolver diagnostics are generic function failures.
+Regression sources cover nested calls, reference arguments, selectors, missing
+arguments and subsequent successful lookups. Runtime verification remains open.

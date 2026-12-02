@@ -26,6 +26,10 @@ The local functional corrections are:
 - `src/resolver/scope.rs`: cycle tracking compares active pattern identities,
   not structural AST equality. Identically authored distinct terms no longer
   produce false runtime cycle errors; revisiting the same node still fails.
+- `src/resolver/{inline_expression,scope,errors}.rs`: interpolation and selector
+  functions share one error-aware resolution path. Unknown functions and failed
+  callbacks produce diagnostics; enclosing callbacks are not invoked with
+  unresolved arguments or partially rendered references.
 
 The workspace patch selects this source for all consumers of fluent-bundle
 0.16.0; it is excluded from workspace membership like other third-party

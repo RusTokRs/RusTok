@@ -54,6 +54,8 @@ pub enum ResolverError {
     Reference(ReferenceKind),
     NoValue(String),
     MissingDefault,
+    /// A registered function failed or received an unresolved argument.
+    FunctionFailed { id: String },
     Cyclic,
     TooManyPlaceables,
 }
@@ -83,6 +85,7 @@ impl std::fmt::Display for ResolverError {
             },
             Self::NoValue(id) => write!(f, "No value: {}", id),
             Self::MissingDefault => f.write_str("No default"),
+            Self::FunctionFailed { id } => write!(f, "Function failed: {}()", id),
             Self::Cyclic => f.write_str("Cyclical dependency detected"),
             Self::TooManyPlaceables => f.write_str("Too many placeables"),
         }

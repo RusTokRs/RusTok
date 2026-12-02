@@ -787,3 +787,98 @@ safe = Safe
         Err(BundleBuildError::CyclicReference { .. })
     ));
 }
+
+#[test]
+fn raw_function_failures_are_reported_without_invoking_outer_callbacks() {
+    use fluent_bundle::{FluentBundle, FluentError, FluentResource, FluentValue, resolver::ResolverError};
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    const SOURCE: &str = r#"
+direct = { FAIL() }
+nested = { OUTER(FAIL()) }
+wrapped = { OUTER({ FAIL() }) }
+bridge = { FAIL() }
+reference = { OUTER(bridge) }
+unknown = { MISSING() ->
+   *[other] Default
+}
+selector = { FAIL() ->
+   *[other] Default
+}
+missing-arg = { OUTER($missing) }
+valid = { OUTER("ok") }
+"#;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&calls);
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_function("FAIL", |_, _| FluentValue::Error).unwrap();
+    bundle.add_function("OUTER", move |_, _| {
+        observed.fetch_add(1, Ordering::Relaxed);
+        FluentValue::from("Called")
+    }).unwrap();
+    bundle.add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap()).unwrap();
+
+    for key in ["direct", "nested", "wrapped", "reference", "selector"] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
+        assert_eq!(errors, vec![FluentError::ResolverError(
+            ResolverError::FunctionFailed { id: "FAIL".to_string() }
+        )], "{key}");
+    }
+    for key in ["unknown", "missing-arg"] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
+        assert!(matches!(errors.as_slice(), [FluentError::ResolverError(ResolverError::Reference(_))]), "{key}");
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let message = bundle.get_message("valid").unwrap();
+    let mut errors = Vec::new();
+    assert_eq!(bundle.format_pattern(message.value().unwrap(), None, &mut errors), "Called");
+    assert!(errors.is_empty());
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn nested_builtin_failures_keep_specific_facade_diagnostics() {
+    use rustok_ui_i18n::{LazyUiMessages, build_fluent_bundle};
+    use fluent_bundle::{FluentError, resolver::ResolverError};
+
+    const SOURCE: &str = r#"
+number = { NUMBER(NUMBER($input)) }
+date = { DATETIME($input) }
+nested-date = { NUMBER(DATETIME($input)) }
+choice = { NUMBER(NUMBER($input)) ->
+   *[other] Default
+}
+valid = { NUMBER(2) }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let bundle = build_fluent_bundle("en", SOURCE).unwrap();
+    let args = fluent_args!(input = "invalid");
+    for (key, function) in [("number", "NUMBER"), ("choice", "NUMBER"), ("date", "DATETIME"), ("nested-date", "DATETIME")] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors);
+        assert_eq!(errors, vec![FluentError::ResolverError(
+            ResolverError::FunctionFailed { id: function.to_string() }
+        )], "{key}");
+        for result in [
+            eager.try_format(Some("en"), key, Some(&args)),
+            lazy.try_format(Some("en"), key, Some(&args)),
+            prepared.try_format(Some("en"), key, Some(&args)),
+        ] {
+            if function == "NUMBER" {
+                assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })), "{key}");
+            } else {
+                assert!(matches!(result, Err(I18nError::DateTimeFormattingFailed { .. })), "{key}");
+            }
+        }
+        assert_eq!(eager.format(Some("en"), key, Some(&args), "fallback"), "fallback");
+    }
+    assert_eq!(eager.t(Some("en"), "valid", "fallback"), "2");
+}

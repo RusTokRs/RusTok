@@ -306,3 +306,10 @@ UTF-8 length, before allocating a copy. Repeated references to one target in
 a pattern merge its variables once. Exceeding the budget produces
 `BundleBuildError::SchemaExpansionLimit`; it is not a measured memory cap or
 a limit on reference depth, catalog count, or raw FTL source size.
+
+The patched Fluent resolver reports failed registered functions as
+`ResolverError::FunctionFailed` even through raw bundle interpolation and
+selectors. Failed argument resolution prevents enclosing callbacks from
+running with error sentinels or partially rendered references. UI lookup
+preserves specific NUMBER/DATETIME errors when no independent resolver error
+is present; ordinary missing term-local selectors still choose their default.

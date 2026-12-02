@@ -1486,7 +1486,15 @@ fn lookup_fluent_candidates_with<'bundle, 'args>(
             let mut errors = vec![];
             let (formatted, formatting_failure) =
                 with_format_failure(|| bundle.format_pattern(pattern, args, &mut errors));
-            if !errors.is_empty() {
+            if !errors.is_empty()
+                && (formatting_failure.is_none()
+                    || errors.iter().any(|error| !matches!(
+                        error,
+                        fluent_bundle::FluentError::ResolverError(
+                            fluent_bundle::resolver::ResolverError::FunctionFailed { .. }
+                        )
+                    )))
+            {
                 return LookupResult::Failed(I18nError::FormattingFailed {
                     locale: candidate.clone(),
                     key: part.diagnostic_key(key),

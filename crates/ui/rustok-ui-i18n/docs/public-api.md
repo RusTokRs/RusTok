@@ -257,3 +257,9 @@ schema extraction paths report `BundleBuildError::SchemaExpansionLimit` when
 the budget is exhausted. Lenient loading skips that resource and retains the
 diagnostic; other resources have independent budgets. Units are an explicit
 work/allocation proxy, not measured memory bytes.
+
+Raw Fluent bundle callers receive `ResolverError::FunctionFailed` for failed
+registered callbacks; nested callbacks do not receive unresolved arguments.
+The high-level facade retains `NumericFormattingFailed` and
+`DateTimeFormattingFailed` for specific formatter failures, and preserves
+other resolver diagnostics as `FormattingFailed`.

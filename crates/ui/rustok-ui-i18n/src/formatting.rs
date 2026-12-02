@@ -33,9 +33,10 @@ impl FormattingFailure {
     }
 }
 
-// Fluent 0.16 does not report every registered function failure. Keep only
-// the first failure in the current synchronous scope, restoring nested scopes
-// and unwinding without retaining user-supplied values.
+// Keep the first specific formatting failure in the current synchronous scope.
+// The patched Fluent resolver reports generic callback errors; this marker
+// preserves the public NUMBER/DATETIME classification and also covers failures
+// from the value formatter. Restore nested scopes without retaining input values.
 thread_local! {
     static FORMAT_FAILURE: Cell<Option<Option<FormattingFailure>>> = const { Cell::new(None) };
 }

@@ -85,20 +85,14 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 result
             }
             Self::FunctionReference { id, arguments } => {
-                let (resolved_positional_args, resolved_named_args) =
-                    scope.get_arguments(Some(arguments));
-
-                let func = scope.bundle.get_entry_function(id.name);
-
-                if let Some(func) = func {
-                    let result = func(resolved_positional_args.as_slice(), &resolved_named_args);
-                    if let FluentValue::Error = result {
-                        self.write_error(w)
-                    } else {
-                        w.write_str(&result.into_string(scope))
+                match scope.resolve_function(id.name, arguments) {
+                    Some(FluentValue::Error) => self.write_error(w),
+                    Some(value) => w.write_str(&value.into_string(scope)),
+                    None => {
+                        w.write_char('{')?;
+                        self.write_error(w)?;
+                        w.write_char('}')
                     }
-                } else {
-                    scope.write_ref_error(w, self)
                 }
             }
             Self::VariableReference { id } => {
@@ -188,22 +182,17 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 FluentValue::Error
             }
             Self::FunctionReference { id, arguments } => {
-                let (resolved_positional_args, resolved_named_args) =
-                    scope.get_arguments(Some(arguments));
-
-                let func = scope.bundle.get_entry_function(id.name);
-
-                if let Some(func) = func {
-                    let result = func(resolved_positional_args.as_slice(), &resolved_named_args);
-                    result
-                } else {
-                    FluentValue::Error
-                }
+                scope.resolve_function(id.name, arguments).unwrap_or(FluentValue::Error)
             }
             _ => {
+                let before = scope.error_count;
                 let mut result = String::new();
                 self.write(&mut result, scope).expect("Failed to write");
-                result.into()
+                if scope.dirty || scope.error_count != before {
+                    FluentValue::Error
+                } else {
+                    result.into()
+                }
             }
         }
     }
