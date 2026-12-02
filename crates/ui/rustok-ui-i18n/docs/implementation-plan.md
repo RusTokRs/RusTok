@@ -396,3 +396,14 @@ loaded or presumed missing, and a concurrent iterator is not an atomic snapshot.
 Regression sources cover alias collisions, failure caching, valid/missing/failed
 defaults and macro access. Strict full validation remains separate.
 Runtime verification remains open.
+
+### Regional fallback in the TypeScript adapter
+
+The separate next-fluent repository now includes compact region-disambiguated
+likely-script candidates, 145 same-language regional parent mappings from CLDR
+48.2, and 64-byte raw/canonical locale limits. The admin dependency and its
+product workspace pin reference the updated library commit. The adapter keeps
+exact extension-bearing configured identities for compatibility; Dart also
+supports additional equivalent regional spellings and common-script branches.
+Exact cross-runtime parity still depends on ICU/CLDR versions and these policy
+differences. Runtime and generated distribution verification remain open.
