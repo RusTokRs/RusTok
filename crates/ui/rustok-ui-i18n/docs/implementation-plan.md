@@ -258,7 +258,11 @@ cache, and typed callback failures. An explicit IANA time zone now converts inst
 chrono-tz transition rules and rejects ambiguous/nonexistent offset-free local times. Zoned input
 supports explicit offsets and fractional seconds; existing unzoned behavior remains unchanged.
 Localized zone names, fractional-second display and full ECMA-402 options remain outside this subset.
-Strict validation rejects unsupported function names and options. Keep currency precision and
+All resource admission and strict schema extraction reject unsupported function names, unsupported
+options and discarded positional term arguments. String literals/options use the same Unicode
+unescaping as runtime Fluent resolution. `try_fluent_args!` checks original Rust integer values
+before conversion; compatibility macros and raw Fluent arguments remain available, and migration
+of numeric consumers requires workspace inventory evidence. Keep currency precision and
 time-zone selection policy with their respective owners and framework/transport concerns outside
 this crate.
 

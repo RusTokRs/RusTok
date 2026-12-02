@@ -191,3 +191,28 @@ items = { $count ->
         "One item at $12.50",
     );
 }
+
+#[test]
+fn escaped_dimension_literals_are_decoded_before_validation_and_selector_checks() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+    const SOURCE: &str = r#"
+value = { NUMBER("0.\u003125", style: "\u0070ercent") }
+money = { NUMBER("1.\u0032", style: "currency", currency: "\u0055SD") }
+"#;
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let prepared = messages.prepare().unwrap();
+    assert_eq!(prepared.try_format(Some("en"), "value", None).unwrap(), "12.5%");
+    assert_eq!(
+        prepared.try_format(Some("en"), "money", None).unwrap(),
+        UiCurrencyFormatter::new("en").unwrap().format("1.2", "USD").unwrap()
+    );
+
+    const BAD: &str = r#"
+value = { NUMBER($ratio, style: "\u0070ercent") ->
+    [one] one
+   *[other] other
+}
+"#;
+    assert!(matches!(build_fluent_bundle("en", BAD), Err(BundleBuildError::InvalidNumber { .. })));
+    assert!(matches!(extract_locale_entry_schemas("en", BAD), Err(BundleBuildError::InvalidNumber { .. })));
+}

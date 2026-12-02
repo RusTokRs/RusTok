@@ -8,7 +8,10 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-/// Helper macro for constructing `FluentArgs`.
+/// Compatibility macro for constructing `FluentArgs`.
+/// For integer arguments whose original precision must be preserved, prefer
+/// [`try_fluent_args!`](crate::try_fluent_args); upstream `From` conversions
+/// can round large integers before the catalog sees them.
 /// Supports both:
 /// - `fluent_args!(name = val, count = count)`
 /// - `fluent_args!("name" => val, "count" => count)`
@@ -42,6 +45,43 @@ macro_rules! fluent_args {
             args.set($key, $crate::FluentValue::from($val));
         )*
         args
+    }};
+}
+
+/// Constructs checked Fluent arguments without losing original integer precision.
+///
+/// Supports identifier and expression keys, the same as [`fluent_args!`](crate::fluent_args).
+/// Returns `Result<FluentArgs, FluentArgumentError>`. Every value is evaluated once;
+/// invalid input aborts argument construction rather than producing a partial set.
+///
+/// ```
+/// use rustok_ui_i18n::prelude::*;
+/// let args = try_fluent_args!(count = 42_u64, name = "Ada").unwrap();
+/// assert!(args.get("count").is_some());
+/// assert!(try_fluent_args!(count = 9_007_199_254_740_993_u64).is_err());
+/// ```
+#[macro_export]
+macro_rules! try_fluent_args {
+    () => {
+        ::core::result::Result::Ok::<_, $crate::FluentArgumentError>($crate::FluentArgs::new())
+    };
+    ($($key:ident = $val:expr),+ $(,)?) => {{
+        (|| {
+            let mut args = $crate::FluentArgs::new();
+            $(
+                args.set(stringify!($key), $crate::TryFluentValue::try_into_fluent_value($val)?);
+            )+
+            ::core::result::Result::Ok::<_, $crate::FluentArgumentError>(args)
+        })()
+    }};
+    ($($key:expr => $val:expr),+ $(,)?) => {{
+        (|| {
+            let mut args = $crate::FluentArgs::new();
+            $(
+                args.set($key, $crate::TryFluentValue::try_into_fluent_value($val)?);
+            )+
+            ::core::result::Result::Ok::<_, $crate::FluentArgumentError>(args)
+        })()
     }};
 }
 

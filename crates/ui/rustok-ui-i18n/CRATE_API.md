@@ -21,7 +21,8 @@
 - `locale`: Unicode locale normalization, canonicalization, candidate chains, and text direction (`TextDirection`).
 - `messages`: Thread-safe runtime catalog (`UiMessages`), prepared translator (`UiLocaleTranslator`), and message resolution.
 - `lazy`: On-demand parser and catalog facade (`LazyUiMessages`).
-- `macros`: Diagnostic and lookup macros (`declare_module_i18n!`, `fluent_args!`, `t!`, `module_t!`).
+- `macros`: Diagnostic and lookup macros (`declare_module_i18n!`, `fluent_args!`, `try_fluent_args!`, `t!`, `module_t!`).
+- `arguments`: Checked `TryFluentValue` conversion and `FluentArgumentError` before numeric argument admission.
 - `prelude`: High-level consumer prelude.
 
 ### Primary Public Types & Enums

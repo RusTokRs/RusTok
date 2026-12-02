@@ -16,7 +16,7 @@
 use std::sync::OnceLock;
 
 use fluent_bundle::{FluentArgs, FluentValue};
-use fluent_syntax::ast;
+use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_decimal::DecimalFormatter;
 use icu_decimal::input::Decimal;
 use icu_experimental::dimension::currency::{CurrencyCode, formatter::CurrencyFormatter};
@@ -215,7 +215,7 @@ pub(crate) fn valid_dimension_call(
     };
     match positional {
         ast::InlineExpression::StringLiteral { value } => {
-            parse_input(&FluentValue::from(*value), &options).is_some()
+            parse_input(&FluentValue::from(unescape_unicode_to_string(value)), &options).is_some()
         }
         ast::InlineExpression::NumberLiteral { value } => {
             parse_input(&FluentValue::try_number(value), &options).is_some()
@@ -237,7 +237,7 @@ pub(crate) fn is_display_number_selector(selector: &ast::InlineExpression<&str>)
             argument.name.name == "style"
                 && matches!(&argument.value,
                     ast::InlineExpression::StringLiteral { value }
-                        if matches!(*value, "currency" | "percent"))
+                        if matches!(unescape_unicode_to_string(value).as_ref(), "currency" | "percent"))
         })
 }
 

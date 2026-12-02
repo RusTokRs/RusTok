@@ -13,7 +13,7 @@ use std::fmt;
 use fixed_decimal::{SignedRoundingMode, UnsignedRoundingMode};
 use fluent_bundle::types::{FluentNumber, FluentNumberStyle};
 use fluent_bundle::{FluentArgs, FluentValue};
-use fluent_syntax::ast;
+use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_decimal::DecimalFormatter;
 use icu_decimal::input::Decimal;
 use icu_decimal::options::{DecimalFormatterOptions, GroupingStrategy};
@@ -391,7 +391,7 @@ pub(crate) fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
     let mut named = FluentArgs::new();
     for argument in &arguments.named {
         let value = match &argument.value {
-            ast::InlineExpression::StringLiteral { value } => FluentValue::from(*value),
+            ast::InlineExpression::StringLiteral { value } => unescape_unicode_to_string(value).into(),
             ast::InlineExpression::NumberLiteral { value } => FluentValue::try_number(value),
             _ => return false,
         };

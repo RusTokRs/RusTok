@@ -76,3 +76,43 @@ fn translation_macro_supports_unbound_and_locale_bound_facades_with_arguments() 
     assert_eq!(t!(bound, "welcome", "fallback", name = "Ada"), expected);
     assert_eq!(t!(lazy_bound, "welcome", "fallback", "name" => "Ada"), expected);
 }
+
+#[test]
+fn checked_arguments_preserve_source_integer_precision_and_fail_atomically() {
+    use std::borrow::Cow;
+
+    let number = 9_007_199_254_740_992_u64;
+    let args = try_fluent_args!(
+        count = &number,
+        name = String::from("Ada"),
+        optional = Some(Cow::Borrowed("text")),
+    ).unwrap();
+    assert!(matches!(args.get("count"), Some(FluentValue::Number(n)) if n.value == 9_007_199_254_740_992.0));
+    assert_eq!(args.get("name"), Some(&FluentValue::from("Ada")));
+    assert!(matches!(
+        try_fluent_args!("missing" => None::<u64>).unwrap().get("missing"),
+        Some(FluentValue::None)
+    ));
+    assert!(try_fluent_args!().unwrap().iter().next().is_none());
+    for result in [
+        try_fluent_args!(count = 9_007_199_254_740_993_u64),
+        try_fluent_args!(count = -9_007_199_254_740_993_i64),
+        try_fluent_args!("count" => u128::MAX),
+        try_fluent_args!(count = Some(u64::MAX)),
+        try_fluent_args!(count = f64::NAN),
+    ] {
+        assert!(matches!(result, Err(FluentArgumentError::InvalidNumber)));
+    }
+    assert!(matches!(
+        try_fluent_args!(count = FluentValue::Error),
+        Err(FluentArgumentError::InvalidValue)
+    ));
+    let mut calls = 0;
+    let result = try_fluent_args!(
+        a = { calls += 1; 1_u64 },
+        b = { calls += 1; u64::MAX },
+        c = { calls += 1; 3_u64 },
+    );
+    assert!(result.is_err());
+    assert_eq!(calls, 2);
+}
