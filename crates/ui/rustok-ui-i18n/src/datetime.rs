@@ -23,6 +23,7 @@ use icu_datetime::input::{Date, DateTime, Time};
 use icu_datetime::{DateTimeFormatter, NoCalendarFormatter};
 use icu_locale::Locale;
 
+use crate::decimal::valid_number_literal;
 use crate::formatting::{FormattingFailure, mark_format_failure};
 use crate::normalize_unicode_locale;
 
@@ -458,9 +459,8 @@ impl DateTimeCache {
                     Some(zone) => formatter.format_in_zone(value, zone).ok(),
                     None => formatter.format(value).ok(),
                 },
-                FluentValue::Number(number) if number.value.is_finite()
-                    && number.value.fract() == 0.0 => {
-                    let millis = number.value.to_string().parse::<i64>().ok()?;
+                FluentValue::Number(number) => {
+                    let millis = unix_millis_from_number(number.value)?;
                     formatter.format_unix_in_zone(millis, zone.unwrap_or(chrono_tz::UTC)).ok()
                 }
                 _ => None,
@@ -474,6 +474,15 @@ impl DateTimeCache {
             }
         }
     }
+}
+
+// Both the AST admission path and the runtime callback accept integral
+// milliseconds, including decimal spellings with only trailing zeroes.
+fn unix_millis_from_number(value: f64) -> Option<i64> {
+    if !value.is_finite() || value.fract() != 0.0 {
+        return None;
+    }
+    value.to_string().parse().ok()
 }
 
 pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool {
@@ -497,10 +506,14 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
                 .is_ok_and(|(date, time)| (1..=9999).contains(&date.year())
                     && (options.time.is_none() || time.is_some())),
         },
-        Some(ast::InlineExpression::NumberLiteral { value }) => value.parse::<i64>()
-            .is_ok_and(|millis| resolve_zoned_millis(
-                millis, options.zone.unwrap_or(chrono_tz::UTC),
-            ).is_ok()),
+        Some(ast::InlineExpression::NumberLiteral { value }) => {
+            valid_number_literal(value)
+                && value.parse::<f64>().ok()
+                    .and_then(unix_millis_from_number)
+                    .is_some_and(|millis| resolve_zoned_millis(
+                        millis, options.zone.unwrap_or(chrono_tz::UTC),
+                    ).is_ok())
+        }
         _ => true,
     }
 }
