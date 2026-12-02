@@ -117,7 +117,7 @@ pub fn issue_direct_access_token(
         "Encoding access token"
     );
     let now = config.credential_now()?;
-    let configured_expiry = token_expiration(now, config.access_expiration)?;
+    let configured_expiry = token_expiration(now, config.access_expiration())?;
     let bounded_expiry = deadline.map_or(configured_expiry, |cap| configured_expiry.min(cap));
     let expires_at = chrono::DateTime::<Utc>::from_timestamp(bounded_expiry.timestamp(), 0)
         .ok_or(AuthError::TokenEncodingFailed)?;
@@ -130,8 +130,8 @@ pub fn issue_direct_access_token(
         tenant_id,
         role,
         session_id,
-        iss: config.issuer.clone(),
-        aud: config.audience.clone(),
+        iss: config.issuer().to_owned(),
+        aud: config.audience().to_owned(),
         exp: usize::try_from(expires_at.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?,
         iat: usize::try_from(now.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?,
         client_id: None,
@@ -201,8 +201,8 @@ pub fn issue_oauth_access_token(
         tenant_id: input.tenant_id,
         role: input.role,
         session_id: Uuid::nil(),
-        iss: config.issuer.clone(),
-        aud: config.audience.clone(),
+        iss: config.issuer().to_owned(),
+        aud: config.audience().to_owned(),
         exp: usize::try_from(expires_at.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?,
         iat: usize::try_from(now.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?,
         client_id: Some(input.client_id),
@@ -291,8 +291,8 @@ pub fn encode_password_reset_token(
         sub: email.to_lowercase(),
         tenant_id,
         purpose: PASSWORD_RESET_PURPOSE.to_string(),
-        iss: config.issuer.clone(),
-        aud: config.audience.clone(),
+        iss: config.issuer().to_owned(),
+        aud: config.audience().to_owned(),
         exp: exp.timestamp() as usize,
         iat: now.timestamp() as usize,
     };
@@ -342,8 +342,8 @@ pub fn encode_email_verification_token(
         sub: email.to_lowercase(),
         tenant_id,
         purpose: EMAIL_VERIFICATION_PURPOSE.to_string(),
-        iss: config.issuer.clone(),
-        aud: config.audience.clone(),
+        iss: config.issuer().to_owned(),
+        aud: config.audience().to_owned(),
         exp: exp.timestamp() as usize,
         iat: now.timestamp() as usize,
     };
@@ -401,8 +401,8 @@ pub fn encode_invite_token(
         custom_role_slug,
         jti: Uuid::new_v4(),
         purpose: INVITE_PURPOSE.to_string(),
-        iss: config.issuer.clone(),
-        aud: config.audience.clone(),
+        iss: config.issuer().to_owned(),
+        aud: config.audience().to_owned(),
         exp: exp.timestamp() as usize,
         iat: now.timestamp() as usize,
     };
@@ -596,8 +596,8 @@ fn strict_jwt_validation(config: &AuthConfig) -> Validation {
     validation.leeway = 0;
     // RFC 7519: token MUST NOT be accepted on or after `exp`.
     validation.reject_tokens_expiring_in_less_than = 1;
-    validation.set_issuer(&[config.issuer.as_str()]);
-    validation.set_audience(&[config.audience.as_str()]);
+    validation.set_issuer(&[config.issuer()]);
+    validation.set_audience(&[config.audience()]);
     validation
 }
 
@@ -1232,8 +1232,8 @@ mod tests {
             tenant_id: Uuid::new_v4(),
             role: UserRole::Customer,
             session_id: Uuid::new_v4(),
-            iss: config.issuer.clone(),
-            aud: config.audience.clone(),
+            iss: config.issuer().to_owned(),
+            aud: config.audience().to_owned(),
             exp: now + 600,
             iat: now + 60,
             client_id: None,
@@ -1267,8 +1267,8 @@ mod tests {
             sub: "user@example.com".to_string(),
             tenant_id: claims.tenant_id,
             purpose: PASSWORD_RESET_PURPOSE.to_string(),
-            iss: config.issuer.clone(),
-            aud: config.audience.clone(),
+            iss: config.issuer().to_owned(),
+            aud: config.audience().to_owned(),
             exp: now + 600,
             iat: now + 60,
         };
