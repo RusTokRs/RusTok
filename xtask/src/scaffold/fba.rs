@@ -56,6 +56,24 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
                 .into_iter()
                 .flatten(),
         )
+        .chain(
+            options
+                .has_fba_public_graphql()
+                .then_some([
+                    ("src/graphql/mod.rs", include_str!("fba/storefront.rs.in")),
+                    ("src/services/record/public_list.rs", include_str!("fba/storefront_reader.rs.in")),
+                    (
+                        "contracts/graphql/storefront_records.graphql",
+                        include_str!("persistence/graphql/storefront_records.graphql.in"),
+                    ),
+                    (
+                        "contracts/graphql/storefront_record.graphql",
+                        include_str!("persistence/graphql/storefront_record.graphql.in"),
+                    ),
+                ])
+                .into_iter()
+                .flatten(),
+        )
         .map(|(path, source)| {
             let code = super::persistence::select_profile(source, options.has_publication(), false)
                 .replace("__PACKAGE__", &package)
@@ -63,12 +81,18 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
                 .replace("__SLUG__", &options.slug)
                 .replace("__ENV__", &options.slug.to_ascii_uppercase())
                 .replace("__MODULE__", module)
+                .replace("__MODULE_STEM__", module)
                 .replace("__ENTITY__", &name)
                 .replace(
                     "__ENTITY_SLUG__",
                     options.entity.as_deref().unwrap_or_default(),
                 )
-                .replace("__RESOURCE__", resource);
+                .replace("__RESOURCE__", resource)
+                .replace("__STOREFRONT_ROUTE__", &format!("{:?}", options.mounts_record_storefront().then(|| options.kebab_name())))
+                .replace(
+                    "__PUBLIC_DISCOVERY_KEY__",
+                    super::persistence::PUBLIC_DISCOVERY_KEY,
+                );
             (PathBuf::from(path), code)
         })
         .collect()

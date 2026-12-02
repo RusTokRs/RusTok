@@ -1781,10 +1781,18 @@ let category = self.taxonomy()?
   record ID, exact locale and revision in one snapshot. Preserve the caller's
   candidate order. Applying that check to a single already-paginated batch
   cannot establish exact count or a filled page. The serving adapter must
-  define continuation over raw candidates and apply the same admission policy
-  when deciding whether more results exist. Detect the owner checks with
-  `rg -n 'filter_published|POSTGRES_FRESHNESS' xtask/src/scaffold`.
-  [Remote owner check](../../xtask/src/scaffold/fba/visibility.rs.in)
+  define continuation over raw candidates. Seal the last inspected identity
+  so skipped unpublished IDs cannot be read from the token. Leave accepted
+  lookahead for the next page and allow an empty page to continue when a
+  bounded window was entirely stale. Detect the owner checks with
+  `rg -n 'row.revision == candidate.revision|after_candidate|POSTGRES_FRESHNESS' crates/modules/rustok-distribution xtask/src/scaffold`.
+  [Remote public reader](../../crates/modules/rustok-distribution/src/localized_record_index/public_reader.rs)
+* **Ranked Search:** An ID-only decision can admit a replacement projection
+  written between owner verification and the final ranked query. Bind the
+  verified owner, entity, ID, exact locale, revision and title in the final
+  SQL predicate used for the page, total and facets. Detect the binding with
+  `rg -n 'exact_copies|module_record,revision' crates/modules/rustok-search/src`.
+  [Search execution](../../crates/modules/rustok-search/src/pg_engine.rs)
 
 ---
 

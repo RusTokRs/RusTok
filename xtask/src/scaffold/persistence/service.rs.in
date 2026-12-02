@@ -1,7 +1,7 @@
 // @embedded-projections
 // __ADMIN_ADAPTER__
-// __PUBLIC_ADAPTER__
 // @end-embedded-projections
+// __PUBLIC_ADAPTER__
 mod commands;
 // __RECORD_PORT_MODULE__
 // @embedded-projections

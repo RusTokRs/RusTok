@@ -46,13 +46,10 @@ Index crate does not import the server `StopHandle` type.
 `modules:manage` authorization before delegating the request/probe to the shared Index runtime. The operator also
 remains lifecycle-type neutral.
 
-`init_graphql_schema` resolves one shared `StopHandle` from `ServerRuntimeContext`. If no worker/module-work host
-created one yet, schema initialization atomically publishes one. Because all `ServerRuntimeContext` clones share
-the same typed-value map, later worker/module-work initialization reuses the same lifecycle handle.
-
-For API-only hosts schema initialization retains one `watch::Receiver<bool>` keepalive. That guarantees the
-existing `StopHandle::stop()` sender has a receiver and can publish the terminal stop value even when no
-background worker subscribed. The keepalive is private server state.
+Server bootstrap publishes the shared `StopHandle` in `ServerRuntimeContext`.
+`init_graphql_schema` requires that handle when it builds the schema.
+`StopHandle::stop()` stores the terminal value with `send_replace` even
+before any workers subscribe, including in API-only deployments.
 
 `runIndexReplay` obtains the server-owned handle from GraphQL schema data only after request authorization/input
 preparation and calls:
@@ -89,8 +86,8 @@ than introducing rollback or an unsafe synthetic checkpoint advance.
 - interruption at the third safe point of a one-mutation page proves one durable entity/inbox receipt, no
   checkpoint, pending yield, then attempt-2 duplicate redelivery and successful checkpoint/job completion.
 
-Source guards additionally retain the server binding chain, shared lifecycle handle reuse, API-host receiver
-keepalive, and the absence of shutdown controls in GraphQL input.
+Source guards additionally retain the server binding chain, the boot-owned
+lifecycle handle, and the absence of shutdown controls in GraphQL input.
 
 The packet and actual server-shutdown path have not been executed by the implementation agent.
 

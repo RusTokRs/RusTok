@@ -333,15 +333,16 @@ fn validate_registration(
             let distribution = format!("rustok-distribution/{feature}");
             let graphql = format!("{name}/graphql");
             let grpc_client = format!("{name}/grpc-client");
-            let expected = if relative == SERVER && opts.has_record_graphql() {
-                &[direct.as_str(), distribution.as_str(), graphql.as_str()][..]
-            } else if relative == SERVER && opts.has_publication() && opts.fba_resource.is_some() {
-                &[direct.as_str(), distribution.as_str(), grpc_client.as_str()][..]
-            } else if relative == SERVER {
-                &[direct.as_str(), distribution.as_str()][..]
-            } else {
-                &[direct.as_str()][..]
-            };
+            let mut expected = vec![direct.as_str()];
+            if relative == SERVER {
+                expected.push(distribution.as_str());
+                if opts.has_graphql() {
+                    expected.push(graphql.as_str());
+                }
+                if opts.has_publication() && opts.fba_resource.is_some() {
+                    expected.push(grpc_client.as_str());
+                }
+            }
             require(
                 features
                     .iter()

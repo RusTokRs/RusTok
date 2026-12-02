@@ -60,6 +60,11 @@ pub(crate) fn render_backend(
                 "storefront = [\"dep:rustok-channel-ports\", \"dep:rustok-index\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"rustok-api/server\", \"rustok-search/graphql\"]\n"
             },
         )
+    } else if opts.has_fba_public_graphql() {
+        (
+            "async-graphql = { workspace = true, optional = true }\n",
+            "storefront = [\"rustok-api/server\"]\ngraphql = [\"dep:async-graphql\", \"storefront\"]\n",
+        )
     } else {
         ("", "")
     };
@@ -134,8 +139,8 @@ default = []
 {graphql_feature}{fba_service}"#
     );
 
-    let record_settings = if embedded_projections {
-        super::persistence::record_settings_manifest()
+    let record_settings = if opts.has_publication() {
+        super::persistence::record_settings_manifest(embedded_projections)
     } else {
         String::new()
     };
@@ -180,7 +185,7 @@ leptos_locales_path = "admin/locales"
     } else {
         String::new()
     };
-    let graphql_manifest = if opts.has_record_graphql() {
+    let graphql_manifest = if opts.has_graphql() {
         let mutation = opts
             .admin_resource
             .is_some()
@@ -474,7 +479,7 @@ Native runtime owner identity for {title}. No business API is published yet.
     } else {
         ""
     };
-    let graphql_module = if opts.has_record_graphql() {
+    let graphql_module = if opts.has_graphql() {
         let admin = if opts.admin_resource.is_some() {
             "#[cfg(feature = \"admin\")]\npub use services::{admin_record_revision, admin_record_security};\n\n"
         } else {
@@ -817,6 +822,33 @@ mod tests {
                     .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
             }
         }
+    }
+
+    #[test]
+    fn standalone_publication_registers_only_the_public_graphql_contract() {
+        let mut options = options();
+        options.with_db = true;
+        options.entity = Some("article".to_owned());
+        options.fba_resource = Some("Posts".to_owned());
+        let files = render_backend(&options, "Example", Some("m20261126_000001"));
+        let manifest = files.iter().find(|(path, _)| path.ends_with("rustok-module.toml")).unwrap();
+        let manifest: toml::Table = toml::from_str(&manifest.1).unwrap();
+        let provides = manifest["provides"].as_table().unwrap();
+        assert_eq!(provides.len(), 1);
+        let graphql = provides["graphql"].as_table().unwrap();
+        assert_eq!(graphql["query"].as_str(), Some("graphql::ExampleQuery"));
+        assert!(!graphql.contains_key("mutation"));
+        let settings = manifest["settings"].as_table().unwrap();
+        assert_eq!(settings.len(), 1);
+        assert_eq!(settings["public_discovery_enabled"]["default"].as_bool(), Some(false));
+
+        let files = super::super::fba::render(&options, "Example");
+        assert!(files.iter().any(|(path, source)| path.ends_with("src/graphql/mod.rs")
+            && source.contains("storefrontExampleRecords") && syn::parse_file(source).is_ok()));
+        options.local_records = true;
+        assert!(!options.has_graphql());
+        assert!(super::super::fba::render(&options, "Example")
+            .iter().all(|(path, _)| !path.starts_with("src/graphql") && !path.starts_with("contracts/graphql")));
     }
 
     fn options() -> ScaffoldOptions {

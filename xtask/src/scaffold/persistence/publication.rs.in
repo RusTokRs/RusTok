@@ -1,6 +1,8 @@
 use rustok_api::Action;
 use rustok_core::SecurityContext;
+// @embedded-projections
 use rustok_core::search_projection::SOURCE_REINDEX_TARGET_PREFIX;
+// @end-embedded-projections
 use rustok_outbox_storage::TransactionalEventBus;
 use sea_orm::{ColumnTrait, DatabaseTransaction, QueryFilter, TransactionTrait, sea_query::Expr};
 use uuid::Uuid;
@@ -92,6 +94,7 @@ impl __ENTITY__Service {
         )
         .await
         .map_err(RecordError::Outbox)?;
+        // @embedded-projections
         TransactionalEventBus::publish_root_in_tx(
             tx,
             tenant_id,
@@ -102,6 +105,8 @@ impl __ENTITY__Service {
             },
         )
         .await
-        .map_err(RecordError::Outbox)
+        .map_err(RecordError::Outbox)?;
+        // @end-embedded-projections
+        Ok(())
     }
 }

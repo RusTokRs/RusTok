@@ -26,6 +26,19 @@ function requireMarkers(name, markers) {
   }
 }
 
+const production = content.transport.split("\n#[cfg(test)]")[0];
+const resolver = production.slice(
+  production.indexOf("    async fn diagnose_index_source_page("),
+  production.indexOf("\n}\n\nfn prepare_authorized_source_page_request(")
+);
+const auth = resolver.search(/ctx\s*\.data::<AuthContext>\(\)\s*\.map_err\([^;]*::unauthenticated\(\)\)\?;/);
+const tenant = resolver.indexOf("ctx.data::<TenantContext>()?");
+const authorize = resolver.indexOf("prepare_authorized_source_page_request(tenant.id, auth.user_id, input)");
+const runtime = resolver.indexOf(".get::<IndexDriftSourcePageDiagnosisRuntime>()");
+if (auth < 0 || tenant <= auth || authorize <= tenant || runtime <= authorize) {
+  throw new Error("source-page GraphQL must authenticate and authorize before accessing the runtime");
+}
+
 requireMarkers("transport", [
   "pub struct IndexDriftSourcePageDiagnosisInput",
   "pub module_name: String",
@@ -39,7 +52,6 @@ requireMarkers("transport", [
   "pub findings: Vec<IndexDriftSourcePageFindingReceipt>",
   "pub complete: bool",
   "async fn diagnose_index_source_page(",
-  "ctx.data::<AuthContext>()",
   "ctx.data::<TenantContext>()?",
   "prepare_authorized_source_page_request(tenant.id, auth.user_id, input)",
   ".get::<IndexDriftSourcePageDiagnosisRuntime>()",
@@ -57,7 +69,6 @@ requireMarkers("transport", [
   "source_page_transport_builds_one_schema_and_bounded_page_request",
 ]);
 
-const production = content.transport.split("\n#[cfg(test)]")[0];
 const preparation = production.indexOf("fn prepare_authorized_source_page_request(");
 const permission = production.indexOf(
   "let permissions = permissions_for(&tenant_id, &actor_id)",
@@ -78,10 +89,6 @@ if (
   );
 }
 
-const resolver = production.slice(
-  production.indexOf("    async fn diagnose_index_source_page("),
-  production.indexOf("\n}\n\nfn prepare_authorized_source_page_request(")
-);
 if ((resolver.match(/\.diagnose_source_page_sealed\(/g) ?? []).length !== 1) {
   throw new Error("source-page GraphQL transport must delegate exactly once to the sealed method");
 }

@@ -5,5 +5,5 @@ pub use record::__ENTITY__Service;
 // @embedded-projections
 pub(crate) use record::resolve_public_discovery;
 // __ADMIN_EXPORTS__
-// __PUBLIC_EXPORTS__
 // @end-embedded-projections
+// __PUBLIC_EXPORTS__

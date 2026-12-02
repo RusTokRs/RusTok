@@ -16,7 +16,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = []
 mod-cart = ["dep:rustok-cart"]
 mod-customer = ["dep:rustok-customer"]
-mod-product = ["dep:rustok-product", "mod-taxonomy", "dep:rustok-taxonomy-ports", "dep:chrono", "dep:hex", "dep:rust_decimal"]
+mod-product = ["dep:rustok-product", "mod-taxonomy", "dep:rustok-taxonomy-ports", "dep:hex", "dep:rust_decimal"]
 mod-product_relations = ["dep:rustok-product-relations", "mod-product"]
 mod-brand = ["dep:rustok-brand", "mod-product"]
 mod-product_bundles = ["dep:rustok-product-bundles", "mod-product"]
@@ -79,7 +79,7 @@ rustok-billing = { workspace = true, optional = true }
 rustok-deal = { workspace = true, optional = true }
 rustok-party = { workspace = true, optional = true }
 async-trait.workspace = true
-chrono = { workspace = true, optional = true }
+chrono.workspace = true
 hex = { workspace = true, optional = true }
 rust_decimal = { workspace = true, optional = true }
 sea-orm.workspace = true
@@ -90,6 +90,7 @@ rustok-modules.workspace = true
 rustok-auth.workspace = true
 rustok-cache.workspace = true
 rustok-channel.workspace = true
+rustok-channel-ports.workspace = true
 rustok-email.workspace = true
 rustok-index.workspace = true
 rustok-outbox.workspace = true

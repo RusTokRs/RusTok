@@ -184,6 +184,8 @@ impl Matrix {
             "record",
             "--fba-resource",
             "Posts",
+            "--ui",
+            "storefront",
         ])?;
         self.cargo(
             "test",
@@ -193,7 +195,7 @@ impl Matrix {
                 "-p",
                 "rustok-scaffold-matrix-publication-service",
                 "--features",
-                "service,grpc-client",
+                "service,grpc-client,rustok-scaffold-matrix-publication-service/graphql",
                 "--test",
                 "fba",
             ],
@@ -221,6 +223,7 @@ impl Matrix {
             "rustok-scaffold-matrix-dual-storefront",
             "rustok-scaffold-matrix-localized-admin",
             "rustok-scaffold-matrix-localized-storefront",
+            "rustok-scaffold-matrix-publication-service-storefront",
         ];
         let mut packages = Vec::new();
         for package in owner_packages.into_iter().chain(ui_packages) {

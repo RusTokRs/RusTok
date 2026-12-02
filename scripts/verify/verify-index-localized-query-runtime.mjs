@@ -41,9 +41,8 @@ const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/
   'descriptor.admission().apply(compiled)',
   'async fn configure_snapshot_and_verify(',
   'READ_ONLY_SNAPSHOT_SQL',
-  'verify_persisted_schemas(transaction, query, required_schemas).await',
+  'verify_persisted_schemas(transaction, tenant_id, required_schemas).await',
   'async fn execute_localized_in_transaction(',
-  'Self::configure_snapshot_and_verify(transaction, &query.query, required_schemas).await?;',
   'let page_rows = execute_page_rows(transaction, compiled).await?;',
   'execute_exact_count(transaction, count).await?',
   '.decode_postgres_localized_query_page(query, page_query, page_rows, exact_count_row)',
@@ -54,6 +53,9 @@ const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/
   'begin localized query snapshot',
   'Self::finish_transaction(transaction, result).await',
 ]);
+if (!/Self::configure_snapshot_and_verify\(\s*transaction,\s*query\.query\.scope\.tenant_id,\s*required_schemas,?\s*\)\s*\.await\?;/.test(postgres)) {
+  fail('localized queries must verify persisted schemas in the request tenant snapshot');
+}
 const admissionPosition = postgres.indexOf('let page_query = self.admitted_localized_page_query(&query, page_query)?;');
 const beginPosition = postgres.indexOf('begin localized query snapshot');
 if (admissionPosition < 0 || beginPosition < 0 || admissionPosition > beginPosition) {

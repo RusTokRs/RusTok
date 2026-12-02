@@ -2927,7 +2927,7 @@ also disables process/system proxies and bounds DNS plus the full request
 deadline, but this does not create an atomic external-effect fence or make
 remote timeout outcomes replay-safe. PostgreSQL cross-owner lock
 ordering/contention and deployed worker/runtime evidence remain pending. See
-the [execution capability lease ADR](../../DECISIONS/2026-11-27-artifact-execution-capability-lease.md)
+the [execution capability lease ADR](../../../DECISIONS/2026-11-27-artifact-execution-capability-lease.md)
 and the server [Known Limitations / Pending Implementation](../README.md#known-limitations--pending-implementation).
 
 ## Server follow-up — diagnostic secret redaction and SEO worker startup (2026-11-27)

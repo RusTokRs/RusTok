@@ -142,6 +142,16 @@ impl fmt::Debug for IndexSourceContinuationKeyringRuntime {
     }
 }
 
+#[async_trait::async_trait]
+impl rustok_index::IndexBrowseContinuationProvider for IndexSourceContinuationKeyringRuntime {
+    async fn resolve(&self) -> rustok_core::Result<rustok_index::IndexBrowseContinuation> {
+        let codec = self.resolve_codec().await.map_err(|_| {
+            rustok_core::Error::External("Index continuation keys unavailable".to_owned())
+        })?;
+        Ok(rustok_index::IndexBrowseContinuation::new(codec, self.lifetime()))
+    }
+}
+
 pub(super) fn materialize_index_source_continuation_keyring()
 -> Result<Option<IndexSourceContinuationKeyringRuntime>, IndexSourceContinuationKeyringError> {
     IndexSourceContinuationKeyringRuntime::from_environment()

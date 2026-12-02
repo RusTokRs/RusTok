@@ -65,7 +65,7 @@ Fly remains the only visual document and command authority. Pages owns page iden
 - The exact metadata Translation adapter uses the same Pages write admission before applying its revision-guarded patch.
 - Independent-pool PostgreSQL save/restore and file-backed SQLite restore regressions are authored but unexecuted. PostgreSQL is the production target; SQLite is retained for integration tests. Mounted host recovery and browser verification remain open.
 - Page creation (including an initial document) now reserves an actor/request-bound receipt before page/slug writes and commits its original response with the page transaction. Unpublish/archive/delete use page-scoped lifecycle receipts; delete receipts survive page-row deletion. Next Admin persists pending keys in tab-scoped `sessionStorage` and sends expected page versions for unpublish/delete.
-- Independent-pool PostgreSQL create/unpublish/delete and SQLite create/lifecycle replay regressions are authored but unexecuted. Create/lifecycle receipt migrations target PostgreSQL production and SQLite integration tests; mounted host recovery and browser verification remain open. See [create/lifecycle receipt ADR](../../../DECISIONS/2026-11-24-page-create-and-lifecycle-operation-receipts.md).
+- Independent-pool PostgreSQL create/unpublish/delete and SQLite create/lifecycle replay regressions are authored but unexecuted. Create/lifecycle receipt migrations target PostgreSQL production and SQLite integration tests; mounted host recovery and browser verification remain open. See [create/lifecycle receipt ADR](../../../../DECISIONS/2026-11-24-page-create-and-lifecycle-operation-receipts.md).
 
 ### Metadata, publication and persistence ownership
 

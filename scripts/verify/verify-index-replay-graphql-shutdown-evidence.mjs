@@ -113,9 +113,8 @@ requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/source_r
   'match yield_for_resume(&self.db, &lease).await?',
 ]);
 requireMarkers('apps/server/src/services/graphql_schema.rs', [
-  'let stop_handle = stop_handle_from_context(ctx);',
-  'IndexReplayStopKeepalive',
-  'Keeps at least one watch receiver alive for API-only hosts',
+  'let stop_handle = ctx.shared_get::<StopHandle>().ok_or_else(',
+  'serving runtime lifecycle must initialize before GraphQL schema construction',
 ]);
 
 requireMarkers('apps/server/docs/index-replay-graphql-shutdown-evidence.md', [
@@ -128,7 +127,7 @@ requireMarkers('apps/server/docs/index-replay-graphql-shutdown-evidence.md', [
   'fresh runtime/GraphQL composition',
   'attempt `2`',
   'runner-level graceful-shutdown packet',
-  'does not claim full HTTP/process bootstrap execution',
+  'Full HTTP/process\nbootstrap execution remains separate.',
 ]);
 
 console.log('[verify-index-replay-graphql-shutdown-evidence] deterministic schema-data GraphQL shutdown packet matches current assertions and retains authorized stop-to-pending plus fresh-runtime attempt-2 completion');

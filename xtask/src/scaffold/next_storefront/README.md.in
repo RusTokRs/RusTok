@@ -1,6 +1,7 @@
 # @rustok/__ROUTE__-frontend
 
-Published records, ranked search and record detail for `__SLUG__`.
-The host provides the locale, GraphQL executor and tenant. Both storefronts
-use the owner's public GraphQL operation contract. To add a result field,
+Published records and record detail for `__SLUG__`.
+Both deployment profiles expose ranked Search.
+The host provides the locale, GraphQL executor and tenant. Next.js and Leptos
+CSR use the owner's public GraphQL operation documents. To add a result field,
 extend that contract before changing the view.

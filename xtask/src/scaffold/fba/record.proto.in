@@ -101,6 +101,13 @@ message IndexRow {
   IndexKey key = 2;
   uint64 revision = 3;
   optional string published_title = 4;
+  PublicationTimes publication_times = 5;
+}
+
+message PublicationTimes {
+  int64 published_micros = 1;
+  int64 created_micros = 2;
+  int64 updated_micros = 3;
 }
 
 message IndexPage {

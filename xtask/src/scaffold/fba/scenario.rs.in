@@ -129,8 +129,7 @@ async fn publication(
 ) {
     use __OWNER___ports::{IndexReplay, PublishedKey};
     use rustok_api::localized_index::LocalizedIndexKey;
-    use rustok_core::search_projection::SOURCE_REINDEX_TARGET_PREFIX;
-    use rustok_events::{ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope, LOCALIZED_INDEX_REFRESH_EVENT_TYPE};
+    use rustok_events::{ContractEventEnvelope, ContractEventPayload, LOCALIZED_INDEX_REFRESH_EVENT_TYPE};
     use rustok_outbox_storage::SysEvents;
 
     let lookup = context(actor, tenant, Uuid::new_v4());
@@ -189,25 +188,20 @@ async fn publication(
     assert_eq!(provider.execute(lookup, RecordOperation::ReadPublished { id })
         .await.unwrap_err().kind, PortErrorKind::NotFound);
     let rows = SysEvents::find().all(db).await.unwrap();
-    assert_eq!(rows.len(), 6);
+    assert_eq!(rows.len(), 3);
     let mut versions = Vec::new();
     for row in rows {
         assert_eq!(row.tenant_id, Some(tenant));
-        if row.event_type == LOCALIZED_INDEX_REFRESH_EVENT_TYPE {
-            let envelope: ContractEventEnvelope = serde_json::from_value(row.payload).unwrap();
-            let ContractEventPayload::LocalizedIndexRefresh(event) = envelope.payload().unwrap() else {
-                panic!("expected a localized Index refresh event");
-            };
-            assert_eq!(event.record_id, id);
-            assert_eq!(event.module_slug, "__SLUG__");
-            assert_eq!(event.entity_type, "__ENTITY_SLUG__");
-            versions.push(event.source_version);
-        } else {
-            let envelope: EventEnvelope = serde_json::from_value(row.payload).unwrap();
-            assert_eq!(envelope.actor_id, Some(actor));
-            assert!(matches!(envelope.event, DomainEvent::ReindexRequested { target_type, target_id }
-                if target_type == format!("{SOURCE_REINDEX_TARGET_PREFIX}__SLUG__") && target_id == Some(id)));
-        }
+        assert_eq!(row.event_type, LOCALIZED_INDEX_REFRESH_EVENT_TYPE);
+        let envelope: ContractEventEnvelope = serde_json::from_value(row.payload).unwrap();
+        assert_eq!(envelope.actor_id(), Some(actor));
+        let ContractEventPayload::LocalizedIndexRefresh(event) = envelope.payload().unwrap() else {
+            panic!("expected a localized Index refresh event");
+        };
+        assert_eq!(event.record_id, id);
+        assert_eq!(event.module_slug, "__SLUG__");
+        assert_eq!(event.entity_type, "__ENTITY_SLUG__");
+        versions.push(event.source_version);
     }
     versions.sort_unstable();
     assert_eq!(versions, [3, 4, 5]);
@@ -228,6 +222,7 @@ async fn assert_index_record(
         assert_eq!(row.key.locale, locale);
         assert_eq!(row.revision.get(), revision);
         assert_eq!(row.published_title.as_deref(), title);
+        assert_eq!(row.publication_times.is_some(), title.is_some());
     }
 }
 // @end-publication
@@ -311,9 +306,9 @@ async fn separate_process_and_embedded_share_the_record_contract() {
     // records its real envelopes without presenting broker or projection evidence.
     let sink = Arc::new(rustok_test_utils::MockEventTransport::new());
     let relay = rustok_outbox::OutboxRelay::new(remote_db.clone(), sink.clone());
-    assert_eq!(relay.process_pending_once(None).await.unwrap(), 6);
+    assert_eq!(relay.process_pending_once(None).await.unwrap(), 3);
     assert_eq!(relay.process_pending_once(None).await.unwrap(), 0);
-    assert_eq!(sink.event_count(), 6);
+    assert_eq!(sink.event_count(), 3);
     assert_eq!(sink.recorded_contract_events().len(), 3);
     assert!(sink.recorded_contract_events().iter().all(|event| event.tenant_id() == remote_tenant));
     assert!(rustok_outbox::SysEvents::find().all(&remote_db).await.unwrap()

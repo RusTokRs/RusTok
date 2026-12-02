@@ -141,7 +141,7 @@ pub(super) fn register(root: &Path, workspace_root: &Path, opts: &ScaffoldOption
                 let mut edges = vec![format!("dep:{name}")];
                 if relative == SERVER {
                     edges.push(format!("rustok-distribution/{feature}"));
-                    if opts.has_record_graphql() {
+                    if opts.has_graphql() {
                         edges.push(format!("{name}/graphql"));
                     }
                     if opts.has_publication() && opts.fba_resource.is_some() {

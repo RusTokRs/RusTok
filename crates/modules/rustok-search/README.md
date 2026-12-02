@@ -78,6 +78,14 @@ search all delegate to this function. The storefront transport facade returns th
 selected payload unchanged. There is no post-transport navigation enrichment,
 transport-local Blog route builder, or compatibility URL implementation.
 
+For a standalone localized owner, Search consumes the same sealed Outbox
+refresh fact as Index. It loads title, revision and ranking timestamps
+through the owner port and waits for the committed revision named in the fact. The
+audience policy checks the current exact copy. PostgreSQL uses the approved
+owner, kind, ID, locale, revision and title for ranking, totals and facets.
+The same identity is required if the projection changes after the owner
+check. ID-only suggestion candidates are excluded for this profile.
+
 ## Interactions
 
 - Depends on `rustok-core` for module and event contracts.

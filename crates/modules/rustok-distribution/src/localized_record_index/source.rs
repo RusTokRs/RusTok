@@ -35,7 +35,7 @@ impl Factory {
         Source {
             reader: match &self.owner.binding {
                 LocalizedIndexBinding::Embedded { build, .. } => build(db),
-                LocalizedIndexBinding::Remote(reader) => reader.clone(),
+                LocalizedIndexBinding::Remote { reader, .. } => reader.clone(),
             },
             schema: self.reference.clone(),
         }

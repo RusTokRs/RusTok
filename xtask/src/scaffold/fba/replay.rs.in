@@ -80,6 +80,11 @@ impl From<LocalizedIndexPage> for proto::IndexPage {
                     key: Some(row.key.into()),
                     revision: row.revision.get(),
                     published_title: row.published_title,
+                    publication_times: row.publication_times.map(|times| proto::PublicationTimes {
+                        published_micros: times.published_micros,
+                        created_micros: times.created_micros,
+                        updated_micros: times.updated_micros,
+                    }),
                 })
                 .collect(),
             next: page.next.map(Into::into),
@@ -166,6 +171,13 @@ fn decode(
                 key: key(row.key)?,
                 revision: NonZeroU64::new(row.revision).ok_or_else(invalid_response)?,
                 published_title: row.published_title,
+                publication_times: row.publication_times.map(|times| {
+                    rustok_api::localized_index::LocalizedPublicationTimes {
+                        published_micros: times.published_micros,
+                        created_micros: times.created_micros,
+                        updated_micros: times.updated_micros,
+                    }
+                }),
             })
         })
         .collect::<Result<Vec<_>, _>>()?;

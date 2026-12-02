@@ -16,6 +16,7 @@ use crate::domain::{LocaleKey, SchemaRef};
 use super::{IndexSourceCursor, SharedIndexSourceRegistry};
 
 const CONTINUATION_DOMAIN: &[u8] = b"rustok-index-source-continuation";
+const BROWSE_CONTINUATION_DOMAIN: &[u8] = b"rustok-index-public-browse-continuation";
 const KEY_BYTES: usize = 32;
 const NONCE_BYTES: usize = 12;
 const TAG_BYTES: usize = 16;
@@ -166,6 +167,76 @@ struct ContinuationClaims {
 pub struct IndexSourceContinuationCodec {
     active_key_id: String,
     keys: Arc<BTreeMap<String, [u8; KEY_BYTES]>>,
+    domain: &'static [u8],
+}
+
+/// Deployment-owned resolver for public browse cursor handling.
+#[derive(Clone)]
+pub struct SharedIndexBrowseContinuationProvider(pub Arc<dyn IndexBrowseContinuationProvider>);
+
+#[async_trait::async_trait]
+pub trait IndexBrowseContinuationProvider: Send + Sync {
+    async fn resolve(&self) -> rustok_core::Result<IndexBrowseContinuation>;
+}
+
+/// Exposes only the public browse cursor shape to the host's serving adapters.
+pub struct IndexBrowseContinuation {
+    codec: IndexSourceContinuationCodec,
+    lifetime: Duration,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct BrowseCursor {
+    browse_channel: Uuid,
+    after_candidate: Uuid,
+}
+
+impl IndexBrowseContinuation {
+    pub fn new(mut codec: IndexSourceContinuationCodec, lifetime: Duration) -> Self {
+        codec.domain = BROWSE_CONTINUATION_DOMAIN;
+        Self { codec, lifetime }
+    }
+
+    pub fn open(
+        &self,
+        scope: &IndexSourceContinuationScope,
+        channel: Uuid,
+        encoded: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Uuid, IndexSourceContinuationError> {
+        let cursor = self.codec.open_encoded(scope, encoded, now)?;
+        let cursor: BrowseCursor = serde_json::from_value(cursor.into_value())
+            .map_err(|_| IndexSourceContinuationError::InvalidToken)?;
+        if scope.locale().is_none()
+            || channel.is_nil()
+            || cursor.browse_channel != channel
+            || cursor.after_candidate.is_nil()
+        {
+            return Err(IndexSourceContinuationError::InvalidToken);
+        }
+        Ok(cursor.after_candidate)
+    }
+
+    pub fn seal(
+        &self,
+        scope: &IndexSourceContinuationScope,
+        channel: Uuid,
+        after: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<IndexSourceContinuationToken, IndexSourceContinuationError> {
+        if scope.locale().is_none() || channel.is_nil() || after.is_nil() {
+            return Err(IndexSourceContinuationError::InvalidToken);
+        }
+        let value = serde_json::to_value(BrowseCursor {
+            browse_channel: channel,
+            after_candidate: after,
+        })
+        .map_err(|_| IndexSourceContinuationError::InvalidToken)?;
+        let cursor = IndexSourceCursor::new(value)
+            .map_err(|_| IndexSourceContinuationError::InvalidToken)?;
+        self.codec.seal(scope, &cursor, now, self.lifetime)
+    }
 }
 
 impl IndexSourceContinuationCodec {
@@ -197,6 +268,7 @@ impl IndexSourceContinuationCodec {
         Ok(Self {
             active_key_id,
             keys: Arc::new(keys),
+            domain: CONTINUATION_DOMAIN,
         })
     }
 
@@ -256,7 +328,7 @@ impl IndexSourceContinuationCodec {
         })?;
         let mut nonce = [0_u8; NONCE_BYTES];
         OsRng.fill_bytes(&mut nonce);
-        let aad = associated_data(&self.active_key_id);
+        let aad = associated_data(self.domain, &self.active_key_id);
         let ciphertext = cipher
             .encrypt(
                 (&nonce).into(),
@@ -339,7 +411,7 @@ impl IndexSourceContinuationCodec {
             .try_into()
             .map_err(|_| IndexSourceContinuationError::MalformedEnvelope)?;
         let ciphertext = &decoded[nonce_end..];
-        let aad = associated_data(key_id);
+        let aad = associated_data(self.domain, key_id);
         let plaintext = cipher
             .decrypt(
                 nonce.into(),
@@ -473,9 +545,9 @@ fn validate_claims(
     Ok(())
 }
 
-fn associated_data(key_id: &str) -> Vec<u8> {
-    let mut aad = Vec::with_capacity(CONTINUATION_DOMAIN.len() + 1 + key_id.len());
-    aad.extend_from_slice(CONTINUATION_DOMAIN);
+fn associated_data(domain: &[u8], key_id: &str) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(domain.len() + 1 + key_id.len());
+    aad.extend_from_slice(domain);
     aad.push(key_id.len() as u8);
     aad.extend_from_slice(key_id.as_bytes());
     aad
@@ -556,6 +628,33 @@ mod tests {
             "partition": 7,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn public_continuation_is_bound_to_channel_and_cannot_cross_into_replay() {
+        let scope = locale_scope(Uuid::new_v4(), "en");
+        let channel = Uuid::new_v4();
+        let after = Uuid::new_v4();
+        let lifetime = Duration::from_secs(180);
+        let replay = codec("current", &[("current", 7)]);
+        let browse = IndexBrowseContinuation::new(replay.clone(), lifetime);
+        let token = browse.seal(&scope, channel, after, now()).unwrap();
+        assert_eq!(
+            browse.open(&scope, channel, token.as_str(), now()).unwrap(),
+            after
+        );
+        assert!(
+            browse
+                .open(&scope, Uuid::new_v4(), token.as_str(), now())
+                .is_err()
+        );
+        assert!(replay.open(&scope, &token, now()).is_err());
+        let replay_token = replay.seal(&scope, &cursor(), now(), lifetime).unwrap();
+        assert!(
+            browse
+                .open(&scope, channel, replay_token.as_str(), now())
+                .is_err()
+        );
     }
 
     #[test]

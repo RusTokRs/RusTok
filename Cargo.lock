@@ -15343,6 +15343,7 @@ dependencies = [
  "rustok-calls",
  "rustok-cart",
  "rustok-channel",
+ "rustok-channel-ports",
  "rustok-comments",
  "rustok-commerce",
  "rustok-content",

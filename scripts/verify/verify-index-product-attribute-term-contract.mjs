@@ -65,12 +65,15 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [
   'mod attribute_terms;',
   'PRODUCT_SCHEMA_ROUTING_KEY: u32 = 4',
 ]);
-requireMarkers('crates/modules/rustok-distribution/Cargo.toml', [
-  'mod-product = ["dep:rustok-product", "mod-taxonomy", "dep:chrono", "dep:hex", "dep:rust_decimal"]',
-  'chrono = { workspace = true, optional = true }',
+const distribution = requireMarkers('crates/modules/rustok-distribution/Cargo.toml', [
+  'chrono.workspace = true',
   'hex = { workspace = true, optional = true }',
   'rust_decimal = { workspace = true, optional = true }',
 ]);
+const productDeps = distribution.match(/^mod-product\s*=\s*\[([^\]]*)\]/m)?.[1];
+for (const edge of ['dep:rustok-product', 'mod-taxonomy', 'dep:rustok-taxonomy-ports', 'dep:hex', 'dep:rust_decimal']) {
+  if (!productDeps?.includes(`"${edge}"`)) fail(`mod-product requires ${edge}`);
+}
 
 requireMarkers('crates/modules/rustok-product/src/services/catalog/attribute_filters.rs', [
   'AND archived_at IS NULL',

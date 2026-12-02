@@ -764,12 +764,31 @@ returned an empty page and count with discovery explicitly enabled.
 The embedded PostgreSQL scenario also passed with the same replay reader,
 including a partial delivery recovered through the Outbox retry schedule.
 
-Mounted administration and public queries still use embedded owners. The
-host needs delegated admin authority, remote Search and Cache composition,
-and a public Index adapter. Public admission for the remote replay binding
-denies its rows. A remote serving adapter must preserve admission and
-continuation over raw candidates before advertising public browsing from
-separate databases.
+The standalone publication profile now contributes public GraphQL browse
+and detail. Browse selects exact-locale candidates from the host Index and
+confirms matching revisions with the owner. Detail reads the current exact
+copy directly. Both enforce tenant and Channel policy. A scoped encrypted
+cursor can continue after a bounded window of stale candidates. Generic Index
+queries still exclude remote rows.
+
+The generated `scaffold_public_remote` GraphQL schema passed against
+PostgreSQL 18 with the owner and Index in separate databases and a standalone
+owner process. The fixture covered publication via Outbox, exact locale,
+inactive Channel, tenant opt-out, cross-Channel and cross-locale cursor
+rejection, two result pages and continuation after 256 stale entries. It also
+verified that detail reflected edits and withdrawals before Index refresh and
+that an owner outage failed the public query.
+
+The optional `--ui storefront` profile now mounts the generated Leptos and
+Next.js routes. The Leptos native server function and the public GraphQL fields
+share one reader. Browse, detail and continuation use the same request scope
+and page contract. The generated package passed SSR tests and CSR/hydrate
+checks. The generated Next.js application passed type checking and a focused
+continuation and transport test. A two-database PostgreSQL fixture exercised
+the Leptos server-function HTTP endpoint beside GraphQL. Both returned the
+published French copy, hid the absent German copy and hid the record after
+withdrawal. Ranked Search, Cache and delegated administration remain open
+for this profile.
 
 - [ ] Retain live Blog reference execution before certifying it for propagation.
   The current source-layout, admin and storefront boundaries, Next GraphQL client

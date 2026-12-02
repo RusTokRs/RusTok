@@ -34,6 +34,8 @@
   Host registration and embedded database factories require the `runtime` feature.
   The host supplies the tenant. The owner returns exact locale keys, positive
   revisions and published titles or tombstones through bounded reads.
+  The optional host public-reader binding accepts a trusted tenant, Channel
+  and locale scope and returns admitted records and an opaque continuation.
 - Provide neutral port context/error primitives, policy helpers (`PortCallPolicy`) and typed error constructors for module-owned ports; `rustok-region` and migrated tenant, channel, product, customer, media, workflow, RBAC, tax, fulfillment, payment, pricing, cart, inventory, comments, search, order, index, email delivery, outbox relay, and page-builder publish paths use these shared primitives for FBA read/write boundaries.
 - Own neutral permission contracts (`Permission`, `Action`, `Resource`, and the published `Permission::CATALOG` generated from named constants) and host request-locale policy contracts. Framework-neutral `Accept-Language` field parsing is delegated to `rustok-ui-i18n`; the legacy `extract_locale_tag_from_header` name remains a compatibility re-export.
 - Carry typed channel-resolution diagnostics (`channel_id`, `channel_slug`, `channel_resolution_source`, `channel_resolution_trace`) from host middleware into module adapters.

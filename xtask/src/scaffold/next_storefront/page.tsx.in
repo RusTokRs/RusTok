@@ -19,6 +19,7 @@ export async function StorefrontRecords({
   const route = readRoute(searchParams);
   const data = await load(graphql, route, locale, tenant).catch(() => null);
   const links = data?.kind === 'list' ? pageLinks(base, route, data.page) : null;
+  const previousLabel = route.kind === 'search' ? t('previous') : t('back');
 
   return (
     <main className="mx-auto max-w-3xl space-y-5 py-8">
@@ -49,7 +50,7 @@ export async function StorefrontRecords({
             ))}
           </ul>
           <nav className="flex gap-4">
-            {links?.previous && <Link className="underline" href={links.previous}>{t(route.kind === 'browse' ? 'back' : 'previous')}</Link>}
+            {links?.previous && <Link className="underline" href={links.previous}>{previousLabel}</Link>}
             {links?.next && <Link className="underline" href={links.next}>{t('next')}</Link>}
           </nav>
         </>

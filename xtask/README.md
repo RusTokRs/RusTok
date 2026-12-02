@@ -167,13 +167,14 @@ The module uses durable operation receipts for port writes.
 Omit `--local-records` to generate a standalone publication owner:
 
 ```sh
-cargo xtask scaffold knowledge_base --with-db --entity article --fba-resource Posts
+cargo xtask scaffold knowledge_base --with-db --entity article --fba-resource Posts --ui storefront
 ```
 
 The service adds publish and withdrawal commands, published detail, and exact
 publication checks for batches of up to 128 record/locale/revision keys.
-Publication and edits to published records commit the Search and Index events
-in the owner database. Run the platform Outbox relay on that database.
+Publication and edits to published records commit a sealed refresh event in
+the owner database. Run the platform Outbox relay on that database. The host
+acknowledges delivery after Search and Index update their projections.
 
 For a split deployment, enable the module in the host build. Set
 `KNOWLEDGE_BASE_INDEX_TOKEN` on both the owner and the host to a dedicated
@@ -186,10 +187,22 @@ can enable `KNOWLEDGE_BASE_INDEX_ALLOW_INSECURE_LOOPBACK=true` on the host
 alongside the owner's loopback setting. The host uses the remote reader for
 live Index refresh and replay. An unset provider selects embedded replay.
 
-This profile provides internal Index ingestion and recovery. Public Index
-queries deny its rows until a remote serving adapter can check publication
-freshness. The embedded UI profile supplies admin, storefront and their
-projection query bindings.
+The host exposes `storefrontKnowledgeBaseRecords` and
+`storefrontKnowledgeBaseRecord` for the remote profile. Enable the module
+and its `public_discovery_enabled` setting for the tenant, allow it on the
+resolved Channel, and configure the host's Index continuation keyring for
+pagination. [Keyring configuration](../crates/modules/rustok-index/docs/m6-source-continuation-server-keyring.md)
+Request up to 256 items per page. Keep following `nextCursor` on an empty
+page when `hasMore` is true.
+The owner checks the exact locale and publication revision before a list
+item is returned. Generic Index queries keep remote rows hidden.
+The optional `--ui storefront` registers the module route in Leptos and
+Next.js. Leptos uses the native reader when mounted in `apps/server`. Next.js
+uses the generated GraphQL documents, which are also used by the Leptos CSR
+adapter. Search consumes the owner Outbox events and verifies publication
+against the same read-only owner endpoint. The storefront search form uses
+numbered Search pages. Browse uses Index cursors. Cache and delegated
+administration remain separate capabilities.
 
 ```powershell
 cargo xtask scaffold knowledge_base --with-db --entity article --no-ui

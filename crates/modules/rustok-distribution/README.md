@@ -85,9 +85,11 @@ delivery retryable through the same relay and consumer.
 Embedded public query admission combines the owner's current
 publication, exact locale and revision with the control plane's explicit
 enablement and discovery setting in the same PostgreSQL snapshot as the page
-and exact count. Remote registrations allow internal ingestion and replay.
-Public queries deny these rows until a remote publication admission path is
-available. Channel availability belongs to the public request adapter.
+and exact count. Generic Index queries deny remote rows. A remote registration
+with a discovery setting can also publish a typed public browse and detail
+reader. It checks tenant discovery and the Channel owner port, then verifies
+exact candidate revisions and current titles through the remote owner. Its
+continuation token protects the identity of inspected but inadmissible rows.
 
 ## Selected Inventory Index bridge
 

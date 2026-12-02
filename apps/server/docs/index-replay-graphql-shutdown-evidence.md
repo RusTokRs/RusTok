@@ -12,8 +12,9 @@ The packet uses the real `IndexReplayMutation`, real `IndexReplayOperatorRuntime
 migrations, schema registration, replay jobs, checkpoints, mutation store, and inbox/materialization state.
 
 It intentionally builds a minimal async-graphql schema at the same schema-data boundary used by the production
-resolver instead of constructing the full application `AppSchema`. Production `init_graphql_schema` lifecycle
-reservation/keepalive is retained separately by source guards. This packet therefore does not claim full HTTP/process bootstrap execution.
+resolver instead of constructing the full application `AppSchema`. Source guards
+cover the boot-owned handle used by `init_graphql_schema`. Full HTTP/process
+bootstrap execution remains separate.
 
 ## Deterministic shutdown handoff
 
@@ -86,8 +87,8 @@ This source packet does not:
 - add targeted/full/shadow rebuild modes;
 - claim runtime or CI admission.
 
-The production source guards still require `init_graphql_schema` to publish/reuse one shared StopHandle and keep
-an API-host receiver alive, while the transport may only observe `is_stopping()` and may never call `.stop()`.
+The production source guards require `init_graphql_schema` to reuse the
+boot-owned `StopHandle`. The transport observes `is_stopping()`.
 
 No Rust tests, Node verifiers, Cargo checks, formatting, migrations, PostgreSQL scenarios, workflows, CI, or
 `git diff --check` were executed by the implementation agent.

@@ -6,7 +6,7 @@ use rustok_ui_leptos::{Button, Size, input_classes};
 use crate::{
     core,
     i18n::t,
-    model::{Route, View},
+    model::View,
     transport,
 };
 
@@ -16,10 +16,15 @@ pub fn __MODULE_STEM__View() -> impl IntoView {
     let base = StoredValue::new(context.module_route_base("__ROUTE__"));
     let locale = use_route_locale();
     let id = use_route_query_value("id");
+    let after = use_route_query_value("after");
     let q = use_route_query_value("q");
     let page = use_route_query_value("page");
-    let after = use_route_query_value("after");
-    let route = Memo::new(move |_| core::route(id.get(), q.get(), page.get(), after.get()));
+    let route = Memo::new(move |_| core::route(
+        id.get(),
+        q.get(),
+        page.get(),
+        after.get(),
+    ));
     let data = Resource::new(
         move || (route.get(), locale.get()),
         |(route, locale)| transport::load(route, locale),
@@ -64,7 +69,8 @@ pub fn __MODULE_STEM__View() -> impl IntoView {
                                 <ul class="space-y-2">{rows}</ul>
                                 <nav class="flex gap-4">
                                     {previous.map(|href| {
-                                        let label = if matches!(route.get(), Route::Browse { .. }) { copy("back", "All records") } else { copy("previous", "Previous page") };
+                                        let label = copy("back", "All records");
+                                        let label = if matches!(route.get(), crate::model::Route::Search { .. }) { copy("previous", "Previous page") } else { label };
                                         view! { <a class="underline" href=href>{label}</a> }
                                     })}
                                     {next.map(|href| view! { <a class="underline" href=href>{copy("next", "Next page")}</a> })}

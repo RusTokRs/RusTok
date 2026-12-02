@@ -12,7 +12,7 @@ pub(super) fn source() -> TenantSearchPublicationSource {
     TenantSearchPublicationSource {
         module_slug: "__SLUG__",
         entity_type: "__ENTITY_SLUG__",
-        build: |db, settings| Arc::new(PublicationVisibility { db, settings }),
+        build: Arc::new(|db, settings| Arc::new(PublicationVisibility { db, settings })),
     }
 }
 

@@ -257,6 +257,11 @@ registry to the host database and publishes `SharedIndexQueryRuntime` through
 `ModuleRuntimeExtensions`. Composition performs no SQL and does not claim tenant schema
 readiness; execution still fails closed through the query-port preflight.
 
+The PostgreSQL localized browse candidate reader uses the same schema
+preflight and snapshot. It exposes only candidate identities and revisions
+for one tenant, schema and exact locale. Cross-database consumers must ask
+the owner to admit every candidate before returning public data or a count.
+
 `IndexSourceCatalog` separately fixes one replay source for each exact schema and the
 complete schema identity across versions. Materialization requires the corresponding
 owner-published schema and exact owner match. The application replay boundary remains

@@ -12,7 +12,7 @@ workspace = true
 default = []
 csr = ["leptos/csr", "rustok-ui-leptos/csr"]
 hydrate = ["leptos/hydrate", "leptos-ui-routing/hydrate", "rustok-ui-leptos/hydrate"]
-ssr = ["leptos/ssr", "leptos-ui-routing/ssr", "rustok-ui-leptos/ssr", "dep:leptos_axum", "dep:__CRATE__", "dep:rustok-api", "dep:rustok-search"]
+ssr = ["leptos/ssr", "leptos-ui-routing/ssr", "rustok-ui-leptos/ssr", "dep:leptos_axum", "dep:__CRATE__", "dep:rustok-api"__SEARCH_SSR__]
 
 [dependencies]
 __CRATE__ = { path = "..", default-features = false, features = ["storefront"], optional = true }
@@ -20,7 +20,7 @@ leptos.workspace = true
 leptos-ui-routing.workspace = true
 leptos_axum = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
-rustok-search = { workspace = true, optional = true }
+__SEARCH_DEP__
 rustok-graphql.workspace = true
 rustok-ui-core.workspace = true
 rustok-ui-i18n.workspace = true

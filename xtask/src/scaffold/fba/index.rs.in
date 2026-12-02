@@ -63,7 +63,11 @@ fn remote() -> Result<LocalizedIndexBinding> {
     })?;
     let reader = GrpcRecords::connect_lazy(endpoint, &token, actor, None, allow_insecure)
         .map_err(|error| Error::Validation(error.message))?;
-    Ok(LocalizedIndexBinding::Remote(Arc::new(reader)))
+    Ok(LocalizedIndexBinding::Remote {
+        reader: Arc::new(reader),
+        discovery_key: "__PUBLIC_DISCOVERY_KEY__",
+        storefront_route: __STOREFRONT_ROUTE__,
+    })
 }
 
 #[cfg(not(feature = "grpc-client"))]

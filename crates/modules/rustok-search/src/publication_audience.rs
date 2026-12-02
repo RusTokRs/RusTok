@@ -77,6 +77,10 @@ impl SearchAudiencePolicyPort for PublicationAudience {
         self.slug
     }
 
+    fn requires_exact_copy(&self) -> bool {
+        self.owner.requires_exact_copy()
+    }
+
     async fn public_discovery_allowed(&self, tenant_id: Uuid) -> Result<bool, PortError> {
         self.owner.public_discovery_allowed(tenant_id).await
     }
@@ -105,15 +109,14 @@ impl SearchAudiencePolicyPort for PublicationAudience {
             return Ok(Vec::new());
         };
 
-        let ids = request
+        let candidates = request
             .candidates
             .into_iter()
             .filter(|candidate| {
                 candidate.source_module == self.slug && candidate.entity_type == self.entity_type
             })
-            .map(|candidate| candidate.document_id)
             .collect::<Vec<_>>();
-        if ids.is_empty() {
+        if candidates.is_empty() {
             return Ok(Vec::new());
         }
         let channel = self.channel.as_ref().ok_or_else(|| {
@@ -144,8 +147,26 @@ impl SearchAudiencePolicyPort for PublicationAudience {
             Err(error) if error.kind == PortErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error),
         }
-        self.owner
-            .filter_published_ids(request.tenant_id, ids)
-            .await
+        if self.owner.requires_exact_copy() {
+            let copies = candidates
+                .into_iter()
+                .filter_map(|candidate| candidate.publication_copy)
+                .filter(|copy| copy.locale == request.locale)
+                .collect::<Vec<_>>();
+            if copies.is_empty() {
+                return Ok(Vec::new());
+            }
+            self.owner
+                .filter_published_copies(request.tenant_id, copies)
+                .await
+        } else {
+            let ids = candidates
+                .into_iter()
+                .map(|candidate| candidate.document_id)
+                .collect();
+            self.owner
+                .filter_published_ids(request.tenant_id, ids)
+                .await
+        }
     }
 }

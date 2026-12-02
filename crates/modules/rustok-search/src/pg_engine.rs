@@ -4,6 +4,7 @@ use sea_orm::{
     IsolationLevel, QueryResult, Statement, TransactionTrait, Value,
 };
 
+use rustok_api::search_publication::SearchPublicationCopy;
 use rustok_core::{Error, Result};
 
 use crate::TrustedStorefrontChannel;
@@ -25,11 +26,12 @@ use crate::table_search::postgres_web_query;
 pub struct SearchAudienceDocumentScope {
     gated_source_modules: Vec<String>,
     authorized_documents: Vec<(String, uuid::Uuid)>,
+    exact_copies: Vec<(String, String, SearchPublicationCopy)>,
 }
 
 impl SearchAudienceDocumentScope {
     pub fn is_unrestricted(&self) -> bool {
-        self.gated_source_modules.is_empty() && self.authorized_documents.is_empty()
+        self.gated_source_modules.is_empty()
     }
 
     pub fn gated_source_modules(&self) -> &[String] {
@@ -81,7 +83,28 @@ impl SearchAudienceDocumentScope {
         Ok(Self {
             gated_source_modules,
             authorized_documents,
+            exact_copies: Vec::new(),
         })
+    }
+
+    pub(crate) fn with_exact_copies(
+        mut self,
+        copies: Vec<(String, String, SearchPublicationCopy)>,
+    ) -> Result<Self> {
+        if copies.iter().any(|(source, _, copy)| {
+            !self.gated_source_modules.contains(source)
+                || copy.id.is_nil()
+                || self
+                    .authorized_documents
+                    .iter()
+                    .any(|(module, _)| module == source)
+        }) {
+            return Err(Error::Internal(
+                "Invalid exact Search audience scope".into(),
+            ));
+        }
+        self.exact_copies = copies;
+        Ok(self)
     }
 }
 
@@ -238,7 +261,7 @@ fn build_filter_clause(
         // other declared module keeps its normal visibility predicates, so public
         // modules are never bounded by the audience scan.
         let gated_params = bind_list(scope.gated_source_modules(), &mut values, &mut next_param);
-        if scope.authorized_documents().is_empty() {
+        if scope.authorized_documents().is_empty() && scope.exact_copies.is_empty() {
             clauses.push(format!("source_module NOT IN ({gated_params})"));
         } else {
             // A UUID approved by Blog must never authorize a Forum document
@@ -260,6 +283,28 @@ fn build_filter_clause(
                 let ids_params = bind_uuid_list(&ids, &mut values, &mut next_param);
                 permitted.push(format!(
                     "(source_module = ${owner_param} AND document_id IN ({ids_params}))"
+                ));
+            }
+            if !scope.exact_copies.is_empty() {
+                let exact = scope
+                    .exact_copies
+                    .iter()
+                    .map(|(source, entity, copy)| {
+                        serde_json::json!({
+                            "owner": source, "entity": entity, "id": copy.id, "lang": copy.locale,
+                            "revision": copy.revision.get(), "expected_title": copy.title,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let param = next_param;
+                values.push(serde_json::Value::Array(exact).into());
+                next_param += 1;
+                permitted.push(format!(
+                    "(ranked.source_module, ranked.entity_type, ranked.document_id, ranked.locale,
+                      ranked.payload #> '{{module_record,revision}}', ranked.title) IN (
+                      SELECT owner, entity, id, lang, to_jsonb(revision), expected_title
+                      FROM jsonb_to_recordset(${param}::jsonb)
+                      AS admitted(owner text, entity text, id uuid, lang text, revision numeric, expected_title text))"
                 ));
             }
             clauses.push(format!("({})", permitted.join(" OR ")));
@@ -992,6 +1037,7 @@ fn empty_facets() -> Vec<SearchFacetGroup> {
 
 #[cfg(test)]
 mod tests {
+    use rustok_api::search_publication::SearchPublicationCopy;
     use super::{
         SearchAudienceDocumentScope, build_filter_clause, build_fts_cte, build_order_by_clause,
         build_typo_cte, should_run_typo_fallback,
@@ -1138,6 +1184,39 @@ mod tests {
             )
             .is_err(),
             "an unrelated module's authorization cannot enter the scope"
+        );
+    }
+
+    #[test]
+    fn exact_publication_scope_fences_the_row_queried_after_owner_admission() {
+        let id = Uuid::from_u128(42);
+        let proof = SearchPublicationCopy {
+            id,
+            locale: "fr".into(),
+            revision: std::num::NonZeroU64::new(7).unwrap(),
+            title: "Titre".into(),
+        };
+        let exact = vec![("records".into(), "note".into(), proof)];
+        let scope = SearchAudienceDocumentScope::new(vec!["records".into()], vec![])
+            .unwrap()
+            .with_exact_copies(exact.clone())
+            .unwrap();
+        let clause = build_filter_clause(&query_with_categories(vec![]), 4, None, Some(&scope));
+        assert!(clause.clause.contains(
+            "ranked.source_module, ranked.entity_type, ranked.document_id, ranked.locale"
+        ));
+        assert!(
+            clause
+                .clause
+                .contains("ranked.payload #> '{module_record,revision}', ranked.title")
+        );
+        assert!(clause.clause.contains("jsonb_to_recordset($5::jsonb)"));
+        assert_eq!(clause.values.len(), 2);
+        assert!(
+            SearchAudienceDocumentScope::new(vec!["records".into()], vec![("records".into(), id)])
+                .unwrap()
+                .with_exact_copies(exact)
+                .is_err()
         );
     }
 

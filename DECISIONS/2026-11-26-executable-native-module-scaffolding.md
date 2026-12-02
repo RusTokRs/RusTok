@@ -43,12 +43,17 @@ operation receipts so a retry can return the original committed result.
 
 The localized publication profile can select the same authenticated
 service-to-service deployment for owner commands. Publish, withdraw and edits
-to published content commit the operation receipt and both canonical
-projection events with the owner data. The same port reads published detail
+to published content commit the operation receipt and a sealed localized
+refresh fact with the owner data. Search and Index both acknowledge that
+fact after updating their projections. The same port reads published detail
 and can admit a bounded batch by exact record ID, locale and owner revision.
 Those operations verify owner state. The host owns Channel and discovery
-policy and pagination. The standalone owner profile is headless until the
-host's remote projection and request bindings cover public serving and admin.
+policy and pagination. The standalone owner provides public browse and detail
+through GraphQL and an optional storefront profile. The generated Leptos
+native transport and the GraphQL contribution share the host-facing reader.
+Leptos CSR and Next.js consume the same GraphQL documents. Ranked Search
+uses the shared Search projection and audience runtime with an exact
+owner-copy check. Delegated administration and Cache remain separate bindings.
 
 ## Sources of truth and ownership
 
@@ -133,9 +138,23 @@ same PostgreSQL snapshot as filtering, pagination and counting. Public request
 adapters also require trusted tenant, locale and Channel availability.
 For a standalone owner, Distribution can select a gRPC replay reader for
 the same ingestion and recovery path. The remote reader uses a dedicated
-read-only credential. Host-local SQL cannot prove admission for an owner
-with a separate database, so this binding excludes its rows from public
-Index queries until the serving path supports remote admission.
+read-only credential. Generic Index queries deny rows for the remote schema.
+The standalone scaffold's public browse endpoint reads bounded exact-locale
+candidate IDs and revisions from Index. One owner lookup checks the candidate
+batch. The host returns a title only for a currently published matching revision.
+Detail reads the current exact locale directly from the owner. Both operations
+require an active tenant, explicit module opt-in and Channel availability.
+The host rechecks its policy after any owner result that it could return.
+An owner or keyring failure is an operation error.
+
+Browse tokens are confidential and authenticated by the deployment's Index
+continuation keyring. Scope includes tenant, owner schema, exact locale and
+Channel. Continuation advances over inspected candidates at a bounded scan
+window. A window containing only stale rows can return an empty page and a
+continuation. An admitted lookahead is left for the next request. Public browse
+exposes continuation and omits a count because Index can contain stale
+publications. The owner batch read and host policy recheck observe separate
+database snapshots.
 The persisted profile with an explicit admin resource contributes a public
 records GraphQL query beside its existing admin operations. The field derives
 tenant, channel ID and exact locale from the resolved request and accepts

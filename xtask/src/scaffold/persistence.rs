@@ -104,10 +104,17 @@ mod migration_prefix_tests {
     }
 }
 
-pub(super) fn record_settings_manifest() -> String {
-    format!(
-        "\n[settings]\n# A display option starts with a typed manifest key. Add the field to both\n# admin forms and apply the option to their presentation models.\n# show_record_id = {{ type = \"boolean\", default = false, description = \"Show record IDs in the admin table\" }}\n{PAGE_SIZE_KEY} = {{ type = \"integer\", default = {DEFAULT_PAGE_SIZE}, min = 1, max = {MAX_PAGE_SIZE}, description = \"Default number of records per page in the admin table\" }}\n{PUBLIC_DISCOVERY_KEY} = {{ type = \"boolean\", default = false, description = \"Expose published records to public reads\" }}\n"
-    )
+pub(super) fn record_settings_manifest(with_admin_settings: bool) -> String {
+    let mut manifest = String::from("\n[settings]\n");
+    if with_admin_settings {
+        manifest.push_str(&format!(
+            "# A display option starts with a typed manifest key. Add the field to both\n# admin forms and apply the option to their presentation models.\n# show_record_id = {{ type = \"boolean\", default = false, description = \"Show record IDs in the admin table\" }}\n{PAGE_SIZE_KEY} = {{ type = \"integer\", default = {DEFAULT_PAGE_SIZE}, min = 1, max = {MAX_PAGE_SIZE}, description = \"Default number of records per page in the admin table\" }}\n"
+        ));
+    }
+    manifest.push_str(&format!(
+        "{PUBLIC_DISCOVERY_KEY} = {{ type = \"boolean\", default = false, description = \"Expose published records to public reads\" }}\n"
+    ));
+    manifest
 }
 
 pub(super) fn render(
@@ -345,7 +352,7 @@ pub(super) fn render(
             );
             exports
         } else { source };
-        let source = if options.has_record_graphql() {
+        let source = if options.has_graphql() {
             source.replace("// __PUBLIC_ADAPTER__", "#[cfg(feature = \"storefront\")]\npub(super) mod public_list;")
                 .replace("// __PUBLIC_EXPORTS__", "#[cfg(feature = \"storefront\")]\npub use record::public_list::{PublicRecord, PublicRecordPage, PublicRecordReader};")
         } else {
@@ -525,7 +532,7 @@ pub(super) fn local_documentation(
     let slug = &options.slug;
     let environment = slug.to_ascii_uppercase();
     let publication = if options.has_publication() {
-        "The published port also supports publication, withdrawal and exact current publication checks. Lifecycle changes commit Search and Index refresh events with the owner write. The standalone owner exposes exact Index replay with a separate read-only credential."
+        "The published port also supports publication, withdrawal and exact current publication checks. Lifecycle changes commit a sealed refresh fact with the owner write. Search and Index consume the fact through the same read-only owner port."
     } else {
         ""
     };
@@ -542,7 +549,7 @@ pub(super) fn local_documentation(
     };
     let index = if options.has_publication() && options.fba_resource.is_some() {
         format!(
-            "\nFor a separate owner, set `{environment}_INDEX_TOKEN` on both processes to a dedicated read-only credential. On the host set `{environment}_INDEX_PROVIDER=grpc`, `{environment}_INDEX_ENDPOINT` to the owner HTTPS origin, and `{environment}_GRPC_ACTOR` to the owner service actor. The owner relay sends the committed facts to Index. The host reads the exact locale copies from the owner. Public Index queries deny rows for this replay-only binding.\n"
+            "\nFor a separate owner, set `{environment}_INDEX_TOKEN` on both processes to a dedicated read-only credential. On the host set `{environment}_INDEX_PROVIDER=grpc`, `{environment}_INDEX_ENDPOINT` to the owner HTTPS origin, and `{environment}_GRPC_ACTOR` to the owner service actor. The owner relay sends the committed facts to Index. The host reads the exact locale copies from the owner. Public browse requires explicit tenant and Channel enablement, the `public_discovery_enabled` setting, and the host Index continuation keyring. Continue from `nextCursor` even when a stale-only page is empty. Generic Index queries keep remote rows hidden.\n"
         )
     } else {
         String::new()

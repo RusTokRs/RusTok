@@ -154,8 +154,9 @@ pub use source_absence::{
     materialize_index_source_absence_registry, register_index_source_absence_provider,
 };
 pub use source_continuation::{
-    IndexSourceContinuationCodec, IndexSourceContinuationError, IndexSourceContinuationScope,
-    IndexSourceContinuationToken,
+    IndexBrowseContinuation, IndexBrowseContinuationProvider, IndexSourceContinuationCodec,
+    IndexSourceContinuationError, IndexSourceContinuationScope, IndexSourceContinuationToken,
+    SharedIndexBrowseContinuationProvider,
 };
 pub use source_event_id::{
     IndexSourceEventIdError, derive_index_schema_source_event_id, derive_index_source_event_id,

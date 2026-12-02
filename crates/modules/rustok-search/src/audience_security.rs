@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
+use rustok_api::search_publication::SearchPublicationCopy;
 use rustok_api::{AuthContext, PortError, PortErrorKind, RequestContext};
 use rustok_core::{Error, Result as CoreResult};
 use sea_orm::DatabaseConnection;
@@ -52,6 +53,8 @@ pub struct SearchCandidateDescriptor {
     pub document_id: Uuid,
     pub source_module: String,
     pub entity_type: String,
+    #[serde(skip)]
+    pub(crate) publication_copy: Option<SearchPublicationCopy>,
 }
 
 impl SearchCandidateDescriptor {
@@ -64,6 +67,7 @@ impl SearchCandidateDescriptor {
             document_id,
             source_module: source_module.into(),
             entity_type: entity_type.into(),
+            publication_copy: None,
         }
     }
 }
@@ -108,6 +112,10 @@ pub enum SearchAudienceClass {
 pub trait SearchAudiencePolicyPort: Send + Sync {
     /// The source module this audience policy applies to (e.g. "forum", "events", "courses").
     fn source_module(&self) -> &'static str;
+
+    fn requires_exact_copy(&self) -> bool {
+        false
+    }
 
     /// 1. Preflight discovery gate.
     ///
@@ -636,8 +644,8 @@ pub async fn execute_audience_eligible_search(
         .cloned()
         .collect::<Vec<_>>();
 
-    let authorized_ids = if gated_scope.is_empty() {
-        Vec::new()
+    let (authorized_ids, exact_copies) = if gated_scope.is_empty() {
+        (Vec::new(), Vec::new())
     } else {
         authorize_gated_candidates(
             engine,
@@ -655,6 +663,7 @@ pub async fn execute_audience_eligible_search(
 
     // 5. One scoped SQL execution: totals, facets, ordering and pagination are exact.
     let audience_scope = SearchAudienceDocumentScope::new(gated_scope.clone(), authorized_ids)
+        .and_then(|scope| scope.with_exact_copies(exact_copies))
         .map_err(|error| Error::Internal(format!("invalid Search audience scope: {error}")))?;
     search_query.source_modules = scope_modules;
 
@@ -740,7 +749,10 @@ async fn authorize_gated_candidates(
     auth: Option<AuthContext>,
     request_context: Option<RequestContext>,
     transport: StorefrontSearchTransport,
-) -> CoreResult<Vec<(String, Uuid)>> {
+) -> CoreResult<(
+    Vec<(String, Uuid)>,
+    Vec<(String, String, SearchPublicationCopy)>,
+)> {
     let mut scan_query = search_query.clone();
     scan_query.source_modules = gated_scope.to_vec();
     scan_query.offset = 0;
@@ -810,22 +822,55 @@ async fn authorize_gated_candidates(
         ));
     }
 
-    let descriptors = items
-        .iter()
-        .map(|item| SearchCandidateDescriptor::new(item.id, &item.source_module, &item.entity_type))
-        .collect::<Vec<_>>();
-
     let effective_locale = scan_query
         .locale
         .as_deref()
+        .or_else(|| {
+            request_context
+                .as_ref()
+                .map(|context| context.locale.as_str())
+        })
         .map(str::trim)
         .filter(|locale| !locale.is_empty())
-        .unwrap_or("en");
+        .unwrap_or("en")
+        .to_owned();
+    let descriptors = items
+        .iter()
+        .filter(|item| {
+            !registry
+                .get(&item.source_module)
+                .is_some_and(|policy| policy.requires_exact_copy())
+                || item.locale.as_deref() == Some(effective_locale.as_str())
+        })
+        .map(|item| {
+            let mut descriptor =
+                SearchCandidateDescriptor::new(item.id, &item.source_module, &item.entity_type);
+            if registry
+                .get(&item.source_module)
+                .is_some_and(|policy| policy.requires_exact_copy())
+            {
+                descriptor.publication_copy = item.locale.as_ref().and_then(|locale| {
+                    let revision = item
+                        .payload
+                        .get("module_record")?
+                        .get("revision")?
+                        .as_u64()?;
+                    Some(SearchPublicationCopy {
+                        id: item.id,
+                        locale: locale.clone(),
+                        revision: std::num::NonZeroU64::new(revision)?,
+                        title: item.title.clone(),
+                    })
+                });
+            }
+            descriptor
+        })
+        .collect::<Vec<_>>();
 
     let allowed_ids = resolve_audience_eligible_candidates_by_module(
         registry,
         tenant_id,
-        effective_locale,
+        &effective_locale,
         &descriptors,
         auth,
         request_context,
@@ -834,9 +879,24 @@ async fn authorize_gated_candidates(
     .await
     .map_err(|error| search_audience_error(error, "candidate authorization"))?;
 
-    let mut authorized = allowed_ids.into_iter().collect::<Vec<_>>();
+    let mut exact = Vec::new();
+    for candidate in descriptors {
+        if let Some(copy) = candidate.publication_copy
+            && allowed_ids.contains(&(candidate.source_module.clone(), copy.id))
+        {
+            exact.push((candidate.source_module, candidate.entity_type, copy));
+        }
+    }
+    let mut authorized = allowed_ids
+        .into_iter()
+        .filter(|(module, _)| {
+            !registry
+                .get(module)
+                .is_some_and(|policy| policy.requires_exact_copy())
+        })
+        .collect::<Vec<_>>();
     authorized.sort_unstable();
-    Ok(authorized)
+    Ok((authorized, exact))
 }
 
 fn unique_candidate_descriptors(
@@ -849,7 +909,9 @@ fn unique_candidate_descriptors(
     for candidate in candidates {
         let key = (candidate.source_module.clone(), candidate.document_id);
         if let Some(existing) = unique.get(&key) {
-            if existing.entity_type != candidate.entity_type {
+            if existing.entity_type != candidate.entity_type
+                || existing.publication_copy != candidate.publication_copy
+            {
                 return Err(PortError::invariant_violation(
                     "search.audience.candidate_conflict",
                     format!(

@@ -291,11 +291,16 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
     )?;
 
     let fba_resource = cli_option_value(args, "--fba-resource");
+    anyhow::ensure!(
+        !with_public_cache || fba_resource.is_none(),
+        "--with-public-cache is available for the embedded storefront profile"
+    );
     validate_fba(
         with_db && entity.is_some(),
         ui,
         admin_resource.is_some(),
         fba_resource.as_deref(),
+        skip_server_wire,
     )?;
 
     Ok(Some(ScaffoldOptions {
@@ -335,6 +340,7 @@ pub(super) fn validate_fba(
     ui: ScaffoldUi,
     admin_resource: bool,
     resource: Option<&str>,
+    skip_server_wire: bool,
 ) -> Result<()> {
     if let Some(resource) = resource {
         anyhow::ensure!(
@@ -342,8 +348,12 @@ pub(super) fn validate_fba(
             "--fba-resource requires --with-db --entity <name>"
         );
         anyhow::ensure!(
-            ui == ScaffoldUi::None && !admin_resource,
-            "--fba-resource selects a standalone owner; mounted admin and storefront projection bindings are not available in this profile"
+            !ui.has_admin() && !admin_resource,
+            "--fba-resource does not yet support delegated administration"
+        );
+        anyhow::ensure!(
+            !ui.has_storefront() || !skip_server_wire,
+            "--fba-resource with a storefront requires server wiring"
         );
         anyhow::ensure!(
             resource
@@ -389,7 +399,16 @@ impl ScaffoldOptions {
     }
 
     pub(super) fn has_record_graphql(&self) -> bool {
-        self.admin_resource.is_some() || self.mounts_record_storefront()
+        self.fba_resource.is_none()
+            && (self.admin_resource.is_some() || self.mounts_record_storefront())
+    }
+
+    pub(super) fn has_fba_public_graphql(&self) -> bool {
+        self.has_publication() && self.fba_resource.is_some() && !self.skip_server_wire
+    }
+
+    pub(super) fn has_graphql(&self) -> bool {
+        self.has_record_graphql() || self.has_fba_public_graphql()
     }
 }
 
@@ -519,7 +538,7 @@ mod tests {
     }
 
     #[test]
-    fn fba_requires_a_headless_persisted_owner_and_typed_permission_resource() {
+    fn fba_requires_persistence_and_accepts_the_wired_public_storefront() {
         let full = [
             "example",
             "--with-db",
@@ -534,6 +553,13 @@ mod tests {
             Some("Posts")
         );
         assert_eq!(parse(&full).unwrap().fba_resource.as_deref(), Some("Posts"));
+        let storefront = [&full[..], &["--ui", "storefront"]].concat();
+        let options = parse(&storefront).unwrap();
+        assert!(options.mounts_record_storefront() && options.has_fba_public_graphql());
+        assert!(!options.has_record_graphql());
+        for unavailable in ["--local-records", "--with-public-cache", "--skip-server-wire"] {
+            assert!(parse(&[storefront.as_slice(), &[unavailable]].concat()).is_err());
+        }
         let mismatch = [&full[..], &["--admin-resource", "Pages"]].concat();
         assert!(parse(&mismatch).is_err());
         let invalid = [

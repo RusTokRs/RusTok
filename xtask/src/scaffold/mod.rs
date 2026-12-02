@@ -286,8 +286,9 @@ fn scaffold_in_workspace(
         );
     }
     anyhow::ensure!(
-        !options.with_public_cache || options.mounts_record_storefront(),
-        "--with-public-cache requires a mounted storefront and --with-db --entity <name>"
+        !options.with_public_cache
+            || (options.mounts_record_storefront() && options.fba_resource.is_none()),
+        "--with-public-cache requires a mounted embedded storefront"
     );
     options::validate_local_records(
         options.local_records,
@@ -300,6 +301,7 @@ fn scaffold_in_workspace(
         options.ui,
         options.admin_resource.is_some(),
         options.fba_resource.as_deref(),
+        options.skip_server_wire,
     )?;
     // Cargo package generation is independent of host registration.
     if options.ui != ScaffoldUi::None {
@@ -387,7 +389,7 @@ fn scaffold_in_workspace(
             );
             println!("  Next steps:");
             if options.entity.is_some() {
-                let graphql = if options.has_record_graphql() {
+                let graphql = if options.has_graphql() {
                     " --features graphql"
                 } else {
                     ""

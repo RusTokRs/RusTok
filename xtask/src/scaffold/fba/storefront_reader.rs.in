@@ -1,0 +1,110 @@
+use rustok_api::{
+    HostRuntimeContext, PortError, RequestContext, TenantContext, TenantLocale,
+    localized_index::{
+        LocalizedIndexPublicReader, LocalizedIndexPublicReaders, LocalizedIndexPublicScope,
+        LocalizedPublicSearch,
+    },
+};
+use uuid::Uuid;
+
+pub use rustok_api::localized_index::{
+    LocalizedIndexPublicPage as PublicRecordPage, LocalizedIndexPublicRecord as PublicRecord,
+};
+
+const MODULE: &str = "__SLUG__";
+
+pub struct PublicRecordReader {
+    runtime: HostRuntimeContext,
+    readers: Option<LocalizedIndexPublicReaders>,
+}
+
+impl PublicRecordReader {
+    pub fn from_runtime(runtime: &HostRuntimeContext) -> Self {
+        Self {
+            runtime: runtime.clone(),
+            readers: runtime.shared_get(),
+        }
+    }
+
+    pub async fn list(
+        &self,
+        tenant: &TenantContext,
+        request: &RequestContext,
+        locale: Option<&str>,
+        first: u32,
+        after: Option<&str>,
+    ) -> Result<PublicRecordPage, PortError> {
+        let Some(scope) = scope(tenant, request, locale)? else {
+            return Ok(PublicRecordPage::default());
+        };
+        self.reader()?
+            .list(&self.runtime, &scope, first, after)
+            .await
+    }
+
+    pub async fn get(
+        &self,
+        tenant: &TenantContext,
+        request: &RequestContext,
+        locale: Option<&str>,
+        id: Uuid,
+    ) -> Result<Option<PublicRecord>, PortError> {
+        let Some(scope) = scope(tenant, request, locale)? else {
+            return Ok(None);
+        };
+        self.reader()?.get(&self.runtime, &scope, id).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn search(
+        &self,
+        tenant: &TenantContext,
+        request: &RequestContext,
+        locale: Option<&str>,
+        query: LocalizedPublicSearch<'_>,
+    ) -> Result<(PublicRecordPage, bool), PortError> {
+        let Some(scope) = scope(tenant, request, locale)? else {
+            return Ok((PublicRecordPage::default(), false));
+        };
+        self.reader()?.search(&self.runtime, &scope, query).await
+    }
+
+    fn reader(&self) -> Result<&dyn LocalizedIndexPublicReader, PortError> {
+        self.readers
+            .as_ref()
+            .and_then(|readers| readers.get(MODULE))
+            .ok_or_else(unavailable)
+    }
+}
+
+fn scope(
+    tenant: &TenantContext,
+    request: &RequestContext,
+    locale: Option<&str>,
+) -> Result<Option<LocalizedIndexPublicScope>, PortError> {
+    if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
+        return Err(PortError::forbidden(
+            "__SLUG__.public_records.scope",
+            "Invalid public request scope",
+        ));
+    }
+    let Some(channel_id) = request.channel_id else {
+        return Ok(None);
+    };
+    let locale = TenantLocale::new(locale.unwrap_or(&request.locale))
+        .map_err(|_| PortError::validation("__SLUG__.public_records.locale", "Invalid locale"))?;
+    Ok(Some(LocalizedIndexPublicScope {
+        tenant_id: tenant.id,
+        channel_id,
+        channel_slug: request.channel_slug.clone(),
+        locale: locale.into_inner(),
+        correlation_id: request.correlation_id.clone(),
+    }))
+}
+
+fn unavailable() -> PortError {
+    PortError::unavailable(
+        "__SLUG__.public_records.unavailable",
+        "Public records unavailable",
+    )
+}

@@ -32,3 +32,12 @@ fn search_and_browse_have_independent_page_state() {
         Route::Missing
     );
 }
+
+#[test]
+fn continuation_is_available_on_an_empty_page() {
+    let browse = route(None, None, None, None);
+    assert_eq!(browse, Route::Browse { after: None });
+    let results = Page { has_more: true, next_cursor: Some("a+b".into()), ..Page::default() };
+    assert_eq!(pages("/modules/test", &browse, &results).1.as_deref(), Some("/modules/test?after=a%2Bb"));
+    assert_eq!(route(Some("bad-id".into()), None, None, None), Route::Missing);
+}
