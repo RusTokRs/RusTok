@@ -17709,18 +17709,23 @@ dependencies = [
 name = "rustok-rbac-admin"
 version = "0.1.0"
 dependencies = [
+ "async-graphql",
  "leptos",
  "leptos_axum",
  "rustok-api",
  "rustok-auth-ui",
  "rustok-core",
+ "rustok-graphql",
  "rustok-grid",
  "rustok-grid-leptos",
  "rustok-modules",
  "rustok-rbac",
  "rustok-ui-core",
  "rustok-ui-i18n",
+ "rustok-ui-leptos",
+ "rustok-ui-transport",
  "serde",
+ "serde_json",
  "tracing",
 ]
 
