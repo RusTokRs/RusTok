@@ -137,7 +137,8 @@ runtime filesystem discovery.
     Deprecated aliases are canonicalized using CLDR data. Fluent 0.16 still requires an extension-free
     `unic_langid::LanguageIdentifier`, so `normalize_locale_tag` explicitly returns that catalog
     projection. Catalog declarations/defaults reject extensions to prevent formatting preferences from
-    creating duplicate message identities.
+    creating duplicate message identities. Fail-soft lookup ignores invalid configured defaults but
+    still projects valid extension-bearing request locales.
 
 24. **Repository-owned public API consumer inventory.**
     `cargo xtask i18n-api-inventory` uses `cargo metadata --no-deps` to discover workspace packages that
@@ -160,8 +161,7 @@ runtime filesystem discovery.
 27. **Reference-aware startup schema validation.**
     Strict preparation separates message-value and attribute contracts, follows message/term references,
     respects term-local argument scope, rejects unresolved/cyclic graphs using an explicit worklist, and validates attribute variable parity.
-    Lazy initialization retains a typed schema diagnostic for otherwise parseable catalogs without changing
-    fail-soft rendering semantics.
+    Schema parity is checked by strict validation/preparation, not the lenient initialization path.
 
 28. **Fluent identifier hardening.**
     Message keys now enforce Fluent's ASCII identifier grammar after allowing the documented dot-to-hyphen

@@ -44,7 +44,8 @@ canonicalizes deprecated aliases with CLDR data. `normalize_unicode_locale` pres
 identity for host date/number/calendar/collation services. `normalize_locale_tag` deliberately projects
 it to the extension-free language identifier required by Fluent 0.16 catalog lookup.
 
-Catalog declarations and the configured default remain extension-free: formatting preferences must not
+Catalog declarations and the configured default remain extension-free: invalid defaults are diagnosed
+and ignored during fail-soft lookup rather than projected into a usable catalog identity. Formatting preferences must not
 create duplicate message catalogs. They are canonicalized through the same alias data, so legacy and
 modern spellings cannot silently become separate identities. Region-only requests whose region changes
 the language's likely writing system receive a CLDR-backed script branch, for example

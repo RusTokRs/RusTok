@@ -14,6 +14,8 @@ use icu_locale::{
 };
 use unic_langid::LanguageIdentifier;
 
+use crate::error::BundleBuildError;
+
 /// Maximum accepted raw locale-tag length in bytes, enforced before trimming
 /// or underscore normalization.
 ///
@@ -63,12 +65,33 @@ fn parse_locale_tag(locale: &str) -> Option<LanguageIdentifier> {
         .and_then(icu_to_fluent_langid)
 }
 
-pub(crate) fn canonicalize_language_identifier(langid: LanguageIdentifier) -> LanguageIdentifier {
+fn canonicalize_language_identifier(langid: LanguageIdentifier) -> LanguageIdentifier {
     let Ok(mut locale) = langid.to_string().parse::<IcuLocale>() else {
         return langid;
     };
     LocaleCanonicalizer::new_extended().canonicalize(&mut locale);
     icu_to_fluent_langid(&locale).unwrap_or(langid)
+}
+
+pub(crate) fn parse_language_identifier(
+    locale: &str,
+) -> Result<LanguageIdentifier, BundleBuildError> {
+    if locale.len() > MAX_LOCALE_TAG_LEN {
+        return Err(BundleBuildError::LocaleTooLong {
+            length: locale.len(),
+            max_len: MAX_LOCALE_TAG_LEN,
+        });
+    }
+
+    let trimmed = locale.trim();
+    let normalized = trimmed.replace('_', "-");
+    normalized
+        .parse()
+        .map(canonicalize_language_identifier)
+        .map_err(|source| BundleBuildError::InvalidLocale {
+            locale: locale.to_string(),
+            source,
+        })
 }
 
 /// Normalizes the admin UI effective locale to either "ru" or "en".
@@ -144,7 +167,7 @@ pub fn locale_text_direction(locale: &str) -> Option<TextDirection> {
 /// 1. Requested catalog locale from most-specific to least-specific.
 /// 2. If a request has a region but no script, CLDR likely-subtag data adds the
 ///    inferred script branch before the base language (`zh-TW` -> `zh-Hant`).
-/// 3. Default locale from most-specific to least-specific.
+/// 3. Valid extension-free default locale from most-specific to least-specific.
 /// 4. Canonical platform fallback (`"en"`).
 ///
 /// Variant subtags are treated as one unordered specificity layer. `unic_langid`
@@ -157,7 +180,11 @@ pub fn locale_candidates(locale: Option<&str>, default_locale: &str) -> Vec<Stri
     let mut candidates = Vec::new();
 
     push_locale_candidate_internal(&mut candidates, locale);
-    push_locale_candidate_internal(&mut candidates, Some(default_locale));
+    // A configured default is a catalog declaration, not a request locale.
+    // Invalid declarations must not become usable via extension projection.
+    if let Ok(langid) = parse_language_identifier(default_locale) {
+        push_langid_candidates(&mut candidates, langid);
+    }
     push_locale_candidate_internal(&mut candidates, Some("en"));
 
     candidates
@@ -178,10 +205,13 @@ pub fn locale_fallback_chain(locale: &str) -> Vec<String> {
 }
 
 fn push_locale_candidate_internal(candidates: &mut Vec<String>, locale: Option<&str>) {
-    let Some(mut langid) = locale.and_then(parse_locale_tag) else {
+    let Some(langid) = locale.and_then(parse_locale_tag) else {
         return;
     };
+    push_langid_candidates(candidates, langid);
+}
 
+fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIdentifier) {
     push_langid_candidate(candidates, &langid);
 
     if langid.variants().next().is_some() {

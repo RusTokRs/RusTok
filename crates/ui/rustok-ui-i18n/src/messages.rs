@@ -14,14 +14,13 @@ use std::sync::{Once, OnceLock};
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource};
 use fluent_syntax::ast;
-use unic_langid::LanguageIdentifier;
 
 use crate::bundle::{
     FluentCatalog, FluentCatalogBuildReport, build_fluent_catalog_report,
-    parse_language_identifier, try_build_fluent_catalog,
+    try_build_fluent_catalog,
 };
 use crate::error::{BundleBuildError, I18nError, MessageKeyError};
-use crate::locale::{MAX_LOCALE_TAG_LEN, canonicalize_language_identifier, locale_candidates};
+use crate::locale::{locale_candidates, parse_language_identifier};
 
 /// A successfully formatted Fluent value together with the catalog locale that supplied it.
 ///
@@ -960,7 +959,7 @@ impl UiMessages {
         let default_locale = normalize_default_locale(self.default_locale)?;
         let fluent_catalog = try_build_fluent_catalog(self.bundles)?;
         ensure_default_locale_present(&fluent_catalog, &default_locale)?;
-        validate_catalog_schemas(self.bundles, &default_locale)
+        validate_catalog_schemas(self.bundles, self.default_locale)
     }
 
     /// Builds a fail-closed catalog once and returns an owned prepared runtime.
@@ -973,7 +972,7 @@ impl UiMessages {
         let default_locale = normalize_default_locale(self.default_locale)?;
         let fluent_catalog = try_build_fluent_catalog(self.bundles)?;
         ensure_default_locale_present(&fluent_catalog, &default_locale)?;
-        validate_catalog_schemas(self.bundles, &default_locale)?;
+        validate_catalog_schemas(self.bundles, self.default_locale)?;
         Ok(PreparedUiMessages {
             default_locale,
             fluent_catalog,
@@ -1177,22 +1176,13 @@ impl UiMessages {
 }
 
 pub(crate) fn normalize_default_locale(default_locale: &str) -> Result<String, BundleBuildError> {
-    if default_locale.len() > MAX_LOCALE_TAG_LEN {
-        return Err(BundleBuildError::LocaleTooLong {
-            length: default_locale.len(),
-            max_len: MAX_LOCALE_TAG_LEN,
-        });
-    }
-
-    let trimmed = default_locale.trim();
-    let normalized = trimmed.replace('_', "-");
-    normalized
-        .parse::<LanguageIdentifier>()
-        .map(canonicalize_language_identifier)
+    parse_language_identifier(default_locale)
         .map(|langid| langid.to_string())
-        .map_err(|source| BundleBuildError::InvalidDefaultLocale {
-            locale: default_locale.to_string(),
-            source,
+        .map_err(|error| match error {
+            BundleBuildError::InvalidLocale { locale, source } => {
+                BundleBuildError::InvalidDefaultLocale { locale, source }
+            }
+            other => other,
         })
 }
 

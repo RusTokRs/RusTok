@@ -15,7 +15,7 @@ use fluent_bundle::concurrent::FluentBundle;
 use unic_langid::LanguageIdentifier;
 
 use crate::error::BundleBuildError;
-use crate::locale::{MAX_LOCALE_TAG_LEN, canonicalize_language_identifier};
+use crate::locale::parse_language_identifier;
 
 /// A thread-safe, sorted map of normalized locale tags to their concurrent `FluentBundle`.
 pub type FluentCatalog = BTreeMap<String, FluentBundle<FluentResource>>;
@@ -63,28 +63,7 @@ impl FluentCatalogBuildReport {
     }
 }
 
-pub(crate) fn parse_language_identifier(
-    locale: &str,
-) -> Result<LanguageIdentifier, BundleBuildError> {
-    if locale.len() > MAX_LOCALE_TAG_LEN {
-        return Err(BundleBuildError::LocaleTooLong {
-            length: locale.len(),
-            max_len: MAX_LOCALE_TAG_LEN,
-        });
-    }
-
-    let trimmed = locale.trim();
-    let normalized = trimmed.replace('_', "-");
-    normalized
-        .parse()
-        .map(canonicalize_language_identifier)
-        .map_err(|source| BundleBuildError::InvalidLocale {
-            locale: locale.to_string(),
-            source,
-        })
-}
-
-fn build_fluent_bundle_from_parsed(
+pub(crate) fn build_fluent_bundle_from_parsed(
     langid: LanguageIdentifier,
     normalized_locale: &str,
     ftl_source: &str,
