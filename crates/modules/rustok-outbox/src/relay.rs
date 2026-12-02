@@ -515,6 +515,15 @@ where
     Ok(())
 }
 
+fn validate_checkpoint_delivery_route(route: &str) -> Result<()> {
+    if route.trim().is_empty() || route.trim() != route || route == "unclassified" {
+        return Err(Error::Validation(
+            "checkpointed outbox delivery requires an explicit stable route identity".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 impl OutboxRelay {
     pub fn new(db: DatabaseConnection, target: Arc<dyn EventTransport>) -> Self {
         Self {
@@ -1565,6 +1574,7 @@ impl OutboxRelay {
         local_required: bool,
         checkpoint_enabled: bool,
     ) -> Result<bool> {
+        validate_checkpoint_delivery_route(&self.delivery_route)?;
         if self.broker_only_recovery.is_some() && (local_required || !checkpoint_enabled) {
             return Err(Error::Validation(
                 "outbox broker-only delivery requires checkpointing and no local obligation".into(),
@@ -2140,9 +2150,9 @@ impl OutboxRelay {
                 || !checkpoint_before.as_ref().is_some_and(|checkpoint| {
                     checkpoint.route_key == self.delivery_route
                         && checkpoint.local_required == Some(false)
-                        && checkpoint.primary_confirmed_at.is_some_and(|at| {
-                            at >= model.created_at && at <= now
-                        })
+                        && checkpoint
+                            .primary_confirmed_at
+                            .is_some_and(|at| at >= model.created_at && at <= now)
                 }))
         {
             return Err(Error::External(
@@ -2965,14 +2975,24 @@ mod tests {
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].id, second);
         let cursor = Some((next[0].created_at, next[0].id));
-        relay.release_unpublished_claim(&next[0], None).await.unwrap();
+        relay
+            .release_unpublished_claim(&next[0], None)
+            .await
+            .unwrap();
         let last = relay.claim_batch(1, horizon, cursor).await.unwrap();
         assert_eq!(last.len(), 1);
         assert_eq!(last[0].id, third);
         let cursor = Some((last[0].created_at, last[0].id));
-        relay.release_unpublished_claim(&last[0], None).await.unwrap();
+        relay
+            .release_unpublished_claim(&last[0], None)
+            .await
+            .unwrap();
         assert!(
-            relay.claim_batch(1, horizon, cursor).await.unwrap().is_empty()
+            relay
+                .claim_batch(1, horizon, cursor)
+                .await
+                .unwrap()
+                .is_empty()
         );
     }
 
@@ -4153,7 +4173,11 @@ mod tests {
             }
             .with_delivery_route("broker-success-evidence");
             let report = relay.process_pending_once_report(None).await;
-            let row = entity::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+            let row = entity::Entity::find_by_id(id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
             let attempt = attempts::Entity::find()
                 .filter(attempts::Column::EventId.eq(id))
                 .one(&db)
@@ -5310,4 +5334,13 @@ mod tests {
         assert_eq!(event.status, SysEventStatus::Pending);
         assert_eq!(event.claimed_by.as_deref(), Some("new-worker"));
     }
+
+    #[test]
+    fn checkpointed_delivery_requires_explicit_stable_route_identity() {
+        assert!(validate_checkpoint_delivery_route("unclassified").is_err());
+        assert!(validate_checkpoint_delivery_route(" ").is_err());
+        assert!(validate_checkpoint_delivery_route(" external-fanout ").is_err());
+        assert!(validate_checkpoint_delivery_route("external-fanout").is_ok());
+    }
+
 }
