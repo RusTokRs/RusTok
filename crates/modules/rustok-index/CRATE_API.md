@@ -92,6 +92,10 @@ implementations remain outside the engine core.
 - `PostgresMutationStore`, `MutationDelivery`, `MutationApplyOutcome`, `MutationStorageError`
 - `PostgresMutationStore::apply_in_transaction(&DatabaseTransaction, ...)` joins
   owner effects and source acknowledgements without committing the caller's transaction
+- `PostgresMutationStore::has_terminal_delivery(&MutationDelivery)` verifies the exact
+  tenant/source/delivery ID and mutation payload hash of an applied inbox receipt
+- `PostgresMutationStore::terminal_delivery_identities_after(source, cursor, limit)`
+  returns bounded keyset pages of applied inbox receipts for trusted owner backfill
 - `PostgresIndexReplayJobStore`, `IndexReplayJobLeaseRequest`, `IndexReplayJobLease`
 - `IndexReplayJobAcquireOutcome`, `IndexReplayJobError`
 - `PostgresIndexReplayCheckpointStore`

@@ -231,6 +231,140 @@ impl PostgresMutationStore {
         Ok(outcome)
     }
 
+    /// Confirms that this exact mutation already has a durable terminal inbox receipt.
+    ///
+    /// The payload hash is recomputed from the mutation, so a reused delivery ID with
+    /// different tenant, source, or payload is never treated as an existing receipt.
+    pub async fn has_terminal_delivery(
+        &self,
+        delivery: &MutationDelivery,
+    ) -> Result<bool, MutationStorageError> {
+        validate_delivery_part("source name", delivery.source_name(), MAX_SOURCE_NAME_BYTES)?;
+        validate_delivery_part("delivery id", delivery.delivery_id(), MAX_DELIVERY_ID_BYTES)?;
+        if delivery.mutation().event_id().is_nil()
+            || delivery.mutation().key().tenant_id.is_nil()
+        {
+            return Err(MutationStorageError::InvalidDelivery {
+                field: "delivery identity",
+                reason: "event and tenant IDs must not be nil",
+            });
+        }
+        let payload_bytes = serde_json::to_vec(delivery.mutation())
+            .map_err(|error| MutationStorageError::Serialization(error.to_string()))?;
+        let payload_hash = hex::encode(Sha256::digest(payload_bytes));
+        let backend = self.db.get_database_backend();
+        ensure_supported_backend(backend)?;
+        let (sql, values) = match backend {
+            DbBackend::Postgres => (
+                "SELECT 1 AS present FROM index_inbox WHERE tenant_id = $1 AND source_name = $2 AND delivery_id = $3 AND payload_hash = $4 AND state = 'applied' LIMIT 1",
+                vec![
+                    uuid_value(delivery.mutation().key().tenant_id, backend),
+                    delivery.source_name().to_owned().into(),
+                    delivery.delivery_id().to_owned().into(),
+                    payload_hash.into(),
+                ],
+            ),
+            DbBackend::Sqlite => (
+                "SELECT 1 AS present FROM index_inbox WHERE tenant_id = ?1 AND source_name = ?2 AND delivery_id = ?3 AND payload_hash = ?4 AND state = 'applied' LIMIT 1",
+                vec![
+                    uuid_value(delivery.mutation().key().tenant_id, backend),
+                    delivery.source_name().to_owned().into(),
+                    delivery.delivery_id().to_owned().into(),
+                    payload_hash.into(),
+                ],
+            ),
+            backend => {
+                return Err(MutationStorageError::Storage(format!(
+                    "Index mutation storage does not support {backend:?}"
+                )));
+            }
+        };
+        Ok(self
+            .db
+            .query_one_raw(Statement::from_sql_and_values(backend, sql, values))
+            .await
+            .map_err(storage_error)?
+            .is_some())
+    }
+
+    /// Returns bounded, keyset-paginated terminal inbox identities for one source.
+    ///
+    /// This is intended for trusted startup backfill of Outbox consumer receipts.
+    /// Only applied inbox rows are returned; callers must bind the source name to
+    /// the owner contract and validate each delivery ID before using it.
+    pub async fn terminal_delivery_identities_after(
+        &self,
+        source_name: &str,
+        after: Option<(Uuid, String)>,
+        limit: usize,
+    ) -> Result<Vec<(Uuid, String)>, MutationStorageError> {
+        validate_delivery_part("source name", source_name, MAX_SOURCE_NAME_BYTES)?;
+        if !(1..=1_000).contains(&limit) {
+            return Err(MutationStorageError::InvalidDelivery {
+                field: "page limit",
+                reason: "must be between 1 and 1000",
+            });
+        }
+        if let Some((tenant_id, delivery_id)) = &after {
+            if tenant_id.is_nil() {
+                return Err(MutationStorageError::InvalidDelivery {
+                    field: "after tenant id",
+                    reason: "must not be nil",
+                });
+            }
+            validate_delivery_part("after delivery id", delivery_id, MAX_DELIVERY_ID_BYTES)?;
+        }
+        let backend = self.db.get_database_backend();
+        ensure_supported_backend(backend)?;
+        let limit = i64::try_from(limit).map_err(storage_error)?;
+        let (sql, values) = match (backend, after) {
+            (DbBackend::Postgres, None) => (
+                "SELECT tenant_id, delivery_id FROM index_inbox WHERE source_name = $1 AND state = 'applied' ORDER BY tenant_id, delivery_id LIMIT $2",
+                vec![source_name.to_owned().into(), limit.into()],
+            ),
+            (DbBackend::Postgres, Some((tenant_id, delivery_id))) => (
+                "SELECT tenant_id, delivery_id FROM index_inbox WHERE source_name = $1 AND state = 'applied' AND (tenant_id > $2 OR (tenant_id = $2 AND delivery_id > $3)) ORDER BY tenant_id, delivery_id LIMIT $4",
+                vec![
+                    source_name.to_owned().into(),
+                    uuid_value(tenant_id, backend),
+                    delivery_id.into(),
+                    limit.into(),
+                ],
+            ),
+            (DbBackend::Sqlite, None) => (
+                "SELECT tenant_id, delivery_id FROM index_inbox WHERE source_name = ?1 AND state = 'applied' ORDER BY tenant_id, delivery_id LIMIT ?2",
+                vec![source_name.to_owned().into(), limit.into()],
+            ),
+            (DbBackend::Sqlite, Some((tenant_id, delivery_id))) => (
+                "SELECT tenant_id, delivery_id FROM index_inbox WHERE source_name = ?1 AND state = 'applied' AND (tenant_id > ?2 OR (tenant_id = ?2 AND delivery_id > ?3)) ORDER BY tenant_id, delivery_id LIMIT ?4",
+                vec![
+                    source_name.to_owned().into(),
+                    uuid_value(tenant_id, backend),
+                    delivery_id.into(),
+                    limit.into(),
+                ],
+            ),
+            (backend, _) => {
+                return Err(MutationStorageError::Storage(format!(
+                    "Index mutation storage does not support {backend:?}"
+                )));
+            }
+        };
+        let rows = self
+            .db
+            .query_all_raw(Statement::from_sql_and_values(backend, sql, values))
+            .await
+            .map_err(storage_error)?;
+        rows.into_iter()
+            .map(|row| {
+                let tenant_id = stored_uuid(&row, "tenant_id", backend)?;
+                let delivery_id: String = row.try_get("", "delivery_id").map_err(storage_error)?;
+                validate_delivery_part("stored delivery id", &delivery_id, MAX_DELIVERY_ID_BYTES)?;
+                Ok((tenant_id, delivery_id))
+            })
+            .collect()
+    }
+
     async fn apply_mutation_in_transaction(
         &self,
         transaction: &DatabaseTransaction,

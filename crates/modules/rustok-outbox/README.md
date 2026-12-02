@@ -205,6 +205,11 @@ the Index inbox/projection with an exact tenant/type/payload Outbox ACK. Its dec
 and ACK also commit together before the exact cursor ACK. This is one owner integration, not a
 global bridge: other remote consumers still need review. Raw deserialization poison without a
 candidate envelope cannot release the Social Graph hold and remains retained for reconciliation.
+Live new-effect ACKs fail closed when the canonical source row is absent. A separate terminal
+receipt backfill may accept an absent row only after the caller proves a durable owner/poison
+receipt; it is used both by the startup sweep before retention and by post-commit cursor retries.
+A pre-registration Iggy backlog with a pruned source and no terminal owner receipt still needs
+reviewed reconciliation before the Social Graph worker can advance.
 
 ## Database clock authority
 

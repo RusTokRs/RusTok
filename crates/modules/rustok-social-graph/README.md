@@ -111,6 +111,14 @@ UI remain deferred until matching owner contracts are implemented.
   must never be treated as the source event UUID. Schema-validation failures are
   different: when an envelope decoded, its candidate tenant/UUID/type/payload is retained
   and accepted only after exact comparison with the canonical Outbox row.
+- Consumer startup backfills applied Index inbox and published/acknowledged DLQ
+  receipts in bounded keyset pages after registering the exact event type and before
+  opening the Iggy group. Post-commit cursor retries may also backfill only after
+  verifying the exact durable Index or DLQ owner receipt.
+- A pre-registration Iggy backlog whose source was pruned without any terminal owner
+  receipt still fails closed: the owner transaction rolls back and the broker cursor
+  remains uncommitted. Operator reconciliation is required; absence alone is never
+  treated as successful consumption.
 
 ## Verification
 

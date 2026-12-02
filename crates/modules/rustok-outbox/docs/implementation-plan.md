@@ -154,7 +154,7 @@ these surfaces.
 - Fixed in this pass: `P0 tenant isolation and authorization: tenant admins can no longer select or inspect another tenant's DLQ events; replay now requires logs:manage and a tenant-qualified event lookup; native operational counters require tenant context and are tenant-scoped`
 - Remaining risks or blockers: `P1: local module handlers are awaited before relay settlement but remain at-least-once without per-handler receipts; remote Iggy cursor ACK is owner-owned and not automatically bridged to generic Outbox retention receipts; crash/restart and projection idempotency runtime evidence remains pending`
 - Evidence: `server event_transport_factory source regressions cover awaited root/sealed handlers, primary checkpoint reuse on local retry, and failure propagation; scripts/verify/verify-outbox-dlq-tenant-rbac.mjs remains part of npm run verify:outbox:fba; same-SHA Actions are required before merge`
-- Next action: `review remaining remote consumer owners for retention obligations; close unattributable raw poison reconciliation; then execute local handler idempotency, relay, broker restart and exact-cursor ACK evidence`
+- Next action: `review remaining remote consumer owners; define reviewed pre-registration backlog and raw-poison reconciliation; then execute local handler idempotency, relay, broker restart and exact-cursor ACK evidence`
 - Resume command: `node scripts/verify/verify-outbox-dlq-tenant-rbac.mjs && npm run verify:outbox:fba && cargo test -p rustok-outbox && cargo test -p rustok-server admin_events`
 
 ## Unconditional publication row admission (2026-11-01; source only)
@@ -1297,7 +1297,13 @@ therefore cannot release a Social Graph retention hold; their connector
 delivery UUID is not a domain event identity. The source row remains retained
 for reconciliation rather than being guessed or silently acknowledged.
 
-This is one owner integration, not proof that every remote consumer is
-registered. Other remote consumer owners and the raw-deserialization
-reconciliation path remain open. No Rust compilation, SQLite/PostgreSQL
-integration run, or live Iggy restart evidence is claimed.
+A live new-effect ACK still requires the canonical source row to exist. A separate
+terminal-receipt backfill may accept an absent row only after the caller proves a
+durable owner/poison receipt; this is used by startup sweeps before retention and by
+post-commit cursor retries. The startup sweep covers applied Index inbox and terminal
+DLQ receipts. A pre-registration Iggy backlog with a pruned source and no terminal
+owner receipt still fails closed and needs reviewed reconciliation. This is one owner
+integration, not proof that every remote consumer is registered. Other remote
+consumer owners, the unprocessed pre-registration backlog, and raw-deserialization
+reconciliation remain open. No Rust compilation,
+SQLite/PostgreSQL integration run, or live Iggy restart evidence is claimed.

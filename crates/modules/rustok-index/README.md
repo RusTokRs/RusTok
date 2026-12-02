@@ -50,6 +50,9 @@ revisions, add Inventory SQL to Index/host code or infer historical delivery fro
 - `PostgresMutationStore::apply_in_transaction` lets an owner compose an Index
   projection with its own durable receipt/Outbox acknowledgement transaction; the
   caller retains commit and rollback ownership.
+- `has_terminal_delivery` verifies an exact applied inbox receipt by tenant, source,
+  delivery ID, and mutation payload hash. `terminal_delivery_identities_after` exposes
+  bounded keyset pages for trusted startup Outbox receipt backfill.
 - `rustok-distribution` assembles the selected source registrations into the
   immutable schema and replay-source catalogs.
 - `apps/server` composes the guarded query, replay, and drift-diagnosis runtimes

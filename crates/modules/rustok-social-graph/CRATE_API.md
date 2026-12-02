@@ -194,6 +194,13 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
 - The Index inbox/projection and exact tenant/type/payload-verified Outbox ACK
   commit in one caller-owned SQL transaction through
   `PostgresMutationStore::apply_in_transaction`.
+- Consumer startup backfills applied Index inbox and terminal DLQ receipts in
+  bounded keyset pages after registering the exact event type and before opening
+  the persistent group/host retention worker.
+- Live new-effect ACK requires the canonical source row. Post-commit cursor retry
+  may use terminal backfill only after verifying the exact durable Index/DLQ receipt;
+  a pre-registration message with no terminal owner receipt and a missing source
+  remains fail-closed for operator reconciliation.
 - Schema persistence is tenant-scoped, exact-version idempotent, monotonic, and fail-closed
   for drift, retired state, invalid tenant, unsupported backend, or storage failure.
 - `SocialGraphIndexConsumer` opens persistent group `rustok-social-graph-index` on topic

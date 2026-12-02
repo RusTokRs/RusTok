@@ -180,6 +180,83 @@ impl SocialGraphIndexDlqReceiptStore {
             .transpose()
     }
 
+    /// Returns terminal owner receipt identities in stable, bounded keyset pages.
+    /// Only published/acknowledged receipts are eligible for startup Outbox backfill.
+    pub async fn terminal_identities_after(
+        &self,
+        consumer_group: &str,
+        after: Option<(Uuid, Uuid)>,
+        limit: usize,
+    ) -> Result<Vec<(Uuid, Uuid)>, SocialGraphIndexDlqReceiptError> {
+        validate_identity_part("consumer_group", consumer_group)?;
+        if !(1..=1_000).contains(&limit) {
+            return Err(SocialGraphIndexDlqReceiptError::InvalidIdentity {
+                field: "page_limit",
+                reason: "must be between 1 and 1000",
+            });
+        }
+        if after.is_some_and(|(tenant_id, event_id)| tenant_id.is_nil() || event_id.is_nil()) {
+            return Err(SocialGraphIndexDlqReceiptError::InvalidIdentity {
+                field: "after_identity",
+                reason: "tenant and event IDs must not be nil",
+            });
+        }
+        let backend = self.db.get_database_backend();
+        ensure_supported_backend(backend)?;
+        let limit = i64::try_from(limit).map_err(|_| {
+            SocialGraphIndexDlqReceiptError::InvalidIdentity {
+                field: "page_limit",
+                reason: "is out of range",
+            }
+        })?;
+        let (sql, values) = match (backend, after) {
+            (DatabaseBackend::Postgres, None) => (
+                "SELECT tenant_id, event_id FROM social_graph_index_dlq_receipts WHERE consumer_group = $1 AND state IN ('published', 'acknowledged') ORDER BY tenant_id, event_id LIMIT $2",
+                vec![consumer_group.to_owned().into(), limit.into()],
+            ),
+            (DatabaseBackend::Postgres, Some((tenant_id, event_id))) => (
+                "SELECT tenant_id, event_id FROM social_graph_index_dlq_receipts WHERE consumer_group = $1 AND state IN ('published', 'acknowledged') AND (tenant_id > $2 OR (tenant_id = $2 AND event_id > $3)) ORDER BY tenant_id, event_id LIMIT $4",
+                vec![
+                    consumer_group.to_owned().into(),
+                    uuid_value(tenant_id, backend),
+                    uuid_value(event_id, backend),
+                    limit.into(),
+                ],
+            ),
+            (DatabaseBackend::Sqlite, None) => (
+                "SELECT tenant_id, event_id FROM social_graph_index_dlq_receipts WHERE consumer_group = ?1 AND state IN ('published', 'acknowledged') ORDER BY tenant_id, event_id LIMIT ?2",
+                vec![consumer_group.to_owned().into(), limit.into()],
+            ),
+            (DatabaseBackend::Sqlite, Some((tenant_id, event_id))) => (
+                "SELECT tenant_id, event_id FROM social_graph_index_dlq_receipts WHERE consumer_group = ?1 AND state IN ('published', 'acknowledged') AND (tenant_id > ?2 OR (tenant_id = ?2 AND event_id > ?3)) ORDER BY tenant_id, event_id LIMIT ?4",
+                vec![
+                    consumer_group.to_owned().into(),
+                    uuid_value(tenant_id, backend),
+                    uuid_value(event_id, backend),
+                    limit.into(),
+                ],
+            ),
+            (backend, _) => {
+                return Err(SocialGraphIndexDlqReceiptError::Storage(format!(
+                    "Social Graph Index DLQ receipts do not support database backend {backend:?}"
+                )));
+            }
+        };
+        let rows = self
+            .db
+            .query_all_raw(Statement::from_sql_and_values(backend, sql, values))
+            .await
+            .map_err(storage_error)?;
+        rows.into_iter()
+            .map(|row| {
+                Ok((
+                    stored_uuid(&row, "tenant_id", backend)?,
+                    stored_uuid(&row, "event_id", backend)?,
+                ))
+            })
+            .collect()
+    }
+
     pub async fn reserve_and_claim(
         &self,
         identity: &SocialGraphIndexDlqIdentity,
@@ -816,6 +893,39 @@ mod tests {
             SocialGraphIndexDlqReceiptState::Published
         );
         assert!(SocialGraphIndexDlqReceiptState::parse("unknown").is_err());
+    }
+
+    #[tokio::test]
+    async fn terminal_receipt_identities_are_keyset_paginated_and_state_scoped() {
+        let (db, store) = sqlite_store().await;
+        let tenant_a = Uuid::from_u128(10);
+        let tenant_b = Uuid::from_u128(20);
+        let event_a = Uuid::from_u128(101);
+        let event_b = Uuid::from_u128(102);
+        let event_c = Uuid::from_u128(103);
+        db.execute_unprepared(&format!(
+            "INSERT INTO social_graph_index_dlq_receipts              (tenant_id, consumer_group, event_id, source_stream, source_topic, source_partition, source_offset, payload, stable_error_code, projection_attempt_count, state, published_at)              VALUES              ('{tenant_a}', 'rustok-social-graph-index', '{event_a}', 'rustok', 'domain', 1, 1, X'01', 'poison', 1, 'published', CURRENT_TIMESTAMP),              ('{tenant_a}', 'rustok-social-graph-index', '{event_b}', 'rustok', 'domain', 1, 2, X'02', 'poison', 1, 'acknowledged', CURRENT_TIMESTAMP),              ('{tenant_b}', 'rustok-social-graph-index', '{event_c}', 'rustok', 'domain', 1, 3, X'03', 'poison', 1, 'reserved', NULL)"
+        ))
+        .await
+        .expect("insert terminal and non-terminal receipts");
+
+        let first = store
+            .terminal_identities_after("rustok-social-graph-index", None, 1)
+            .await
+            .expect("first terminal receipt page");
+        assert_eq!(first, vec![(tenant_a, event_a)]);
+        let second = store
+            .terminal_identities_after("rustok-social-graph-index", first.last().copied(), 2)
+            .await
+            .expect("second terminal receipt page");
+        assert_eq!(second, vec![(tenant_a, event_b)]);
+        assert!(
+            store
+                .terminal_identities_after("other-consumer", None, 10)
+                .await
+                .expect("other consumer has no terminal receipts")
+                .is_empty()
+        );
     }
 
     #[tokio::test]
