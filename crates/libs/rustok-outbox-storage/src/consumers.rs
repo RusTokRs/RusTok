@@ -278,7 +278,10 @@ impl OutboxConsumer {
                 "outbox consumer retirement affected unexpected rows".into(),
             ));
         }
-        if !Self::registry_snapshot(&txn, consumer_key).await?.is_empty() {
+        if !Self::registry_snapshot(&txn, consumer_key)
+            .await?
+            .is_empty()
+        {
             return Err(Error::Validation(
                 "outbox consumer retirement readback mismatch".into(),
             ));
@@ -507,7 +510,16 @@ impl OutboxConsumer {
                 "invalid outbox consumer effect identity".into(),
             ));
         }
-        Self::acknowledge_on(txn, consumer_key, outbox_event_id, Some(event_type), None, None, false).await
+        Self::acknowledge_on(
+            txn,
+            consumer_key,
+            outbox_event_id,
+            Some(event_type),
+            None,
+            None,
+            false,
+        )
+        .await
     }
 
     // Only trusted backfill of an already-durable terminal owner/poison receipt may
@@ -734,7 +746,9 @@ mod tests {
     use super::{OutboxConsumer, receipt, sys_event};
     use crate::OutboxTransport;
     use rustok_core::events::EventTransport;
-    use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope, SocialGraphRelationEvent};
+    use rustok_events::{
+        ContractEventEnvelope, DomainEvent, EventEnvelope, SocialGraphRelationEvent,
+    };
     use sea_orm::{ConnectionTrait, Database, EntityTrait, TransactionTrait};
     use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
     use uuid::Uuid;
@@ -800,7 +814,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn terminal_backfill_checks_exact_identity_and_only_skips_missing_source_for_registered_type() {
+    async fn terminal_backfill_checks_exact_identity_and_only_skips_missing_source_for_registered_type()
+     {
         let db = test_db().await;
         let key = "social_graph.index";
         let tenant_id = Uuid::new_v4();
@@ -821,12 +836,7 @@ mod tests {
 
         assert!(
             OutboxConsumer::new(db.clone())
-                .backfill_contract_acknowledgement(
-                    key,
-                    envelope.id(),
-                    tenant_id,
-                    &event_type,
-                )
+                .backfill_contract_acknowledgement(key, envelope.id(), tenant_id, &event_type,)
                 .await
                 .is_err(),
             "a missing source cannot be backfilled without exact consumer registration"
@@ -837,12 +847,7 @@ mod tests {
             .expect("register exact event type");
         assert!(
             !OutboxConsumer::new(db.clone())
-                .backfill_contract_acknowledgement(
-                    key,
-                    envelope.id(),
-                    tenant_id,
-                    &event_type,
-                )
+                .backfill_contract_acknowledgement(key, envelope.id(), tenant_id, &event_type,)
                 .await
                 .expect("registered terminal receipt may have a pruned source"),
             "an absent source is a no-op, not a synthetic receipt"
@@ -856,24 +861,14 @@ mod tests {
         txn.commit().await.expect("commit source");
         assert!(
             OutboxConsumer::new(db.clone())
-                .backfill_contract_acknowledgement(
-                    key,
-                    envelope.id(),
-                    tenant_id,
-                    &event_type,
-                )
+                .backfill_contract_acknowledgement(key, envelope.id(), tenant_id, &event_type,)
                 .await
                 .expect("backfill exact source"),
             "a present source row should receive its terminal receipt"
         );
         assert!(
             !OutboxConsumer::new(db.clone())
-                .backfill_contract_acknowledgement(
-                    key,
-                    envelope.id(),
-                    tenant_id,
-                    &event_type,
-                )
+                .backfill_contract_acknowledgement(key, envelope.id(), tenant_id, &event_type,)
                 .await
                 .expect("repeated backfill is idempotent")
         );
@@ -1013,16 +1008,14 @@ mod tests {
             .is_err(),
             "a source UUID and payload must not cross tenant boundaries"
         );
-        txn.rollback().await.expect("rollback mismatched tenant ack");
+        txn.rollback()
+            .await
+            .expect("rollback mismatched tenant ack");
 
         let txn = db.begin().await.expect("begin exact ack");
-        OutboxConsumer::acknowledge_contract_envelope_in_transaction(
-            &txn,
-            key,
-            &envelope,
-        )
-        .await
-        .expect("ack exact canonical envelope");
+        OutboxConsumer::acknowledge_contract_envelope_in_transaction(&txn, key, &envelope)
+            .await
+            .expect("ack exact canonical envelope");
         txn.commit().await.expect("commit exact ack");
         let count = db
             .query_one_raw(sea_orm::Statement::from_string(
@@ -1042,28 +1035,40 @@ mod tests {
         let db = test_db().await;
         let consumer = OutboxConsumer::new(db.clone());
         let tenant_id = Uuid::new_v4();
-        let event =
-            EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
-        OutboxTransport::new(db.clone()).publish(event.clone()).await.unwrap();
+        let event = EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        OutboxTransport::new(db.clone())
+            .publish(event.clone())
+            .await
+            .unwrap();
         // Simulate legacy history with the additive guard removed.
         crate::migration::drop_outbox_ack_time_integrity(&SchemaManager::new(&db))
-            .await.unwrap();
+            .await
+            .unwrap();
         for (key, timestamp) in [
             ("consumer.past", "2000-01-01T00:00:00+00:00"),
             ("consumer.future", "2099-01-01T00:00:00+00:00"),
         ] {
-            consumer.register_required_event_types(key, &[event.event_type.clone()])
-                .await.unwrap();
+            consumer
+                .register_required_event_types(key, &[event.event_type.clone()])
+                .await
+                .unwrap();
             // The legacy SQL guard validates identity, not acknowledgement time.
             db.execute_unprepared(&format!(
                 "INSERT INTO sys_event_consumer_receipts
                  (outbox_event_id, consumer_key, event_type, acknowledged_at)
                  SELECT id, '{key}', event_type, '{timestamp}' FROM sys_events",
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
             let txn = db.begin().await.unwrap();
             let error = OutboxConsumer::reserve_effect_in_transaction(
-                &txn, key, event.id, &event.event_type,
-            ).await.expect_err("invalid existing receipt must not admit or confirm an effect");
+                &txn,
+                key,
+                event.id,
+                &event.event_type,
+            )
+            .await
+            .expect_err("invalid existing receipt must not admit or confirm an effect");
             assert!(error.to_string().contains("outside source lifetime"));
             txn.rollback().await.unwrap();
         }
@@ -1074,23 +1079,42 @@ mod tests {
         let db = test_db().await;
         let consumer = OutboxConsumer::new(db.clone());
         let tenant_id = Uuid::new_v4();
-        let event =
-            EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
-        OutboxTransport::new(db.clone()).publish(event.clone()).await.unwrap();
+        let event = EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
+        OutboxTransport::new(db.clone())
+            .publish(event.clone())
+            .await
+            .unwrap();
         let key = "consumer.sql-time";
-        consumer.register_required_event_types(key, &[event.event_type.clone()]).await.unwrap();
-        let insert = |timestamp: &str| format!(
-            "INSERT INTO sys_event_consumer_receipts
+        consumer
+            .register_required_event_types(key, &[event.event_type.clone()])
+            .await
+            .unwrap();
+        let insert = |timestamp: &str| {
+            format!(
+                "INSERT INTO sys_event_consumer_receipts
              (outbox_event_id, consumer_key, event_type, acknowledged_at)
              SELECT id, '{key}', event_type, '{timestamp}' FROM sys_events"
-        );
-        for timestamp in ["2000-01-01T00:00:00+00:00", "2099-01-01T00:00:00+00:00", "invalid"] {
+            )
+        };
+        for timestamp in [
+            "2000-01-01T00:00:00+00:00",
+            "2099-01-01T00:00:00+00:00",
+            "invalid",
+        ] {
             assert!(db.execute_unprepared(&insert(timestamp)).await.is_err());
         }
         let manager = SchemaManager::new(&db);
-        crate::migration::drop_outbox_ack_time_integrity(&manager).await.unwrap();
-        db.execute_unprepared(&insert("2000-01-01T00:00:00+00:00")).await.unwrap();
-        assert!(crate::migration::create_outbox_ack_time_integrity(&manager).await.is_err());
+        crate::migration::drop_outbox_ack_time_integrity(&manager)
+            .await
+            .unwrap();
+        db.execute_unprepared(&insert("2000-01-01T00:00:00+00:00"))
+            .await
+            .unwrap();
+        assert!(
+            crate::migration::create_outbox_ack_time_integrity(&manager)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -1459,25 +1483,52 @@ mod tests {
              WHEN NEW.event_type = 'tenant.updated'
              BEGIN DELETE FROM sys_event_consumers
              WHERE consumer_key = NEW.consumer_key AND event_type = 'tenant.created'; END",
-        ).await.unwrap();
-        assert!(consumer.register_required_event_types(key, &types).await.is_err());
+        )
+        .await
+        .unwrap();
+        assert!(
+            consumer
+                .register_required_event_types(key, &types)
+                .await
+                .is_err()
+        );
         let txn = db.begin().await.unwrap();
-        assert!(OutboxConsumer::registry_snapshot(&txn, key).await.unwrap().is_empty());
+        assert!(
+            OutboxConsumer::registry_snapshot(&txn, key)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         txn.rollback().await.unwrap();
-        db.execute_unprepared("DROP TRIGGER remove_earlier_subscription").await.unwrap();
-        consumer.register_required_event_types(key, &types).await.unwrap();
+        db.execute_unprepared("DROP TRIGGER remove_earlier_subscription")
+            .await
+            .unwrap();
+        consumer
+            .register_required_event_types(key, &types)
+            .await
+            .unwrap();
 
         db.execute_unprepared(
             "CREATE TRIGGER restore_subscription AFTER DELETE ON sys_event_consumers
              WHEN OLD.event_type = 'tenant.updated'
              BEGIN INSERT INTO sys_event_consumers (event_type, consumer_key, created_at)
              VALUES (OLD.event_type, OLD.consumer_key, OLD.created_at); END",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         assert!(consumer.retire_if_drained(key).await.is_err());
         let txn = db.begin().await.unwrap();
-        assert_eq!(OutboxConsumer::registry_snapshot(&txn, key).await.unwrap().len(), 2);
+        assert_eq!(
+            OutboxConsumer::registry_snapshot(&txn, key)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
         txn.rollback().await.unwrap();
-        db.execute_unprepared("DROP TRIGGER restore_subscription").await.unwrap();
+        db.execute_unprepared("DROP TRIGGER restore_subscription")
+            .await
+            .unwrap();
         consumer.retire_if_drained(key).await.unwrap();
     }
 

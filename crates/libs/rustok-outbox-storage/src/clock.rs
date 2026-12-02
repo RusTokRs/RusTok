@@ -79,10 +79,8 @@ pub async fn observe_database_clock(db: &DatabaseConnection) -> Result<DateTime<
             // Reserve the eventual UPDATE relation mode before taking the
             // singleton row lock. Otherwise queued exclusive DDL can block
             // the subsequent lock upgrade while waiting for this transaction.
-            txn.execute_unprepared(
-                "LOCK TABLE outbox_temporal_clock IN ROW EXCLUSIVE MODE NOWAIT",
-            )
-            .await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ROW EXCLUSIVE MODE NOWAIT")
+                .await?;
             let locked = txn
                 .query_one_raw(Statement::from_string(
                     backend,

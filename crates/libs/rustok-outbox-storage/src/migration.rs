@@ -1924,7 +1924,8 @@ pub async fn add_sys_events_integrity_checks(manager: &SchemaManager<'_>) -> Res
              EXCEPTION WHEN duplicate_object THEN NULL;
              END;
              $outbox_integrity$"
-        )).await?;
+        ))
+        .await?;
     }
     Ok(())
 }
@@ -5413,7 +5414,6 @@ pub async fn drop_outbox_live_claim_integrity(manager: &SchemaManager<'_>) -> Re
     set_outbox_live_claim_integrity(manager, false).await
 }
 
-
 // Additive guards: the existing receipt identity and immutability rules remain
 // installed. Historical corruption requires offline reconciliation, not a
 // manufactured acknowledgement timestamp.
@@ -5503,9 +5503,17 @@ BEGIN SELECT RAISE(ABORT, 'outbox requires temporally valid consumer acknowledge
 "#;
 
 const ACK_TIME_TRIGGERS: &[(&str, &str, &str)] = &[
-    ("sys_event_consumer_receipts", "outbox_ack_time_insert", "INSERT"),
+    (
+        "sys_event_consumer_receipts",
+        "outbox_ack_time_insert",
+        "INSERT",
+    ),
     ("sys_events", "outbox_ack_time_event_delete", "DELETE"),
-    ("sys_event_consumers", "outbox_ack_time_registry_delete", "DELETE"),
+    (
+        "sys_event_consumers",
+        "outbox_ack_time_registry_delete",
+        "DELETE",
+    ),
 ];
 
 async fn set_outbox_ack_time_integrity(
@@ -5527,17 +5535,24 @@ async fn set_outbox_ack_time_integrity(
         DbBackend::Sqlite => {
             txn.execute_unprepared(
                 "UPDATE sys_event_consumers SET consumer_key = consumer_key WHERE 1 = 0",
-            ).await?;
+            )
+            .await?;
             "SELECT COUNT(*) AS invalid FROM sys_event_consumer_receipts r
              LEFT JOIN sys_events e ON e.id = r.outbox_event_id
              WHERE e.id IS NULL OR e.event_type <> r.event_type
                 OR COALESCE(julianday(r.acknowledged_at) BETWEEN julianday(e.created_at) AND julianday('now'), 0) = 0"
         }
-        _ => return Err(DbErr::Migration("unsupported outbox ACK time backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox ACK time backend".into(),
+            ));
+        }
     };
     if install {
-        let row = txn.query_one_raw(Statement::from_string(backend, invalid_sql))
-            .await?.ok_or_else(|| DbErr::Migration("outbox ACK time validation unavailable".into()))?;
+        let row = txn
+            .query_one_raw(Statement::from_string(backend, invalid_sql))
+            .await?
+            .ok_or_else(|| DbErr::Migration("outbox ACK time validation unavailable".into()))?;
         if row.try_get::<i64>("", "invalid")? != 0 {
             return Err(DbErr::Migration(
                 "invalid historical outbox acknowledgement timestamps; offline reconciliation required".into(),
@@ -5562,7 +5577,8 @@ async fn set_outbox_ack_time_integrity(
             }
         }
         DbBackend::Postgres => {
-            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_ack_time()").await?;
+            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_ack_time()")
+                .await?;
         }
         DbBackend::Sqlite if install => {
             txn.execute_unprepared(SQLITE_ACK_TIME_GUARDS).await?;
@@ -5579,7 +5595,6 @@ pub async fn create_outbox_ack_time_integrity(manager: &SchemaManager<'_>) -> Re
 pub async fn drop_outbox_ack_time_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     set_outbox_ack_time_integrity(manager, false).await
 }
-
 
 // The identity guard runs first in PostgreSQL and pins both parent rows.
 // SQLite serializes writers; the additional guard only reads parent history.
@@ -5632,7 +5647,8 @@ async fn set_outbox_replay_audit_time_integrity(
     let (drop_trigger, invalid_sql) = match backend {
         DbBackend::Postgres => {
             txn.execute_unprepared("LOCK TABLE owner_operation_receipts, sys_events, outbox_dlq_replay_audit IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
-            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT").await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
             (
                 "DROP TRIGGER IF EXISTS outbox_dlq_replay_audit_time_guard ON outbox_dlq_replay_audit",
                 "SELECT COUNT(*) AS invalid FROM outbox_dlq_replay_audit a
@@ -5646,7 +5662,8 @@ async fn set_outbox_replay_audit_time_integrity(
             )
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
             (
                 "DROP TRIGGER IF EXISTS outbox_dlq_replay_audit_time_guard",
                 "SELECT COUNT(*) AS invalid FROM outbox_dlq_replay_audit a
@@ -5657,38 +5674,54 @@ async fn set_outbox_replay_audit_time_integrity(
                    OR (e.id IS NOT NULL AND COALESCE(a.recorded_at_ms >= CAST(ROUND((julianday(e.created_at) - 2440587.5) * 86400000) AS INTEGER), 0) = 0)",
             )
         }
-        _ => return Err(DbErr::Migration("unsupported outbox replay audit time backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox replay audit time backend".into(),
+            ));
+        }
     };
     if install {
-        let row = txn.query_one_raw(Statement::from_string(backend, invalid_sql))
-            .await?.ok_or_else(|| DbErr::Migration("outbox replay audit time validation unavailable".into()))?;
+        let row = txn
+            .query_one_raw(Statement::from_string(backend, invalid_sql))
+            .await?
+            .ok_or_else(|| {
+                DbErr::Migration("outbox replay audit time validation unavailable".into())
+            })?;
         if row.try_get::<i64>("", "invalid")? != 0 {
             return Err(DbErr::Migration(
-                "invalid historical outbox replay audit time; offline reconciliation required".into(),
+                "invalid historical outbox replay audit time; offline reconciliation required"
+                    .into(),
             ));
         }
     }
     txn.execute_unprepared(drop_trigger).await?;
     match backend {
         DbBackend::Postgres if install => {
-            txn.execute_unprepared(POSTGRES_REPLAY_AUDIT_TIME_GUARD).await?;
+            txn.execute_unprepared(POSTGRES_REPLAY_AUDIT_TIME_GUARD)
+                .await?;
         }
         DbBackend::Postgres => {
-            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_replay_audit_time()").await?;
+            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_replay_audit_time()")
+                .await?;
         }
         DbBackend::Sqlite if install => {
-            txn.execute_unprepared(SQLITE_REPLAY_AUDIT_TIME_GUARD).await?;
+            txn.execute_unprepared(SQLITE_REPLAY_AUDIT_TIME_GUARD)
+                .await?;
         }
         _ => {}
     }
     txn.commit().await
 }
 
-pub async fn create_outbox_replay_audit_time_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_replay_audit_time_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_replay_audit_time_integrity(manager, true).await
 }
 
-pub async fn drop_outbox_replay_audit_time_integrity(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn drop_outbox_replay_audit_time_integrity(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_replay_audit_time_integrity(manager, false).await
 }
 
@@ -5788,7 +5821,8 @@ async fn set_outbox_settlement_lock_fence(
             )
             .await?;
             if install {
-                txn.execute_unprepared(POSTGRES_SETTLEMENT_LOCK_FENCE).await?;
+                txn.execute_unprepared(POSTGRES_SETTLEMENT_LOCK_FENCE)
+                    .await?;
             } else {
                 txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_settlement_locks()")
                     .await?;
@@ -5835,13 +5869,41 @@ END $body$;
 "#;
 
 const RECEIPT_ADMISSION_CLOCK_TRIGGERS: &[(&str, &str, &str)] = &[
-    ("owner_operation_receipts", "outbox_zz_receipt_clock_insert", "INSERT"),
-    ("owner_operation_receipts", "outbox_zz_receipt_clock_update", "UPDATE"),
-    ("sys_event_consumers", "outbox_zz_registry_clock_insert", "INSERT"),
-    ("sys_event_consumers", "outbox_zz_registry_clock_delete", "DELETE"),
-    ("sys_event_consumer_receipts", "outbox_zz_ack_clock_insert", "INSERT"),
-    ("outbox_admission_waiters", "outbox_zz_waiter_clock_insert", "INSERT"),
-    ("outbox_admission_waiters", "outbox_zz_waiter_clock_update", "UPDATE"),
+    (
+        "owner_operation_receipts",
+        "outbox_zz_receipt_clock_insert",
+        "INSERT",
+    ),
+    (
+        "owner_operation_receipts",
+        "outbox_zz_receipt_clock_update",
+        "UPDATE",
+    ),
+    (
+        "sys_event_consumers",
+        "outbox_zz_registry_clock_insert",
+        "INSERT",
+    ),
+    (
+        "sys_event_consumers",
+        "outbox_zz_registry_clock_delete",
+        "DELETE",
+    ),
+    (
+        "sys_event_consumer_receipts",
+        "outbox_zz_ack_clock_insert",
+        "INSERT",
+    ),
+    (
+        "outbox_admission_waiters",
+        "outbox_zz_waiter_clock_insert",
+        "INSERT",
+    ),
+    (
+        "outbox_admission_waiters",
+        "outbox_zz_waiter_clock_update",
+        "UPDATE",
+    ),
 ];
 
 async fn set_outbox_receipt_and_admission_clock_fence(
@@ -5855,19 +5917,24 @@ async fn set_outbox_receipt_and_admission_clock_fence(
             txn.execute_unprepared(
                 "LOCK TABLE sys_event_consumers, sys_event_consumer_receipts, owner_operation_receipts, outbox_admission_waiters IN ACCESS EXCLUSIVE MODE NOWAIT",
             ).await?;
-            txn.execute_unprepared(
-                "LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT",
-            ).await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
             if install {
-                txn.execute_unprepared(POSTGRES_RECEIPT_ADMISSION_CLOCK_FENCE).await?;
+                txn.execute_unprepared(POSTGRES_RECEIPT_ADMISSION_CLOCK_FENCE)
+                    .await?;
             }
         }
         DbBackend::Sqlite => {
             txn.execute_unprepared(
                 "UPDATE owner_operation_receipts SET lease_token = lease_token WHERE 1 = 0",
-            ).await?;
+            )
+            .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox receipt/admission clock backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox receipt/admission clock backend".into(),
+            ));
+        }
     }
     for (table, name, operation) in RECEIPT_ADMISSION_CLOCK_TRIGGERS {
         let drop = match backend {
@@ -5986,9 +6053,16 @@ async fn set_outbox_event_clock_fence(
             txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
                 .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox event clock backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox event clock backend".into(),
+            ));
+        }
     }
-    for trigger in ["outbox_zz_event_clock_insert", "outbox_zz_event_clock_update"] {
+    for trigger in [
+        "outbox_zz_event_clock_insert",
+        "outbox_zz_event_clock_update",
+    ] {
         let sql = match backend {
             DbBackend::Postgres => format!("DROP TRIGGER IF EXISTS {trigger} ON sys_events"),
             _ => format!("DROP TRIGGER IF EXISTS {trigger}"),
@@ -5997,7 +6071,10 @@ async fn set_outbox_event_clock_fence(
     }
     match (backend, install) {
         (DbBackend::Postgres, true) => txn.execute_unprepared(POSTGRES_EVENT_CLOCK_FENCE).await?,
-        (DbBackend::Postgres, false) => txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_event_clock()").await?,
+        (DbBackend::Postgres, false) => {
+            txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_guard_event_clock()")
+                .await?
+        }
         (DbBackend::Sqlite, true) => txn.execute_unprepared(SQLITE_EVENT_CLOCK_FENCE).await?,
         _ => return txn.commit().await,
     };
@@ -6089,33 +6166,59 @@ async fn set_outbox_replay_audit_obligation(
     let backend = txn.get_database_backend();
     match backend {
         DbBackend::Postgres => {
-            txn.execute_unprepared("LOCK TABLE sys_events, outbox_dlq_replay_audit IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+            txn.execute_unprepared(
+                "LOCK TABLE sys_events, outbox_dlq_replay_audit IN ACCESS EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
             if nested.has_table("outbox_replay_obligations").await? {
-                txn.execute_unprepared("LOCK TABLE outbox_replay_obligations IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+                txn.execute_unprepared(
+                    "LOCK TABLE outbox_replay_obligations IN ACCESS EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
             }
-            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_capture_replay_obligation ON sys_events").await?;
+            txn.execute_unprepared(
+                "DROP TRIGGER IF EXISTS outbox_capture_replay_obligation ON sys_events",
+            )
+            .await?;
         }
         DbBackend::Sqlite => {
-            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0").await?;
+            txn.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
+                .await?;
             if install {
-                let row = txn.query_one_raw(Statement::from_string(backend, "PRAGMA foreign_keys"))
-                    .await?.ok_or_else(|| DbErr::Migration("outbox replay requires SQLite foreign keys".into()))?;
+                let row = txn
+                    .query_one_raw(Statement::from_string(backend, "PRAGMA foreign_keys"))
+                    .await?
+                    .ok_or_else(|| {
+                        DbErr::Migration("outbox replay requires SQLite foreign keys".into())
+                    })?;
                 if row.try_get::<i64>("", "foreign_keys")? != 1 {
-                    return Err(DbErr::Migration("outbox replay requires SQLite foreign keys".into()));
+                    return Err(DbErr::Migration(
+                        "outbox replay requires SQLite foreign keys".into(),
+                    ));
                 }
             }
-            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_capture_replay_obligation").await?;
+            txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_capture_replay_obligation")
+                .await?;
         }
-        _ => return Err(DbErr::Migration("unsupported outbox replay obligation backend".into())),
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox replay obligation backend".into(),
+            ));
+        }
     }
     if !install {
-        txn.execute_unprepared("DROP TABLE IF EXISTS outbox_replay_obligations").await?;
+        txn.execute_unprepared("DROP TABLE IF EXISTS outbox_replay_obligations")
+            .await?;
         if backend == DbBackend::Postgres {
             txn.execute_unprepared("DROP FUNCTION IF EXISTS outbox_capture_replay_obligation(); DROP FUNCTION IF EXISTS outbox_guard_replay_obligation()").await?;
         }
         return txn.commit().await;
     }
-    let without_rowid = if backend == DbBackend::Sqlite { " WITHOUT ROWID" } else { "" };
+    let without_rowid = if backend == DbBackend::Sqlite {
+        " WITHOUT ROWID"
+    } else {
+        ""
+    };
     txn.execute_unprepared(&format!(
         "CREATE TABLE IF NOT EXISTS outbox_replay_obligations (
             event_id TEXT NOT NULL,
@@ -6132,25 +6235,36 @@ async fn set_outbox_replay_audit_obligation(
         "SELECT COUNT(*) AS count FROM outbox_replay_obligations o LEFT JOIN outbox_dlq_replay_audit a ON a.event_id = o.event_id AND a.replay_generation = o.replay_generation WHERE a.event_id IS NULL",
     )).await?.ok_or_else(|| DbErr::Migration("outbox replay obligation validation unavailable".into()))?;
     if row.try_get::<i64>("", "count")? != 0 {
-        return Err(DbErr::Migration("outbox replay obligation lacks audit; offline reconciliation required".into()));
+        return Err(DbErr::Migration(
+            "outbox replay obligation lacks audit; offline reconciliation required".into(),
+        ));
     }
     match backend {
         DbBackend::Postgres => {
             txn.execute_unprepared("DROP TRIGGER IF EXISTS outbox_replay_obligation_guard ON outbox_replay_obligations; DROP TRIGGER IF EXISTS outbox_replay_obligation_no_truncate ON outbox_replay_obligations").await?;
-            txn.execute_unprepared(POSTGRES_REPLAY_AUDIT_OBLIGATION).await?;
+            txn.execute_unprepared(POSTGRES_REPLAY_AUDIT_OBLIGATION)
+                .await?;
         }
         DbBackend::Sqlite => {
-            for trigger in ["outbox_replay_obligation_insert_guard", "outbox_replay_obligation_update_guard", "outbox_replay_obligation_delete_guard"] {
-                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}")).await?;
+            for trigger in [
+                "outbox_replay_obligation_insert_guard",
+                "outbox_replay_obligation_update_guard",
+                "outbox_replay_obligation_delete_guard",
+            ] {
+                txn.execute_unprepared(&format!("DROP TRIGGER IF EXISTS {trigger}"))
+                    .await?;
             }
-            txn.execute_unprepared(SQLITE_REPLAY_AUDIT_OBLIGATION).await?;
+            txn.execute_unprepared(SQLITE_REPLAY_AUDIT_OBLIGATION)
+                .await?;
         }
         _ => unreachable!(),
     }
     txn.commit().await
 }
 
-pub async fn create_outbox_replay_audit_obligation(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub async fn create_outbox_replay_audit_obligation(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     set_outbox_replay_audit_obligation(manager, true).await
 }
 

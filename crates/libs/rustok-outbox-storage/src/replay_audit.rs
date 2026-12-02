@@ -197,18 +197,21 @@ pub async fn verify_retained_success(
         }
         _ => return Err(invalid()),
     };
-    let row = txn.query_one_raw(Statement::from_sql_and_values(
-        backend,
-        sql,
-        [
-            format!("tenant:{tenant_id}").into(),
-            receipt_key.to_string().into(),
-            tenant_id.to_string().into(),
-            actor_id.to_string().into(),
-            event_id.to_string().into(),
-            generation.into(),
-        ],
-    )).await?.ok_or_else(invalid)?;
+    let row = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            [
+                format!("tenant:{tenant_id}").into(),
+                receipt_key.to_string().into(),
+                tenant_id.to_string().into(),
+                actor_id.to_string().into(),
+                event_id.to_string().into(),
+                generation.into(),
+            ],
+        ))
+        .await?
+        .ok_or_else(invalid)?;
     if row.try_get::<Option<String>>("", "client_id")? != client_id.map(|id| id.to_string()) {
         return Err(invalid());
     }
