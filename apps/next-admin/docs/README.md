@@ -128,6 +128,9 @@ and surface read errors. Runtime and browser verification remain required.
   headers, binds tenant scope to the authenticated identity, refreshes expiring
   access credentials server-side, and forwards only the server-held access
   token. Cross-origin requests are rejected.
+- Blog, Pages, Media and Search load authenticated data through that browser
+  gateway. Their requests carry tenant scope and the expected session ID so
+  an action prepared before an account switch is rejected by the gateway.
 - Confirmed logout revokes the expected backend refresh lineage before clearing
   Auth.js and Rustok host cookies. Generic Auth.js signout is not forwarded.
   The Auth backend derives a generation-specific HMAC-SHA256 operation proof
