@@ -56,3 +56,8 @@ embedded binary bytes; external/downloadable resources remain an adapter concern
 - [Implementation Plan](./implementation-plan.md)
 - [Module UI Package Implementation Guide](../../../../docs/UI/module-package-implementation.md)
 - [Platform Documentation Map](../../../../docs/index.md)
+
+
+For exact numeric display use `UiDecimalFormatter`; reuse it for a render scope. Preserve the numeric
+selector separately from the localized display value. Currency rounding and time-zone choices remain
+host/domain responsibilities. Automatic Fluent number localization is not yet implemented.

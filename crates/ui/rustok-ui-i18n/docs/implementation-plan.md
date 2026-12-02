@@ -235,9 +235,12 @@ on intuition alone.
 
 ### 4. Locale-aware domain formatting
 
-Fluent 0.16's native `NUMBER` function is registered and strict validation rejects unregistered
-functions, including `DATETIME`. Full localized decimal, currency and date/time formatting remains
-pending. Introduce it through approved ICU4X dependencies and Fluent integration; keep currency
+`UiDecimalFormatter` now provides reusable exact decimal display formatting through ICU4X 2.2,
+including grouping and supported Unicode numbering-system preferences. Its bounded decimal strings
+preserve scale without a binary-float round trip; callers pass display text separately from numeric
+plural selectors. Fluent 0.16's native `NUMBER` function is registered and strict validation rejects
+unregistered functions, including `DATETIME`. Automatic Fluent number localization, currency and
+date/time formatting remain pending. Introduce it through approved ICU4X dependencies and Fluent integration; keep currency
 precision and time-zone policy with their respective owners and framework/transport concerns outside
 this crate.
 
@@ -246,6 +249,7 @@ this crate.
 Rust foundation:
 - `cargo fmt -p rustok-ui-i18n -- --check`
 - `cargo test -p rustok-ui-i18n --all-features`
+- `cargo test -p rustok-ui-i18n --test decimal_format_tests --locked`
 - `cargo clippy -p rustok-ui-i18n --all-targets --all-features -- -D warnings`
 - `cargo check -p rustok-ui-i18n --all-features --target wasm32-unknown-unknown`
 - optional measured work: `cargo bench -p rustok-ui-i18n --bench lookup`

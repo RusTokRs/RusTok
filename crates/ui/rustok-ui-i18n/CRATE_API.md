@@ -31,6 +31,7 @@
 - `ResolvedMessage`: Translated string with canonical source-catalog locale.
 - `TextDirection`: Directionality enum (`LeftToRight`, `RightToLeft`).
 - `FluentCatalog`: Compiled fluent catalog map.
+- `UiDecimalFormatter`: Reusable exact decimal display formatter with typed `DecimalFormatError` failures.
 - `AcceptLanguagePreference`: Structured header language preference entry.
 - `I18nError`: Comprehensive translation and resolution error type.
 
@@ -52,6 +53,7 @@
 ## Dependencies & Boundaries
 
 - **Upstream Dependencies**:
+  - `icu_decimal`: Exact locale-aware decimal display, grouping and supported numbering systems.
   - `fluent-bundle`, `fluent-syntax`: Mozilla Project Fluent parsing and runtime formatting.
   - `icu_locale`: Unicode CLDR locale canonicalization and parsing.
   - `unic-langid`: Language identifier handling.
