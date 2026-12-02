@@ -1311,8 +1311,10 @@ row before returning `DurablyAccepted`; the consumer acknowledges the exact
 Iggy group delivery only after that result. The Iggy domain topic uses persisted
 message and consumer-offset durability. Iggy's segment cleaner stops at the
 minimum committed consumer/group offset, so age/size retention does not delete
-unread sealed segments while this durable group cursor is behind. Forum Search
-therefore does not need a duplicate generic Outbox receipt: Iggy is its durable
+unread sealed segments once the persistent group has an established stored
+offset behind them. With no stored offset, the broker retention barrier is
+absent. Forum Search therefore does not need a duplicate generic Outbox
+receipt after its durable group cursor is established: Iggy is its durable
 delivery authority. Deleting/resetting the group or changing its identity still
 requires an explicit replay/recovery procedure.
 
