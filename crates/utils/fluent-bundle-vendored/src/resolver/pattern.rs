@@ -1,5 +1,5 @@
 use super::scope::Scope;
-use super::{ResolverError, WriteValue};
+use super::WriteValue;
 
 use std::borrow::Borrow;
 use std::fmt;
@@ -10,8 +10,6 @@ use crate::memoizer::MemoizerKind;
 use crate::resolver::ResolveValue;
 use crate::resource::FluentResource;
 use crate::types::FluentValue;
-
-const MAX_PLACEABLES: u8 = 100;
 
 impl<'bundle> WriteValue<'bundle> for ast::Pattern<&'bundle str> {
     fn write<'ast, 'args, 'errors, W, R, M>(
@@ -40,10 +38,7 @@ impl<'bundle> WriteValue<'bundle> for ast::Pattern<&'bundle str> {
                     }
                 }
                 ast::PatternElement::Placeable { ref expression } => {
-                    scope.placeables += 1;
-                    if scope.placeables > MAX_PLACEABLES {
-                        scope.dirty = true;
-                        scope.add_error(ResolverError::TooManyPlaceables);
+                    if !scope.consume_placeable() {
                         return Ok(());
                     }
 

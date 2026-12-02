@@ -7,6 +7,8 @@ use fluent_syntax::ast;
 use std::borrow::Borrow;
 use std::fmt;
 
+const MAX_PLACEABLES: u8 = 100;
+
 /// State for a single `ResolveValue::to_value` call.
 pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     /// The current `FluentBundle` instance.
@@ -18,7 +20,7 @@ pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     /// The running count of resolved placeables. Used to detect the Billion
     /// Laughs and Quadratic Blowup attacks.
     pub(super) placeables: u8,
-    /// Tracks hashes to prevent infinite recursion.
+    /// Tracks patterns to prevent infinite recursion.
     traveled: smallvec::SmallVec<[&'ast ast::Pattern<&'bundle str>; 2]>,
     /// Track errors accumulated during resolving.
     pub errors: Option<&'errors mut Vec<FluentError>>,
@@ -47,6 +49,21 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         if let Some(errors) = self.errors.as_mut() {
             errors.push(error.into());
         }
+    }
+
+    /// Charge both pattern and nested inline placeables to the same budget.
+    /// After exhaustion, do not increment again or emit duplicate errors.
+    pub(super) fn consume_placeable(&mut self) -> bool {
+        if self.dirty {
+            return false;
+        }
+        if self.placeables >= MAX_PLACEABLES {
+            self.dirty = true;
+            self.add_error(ResolverError::TooManyPlaceables);
+            return false;
+        }
+        self.placeables += 1;
+        true
     }
 
     /// This method allows us to lazily add Pattern on the stack, only if the

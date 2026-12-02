@@ -552,3 +552,96 @@ field = Label
     let _ = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
     assert!(!errors.is_empty());
 }
+
+#[test]
+fn exhausted_placeable_budget_is_a_typed_error_even_inside_nested_expressions() {
+    use fluent_bundle::{FluentError, resolver::ResolverError};
+    use rustok_ui_i18n::{LazyUiMessages, build_fluent_bundle};
+
+    // Expanding p6 requires 126 reference placeables, without an excessive
+    // authored pattern or a cyclic graph. The nested and literal selectors
+    // used to reach an unreachable!() while writing an error placeholder.
+    const SOURCE: &str = r#"
+seed = x
+p1 = { seed }{ seed }
+p2 = { p1 }{ p1 }
+p3 = { p2 }{ p2 }
+p4 = { p3 }{ p3 }
+p5 = { p4 }{ p4 }
+p6 = { p5 }{ p5 }
+nested = { { p6 } }
+numeric = { 1 ->
+    [1] { p6 }
+   *[other] Safe
+}
+textual = { "yes" ->
+    [yes] { p6 }
+   *[other] Safe
+}
+field = Label
+    .label = { { p6 } }
+safe = { p3 }
+"#;
+    const EN: &str = "nested = English\nnumeric = English\ntextual = English\n";
+    const BUNDLES: &[(&str, &str)] = &[("en", EN), ("fr", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("acyclic resource must validate");
+    let bundle = build_fluent_bundle("fr", SOURCE).unwrap();
+    let expected = FluentError::ResolverError(ResolverError::TooManyPlaceables);
+    for key in ["nested", "numeric", "textual"] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        let _ = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
+        assert_eq!(errors, vec![expected.clone()], "{key}");
+        for result in [
+            eager.try_format(Some("fr"), key, None),
+            lazy.try_format(Some("fr"), key, None),
+            prepared.try_format(Some("fr"), key, None),
+        ] {
+            assert!(matches!(
+                result,
+                Err(I18nError::FormattingFailed { locale, errors, .. })
+                    if locale == "fr" && errors == vec![expected.clone()]
+            ), "{key}");
+        }
+        assert_eq!(eager.t(Some("fr"), key, "fallback"), "fallback");
+        assert_eq!(lazy.t(Some("fr"), key, "fallback"), "fallback");
+        assert_eq!(prepared.t(Some("fr"), key, "fallback"), "fallback");
+    }
+    for result in [
+        eager.try_format_attribute(Some("fr"), "field", "label", None),
+        lazy.try_format_attribute(Some("fr"), "field", "label", None),
+        prepared.try_format_attribute(Some("fr"), "field", "label", None),
+    ] {
+        assert!(matches!(
+            result,
+            Err(I18nError::FormattingFailed { errors, .. })
+                if errors == vec![expected.clone()]
+        ));
+    }
+    // A previous exhausted resolution does not contaminate later messages.
+    assert_eq!(strip_bidi_isolates(&eager.t(Some("fr"), "safe", "fallback")), "xxxxxxxx");
+    assert_eq!(strip_bidi_isolates(&lazy.t(Some("fr"), "safe", "fallback")), "xxxxxxxx");
+}
+
+#[test]
+fn inline_placeables_share_the_exact_pattern_placeable_budget() {
+    use fluent_bundle::{FluentError, resolver::ResolverError};
+    use rustok_ui_i18n::build_fluent_bundle;
+
+    let source = format!(
+        "base = {}\nat-limit = {{ base }}\nover-limit = {{ {{ base }} }}\n",
+        "{ \"x\" }".repeat(99),
+    );
+    let bundle = build_fluent_bundle("en", &source).expect("valid nested placeable syntax");
+    let mut errors = Vec::new();
+    let at = bundle.get_message("at-limit").unwrap();
+    let output = bundle.format_pattern(at.value().unwrap(), None, &mut errors);
+    assert!(errors.is_empty());
+    assert_eq!(strip_bidi_isolates(&output), "x".repeat(99));
+
+    let over = bundle.get_message("over-limit").unwrap();
+    let _ = bundle.format_pattern(over.value().unwrap(), None, &mut errors);
+    assert_eq!(errors, vec![FluentError::ResolverError(ResolverError::TooManyPlaceables)]);
+}

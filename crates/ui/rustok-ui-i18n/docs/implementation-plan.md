@@ -429,3 +429,12 @@ product dependency pins and lockfile reference the updated library. The dateTime
 facade retains its existing option merging policy. Exact fractional-decimal
 formatting, complete cross-runtime parity, runtime and generated distribution
 verification remain open.
+
+### Fluent resolver placeable-budget safety
+
+The vendored 0.16 resolver now charges nested inline and pattern placeables
+against one 100-placeable budget, records exhaustion once, and emits a bounded
+non-recursive placeholder for nested/literal expressions on its error path.
+Regression sources cover expansion through acyclic references, literal selectors,
+attributes, eager/lazy/prepared lookup, caller fallback and the exact boundary.
+Runtime verification remains open.

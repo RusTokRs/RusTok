@@ -114,7 +114,13 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                     w.write_char('}')
                 }
             }
-            Self::Placeable { expression } => expression.write(w, scope),
+            Self::Placeable { expression } => {
+                if scope.consume_placeable() {
+                    expression.write(w, scope)
+                } else {
+                    Ok(())
+                }
+            }
         }
     }
 
@@ -143,7 +149,12 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
             } => write!(w, "-{}", id.name),
             Self::FunctionReference { id, .. } => write!(w, "{}()", id.name),
             Self::VariableReference { id } => write!(w, "${}", id.name),
-            _ => unreachable!(),
+            // A nested expression or literal selector can be on the error
+            // path when a descendant exhausts the placeable budget. Do not
+            // recurse into the failed expression or expose literal values.
+            Self::Placeable { .. } | Self::StringLiteral { .. } | Self::NumberLiteral { .. } => {
+                w.write_str("...")
+            }
         }
     }
 }

@@ -280,3 +280,8 @@ existing NUMBER rounding contract remain unchanged. This is not a replacement
 of Fluent's plural-rule data or resolver. Raw upstream consumers outside this
 workspace must use the patched dependency to obtain these exact numeric matching and
 missing term interpolation diagnostics.
+
+Nested Fluent placeables share the resolver's 100-placeable budget. Exhaustion
+returns a typed `I18nError::FormattingFailed` (with `TooManyPlaceables`) rather
+than panicking while writing diagnostic placeholders. Lenient rendering uses
+its caller fallback, not partial output or another locale.

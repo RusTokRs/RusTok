@@ -235,3 +235,7 @@ matching authored variant still wins; category variants retain Fluent plural
 operand behavior. Repeated identifiers or numerically equivalent keys within
 one select expression are rejected as `BundleBuildError::DuplicateVariantKey`
 by both bundle admission and schema extraction. The patch does not change public FluentValue equality.
+
+Resolver budget exhaustion includes nested inline placeables and retains the
+upstream `TooManyPlaceables` diagnostic in `I18nError::FormattingFailed`.
+The limit remains 100 per resolution; failure does not affect later lookups.
