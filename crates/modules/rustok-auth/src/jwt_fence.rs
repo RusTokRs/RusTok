@@ -1661,17 +1661,17 @@ mod tests {
         );
         let before = fence.load().await.unwrap();
         for candidate in [
-            staged.clone().with_issuer("different-issuer"),
-            staged.clone().with_audience("different-audience"),
+            staged.clone().with_issuer("different-issuer").expect("valid fixed issuer candidate"),
+            staged.clone().with_audience("different-audience").expect("valid fixed audience candidate"),
             staged
                 .clone()
-                .with_expiration(1800, staged.refresh_expiration),
+                .with_expiration(1800, staged.refresh_expiration()).expect("valid fixed expiration candidate"),
             staged
                 .clone()
-                .with_expiration(staged.access_expiration, staged.refresh_expiration + 1),
+                .with_expiration(staged.access_expiration(), staged.refresh_expiration() + 1).expect("valid fixed expiration candidate"),
             staged
                 .clone()
-                .with_min_password_length(staged.min_password_length + 1),
+                .with_min_password_length(staged.min_password_length() + 1).expect("valid fixed password policy candidate"),
         ] {
             assert!(fence.activate(&publisher, 2, candidate).await.is_err());
         }

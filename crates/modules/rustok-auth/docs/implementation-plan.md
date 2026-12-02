@@ -144,6 +144,12 @@ See [owner contract](README.md#operational-observability).
    and credentials are not copied into operation context. A focused regression is
    authored; Rust execution remains pending.
 
+   **Source correction (2026-12-02):** `AuthConfig` policy fields are now private and
+   exposed through read-only getters. Public `with_*` builders return `Result`,
+   validate policy bounds, and reject policy changes after live JWT runtime promotion.
+   This closes post-validation mutation of token lifetimes, issuer/audience and the
+   password-length floor. Regression source authored; Rust execution remains pending.
+
 3. **Preserve boundary parity as auth flows evolve.** Add or change token,
    credential, OAuth, or user-management behavior only through the typed module
    ports and published REST/GraphQL contracts.

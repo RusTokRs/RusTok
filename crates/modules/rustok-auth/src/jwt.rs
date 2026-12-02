@@ -1182,19 +1182,8 @@ mod tests {
         for ttl in [i64::MAX as u64, (i64::MAX / 2) as u64] {
             assert!(token_expiration(Utc::now(), ttl).is_err());
         }
-        let access = config
-            .clone()
-            .with_expiration(u64::MAX, config.refresh_expiration);
-        assert!(
-            encode_access_token(
-                &access,
-                Uuid::new_v4(),
-                Uuid::new_v4(),
-                UserRole::Customer,
-                Uuid::new_v4(),
-            )
-            .is_err()
-        );
+        assert!(token_expiration(Utc::now(), 0).is_err());
+        assert!(config.clone().with_expiration(u64::MAX, config.refresh_expiration()).is_err());
 
         assert!(
             encode_oauth_access_token(
@@ -1381,32 +1370,7 @@ mod tests {
         )
         .unwrap();
         assert!(decode_access_token(&config, &expired).is_err());
-        let zero = config.with_expiration(0, 900);
-        assert!(
-            encode_access_token(
-                &zero,
-                Uuid::new_v4(),
-                Uuid::new_v4(),
-                UserRole::Customer,
-                Uuid::new_v4()
-            )
-            .is_err()
-        );
-        assert!(encode_password_reset_token(&zero, Uuid::new_v4(), "a@example.com", 0).is_err());
-        assert!(
-            encode_email_verification_token(&zero, Uuid::new_v4(), "a@example.com", 0).is_err()
-        );
-        assert!(
-            encode_invite_token(
-                &zero,
-                Uuid::new_v4(),
-                "a@example.com",
-                UserRole::Customer,
-                None,
-                0
-            )
-            .is_err()
-        );
+        assert!(config.clone().with_expiration(0, 900).is_err());
     }
 
     #[test]
@@ -1471,7 +1435,7 @@ mod tests {
         )
         .unwrap();
 
-        let wrong_config = config.clone().with_issuer("wrong-issuer");
+        let wrong_config = config.clone().with_issuer("wrong-issuer").expect("non-empty issuer remains valid policy");
         assert!(
             decode_access_token(&wrong_config, &token).is_err(),
             "Wrong issuer MUST be rejected"
@@ -1490,7 +1454,7 @@ mod tests {
         )
         .unwrap();
 
-        let wrong_config = config.clone().with_audience("wrong-audience");
+        let wrong_config = config.clone().with_audience("wrong-audience").expect("non-empty audience remains valid policy");
         assert!(
             decode_access_token(&wrong_config, &token).is_err(),
             "Wrong audience MUST be rejected"

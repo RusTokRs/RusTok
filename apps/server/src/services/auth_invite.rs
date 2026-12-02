@@ -312,7 +312,7 @@ impl AuthLifecycleService {
             &email,
             password,
             name,
-            config.min_password_length,
+            config.min_password_length(),
         )
         .await
         .map_err(map_lifecycle_error)?;

@@ -516,7 +516,7 @@ fn validate_oauth_metadata_issuer(
         return Ok(());
     }
 
-    crate::controllers::oauth_metadata::parse_metadata_issuer(&config.issuer)
+    crate::controllers::oauth_metadata::parse_metadata_issuer(config.issuer())
         .map_err(|error| Error::BadRequest(error.to_string()))?;
 
     Ok(())
@@ -527,17 +527,17 @@ fn validate_auth_deployment(config: &crate::auth::AuthConfig, production: bool) 
         return Ok(());
     }
 
-    let parsed_issuer = url::Url::parse(&config.issuer).ok();
+    let parsed_issuer = url::Url::parse(config.issuer()).ok();
     let issuer_is_valid_https_url = parsed_issuer.as_ref().is_some_and(|issuer| {
         issuer.scheme() == "https"
             && issuer.host_str().is_some_and(|host| !host.is_empty())
             && issuer.username().is_empty()
             && issuer.password().is_none()
     });
-    if config.issuer == DEFAULT_JWT_ISSUER
+    if config.issuer() == DEFAULT_JWT_ISSUER
         || !issuer_is_valid_https_url
-        || config.issuer.trim().len() <= 8
-        || config.issuer.chars().any(char::is_whitespace)
+        || config.issuer().trim().len() <= 8
+        || config.issuer().chars().any(char::is_whitespace)
     {
         return Err(Error::BadRequest(
             "Production JWT issuer must be an explicit HTTPS identifier, contain a valid host, contain no whitespace, and must not use the `rustok` default"
@@ -545,9 +545,9 @@ fn validate_auth_deployment(config: &crate::auth::AuthConfig, production: bool) 
         ));
     }
 
-    if config.audience == DEFAULT_JWT_AUDIENCE
-        || config.audience.len() < 8
-        || config.audience.chars().any(char::is_whitespace)
+    if config.audience() == DEFAULT_JWT_AUDIENCE
+        || config.audience().len() < 8
+        || config.audience().chars().any(char::is_whitespace)
     {
         return Err(Error::BadRequest(
             "Production JWT audience must be explicit, contain at least 8 characters, contain no whitespace, and must not use the `rustok-admin` default"
@@ -555,19 +555,19 @@ fn validate_auth_deployment(config: &crate::auth::AuthConfig, production: bool) 
         ));
     }
 
-    if config.access_expiration == 0 {
+    if config.access_expiration() == 0 {
         return Err(Error::BadRequest(
             "Production JWT access_expiration must be greater than zero".to_string(),
         ));
     }
 
-    if config.refresh_expiration == 0 {
+    if config.refresh_expiration() == 0 {
         return Err(Error::BadRequest(
             "Production JWT refresh_expiration must be greater than zero".to_string(),
         ));
     }
 
-    if config.min_password_length < 8 {
+    if config.min_password_length() < 8 {
         return Err(Error::BadRequest(
             "Production min_password_length must be at least 8 characters".to_string(),
         ));
@@ -1751,7 +1751,7 @@ mod tests {
             let config = test_auth_config(
                 "development-secret-value-with-more-than-thirty-two-bytes".to_string(),
             )
-            .with_issuer(issuer);
+            .with_issuer(issuer).expect("valid test issuer policy");
             validate_oauth_metadata_issuer(&config, true).unwrap_or_else(|error| {
                 panic!("supported issuer must be accepted ({issuer}): {error}")
             });
@@ -1779,7 +1779,7 @@ mod tests {
             let config = test_auth_config(
                 "development-secret-value-with-more-than-thirty-two-bytes".to_string(),
             )
-            .with_issuer(issuer);
+            .with_issuer(issuer).expect("valid test issuer policy");
             assert!(
                 validate_oauth_metadata_issuer(&config, true).is_err(),
                 "unsupported issuer must be rejected: {issuer}"
@@ -1792,7 +1792,7 @@ mod tests {
         let config = test_auth_config(
             "development-secret-value-with-more-than-thirty-two-bytes".to_string(),
         )
-        .with_issuer("https://api.example.com/issuer");
+        .with_issuer("https://api.example.com/issuer").expect("valid test issuer policy");
 
         validate_oauth_metadata_issuer(&config, false)
             .expect("JWT-only deployments do not publish OAuth discovery metadata");
@@ -1809,8 +1809,8 @@ mod tests {
     #[test]
     fn production_rejects_short_mac_root() {
         let config = test_auth_config("aB3!".repeat(10))
-            .with_issuer("https://api.example.com")
-            .with_audience("rustok-production-admin");
+            .with_issuer("https://api.example.com").expect("valid test issuer policy")
+            .with_audience("rustok-production-admin").expect("valid test audience policy");
         let error = validate_auth_deployment(&config, true)
             .expect_err("production MAC root needs a stronger secret floor");
         assert!(error.to_string().contains("at least 64 bytes"));
@@ -1819,8 +1819,8 @@ mod tests {
     #[test]
     fn production_accepts_explicit_rsa_and_strong_mac_policy() {
         let config = test_auth_config("aB3!zY7@qW8#eR2$".repeat(5))
-            .with_issuer("https://api.example.com")
-            .with_audience("rustok-production-admin");
+            .with_issuer("https://api.example.com").expect("valid test issuer policy")
+            .with_audience("rustok-production-admin").expect("valid test audience policy");
         validate_auth_deployment(&config, true)
             .expect("explicit claims and a high-entropy secret satisfy production policy");
     }
@@ -2374,41 +2374,26 @@ auth:
     #[test]
     fn validate_auth_deployment_rejects_empty_or_whitespace_issuer() {
         let config = test_auth_config("aB3!zY7@qW8#eR2$".repeat(5))
-            .with_issuer("https://")
-            .with_audience("rustok-production-admin");
+            .with_issuer("https://").expect("valid test issuer policy")
+            .with_audience("rustok-production-admin").expect("valid test audience policy");
         let error =
             validate_auth_deployment(&config, true).expect_err("issuer without host must fail");
         assert!(error.to_string().contains("issuer"));
 
         let config_ws = test_auth_config("aB3!zY7@qW8#eR2$".repeat(5))
-            .with_issuer("https://api .example.com")
-            .with_audience("rustok-production-admin");
+            .with_issuer("https://api .example.com").expect("valid test issuer policy")
+            .with_audience("rustok-production-admin").expect("valid test audience policy");
         let error_ws = validate_auth_deployment(&config_ws, true)
             .expect_err("issuer with whitespace must fail");
         assert!(error_ws.to_string().contains("issuer"));
     }
 
     #[test]
-    fn validate_auth_deployment_rejects_zero_expiration_and_short_password() {
-        let mut config = test_auth_config("aB3!zY7@qW8#eR2$".repeat(5))
-            .with_issuer("https://api.example.com")
-            .with_audience("rustok-production-admin");
-        config.access_expiration = 0;
-        let error = validate_auth_deployment(&config, true)
-            .expect_err("access_expiration of zero must fail");
-        assert!(error.to_string().contains("access_expiration"));
-
-        config.access_expiration = 900;
-        config.refresh_expiration = 0;
-        let error_refresh = validate_auth_deployment(&config, true)
-            .expect_err("refresh_expiration of zero must fail");
-        assert!(error_refresh.to_string().contains("refresh_expiration"));
-
-        config.refresh_expiration = 604800;
-        config.min_password_length = 6;
-        let error_pwd = validate_auth_deployment(&config, true)
-            .expect_err("min_password_length < 8 must fail in production");
-        assert!(error_pwd.to_string().contains("min_password_length"));
+    fn auth_config_builders_reject_zero_expiration_and_short_password() {
+        let config = test_auth_config("aB3!zY7@qW8#eR2$".repeat(5));
+        assert!(config.clone().with_expiration(0, 604_800).is_err());
+        assert!(config.clone().with_expiration(900, 0).is_err());
+        assert!(config.with_min_password_length(6).is_err());
     }
 
     fn database_config_for_validation() -> super::DatabaseConfig {
@@ -2426,8 +2411,8 @@ auth:
     #[test]
     fn validate_auth_deployment_rejects_https_issuer_without_a_host() {
         let config = test_auth_config("aB3!zY7@qW8#eR2$".repeat(5))
-            .with_issuer("https://?")
-            .with_audience("rustok-production-admin");
+            .with_issuer("https://?").expect("valid test issuer policy")
+            .with_audience("rustok-production-admin").expect("valid test audience policy");
         let error = validate_auth_deployment(&config, true)
             .expect_err("an HTTPS issuer without a host must fail");
         assert!(error.to_string().contains("issuer"));

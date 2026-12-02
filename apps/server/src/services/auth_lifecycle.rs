@@ -986,7 +986,7 @@ impl AuthLifecycleService {
         name: Option<String>,
     ) -> std::result::Result<(users::Model, AuthTokens), AuthLifecycleError> {
         let prepared =
-            Self::prepare_new_user(email, password, name, config.min_password_length).await?;
+            Self::prepare_new_user(email, password, name, config.min_password_length()).await?;
         rustok_auth::application_clock::admit_now(ctx.db()).await?;
         let tx = ctx.db().begin().await.map_err(AuthLifecycleError::from)?;
         if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
@@ -1737,7 +1737,7 @@ impl AuthLifecycleService {
                 return Err(AuthLifecycleError::SessionExpired);
             }
             let expires_at =
-                Self::session_expiration(now, config.refresh_expiration)?.min(absolute_deadline);
+                Self::session_expiration(now, config.refresh_expiration())?.min(absolute_deadline);
             let rotated_at = recovery_persisted_timestamp(&txn, now)?;
             let persisted_expiry = recovery_persisted_timestamp(&txn, expires_at)?;
             let replaced_token_hash = session.token_hash.clone();
@@ -2754,7 +2754,7 @@ impl AuthLifecycleService {
             (sessions::SESSION_ABSOLUTE_LIFETIME_DAYS as u64) * 86_400,
         )?;
         let expires_at =
-            Self::session_expiration(now, config.refresh_expiration)?.min(absolute_deadline);
+            Self::session_expiration(now, config.refresh_expiration())?.min(absolute_deadline);
         Self::remaining_refresh_lifetime(expires_at, now)?;
         // Build the expected birth independently of INSERT RETURNING.
         let created_at = recovery_persisted_timestamp(db, now)?;
@@ -3159,8 +3159,11 @@ mod tests {
         // independent MAC root; tests sharing a runtime clone this config.
         crate::auth::test_auth_config(format!("{secret}:test-only-secret-padding-for-length"))
             .with_expiration(access_expiration, refresh_expiration)
+            .expect("valid test expiration policy")
             .with_issuer("rustok-test")
+            .expect("valid test issuer")
             .with_audience("rustok-test")
+            .expect("valid test audience")
     }
 
     fn unleased_test_auth_config(secret: &str) -> AuthConfig {
