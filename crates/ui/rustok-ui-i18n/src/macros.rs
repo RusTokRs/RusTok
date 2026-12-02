@@ -8,10 +8,14 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-/// Compatibility macro for constructing `FluentArgs`.
-/// For integer arguments whose original precision must be preserved, prefer
-/// [`try_fluent_args!`](crate::try_fluent_args); upstream `From` conversions
-/// can round large integers before the catalog sees them.
+/// Infallible-shape macro for constructing checked `FluentArgs`.
+///
+/// Values use the same checked conversion as [`try_fluent_args!`](crate::try_fluent_args).
+/// On failure the entire set is replaced by a private invalid argument sentinel,
+/// which high-level strict resolution rejects and lenient resolution maps to
+/// its literal fallback. Use `try_fluent_args!` when the caller must handle
+/// the typed construction error or use the arguments with raw Fluent APIs.
+/// Custom argument types implement [`TryFluentValue`](crate::TryFluentValue).
 /// Supports both:
 /// - `fluent_args!(name = val, count = count)`
 /// - `fluent_args!("name" => val, "count" => count)`
@@ -32,20 +36,33 @@
 /// ```
 #[macro_export]
 macro_rules! fluent_args {
-    ($($key:ident = $val:expr),* $(,)?) => {{
-        let mut args = $crate::FluentArgs::new();
-        $(
-            args.set(stringify!($key), $crate::FluentValue::from($val));
-        )*
-        args
+    // A failed set must never contain a usable partial set or a rounded
+    // original value. The empty key cannot name a Fluent variable, and the
+    // high-level resolver validates every argument before evaluating a pattern.
+    (@checked $result:expr) => {{
+        match $result {
+            ::core::result::Result::Ok(args) => args,
+            ::core::result::Result::Err(error) => {
+                let mut args = $crate::FluentArgs::new();
+                let invalid = match error {
+                    $crate::FluentArgumentError::InvalidNumber =>
+                        $crate::FluentValue::from(::core::f64::NAN),
+                    _ => $crate::FluentValue::Error,
+                };
+                args.set("", invalid);
+                args
+            }
+        }
     }};
-    ($($key:expr => $val:expr),* $(,)?) => {{
-        let mut args = $crate::FluentArgs::new();
-        $(
-            args.set($key, $crate::FluentValue::from($val));
-        )*
-        args
-    }};
+    () => {
+        $crate::FluentArgs::new()
+    };
+    ($($key:ident = $val:expr),+ $(,)?) => {
+        $crate::fluent_args!(@checked $crate::try_fluent_args!($($key = $val),+))
+    };
+    ($($key:expr => $val:expr),+ $(,)?) => {
+        $crate::fluent_args!(@checked $crate::try_fluent_args!($($key => $val),+))
+    };
 }
 
 /// Constructs checked Fluent arguments without losing original integer precision.
@@ -87,6 +104,8 @@ macro_rules! try_fluent_args {
 
 /// Resolves messages through an unbound catalog/translator or a locale-bound translator.
 /// Pass the locale explicitly for unbound facades; omit it for bound translators.
+/// Argument-bearing forms use checked construction; invalid arguments return the
+/// literal fallback through the normal high-level resolution path.
 #[macro_export]
 macro_rules! t {
     ($messages:expr, $key:expr, $fallback:expr $(,)?) => {

@@ -39,8 +39,14 @@ Prefer `try_fluent_args!(count = count, name = name)` for checked numeric argume
 `Result<FluentArgs, FluentArgumentError>` and checks integer primitives before Fluent's lossy
 `From` conversion. It supports strings, floats, integer references, optional values and explicit
 Fluent values; custom types may implement `TryFluentValue`. Already-converted Fluent values and
-floats cannot recover precision lost upstream. Existing `fluent_args!`, `t!`, and direct `FluentArgs`
-construction retain their compatibility behavior; pass exact display text separately for values
+floats cannot recover precision lost upstream. `fluent_args!`, `t!`, and `module_t!`
+use the same checked conversion without changing their return types. On failure,
+`fluent_args!` discards the partial set and returns a private invalid sentinel;
+high-level strict resolution rejects it and lenient resolution returns its literal fallback.
+Use `try_fluent_args!` for typed construction errors or arguments consumed by raw Fluent
+APIs. A custom type previously using only an upstream `From` implementation must now
+implement `TryFluentValue`. Direct `FluentArgs::set` remains an upstream escape hatch;
+pass exact display text separately for values
 outside the bounded numeric contract.
 
 ## Supported lower-level interoperability surface

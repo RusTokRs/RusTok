@@ -311,3 +311,13 @@ Future test work:
 6. Keep request-controlled parsing/diagnostics bounded before allocation/logging where the API owns that input boundary.
 7. Make performance changes from benchmark evidence rather than replacing simple structures speculatively.
 8. Treat public enum/type changes as semver work even while the crate remains pre-1.0.
+
+### Checked macro cutover
+
+The infallible-shape `fluent_args!` and the argument-bearing `t!`/`module_t!`
+forms now share `try_fluent_args!` admission. The first invalid value aborts
+construction; a rejected set has no usable partial arguments and retains no
+original numeric payload. High-level strict resolution keeps the existing
+numeric/non-numeric error categories; lenient resolution retains its literal
+fallback. Direct upstream `FluentArgs` and preconverted values remain outside
+original-integer precision guarantees. Regression sources are authored, not run.
