@@ -20,6 +20,8 @@ method.
 ## Primary Public Types and Signatures
 - `pub enum ConnectorMode { Bundled, External }`
 - `pub struct BundledConnectorConfig`, `ExternalConnectorConfig`, `ConnectorConfig`
+- `pub enum TopicDurability { Replicated, Persisted }` selects the broker message/consumer-offset durability mode.
+- `pub struct TopicTopologyOptions` carries per-topic message expiry, maximum topic size, message durability, and consumer-offset durability.
 - `pub trait IggyConnector`
 - `pub trait IggyConnectorControl`
 - `pub struct IggyConnectorConfigurationSnapshot`, `IggyConnectorSettingsInput`
@@ -33,6 +35,13 @@ method.
 - `migrations::ConsumerPoisonReceiptInspector`
 - `migrations::ConsumerPoisonReceiptSummary`
 - Implementations: `ExternalConnector`, `BundledConnector` and subscriber structs.
+
+## Topic topology policy
+- `ConnectorConfig.topic_options` maps exact topic names to their desired retention and durability policy.
+- Missing topic entries default to no expiry, unlimited size, and persisted message/consumer-offset durability.
+- Topology setup provisions the stream and topics explicitly, applies mutable expiry/size settings, and verifies partition count, replication factor, message durability, and consumer-offset durability.
+- Replication factor and durability are create-only; incompatible existing topics fail closed and require a deliberate migration.
+- The observed topic incarnation includes the effective policy fingerprint; changes invalidate the admitted route.
 
 ## Events
 - Publishes/consumes Iggy binary messages within the connector; it does not interpret domain authorization.

@@ -22,6 +22,7 @@
 - `ExternalConnector`
 - `IggyConnectorControl` / `SharedIggyConnectorControl`
 - `ConnectorConfig`
+- `TopicDurability` / `TopicTopologyOptions`
 - `PublishRequest`
 - `SubscriberMessage` / `SubscriberMessageMetadata`
 - `ConsumerCursor` for persistent external consumer-group receive/ack
@@ -54,15 +55,15 @@ must remain stable across retries. Explicit direct-mode publication awaits
 the broker reply rather than accepting background enqueue as delivery.
 No-SDK external connections and publications fail closed. The dedicated
 poison-DLQ path retains its existing identity and partition mapping.
-The strength of the broker response still depends on topic/server durability
-and the reviewed broker deduplication policy. Successful direct send is not
-a physical persistence proof or consumer cursor acknowledgement. An empty
-confirmation list can be legitimate (including a duplicate response); no
-broker offsets or persistence guarantees are inferred. Older publications
-without the header identity cannot be retroactively deduplicated. Changing
-topology, partition count or broker destination requires coordinated drain
-and recovery. Do not treat SDK producer idempotence as cross-process Outbox
-exactly-once delivery.
+The connector applies the configured topic retention, replication and
+durability policy during topology setup. Persisted message and consumer-offset
+durability are the defaults; the actual broker policy is verified and included
+in the admitted topic incarnation. A successful send still does not prove
+consumer completion or cross-process exactly-once delivery. An empty
+confirmation list can be legitimate (including a duplicate response). Older
+publications without the header identity cannot be retroactively deduplicated.
+Changing topology, partition count, retention or durability requires
+coordinated route reconciliation.
 
 The relay sends invalid stored envelopes directly to its DLQ before invoking
 the target. Every target error, including validation/serialization after a
@@ -107,6 +108,18 @@ last check, routing-algorithm changes and SDK reconnect races remain outside
 this guarantee. The dedicated deterministic DLQ publisher has its separate
 existing routing contract and is not covered by the new send checks. Source
 regressions authored; compile and live Iggy tests pending.
+
+## Enforced topic policy (source only)
+
+`ConnectorConfig` carries per-topic message expiry, maximum topic size,
+message durability and consumer-offset durability. Topology setup creates
+topics with the requested replication factor and persisted durability,
+reconciles mutable expiry/size settings, and fails closed when create-only
+replication/durability differs. The admitted topic fingerprint includes the
+effective broker policy so a policy change cannot reuse an old Outbox route
+checkpoint silently. Zero expiry/size are represented by absent values rather
+than the broker's server-default sentinel. Compilation and live-broker
+verification remain pending.
 
 ## Stable partition routing authority (source only)
 

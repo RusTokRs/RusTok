@@ -40,6 +40,7 @@ impl TopologyManager {
         config: &IggyConfig,
         connector: &dyn IggyConnector,
     ) -> rustok_core::Result<()> {
+        config.validate().map_err(rustok_core::Error::External)?;
         let stream_name = config.topology.stream_name.clone();
         let partitions = config.topology.domain_partitions;
 
@@ -50,6 +51,9 @@ impl TopologyManager {
             domain_retention_days = config.retention.domain_max_age_days,
             system_retention_days = config.retention.system_max_age_days,
             dlq_retention_days = config.retention.dlq_max_age_days,
+            durability = ?config.topology.durability,
+            consumer_offset_durability = ?config.topology.consumer_offset_durability,
+            domain_max_size_gb = config.retention.domain_max_size_gb,
             "Ensuring iggy topology"
         );
 
@@ -133,6 +137,18 @@ mod tests {
                 1,
             ))
         );
+    }
+
+    #[tokio::test]
+    async fn topology_manager_rejects_invalid_config_before_touching_broker() {
+        let manager = TopologyManager::new();
+        let mut config = IggyConfig::default();
+        config.topology.replication_factor = 0;
+        let connector = MockConnector::default();
+
+        assert!(manager.ensure_topology(&config, &connector).await.is_err());
+        assert!(connector.topology.lock().unwrap().is_none());
+        assert!(!manager.is_initialized().await);
     }
 
     #[tokio::test]

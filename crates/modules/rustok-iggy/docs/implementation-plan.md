@@ -301,6 +301,25 @@ this guarantee. The dedicated deterministic DLQ publisher has its separate
 existing routing contract and is not covered by the new send checks. Source
 regressions authored; compile and live Iggy tests pending.
 
+## Broker topic retention, replication and durability policy (source only)
+
+Topology setup now maps the configured retention values onto the actual
+`domain`, `system`, `module-build`, and `dlq` topics. It sets and verifies
+the configured replication factor, persisted message durability and
+persisted consumer-offset durability. Existing expiry and size caps are
+updated through the broker API; create-only replication/durability mismatches
+fail startup rather than silently accepting weaker broker guarantees.
+The observed topic incarnation and Outbox route fingerprint include the
+effective policy. Zero age/size values mean unbounded retention/size.
+
+Existing broker topics created by the previous default-only path may have
+replicated durability and therefore require a deliberate topic migration or
+an explicit compatibility setting before this default-persisted policy can
+start. Retention changes can make old segments eligible for deletion and
+must be coordinated with route-binding reconciliation. Source changes and
+regressions are authored; compilation and live-broker verification remain
+pending.
+
 ## Stable partition routing authority (source only)
 
 Ordinary tenant-keyed publications use the single connector-owned

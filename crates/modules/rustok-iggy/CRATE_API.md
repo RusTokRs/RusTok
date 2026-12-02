@@ -15,6 +15,9 @@
 - `pub struct IggyTransport` (implements `EventTransport`)
 - `pub enum IggyMode { Bundled, External }`
 - `pub struct BundledConfig`, `ExternalConfig`, `IggyConfig`
+- `pub enum TopicDurability { Replicated, Persisted }` and `pub struct TopicTopologyOptions` describe per-topic message/offset durability and retention.
+- `IggyConfig::validate()` rejects invalid topology and retention values before connecting; `IggyConfig::topic_options()` materializes the broker policy for `domain`, `system`, `module_build`, and `dlq`.
+- `IggyConfig::outbox_route_fingerprint()` includes replication, retention, and durability policy as well as endpoint/topology identity.
 - `pub trait EventSerializer` + `JsonSerializer`, `MessagePackSerializer`
 - `EventSerializer::{serialize, deserialize}` for established root envelopes
 - `EventSerializer::{serialize_contract, deserialize_contract}` for sealed typed-family envelopes
@@ -37,6 +40,13 @@
 - `ConsumerPartitionPosition::lag()` returns an exact checked offset difference, zero for an empty partition, and `None` for missing or incoherent checkpoints.
 - `ConsumerPositionSnapshot::{is_complete,total_lag,max_lag}` expose aggregate lag only when every partition is coherent.
 - `pub fn health_check(...) -> HealthCheckResult`
+
+## Broker topic policy
+- Topology setup applies message expiry and maximum topic size to existing/new topics rather than treating the configuration as observability-only.
+- Replication factor, message durability, and consumer-offset durability are set at topic creation and verified against broker metadata.
+- Persisted message and consumer-offset durability are the defaults. Existing topics with incompatible create-only replication/durability settings fail startup closed and require an explicit broker-topic migration.
+- Zero retention age means never expire; zero maximum size means unlimited. Domain/system/DLQ defaults are 30/7/365 days; the domain topic defaults to a 10 GiB cap; module-build has no age/size cap.
+- Observed topic incarnation includes the effective broker policy, so policy drift invalidates the admitted route.
 
 ## Events
 - Publishes root `EventEnvelope` and sealed `ContractEventEnvelope` values into Iggy stream/topics.
