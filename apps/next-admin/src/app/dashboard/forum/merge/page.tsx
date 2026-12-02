@@ -1,31 +1,11 @@
-import { auth } from '@/auth';
-import { ForumTopicMerge, listForumTopics } from '@rustok/forum-admin';
+import { ForumTopicOperation } from '@rustok/forum-admin';
 import { PageContainer } from '@/widgets/app-shell';
 
 export const metadata = {
   title: 'Merge Forum Topics | RusToK Admin'
 };
 
-export default async function ForumTopicMergePage() {
-  const session = await auth();
-  const tenantId = session?.user?.tenantId ?? null;
-  const tenantSlug = session?.user?.tenantSlug ?? null;
-  const token = session?.user?.rustokToken ?? null;
-
-  if (!tenantId) {
-    return (
-      <PageContainer
-        pageTitle='Merge Forum Topics'
-        pageDescription='Archive one Forum topic into a retained target.'
-      >
-        <div className='border-destructive/30 bg-destructive/10 text-destructive rounded-lg border p-4 text-sm'>
-          Tenant context is required.
-        </div>
-      </PageContainer>
-    );
-  }
-
-  const topics = await listForumTopics({ token, tenantId, tenantSlug });
+export default function ForumTopicMergePage() {
 
   return (
     <PageContainer
@@ -33,7 +13,7 @@ export default async function ForumTopicMergePage() {
       pageTitle='Merge Forum Topics'
       pageDescription='Archive one source thread into a retained canonical target.'
     >
-      <ForumTopicMerge topics={topics} gqlOpts={{ tenantId, tenantSlug }} />
+      <ForumTopicOperation operation='merge' />
     </PageContainer>
   );
 }

@@ -1,8 +1,9 @@
 import { graphqlRequest } from '@/lib/graphql';
 
 export interface GqlOpts {
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
+  tenantId?: string | null;
 }
 
 export interface EventsStatus {
@@ -57,7 +58,7 @@ export async function getEventsStatus(
   const data = await graphqlRequest<
     Record<string, never>,
     { eventsStatus: EventsStatus }
-  >(EVENTS_STATUS_QUERY, {}, opts.token, opts.tenantSlug);
+  >(EVENTS_STATUS_QUERY, {}, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.eventsStatus;
 }
 
@@ -67,7 +68,7 @@ export async function getEventDeliveryConfiguration(
   const data = await graphqlRequest<
     Record<string, never>,
     { eventDeliveryConfiguration: EventDeliveryConfiguration }
-  >(EVENT_DELIVERY_CONFIGURATION_QUERY, {}, opts.token, opts.tenantSlug);
+  >(EVENT_DELIVERY_CONFIGURATION_QUERY, {}, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.eventDeliveryConfiguration;
 }
 
@@ -87,8 +88,9 @@ export async function saveEventDeliveryProfile(
   >(
     UPDATE_EVENT_DELIVERY_CONFIGURATION_MUTATION,
     { input: { profile: trimmed } },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return {
     desiredProfile: data.updateEventDeliveryConfiguration.desiredProfile,

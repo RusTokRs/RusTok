@@ -16,11 +16,11 @@ const editor = readFileSync(
   'utf8'
 );
 const actions = readFileSync(
-  new URL('../../../src/app/dashboard/product/actions.ts', import.meta.url),
+  new URL('./transport/editor-commands.ts', import.meta.url),
   'utf8'
-);
+).replace(/^  /gm, '');
 const productRoute = readFileSync(
-  new URL('../../../src/app/dashboard/product/[productId]/page.tsx', import.meta.url),
+  new URL('./pages/product-editor-workspace.tsx', import.meta.url),
   'utf8'
 );
 const statusHandler = editor.slice(
@@ -28,8 +28,8 @@ const statusHandler = editor.slice(
   editor.indexOf('  const handleDelete =')
 );
 const statusAction = actions.slice(
-  actions.indexOf('export async function changeProductStatusAction('),
-  actions.indexOf('export async function deleteProductAction(')
+  actions.indexOf('async function changeProductStatusAction('),
+  actions.indexOf('async function deleteProductAction(')
 );
 const variantDeleteHandler = editor.slice(
   editor.indexOf('  const handleDeleteVariant ='),
@@ -128,7 +128,7 @@ test('lifecycle action sends only identity, status and predecessor revision', as
         captured = { id, input: JSON.parse(JSON.stringify(input)) };
         return { id, revision: 8 };
       },
-      revalidatePath: (path) => paths.push(path)
+      reload: (path) => paths.push(path)
     }
   );
   const result = await action('product', 'ACTIVE', 7, 'stable-status-key', {
@@ -300,7 +300,7 @@ test('editor initialization restores recovery before enabling writes, including 
 test('all host editor mounts bind the route resource, and a missing Product exposes recovery only', () => {
   const route = readFileSync(
     new URL(
-      '../../../src/app/dashboard/product/[productId]/page.tsx',
+      './pages/product-editor-workspace.tsx',
       import.meta.url
     ),
     'utf8'
@@ -311,11 +311,11 @@ test('all host editor mounts bind the route resource, and a missing Product expo
   assert.equal((route.match(/resourceId=\{productId\}/g) || []).length, 3);
   const missing = route.slice(
     route.indexOf('  if (!product) {'),
-    route.indexOf('  // Pre-load effective form')
+    route.indexOf('  const effectiveForm = result.data')
   );
   assert.match(route, /const hasProductRecovery = isProductEditorIntent\(editorIntent\)/);
   assert.match(route, /const hasVariantRecovery = isProductEditorIntent\(variantIntent\)/);
-  assert.match(missing, /if \(!hasProductRecovery && !hasVariantRecovery\) notFound\(\)/);
+  assert.match(missing, /if \(!hasProductRecovery && !hasVariantRecovery\)\s*\{\s*return <p role='alert'>\{productReadFailed \? 'Product data could not be loaded\.' : 'Product not found\.'\}<\/p>/);
   assert.match(missing, /\brecoveryOnly\b/);
   assert.match(missing, /onDeleteProduct=\{deleteProductAction\}/);
 });
@@ -326,23 +326,26 @@ test('product editor loads exact-locale EAV values and retains all dirty locale 
   assert.match(editor, /dirtyNonLocalizedAttributeIds/);
   assert.match(editor, /buildProductAttributeValueBatches/);
   assert.match(editor, /attributeValuesReady/);
-  assert.match(actions, /export async function fetchProductAttributeValuesAction/);
+  assert.match(actions, /async function fetchProductAttributeValuesAction/);
   assert.match(productRoute, /fetchAttributeValues=\{fetchProductAttributeValuesAction\}/);
   assert.match(productRoute, /initialAttributeValuesLoaded=\{attributeValuesLoaded\}/);
 });
 
 
+const variantTestProductId = '00000000-0000-4000-8000-000000000001';
+const variantTestId = '00000000-0000-4000-8000-000000000002';
+
 function loadVariantDeleteHandler({ revision = 7, onDeleteVariant } = {}) {
   const state = { revision, saving: false, error: null, refreshed: false };
   const writer = new ProductWriteAttempt(
-    memoryJournal('product', undefined, testScope, undefined, 'product_variant')
+    memoryJournal(variantTestProductId, undefined, testScope, undefined, 'product_variant')
   );
   const context = {
     Error,
     PRODUCT_RECOVERY_UNAVAILABLE: 'Recovery unavailable',
     initialProduct: {
-      id: 'product',
-      variants: [{ id: 'variant' }]
+      id: variantTestProductId,
+      variants: [{ id: variantTestId }]
     },
     isNew: false,
     writeScope: testScope,
@@ -367,7 +370,7 @@ function loadVariantDeleteHandler({ revision = 7, onDeleteVariant } = {}) {
     syncVariantRecoveryState: () => {}
   };
   const run = vm.runInNewContext(
-    stripTypeScriptTypes(variantDeleteHandler) + '\\nhandleDeleteVariant;',
+    stripTypeScriptTypes(variantDeleteHandler) + '\nhandleDeleteVariant;',
     context
   );
   return { run, state };
@@ -377,11 +380,11 @@ async function loadVariantResumeHandler({ revision = 7, variants, onDeleteVarian
   const state = { revision, saving: false, error: null, refreshed: false };
   const storage = { text: null, locked: false };
   const writer = new ProductWriteAttempt(
-    memoryJournal('product', storage, testScope, undefined, 'product_variant')
+    memoryJournal(variantTestProductId, storage, testScope, undefined, 'product_variant')
   );
   const request = {
-    id: 'product',
-    variantId: 'variant',
+    id: variantTestProductId,
+    variantId: variantTestId,
     expectedRevision: '1',
     scope: testScope
   };
@@ -392,7 +395,7 @@ async function loadVariantResumeHandler({ revision = 7, variants, onDeleteVarian
     variantRecoveryReady: true,
     variantRecoveryOnly: false,
     isSaving: false,
-    initialProduct: { id: 'product', variants },
+    initialProduct: { id: variantTestProductId, variants },
     onDeleteVariant,
     onUpdateVariant: undefined,
     setDocumentRevision: (update) => {
@@ -424,7 +427,7 @@ async function loadVariantResumeHandler({ revision = 7, variants, onDeleteVarian
   }));
   return {
     run: vm.runInNewContext(
-      stripTypeScriptTypes(variantResumeHandler) + '\\nhandleResumeVariant;',
+      stripTypeScriptTypes(variantResumeHandler) + '\nhandleResumeVariant;',
       context
     ),
     state
@@ -434,16 +437,16 @@ async function loadVariantResumeHandler({ revision = 7, variants, onDeleteVarian
 test('confirmed Variant deletion advances the local Product predecessor exactly once', async () => {
   const { run, state } = loadVariantDeleteHandler({
     onDeleteVariant: async (request, key) => {
-      assert.equal(request.variantId, 'variant');
+      assert.equal(request.variantId, variantTestId);
       assert.equal(request.expectedRevision, '1');
       assert.match(key, /^[a-f0-9-]{36}$/);
       return {
         status: 'confirmed',
-        value: { id: 'product', revision: null }
+        value: { id: variantTestProductId, revision: null }
       };
     }
   });
-  await run('variant', '1');
+  await run(variantTestId, '1');
   assert.equal(state.revision, 8);
   assert.equal(state.refreshed, true);
   assert.equal(state.saving, false);
@@ -456,7 +459,7 @@ test('unconfirmed Variant deletion never advances the Product predecessor', asyn
       message: 'Response lost'
     })
   });
-  await assert.rejects(run('variant', '1'));
+  await assert.rejects(run(variantTestId, '1'));
   assert.equal(state.revision, 7);
   assert.equal(state.refreshed, false);
   assert.equal(state.saving, false);
@@ -464,10 +467,10 @@ test('unconfirmed Variant deletion never advances the Product predecessor', asyn
 
 test('recovered Variant deletion advances only when this page still has the pre-delete snapshot', async () => {
   const { run, state } = await loadVariantResumeHandler({
-    variants: [{ id: 'variant' }],
+    variants: [{ id: variantTestId }],
     onDeleteVariant: async () => ({
       status: 'confirmed',
-      value: { id: 'product', revision: null }
+      value: { id: variantTestProductId, revision: null }
     })
   });
   await run();
@@ -479,7 +482,7 @@ test('recovered Variant deletion advances only when this page still has the pre-
     variants: [],
     onDeleteVariant: async () => ({
       status: 'confirmed',
-      value: { id: 'product', revision: null }
+      value: { id: variantTestProductId, revision: null }
     })
   });
   await alreadyReflected.run();

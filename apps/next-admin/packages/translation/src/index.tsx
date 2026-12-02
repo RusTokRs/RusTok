@@ -75,7 +75,8 @@ type TranslationTab =
 
 export function TranslationAdminPage({
   graphql,
-  token = null,
+  expectedSessionId = null,
+  tenantId = null,
   tenantSlug = null,
   graphqlUrl
 }: TranslationAdminPageProps): React.JSX.Element {
@@ -87,8 +88,8 @@ export function TranslationAdminPage({
   const selectedGlossaryId = searchParams.get('glossary_id');
   const selectedMemoryEntryId = searchParams.get('memory_entry_id');
   const context = React.useMemo(
-    () => ({ graphql, token, tenantSlug, graphqlUrl }),
-    [graphql, token, tenantSlug, graphqlUrl]
+    () => ({ graphql, expectedSessionId, tenantId, tenantSlug, graphqlUrl }),
+    [graphql, expectedSessionId, tenantId, tenantSlug, graphqlUrl]
   );
   const idempotencyKeys = React.useRef<Record<string, string>>({});
   const [policy, setPolicy] = React.useState<TranslationPolicy | null>(null);

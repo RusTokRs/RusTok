@@ -95,6 +95,7 @@ app-nav-categories = Categories
 app-nav-commerce = Commerce
 app-nav-attributes = Attributes
 app-nav-bundles = Bundles
+app-nav-designSystem = Design system
 app-nav-email = Email
 app-nav-events = Events
 app-nav-forms = Forms

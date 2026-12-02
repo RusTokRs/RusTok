@@ -785,7 +785,8 @@ export async function listModules(
     MODULE_REGISTRY_QUERY,
     undefined,
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return { modules: data.moduleRegistry };
 }
@@ -887,7 +888,8 @@ export async function listInstalledModules(
     INSTALLED_MODULES_QUERY,
     undefined,
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.installedModules;
 }
@@ -899,7 +901,8 @@ export async function listTenantModules(
     TENANT_MODULES_QUERY,
     undefined,
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.tenantModules;
 }
@@ -910,7 +913,7 @@ export async function getModuleCompositionSnapshot(
   const data = await graphqlRequest<
     undefined,
     ModuleCompositionSnapshotResponse
-  >(MODULE_COMPOSITION_SNAPSHOT_QUERY, undefined, opts.token, opts.tenantSlug);
+  >(MODULE_COMPOSITION_SNAPSHOT_QUERY, undefined, opts.token, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.moduleCompositionSnapshot;
 }
 
@@ -937,7 +940,8 @@ export async function listMarketplaceModules(
     MARKETPLACE_QUERY,
     { search, category, source, trustLevel, onlyCompatible, installedOnly },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.marketplace;
 }
@@ -949,7 +953,7 @@ export async function getMarketplaceModule(
   const data = await graphqlRequest<
     { slug: string },
     MarketplaceModuleResponse
-  >(MARKETPLACE_MODULE_QUERY, { slug }, opts.token, opts.tenantSlug);
+  >(MARKETPLACE_MODULE_QUERY, { slug }, opts.token, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.marketplaceModule;
 }
 
@@ -963,7 +967,8 @@ export async function listMarketplaceRegistryFreshness(
     MARKETPLACE_REGISTRY_FRESHNESS_QUERY,
     undefined,
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.marketplaceRegistryFreshness;
 }
@@ -975,7 +980,8 @@ export async function getActiveBuild(
     ACTIVE_BUILD_QUERY,
     undefined,
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.activeBuild;
 }
@@ -988,7 +994,7 @@ export async function getBuildHistory(
   const data = await graphqlRequest<
     { limit: number; offset: number },
     BuildHistoryResponse
-  >(BUILD_HISTORY_QUERY, { limit, offset }, opts.token, opts.tenantSlug);
+  >(BUILD_HISTORY_QUERY, { limit, offset }, opts.token, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.buildHistory;
 }
 
@@ -1035,7 +1041,8 @@ export async function toggleModule(
     TOGGLE_MODULE_MUTATION,
     { moduleSlug: slug, enabled, expectedRevision, idempotencyKey },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return {
@@ -1077,7 +1084,8 @@ export async function updateModuleSettings(
     {
       locale: opts.locale,
       tenantId: opts.tenantId,
-      graphqlUrl: opts.graphqlUrl
+      graphqlUrl: opts.graphqlUrl,
+      expectedSessionId: opts.expectedSessionId
     }
   );
 
@@ -1119,7 +1127,8 @@ export async function installModule(
     INSTALL_MODULE_MUTATION,
     { slug, version, expectedRevision: rev, idempotencyKey: key },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return data.installModule;
@@ -1141,7 +1150,8 @@ export async function uninstallModule(
     UNINSTALL_MODULE_MUTATION,
     { slug, expectedRevision: rev, idempotencyKey: key },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return data.uninstallModule;
@@ -1169,7 +1179,8 @@ export async function upgradeModule(
     UPGRADE_MODULE_MUTATION,
     { slug, version, expectedRevision: rev, idempotencyKey: key },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return data.upgradeModule;
@@ -1186,7 +1197,8 @@ export async function getTransitionCheckpoint(
     TRANSITION_CHECKPOINT_QUERY,
     { opId: operationId },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.moduleTransitionCheckpoint;
 }
@@ -1198,7 +1210,8 @@ export async function listActiveModuleTransitions(
     ACTIVE_MODULE_TRANSITIONS_QUERY,
     undefined,
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.activeModuleTransitions;
 }
@@ -1210,7 +1223,8 @@ export async function listRetentionHolds(
     RETENTION_HOLDS_QUERY,
     undefined,
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.moduleRetentionHolds;
 }
@@ -1228,7 +1242,8 @@ export async function finalizeModuleTransition(
     FINALIZE_TRANSITION_MUTATION,
     { opId: operationId, expectedRevision, idempotencyKey },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.finalizeModuleTransition;
 }
@@ -1261,7 +1276,8 @@ export async function rollbackTenantArtifact(
       targetCapabilityGrantRevision
     },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.rollbackTenantArtifact;
 }
@@ -1279,7 +1295,8 @@ export async function rollbackModuleTransition(
     ROLLBACK_MODULE_TRANSITION_MUTATION,
     { operationId, reason, idempotencyKey },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.rollbackModuleTransition;
 }
@@ -1295,7 +1312,8 @@ export async function getModuleOperationRecoveryPlan(
     MODULE_OPERATION_RECOVERY_PLAN_QUERY,
     { operationId },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.moduleOperationRecoveryPlan;
 }
@@ -1312,7 +1330,8 @@ export async function listFailedModuleOperationRecoveryPlans(
     FAILED_MODULE_OPERATION_RECOVERY_PLANS_QUERY,
     { moduleSlug, limit },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.failedModuleOperationRecoveryPlans;
 }
@@ -1331,7 +1350,8 @@ export async function retryFailedModuleOperationPostHook(
     RETRY_FAILED_MODULE_OPERATION_POST_HOOK_MUTATION,
     { operationId, expectedRevision, idempotencyKey: key },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.retryFailedModuleOperationPostHook;
 }
@@ -1350,7 +1370,8 @@ export async function compensateFailedModuleOperation(
     COMPENSATE_FAILED_MODULE_OPERATION_MUTATION,
     { operationId, expectedRevision, idempotencyKey: key },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.compensateFailedModuleOperation;
 }
@@ -1366,30 +1387,27 @@ async function governanceRestRequest<B, T>(
   opts: GqlOpts = {},
   idempotencyKey?: string
 ): Promise<T> {
-  const base = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5150';
-  const url = new URL(path.startsWith('/') ? path : `/${path}`, base);
+  if (!opts.expectedSessionId || !opts.tenantSlug || !opts.tenantId) {
+    throw new Error('Sign in to manage registry operations.');
+  }
+  const url = '/api/rustok/registry/' + path;
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json'
+    'Content-Type': 'application/json',
+    'X-Tenant-Slug': opts.tenantSlug,
+    'X-Tenant-ID': opts.tenantId,
+    'X-Rustok-Expected-Session-ID': opts.expectedSessionId
   };
-
-  if (opts.token) {
-    headers['Authorization'] = `Bearer ${opts.token}`;
-  }
-  if (opts.tenantSlug) {
-    headers['X-Tenant-Slug'] = opts.tenantSlug;
-  }
-  if (opts.tenantId) {
-    headers['X-Tenant-ID'] = opts.tenantId;
-  }
   if (method !== 'GET') {
     headers['Idempotency-Key'] = idempotencyKey ?? crypto.randomUUID();
   }
 
-  const response = await fetch(url.toString(), {
+  const response = await fetch(url, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
-    cache: 'no-store'
+    cache: 'no-store',
+    credentials: 'same-origin',
+    redirect: 'error'
   });
 
   if (!response.ok) {
@@ -1408,7 +1426,7 @@ export async function fetchRegistryPublishRequestStatus(
 ): Promise<RegistryPublishStatusContract> {
   return governanceRestRequest<undefined, RegistryPublishStatusContract>(
     'GET',
-    `/v2/catalog/publish/${encodeURIComponent(requestId)}`,
+    `publish/${encodeURIComponent(requestId)}`,
     undefined,
     opts
   );
@@ -1422,7 +1440,7 @@ export async function validateRegistryPublishRequest(
 ): Promise<RegistryMutationResult> {
   return governanceRestRequest(
     'POST',
-    `/v2/catalog/publish/${encodeURIComponent(requestId)}/validate`,
+    `publish/${encodeURIComponent(requestId)}/validate`,
     { schema_version: 1, dry_run: dryRun },
     opts,
     idempotencyKey
@@ -1439,7 +1457,7 @@ export async function approveRegistryPublishRequest(
 ): Promise<RegistryMutationResult> {
   return governanceRestRequest(
     'POST',
-    `/v2/catalog/publish/${encodeURIComponent(requestId)}/approve`,
+    `publish/${encodeURIComponent(requestId)}/approve`,
     {
       schema_version: 1,
       dry_run: dryRun,
@@ -1461,7 +1479,7 @@ export async function rejectRegistryPublishRequest(
 ): Promise<RegistryMutationResult> {
   return governanceRestRequest(
     'POST',
-    `/v2/catalog/publish/${encodeURIComponent(requestId)}/reject`,
+    `publish/${encodeURIComponent(requestId)}/reject`,
     {
       schema_version: 1,
       dry_run: dryRun,
@@ -1483,7 +1501,7 @@ export async function requestChangesRegistryPublishRequest(
 ): Promise<RegistryMutationResult> {
   return governanceRestRequest(
     'POST',
-    `/v2/catalog/publish/${encodeURIComponent(requestId)}/request-changes`,
+    `publish/${encodeURIComponent(requestId)}/request-changes`,
     {
       schema_version: 1,
       dry_run: dryRun,
@@ -1505,7 +1523,7 @@ export async function holdRegistryPublishRequest(
 ): Promise<RegistryMutationResult> {
   return governanceRestRequest(
     'POST',
-    `/v2/catalog/publish/${encodeURIComponent(requestId)}/hold`,
+    `publish/${encodeURIComponent(requestId)}/hold`,
     {
       schema_version: 1,
       dry_run: dryRun,
@@ -1527,7 +1545,7 @@ export async function resumeRegistryPublishRequest(
 ): Promise<RegistryMutationResult> {
   return governanceRestRequest(
     'POST',
-    `/v2/catalog/publish/${encodeURIComponent(requestId)}/resume`,
+    `publish/${encodeURIComponent(requestId)}/resume`,
     {
       schema_version: 1,
       dry_run: dryRun,
@@ -1550,7 +1568,7 @@ export async function transferRegistryOwner(
 ): Promise<RegistryMutationResult> {
   return governanceRestRequest(
     'POST',
-    '/v2/catalog/owner-transfer',
+    'owner-transfer',
     {
       schema_version: 1,
       dry_run: dryRun,
@@ -1575,7 +1593,7 @@ export async function yankRegistryRelease(
 ): Promise<RegistryMutationResult> {
   return governanceRestRequest(
     'POST',
-    '/v2/catalog/yank',
+    'yank',
     {
       schema_version: 1,
       dry_run: dryRun,
@@ -1600,7 +1618,7 @@ export async function unyankRegistryRelease(
 ): Promise<RegistryMutationResult> {
   return governanceRestRequest(
     'POST',
-    '/v2/catalog/unyank',
+    'unyank',
     {
       schema_version: 1,
       dry_run: dryRun,

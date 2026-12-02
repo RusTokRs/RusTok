@@ -76,6 +76,7 @@ removing query-time SQL access to those projections is an isolation prerequisite
 - Product-owned Leptos admin transport publishes neutral `fetch_catalog_search_options`: the current-tenant native `#[server]` endpoint is the monolith/hydrate selected path, GraphQL remains the headless/CSR selected path. `apps/admin::SearchAdminComposition` already passes host effective locale/auth/tenant, checks that `product` is enabled, and maps options to a public search DTO without importing product internals inside the search UI.
 - Product-owned Leptos storefront transport separately publishes public-safe category/attribute options via native `#[server]` first and GraphQL `storefrontCatalogSearchOptions(locale: String!)`. `apps/storefront::SearchStorefrontComposition` passes the host locale, checks that `product` is enabled, and maps owner DTOs to `SearchCatalogFilterOption`; the search storefront package does not import product internals.
 - The Next storefront repeats the same boundary via `apps/next-frontend/src/features/search`: the host passes route locale/tenant slug, product-owned `apps/next-frontend/packages/rustok-product` reads `storefrontCatalogSearchOptions(locale: String!)`, and the search package receives only category/attribute option props.
+- Both storefront transports use the Product schema projection for filter suggestions. It supplies structural category IDs and filterable Product or Both attribute codes. The suggestions leave Search query admission and ranking unchanged.
 
 ## Audience security
 

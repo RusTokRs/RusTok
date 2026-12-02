@@ -1,5 +1,6 @@
 'use client';
 
+import type { GqlOpts } from '../api/events';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { useState, useTransition } from 'react';
 import { Button } from '@/shared/ui/shadcn/button';
@@ -40,15 +41,13 @@ import {
 interface EventsFormProps {
   status: EventsStatus;
   configuration: EventDeliveryConfiguration;
-  token: string | null;
-  tenantSlug: string | null;
+  opts: GqlOpts;
 }
 
 export function EventsForm({
   status,
   configuration,
-  token,
-  tenantSlug
+  opts
 }: EventsFormProps) {
   const t = useTranslations('events');
   const [isPending, startTransition] = useTransition();
@@ -84,10 +83,7 @@ export function EventsForm({
   function handleSave() {
     startTransition(async () => {
       try {
-        const saved = await saveEventDeliveryProfile(profile, {
-          token,
-          tenantSlug
-        });
+        const saved = await saveEventDeliveryProfile(profile, opts);
         const outcomeKey = formatSaveOutcomeKey(saved.restartRequired);
         setResult({
           ok: true,

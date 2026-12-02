@@ -1,5 +1,9 @@
+'use client';
+
 import * as React from 'react';
-import { getTranslations } from '@rustok/next-fluent/server';
+import { useTranslations } from '@rustok/next-fluent/client';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import {
   Card,
   CardContent,
@@ -8,80 +12,93 @@ import {
   CardDescription
 } from '@/shared/ui/shadcn/card';
 import {
+  bindSchemaAttribute,
+  createProductAttribute,
+  createProductAttributeOption,
+  createProductAttributeSchema,
+  createProductAttributeSchemaGroup,
   listProductAttributes,
   listProductAttributeSchemas
 } from '../api/attributes';
-import { listCatalogCategories } from '../api/categories';
-import type {
-  GqlOpts,
-  BindCategoryAttributePayload,
-  BindSchemaAttributePayload,
-  CatalogCategorySummary,
-  CreateCategoryAttributeGroupPayload,
-  CreateProductAttributePayload,
-  CreateProductAttributeOptionPayload,
-  CreateProductAttributeSchemaGroupPayload,
-  CreateProductAttributeSchemaPayload,
-  ProductAttributeSummary,
-  ProductEffectiveForm,
-  ProductAttributeSchemaSummary,
-  SetCategorySchemaModePayload
-} from '../api/types';
 import {
-  AttributeLifecycleCard,
-  type AttributeLifecycleCardProps
+  bindCategoryAttribute,
+  createCategoryAttributeGroup,
+  getCategoryEffectiveForm,
+  listCatalogCategories,
+  setCatalogCategorySchemaMode
+} from '../api/categories';
+import { readAttributeLifecycle, updateAttributeDefinition } from '../api/attribute-lifecycle';
+import type { ProductWriteScope } from '../write-attempt';
+import {
+  AttributeLifecycleCard
 } from '../components/attributes/attribute-lifecycle-card';
 import { AttributesTable } from '../components/attributes/attributes-table';
 import { AttributeCreateDialog } from '../components/attributes/attribute-create-dialog';
 import { AttributeSchemasCard } from '../components/attributes/attribute-schemas-card';
 import { SchemaAuthoringCard } from '../components/attributes/schema-authoring-card';
 
-export interface AttributesPageProps {
-  definition: Omit<AttributeLifecycleCardProps, 'locale'>;
-  fetchEffectiveForm: (
-    categoryId: string,
-    locale: string
-  ) => Promise<ProductEffectiveForm | null>;
-  token: string | null;
-  tenantSlug: string | null;
-  tenantId: string | null;
-  locale?: string;
-  onCreateAttribute: (payload: CreateProductAttributePayload) => Promise<void>;
-  onCreateOption: (
-    payload: CreateProductAttributeOptionPayload
-  ) => Promise<void>;
-  onCreateSchema: (
-    payload: CreateProductAttributeSchemaPayload
-  ) => Promise<void>;
-  onSetSchemaMode: (payload: SetCategorySchemaModePayload) => Promise<void>;
-  onCreateSchemaGroup: (
-    payload: CreateProductAttributeSchemaGroupPayload
-  ) => Promise<void>;
-  onCreateCategoryGroup: (
-    payload: CreateCategoryAttributeGroupPayload
-  ) => Promise<void>;
-  onBindSchemaAttribute: (payload: BindSchemaAttributePayload) => Promise<void>;
-  onBindCategoryAttribute: (
-    payload: BindCategoryAttributePayload
-  ) => Promise<void>;
+interface AttributesPageProps {
+  attributeId: string | null;
+  optionId: string | null;
+  invalidSelection: boolean;
+  locale: string;
 }
 
-export async function AttributesPage({
-  definition,
-  ...props
-}: AttributesPageProps) {
-  const locale = props.locale ?? 'en';
-  const t = await getTranslations('product');
+type Session = NonNullable<ReturnType<typeof useDashboardSessionScope>['graphqlScope']> & {
+  actorId: string;
+};
+
+export function AttributesPage(props: AttributesPageProps) {
+  const { graphqlScope, scope, loading } = useDashboardSessionScope();
+  if (loading) return <p role='status'>Loading attributes…</p>;
+  if (!graphqlScope || !scope) return <p role='alert'>Sign in to manage attributes.</p>;
+  return <AttributeWorkspace
+    key={scope.key}
+    session={{ ...graphqlScope, actorId: scope.actorId }}
+    {...props}
+  />;
+}
+
+function AttributeWorkspace({ session, attributeId, optionId, invalidSelection, locale }: AttributesPageProps & {
+  session: Session;
+}) {
+  const t = useTranslations('product');
+  const opts = React.useMemo(() => ({ ...session, locale }), [session, locale]);
+  const load = React.useCallback(() => Promise.all([
+    listProductAttributes(opts, locale),
+    listProductAttributeSchemas(opts, locale),
+    listCatalogCategories(opts, locale)
+  ]), [opts, locale]);
+  const { result, reload } = useAdminQuery(load);
+  const scope: ProductWriteScope = { tenantId: session.tenantId, actorId: session.actorId };
+  const write = <Payload,>(dispatch: (options: Session, payload: Payload, locale: string) => Promise<unknown>) =>
+    async (payload: Payload) => {
+      await dispatch(opts, payload, locale);
+      reload();
+    };
+
+  const [attributes, schemas, categories] =
+    result.status === 'ready' ? result.data : [[], [], []];
   return (
     <div className='space-y-6'>
       <AttributeLifecycleCard
-        key={JSON.stringify([
-          definition.scope.tenantId,
-          definition.scope.actorId,
-          definition.attributeId
-        ])}
-        {...definition}
+        key={attributeId ?? ''}
+        scope={scope}
+        attributeId={attributeId}
+        optionId={optionId}
+        invalidSelection={invalidSelection}
         locale={locale}
+        read={async (expected, requestedLocale, request) => {
+          if (expected.tenantId !== scope.tenantId || expected.actorId !== scope.actorId) {
+            throw new Error('Dictionary authentication context changed');
+          }
+          return readAttributeLifecycle(opts, requestedLocale, request);
+        }}
+        write={async (request, idempotencyKey) => {
+          const outcome = await updateAttributeDefinition(opts, request, idempotencyKey);
+          if (outcome.status === 'confirmed') reload();
+          return outcome;
+        }}
         heading={
           <div className='flex items-center justify-between'>
             <div>
@@ -94,69 +111,16 @@ export async function AttributesPage({
               </p>
             </div>
             <AttributeCreateDialog
-              onCreateAttribute={props.onCreateAttribute}
+              onCreateAttribute={write(createProductAttribute)}
             />
           </div>
         }
       >
-        <React.Suspense
-          fallback={
-            <p role='status' aria-busy='true'>
-              {t('attributeLifecycle-loading')}
-            </p>
-          }
-        >
-          <AttributesDirectory {...props} locale={locale} />
-        </React.Suspense>
-      </AttributeLifecycleCard>
-    </div>
-  );
-}
-
-async function AttributesDirectory({
-  fetchEffectiveForm,
-  token,
-  tenantSlug,
-  tenantId,
-  locale = 'en',
-  onCreateAttribute,
-  onCreateOption,
-  onCreateSchema,
-  onSetSchemaMode,
-  onCreateSchemaGroup,
-  onCreateCategoryGroup,
-  onBindSchemaAttribute,
-  onBindCategoryAttribute
-}: Omit<AttributesPageProps, 'definition'>) {
-  const opts: GqlOpts = { token, tenantSlug, tenantId };
-  let attributes: ProductAttributeSummary[] = [];
-  let schemas: ProductAttributeSchemaSummary[] = [];
-  let categories: CatalogCategorySummary[] = [];
-  let error: string | null = null;
-
-  try {
-    const [attrsRes, schemasRes, categoriesRes] = await Promise.all([
-      listProductAttributes(opts, locale),
-      listProductAttributeSchemas(opts, locale),
-      listCatalogCategories(opts, locale)
-    ]);
-    attributes = attrsRes;
-    schemas = schemasRes;
-    categories = categoriesRes;
-  } catch (err) {
-    error =
-      err instanceof Error ? err.message : 'Failed to load product attributes.';
-  }
-
-  return (
-    <>
-      {error ? (
-        <Card className='border-destructive/50'>
-          <CardContent className='text-destructive py-6 text-sm'>
-            {error}
-          </CardContent>
-        </Card>
-      ) : (
+        {result.status === 'loading' ? (
+          <p role='status'>{t('attributeLifecycle-loading')}</p>
+        ) : result.status === 'error' ? (
+          <p role='alert'>{result.message}</p>
+        ) : (
         <div className='space-y-6'>
           <Card>
             <CardHeader className='pb-3'>
@@ -169,30 +133,31 @@ async function AttributesDirectory({
             <CardContent>
               <AttributesTable
                 attributes={attributes}
-                onCreateOption={onCreateOption}
+                onCreateOption={write(createProductAttributeOption)}
               />
             </CardContent>
           </Card>
 
           <AttributeSchemasCard
             schemas={schemas}
-            onCreateSchema={onCreateSchema}
+            onCreateSchema={write(createProductAttributeSchema)}
           />
 
           <SchemaAuthoringCard
             locale={locale}
-            fetchEffectiveForm={fetchEffectiveForm}
+            fetchEffectiveForm={(categoryId, requestedLocale) => getCategoryEffectiveForm(opts, categoryId, requestedLocale)}
             categories={categories}
             schemas={schemas}
             attributes={attributes}
-            onSetSchemaMode={onSetSchemaMode}
-            onCreateSchemaGroup={onCreateSchemaGroup}
-            onCreateCategoryGroup={onCreateCategoryGroup}
-            onBindSchemaAttribute={onBindSchemaAttribute}
-            onBindCategoryAttribute={onBindCategoryAttribute}
+            onSetSchemaMode={write(setCatalogCategorySchemaMode)}
+            onCreateSchemaGroup={write(createProductAttributeSchemaGroup)}
+            onCreateCategoryGroup={write(createCategoryAttributeGroup)}
+            onBindSchemaAttribute={write(bindSchemaAttribute)}
+            onBindCategoryAttribute={write(bindCategoryAttribute)}
           />
         </div>
-      )}
-    </>
+        )}
+      </AttributeLifecycleCard>
+    </div>
   );
 }

@@ -238,8 +238,8 @@ export const SAVE_PRODUCT_ATTRIBUTE_VALUES_MUTATION = \`
     ) { id }
   }
 \`;
-export async function saveProductAttributeValues(opts) {
-  ${includeIdempotency ? 'const idempotencyKey = crypto.randomUUID();\n  const executor = opts.graphql ?? graphqlRequest;' : 'const executor = opts.graphql ?? graphqlRequest;'}
+export async function saveProductAttributeValues(opts${includeIdempotency ? ', idempotencyKey: string = crypto.randomUUID()' : ''}) {
+  const executor = opts.graphql ?? graphqlRequest;
 }
 `;
 }
@@ -372,7 +372,7 @@ function withFixture(options = {}) {
   );
   writeFixtureFile(
     root,
-    'apps/next-admin/src/app/dashboard/product/actions.ts',
+    'apps/next-admin/packages/rustok-product/src/transport/editor-commands.ts',
     ffaActionsSource(options)
   );
   writeFixtureFile(

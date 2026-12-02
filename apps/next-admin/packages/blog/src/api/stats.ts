@@ -3,7 +3,7 @@ import { graphqlRequest } from '@/lib/graphql';
 // ---------- GqlOpts ----------
 
 export interface StatsGqlOpts {
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
 }
@@ -37,7 +37,7 @@ query BlogAdminStats($tenantId: UUID!) {
 export async function fetchBlogStats(
   opts: StatsGqlOpts = {}
 ): Promise<BlogStats> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if (!opts.expectedSessionId || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to view blog statistics.');
   }
 
@@ -47,8 +47,9 @@ export async function fetchBlogStats(
   >(
     BLOG_STATS_QUERY,
     { tenantId: opts.tenantId },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return data.blogStats;

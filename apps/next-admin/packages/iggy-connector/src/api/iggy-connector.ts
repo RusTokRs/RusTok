@@ -1,8 +1,9 @@
 import { graphqlRequest } from '@/lib/graphql';
 
 export interface GqlOpts {
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
+  tenantId?: string | null;
 }
 
 export interface IggyConnectorConfiguration {
@@ -53,7 +54,7 @@ export async function getIggyConnectorConfiguration(
   const data = await graphqlRequest<
     Record<string, never>,
     { iggyConnectorConfiguration: IggyConnectorConfiguration }
-  >(CONFIGURATION_QUERY, {}, opts.token, opts.tenantSlug);
+  >(CONFIGURATION_QUERY, {}, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.iggyConnectorConfiguration;
 }
 
@@ -74,6 +75,6 @@ export async function saveIggyConnectorConfiguration(
         'desiredMode' | 'configured' | 'restartRequired'
       >;
     }
-  >(UPDATE_MUTATION, { input }, opts.token, opts.tenantSlug);
+  >(UPDATE_MUTATION, { input }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.updateIggyConnectorConfiguration;
 }

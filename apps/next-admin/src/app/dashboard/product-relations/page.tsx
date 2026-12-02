@@ -6,19 +6,8 @@
  * See the LICENSE file in the project root for full license terms.
  */
 
-import { auth } from '@/auth';
-import { graphqlRequest } from '@/shared/api/graphql';
 import { PageContainer } from '@/widgets/app-shell';
-import {
-  fetchProductRelations,
-  ProductRelationsCard,
-  type ProductRelation
-} from '@rustok/product-admin';
-import {
-  addProductRelationAction,
-  removeProductRelationAction,
-  reorderProductRelationsAction
-} from '../product/actions';
+import { ProductRelations } from '@rustok/product-admin';
 
 export const metadata = {
   title: 'RusTok Admin: Product Relations'
@@ -34,24 +23,6 @@ export default async function ProductRelationsRoute({
   searchParams
 }: PageProps) {
   const { productId } = await searchParams;
-  const session = await auth();
-
-  const opts = {
-    graphql: graphqlRequest,
-    token: session?.user?.rustokToken ?? null,
-    tenantSlug: session?.user?.tenantSlug ?? null,
-    tenantId: session?.user?.tenantId ?? null
-  };
-
-  let relations: ProductRelation[] = [];
-  if (productId) {
-    try {
-      relations = await fetchProductRelations(opts, productId);
-    } catch (err) {
-      console.error('Failed to pre-load product relations:', err);
-    }
-  }
-
   return (
     <PageContainer
       pageTitle='Product Relations'
@@ -59,22 +30,7 @@ export default async function ProductRelationsRoute({
     >
       <div className='space-y-6'>
         {productId ? (
-          <ProductRelationsCard
-            productId={productId}
-            relations={relations}
-            onAddRelation={async (input, idempotencyKey) => {
-              'use server';
-              await addProductRelationAction(input, idempotencyKey);
-            }}
-            onRemoveRelation={async (id) => {
-              'use server';
-              await removeProductRelationAction(id, productId);
-            }}
-            onReorderRelations={async (pid, type, orderedIds) => {
-              'use server';
-              await reorderProductRelationsAction(pid, type, orderedIds);
-            }}
-          />
+          <ProductRelations productId={productId} />
         ) : (
           <div className='border-border text-muted-foreground rounded-lg border p-8 text-center'>
             <h3 className='text-foreground text-lg font-medium'>

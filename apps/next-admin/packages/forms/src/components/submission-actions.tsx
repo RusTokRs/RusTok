@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 
 import type { FormSubmissionState, GqlOpts } from '../api/forms';
@@ -11,13 +10,14 @@ const NEXT_STATES: FormSubmissionState[] = ['read', 'handled', 'spam', 'new'];
 export function SubmissionActions({
   opts,
   submissionId,
-  state
+  state,
+  onChanged
 }: {
   opts: GqlOpts;
   submissionId: string;
   state: FormSubmissionState;
+  onChanged: () => void;
 }) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -33,7 +33,7 @@ export function SubmissionActions({
             startTransition(async () => {
               try {
                 await updateFormSubmissionState(submissionId, next, opts);
-                router.refresh();
+                onChanged();
               } catch (cause) {
                 setError(
                   cause instanceof Error ? cause.message : 'Update failed'

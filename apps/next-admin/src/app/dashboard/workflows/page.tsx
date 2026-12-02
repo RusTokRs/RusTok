@@ -1,4 +1,3 @@
-import { auth } from '@/auth';
 import { PageContainer } from '@/widgets/app-shell';
 import { Button } from '@/shared/ui/shadcn/button';
 import { WorkflowsPage } from '@rustok/workflow-admin';
@@ -9,11 +8,7 @@ export const metadata = {
   title: 'Dashboard: Workflows'
 };
 
-export default async function Page() {
-  const session = await auth();
-  const token = session?.user?.rustokToken ?? null;
-  const tenantSlug = session?.user?.tenantSlug ?? null;
-  const tenantId = session?.user?.tenantId ?? null;
+export default function Page() {
 
   return (
     <PageContainer
@@ -27,11 +22,7 @@ export default async function Page() {
       }
     >
       <Suspense fallback={<div>Loading workflows...</div>}>
-        <WorkflowsPage
-          token={token}
-          tenantSlug={tenantSlug}
-          tenantId={tenantId}
-        />
+        <WorkflowsPage />
       </Suspense>
     </PageContainer>
   );

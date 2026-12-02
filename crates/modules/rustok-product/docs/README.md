@@ -184,10 +184,10 @@ Product validates and stores rules at category creation. The storefront category
 ## Search metadata
 
 - The Leptos product admin package exports `fetch_catalog_search_options` and neutral option DTOs. The helper requires the host effective locale, uses a current-tenant native `#[server]` endpoint with a parallel GraphQL selected path and is already connected in `apps/admin` through host-owned `SearchAdminComposition` without a direct dependency from search UI on `rustok-product`.
-- The Leptos product storefront package publishes a separate public-safe `fetch_catalog_search_options`: native `product/storefront/catalog-search-options` is the monolith/hydrate selected path and is built from `HostRuntimeContext` DB/event-bus handles, GraphQL `storefrontCatalogSearchOptions(locale: String!)` is the headless/CSR selected path. The payload contains only category ids/labels and filterable/sortable attribute codes/labels; `apps/storefront` connects it through `SearchStorefrontComposition` with host effective locale.
+- The Leptos product storefront package publishes a separate `fetch_catalog_search_options`. The native server function and `storefrontCatalogSearchOptions(locale: String!)` use the Product schema read port and the same Product-owned option projection. It returns structural category IDs and filterable attribute codes scoped to Product or Both, with labels for the requested locale. `apps/storefront` supplies its effective locale through `SearchStorefrontComposition`.
 - The Next storefront has a mirror product-owned helper `apps/next-frontend/packages/rustok-product::fetchCatalogSearchOptions` which reads the same public GraphQL contract and returns safe DTOs to the host search composition without a direct product dependency inside the search package.
 
-- The Next admin product package exposes owner-owned search metadata helpers: category options return `catalogCategories.id`, attribute options return filterable/sortable `productAttributes.code`, labels use the host effective locale, and the search UI consumes only host-provided options without importing product internals.
+- The Next admin product package reads structural category IDs from `catalogCategories` and filterable Product or Both attribute codes from `productAttributes`. The helpers request labels with the host effective locale. The host passes the resulting options to Search.
 
 ## SEO ownership
 

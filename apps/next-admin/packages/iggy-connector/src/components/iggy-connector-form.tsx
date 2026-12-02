@@ -1,5 +1,6 @@
 'use client';
 
+import type { GqlOpts } from '../api/iggy-connector';
 import { useState, useTransition } from 'react';
 import { Button } from '@/shared/ui/shadcn/button';
 import {
@@ -15,16 +16,14 @@ import {
 
 interface IggyConnectorFormProps {
   configuration: IggyConnectorConfiguration;
-  token: string | null;
-  tenantSlug: string | null;
+  opts: GqlOpts;
 }
 
 import { formatSaveOutcome, parseAddresses } from './iggy-connector-model';
 
 export function IggyConnectorForm({
   configuration,
-  token,
-  tenantSlug
+  opts
 }: IggyConnectorFormProps) {
   const [isPending, startTransition] = useTransition();
   const [mode, setMode] = useState(configuration.desiredMode);
@@ -61,7 +60,7 @@ export function IggyConnectorForm({
             tlsEnabled,
             tlsDomain: tlsDomain.trim() || null
           },
-          { token, tenantSlug }
+          opts
         );
         setResult({
           ok: true,

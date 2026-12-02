@@ -116,7 +116,7 @@ export async function fetchProductBundles(
   productId: string,
   locale?: string
 ): Promise<ProductBundle[]> {
-  if (!opts.token || !opts.tenantSlug) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug) {
     return [];
   }
 
@@ -129,7 +129,8 @@ export async function fetchProductBundles(
       PRODUCT_BUNDLES_QUERY,
       { productId, locale },
       opts.token,
-      opts.tenantSlug
+      opts.tenantSlug,
+      { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
     );
     return data?.productBundles ?? [];
   } catch (error) {
@@ -143,7 +144,7 @@ export async function fetchBundle(
   id: string,
   locale?: string
 ): Promise<ProductBundle | null> {
-  if (!opts.token || !opts.tenantSlug) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug) {
     return null;
   }
 
@@ -151,7 +152,7 @@ export async function fetchBundle(
   const data = await executor<
     { id: string; locale?: string },
     { bundle: ProductBundle | null }
-  >(BUNDLE_QUERY, { id, locale }, opts.token, opts.tenantSlug);
+  >(BUNDLE_QUERY, { id, locale }, opts.token, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
 
   return data?.bundle ?? null;
 }
@@ -167,7 +168,7 @@ export async function fetchBundles(
   },
   locale?: string
 ): Promise<BundleListResponse> {
-  if (!opts.token || !opts.tenantSlug) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug) {
     return { items: [], total: 0, page: 1, perPage: 20 };
   }
 
@@ -195,7 +196,8 @@ export async function fetchBundles(
       locale
     },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return (
@@ -217,7 +219,7 @@ export async function createBundle(
   locale?: string,
   idempotencyKey = crypto.randomUUID()
 ): Promise<ProductBundle> {
-  if (!opts.token || !opts.tenantSlug) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug) {
     throw new Error('Sign in again to create a bundle.');
   }
 
@@ -257,7 +259,8 @@ export async function createBundle(
       locale
     },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return requireOwnerResult(data.createBundle, 'Bundle creation');
@@ -273,7 +276,7 @@ export async function updateBundle(
   locale?: string,
   idempotencyKey = crypto.randomUUID()
 ): Promise<ProductBundle> {
-  if (!opts.token || !opts.tenantSlug) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug) {
     throw new Error('Sign in again to update bundle.');
   }
 
@@ -327,7 +330,8 @@ export async function updateBundle(
       locale
     },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return requireOwnerResult(data.updateBundle, 'Bundle update');
@@ -341,7 +345,7 @@ export async function deleteBundle(
   id: string,
   idempotencyKey = crypto.randomUUID()
 ): Promise<boolean> {
-  if (!opts.token || !opts.tenantSlug) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug) {
     throw new Error('Sign in again to delete bundle.');
   }
 
@@ -353,7 +357,8 @@ export async function deleteBundle(
     DELETE_BUNDLE_MUTATION,
     { idempotencyKey, id },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return requireOwnerWriteConfirmation(data?.deleteBundle, 'Bundle deletion');
@@ -367,7 +372,7 @@ export async function addBundleItem(
   input: AddBundleItemInput,
   idempotencyKey = crypto.randomUUID()
 ): Promise<BundleItem> {
-  if (!opts.token || !opts.tenantSlug) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug) {
     throw new Error('Sign in again to add bundle item.');
   }
 
@@ -402,7 +407,8 @@ export async function addBundleItem(
       }
     },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return requireOwnerResult(data.addBundleItem, 'Bundle item creation');
@@ -417,7 +423,7 @@ export async function removeBundleItem(
   itemId: string,
   idempotencyKey = crypto.randomUUID()
 ): Promise<boolean> {
-  if (!opts.token || !opts.tenantSlug) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug) {
     throw new Error('Sign in again to remove bundle item.');
   }
 
@@ -429,7 +435,8 @@ export async function removeBundleItem(
     REMOVE_BUNDLE_ITEM_MUTATION,
     { idempotencyKey, bundleId, itemId },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return requireOwnerWriteConfirmation(data?.removeBundleItem, 'Bundle item removal');

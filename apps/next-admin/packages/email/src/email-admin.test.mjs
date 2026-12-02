@@ -102,10 +102,11 @@ test('GraphQL queries and mutations expose required schema fields', () => {
 });
 
 test('getEmailSettings parses valid JSON, merges with defaults, and propagates auth headers', async () => {
-  const api = createApiModule(async (query, vars, token, tenant) => {
+  const api = createApiModule(async (query, vars, bearer, tenant, options) => {
     assert.match(query, /platformSettings/);
     assert.deepEqual(vars, { category: 'email' });
-    assert.equal(token, 'auth-token-123');
+    assert.equal(bearer, undefined);
+    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
     assert.equal(tenant, 'tenant-slug');
     return {
       platformSettings: {
@@ -122,7 +123,7 @@ test('getEmailSettings parses valid JSON, merges with defaults, and propagates a
   });
 
   const res = await api.getEmailSettings({
-    token: 'auth-token-123',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
     tenantSlug: 'tenant-slug'
   });
 
@@ -154,13 +155,14 @@ test('getEmailSettings falls back to DEFAULT_EMAIL_SETTINGS on unparseable JSON'
 test('updateEmailSettings serializes payload and returns merged settings', async () => {
   let calledQuery = null;
   let calledVars = null;
-  let calledToken = null;
+  let calledSession = null;
   let calledTenant = null;
 
-  const mockGraphqlRequest = async (query, vars, token, tenant) => {
+  const mockGraphqlRequest = async (query, vars, bearer, tenant, options) => {
     calledQuery = query;
     calledVars = vars;
-    calledToken = token;
+    assert.equal(bearer, undefined);
+    calledSession = options.expectedSessionId;
     calledTenant = tenant;
     return {
       updatePlatformSettings: {
@@ -181,7 +183,7 @@ test('updateEmailSettings serializes payload and returns merged settings', async
   const updated = await api.updateEmailSettings(
     { enabled: true, from: 'admin@rustok.io', smtpHost: 'smtp.rustok.io' },
     8,
-    { token: 'secret-token', tenantSlug: 'tenant-prod' }
+    { expectedSessionId: '11111111-1111-4111-8111-111111111111', tenantSlug: 'tenant-prod' }
   );
 
   assert.equal(updated.schemaVersion, 9);
@@ -198,7 +200,7 @@ test('updateEmailSettings serializes payload and returns merged settings', async
     from: 'admin@rustok.io',
     smtpHost: 'smtp.rustok.io'
   });
-  assert.equal(calledToken, 'secret-token');
+  assert.equal(calledSession, '11111111-1111-4111-8111-111111111111');
   assert.equal(calledTenant, 'tenant-prod');
 });
 

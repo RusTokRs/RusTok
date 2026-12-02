@@ -5,8 +5,6 @@ use chrono::Utc;
 use chrono::{DateTime, Duration, FixedOffset};
 use rustok_api::PortError;
 use rustok_core::generate_id;
-#[cfg(test)]
-use sea_orm::ActiveModelTrait;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
@@ -1878,7 +1876,7 @@ mod tests {
                 panic!("first admission must run")
             }
         };
-        let error = complete(
+        let error = complete_on_database(
             &database,
             Lease {
                 operation_id: lease.operation_id,

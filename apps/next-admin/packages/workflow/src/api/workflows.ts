@@ -243,7 +243,7 @@ export async function listWorkflows(
   const data = await graphqlRequest<
     Record<string, never>,
     { workflows: WorkflowSummary[] }
-  >(WORKFLOWS_QUERY, {}, opts.token, opts.tenantSlug);
+  >(WORKFLOWS_QUERY, {}, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.workflows;
 }
 
@@ -258,7 +258,7 @@ export async function getWorkflow(
   const data = await graphqlRequest<
     { id: string },
     { workflow: WorkflowResponse | null }
-  >(WORKFLOW_QUERY, { id: cleanId }, opts.token, opts.tenantSlug);
+  >(WORKFLOW_QUERY, { id: cleanId }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.workflow;
 }
 
@@ -276,8 +276,9 @@ export async function listWorkflowExecutions(
   >(
     WORKFLOW_EXECUTIONS_QUERY,
     { workflowId: cleanId },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.workflowExecutions;
 }
@@ -297,7 +298,7 @@ export async function createWorkflow(
   const data = await graphqlRequest<
     { input: CreateWorkflowInput },
     { createWorkflow: string }
-  >(CREATE_WORKFLOW_MUTATION, { input: payload }, opts.token, opts.tenantSlug);
+  >(CREATE_WORKFLOW_MUTATION, { input: payload }, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.createWorkflow;
 }
 
@@ -316,8 +317,9 @@ export async function updateWorkflow(
   >(
     UPDATE_WORKFLOW_MUTATION,
     { id: cleanId, input },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 }
 
@@ -332,8 +334,9 @@ export async function deleteWorkflow(
   await graphqlRequest<{ id: string }, { deleteWorkflow: boolean }>(
     DELETE_WORKFLOW_MUTATION,
     { id: cleanId },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 }
 
@@ -348,8 +351,9 @@ export async function activateWorkflow(
   await graphqlRequest<{ id: string }, { activateWorkflow: boolean }>(
     ACTIVATE_WORKFLOW_MUTATION,
     { id: cleanId },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 }
 
@@ -364,8 +368,9 @@ export async function pauseWorkflow(
   await graphqlRequest<{ id: string }, { pauseWorkflow: boolean }>(
     PAUSE_WORKFLOW_MUTATION,
     { id: cleanId },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 }
 
@@ -385,8 +390,9 @@ export async function triggerWorkflow(
   >(
     TRIGGER_WORKFLOW_MUTATION,
     { id: cleanId, payload, force },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.triggerWorkflow;
 }
@@ -406,8 +412,9 @@ export async function addWorkflowStep(
   >(
     ADD_STEP_MUTATION,
     { workflowId: cleanId, input },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.addWorkflowStep;
 }
@@ -429,8 +436,9 @@ export async function updateWorkflowStep(
   >(
     UPDATE_STEP_MUTATION,
     { workflowId: cleanWorkflowId, stepId: cleanStepId, input },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 }
 
@@ -450,8 +458,9 @@ export async function deleteWorkflowStep(
   >(
     DELETE_STEP_MUTATION,
     { workflowId: cleanWorkflowId, stepId: cleanStepId },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 }
 
@@ -501,7 +510,7 @@ export async function listWorkflowTemplates(
   const data = await graphqlRequest<
     Record<string, never>,
     { workflowTemplates: WorkflowTemplate[] }
-  >(WORKFLOW_TEMPLATES_QUERY, {}, opts.token, opts.tenantSlug);
+  >(WORKFLOW_TEMPLATES_QUERY, {}, undefined, opts.tenantSlug, { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
   return data.workflowTemplates;
 }
 
@@ -521,8 +530,9 @@ export async function createWorkflowFromTemplate(
   >(
     CREATE_FROM_TEMPLATE_MUTATION,
     { templateId: cleanTemplateId, name: cleanName },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.createWorkflowFromTemplate;
 }
@@ -541,8 +551,9 @@ export async function generateWorkflowFromDescription(
   >(
     GENERATE_WORKFLOW_MUTATION,
     { description: cleanDescription },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.generateWorkflowFromDescription;
 }
@@ -561,8 +572,9 @@ export async function listWorkflowVersions(
   >(
     WORKFLOW_VERSIONS_QUERY,
     { workflowId: cleanId },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.workflowVersions;
 }
@@ -584,7 +596,8 @@ export async function restoreWorkflowVersion(
   >(
     RESTORE_VERSION_MUTATION,
     { workflowId: cleanId, version },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 }

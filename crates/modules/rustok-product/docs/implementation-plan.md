@@ -723,6 +723,18 @@ lost responses against PostgreSQL. Selecting gRPC does not replicate Product dat
 
 ### Current revision and evidence limits
 
+On 2026-12-02, the local standalone regression ran Product and Channel processes
+against separate PostgreSQL 18 databases on base `a084c6203f`. The test verified
+checkpoint recovery after a Product restart, a temporary Channel outage, and
+multi-page localized replay under the gRPC message size limit. The read credential
+was refused for the replay operation. This verifies that deployment slice. The
+mounted storefront and cross-owner write paths have separate verification gates.
+
+```bash
+cargo test --locked --offline -p rustok-product --features service \
+  --test channel_convergence_service_postgres -- --ignored --nocapture
+```
+
 The conformance fixture now supplies the required `ProductResponse.brands` field.
 On 2026-11-07, the Product SKU identity implementation in `308e8e7207` passed 29 local
 tests after the transport and host API documentation sections were restored:

@@ -15,12 +15,12 @@ export function BlogMetricsWidget({
   const [stats, setStats] = React.useState<BlogStats | null>(null);
   const [failed, setFailed] = React.useState(false);
 
-  const token = context.token;
+  const expectedSessionId = context.expectedSessionId;
   const tenantSlug = context.tenantSlug;
   const tenantId = context.tenantId;
 
   React.useEffect(() => {
-    if (!token || !tenantSlug || !tenantId) {
+    if (!expectedSessionId || !tenantSlug || !tenantId) {
       setFailed(true);
       return;
     }
@@ -28,7 +28,7 @@ export function BlogMetricsWidget({
     let cancelled = false;
     void (async () => {
       try {
-        const result = await fetchBlogStats({ token, tenantSlug, tenantId });
+        const result = await fetchBlogStats({ expectedSessionId, tenantSlug, tenantId });
         if (!cancelled) setStats(result);
       } catch {
         if (!cancelled) setFailed(true);
@@ -38,7 +38,7 @@ export function BlogMetricsWidget({
     return () => {
       cancelled = true;
     };
-  }, [token, tenantSlug, tenantId]);
+  }, [expectedSessionId, tenantSlug, tenantId]);
 
   const value = stats
     ? stats.total.toLocaleString()

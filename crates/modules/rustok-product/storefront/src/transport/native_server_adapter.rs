@@ -242,11 +242,8 @@ fn structural_category_options(
 ) -> Vec<crate::model::ProductCatalogSearchOption> {
     categories
         .into_iter()
-        .filter(|category| category.kind.as_str() == "structural")
-        .map(|category| crate::model::ProductCatalogSearchOption {
-            value: category.id.to_string(),
-            label: first_non_empty([category.path, category.name, category.code]),
-        })
+        .filter_map(|category| category.into_search_filter_option())
+        .map(|(value, label)| crate::model::ProductCatalogSearchOption { value, label })
         .collect()
 }
 
@@ -256,25 +253,9 @@ fn filterable_attribute_options(
 ) -> Vec<crate::model::ProductCatalogSearchOption> {
     attributes
         .into_iter()
-        .filter(|attribute| {
-            attribute.is_filterable && matches!(attribute.scope.as_str(), "product" | "both")
-        })
-        .map(|attribute| {
-            let label = first_non_empty([attribute.label, attribute.code.clone()]);
-            crate::model::ProductCatalogSearchOption {
-                value: attribute.code.clone(),
-                label: format!("{label} ({})", attribute.code),
-            }
-        })
+        .filter_map(|attribute| attribute.into_search_filter_option())
+        .map(|(value, label)| crate::model::ProductCatalogSearchOption { value, label })
         .collect()
-}
-
-#[cfg(feature = "ssr")]
-fn first_non_empty(values: impl IntoIterator<Item = String>) -> String {
-    values
-        .into_iter()
-        .find(|value| !value.trim().is_empty())
-        .unwrap_or_default()
 }
 
 #[server(

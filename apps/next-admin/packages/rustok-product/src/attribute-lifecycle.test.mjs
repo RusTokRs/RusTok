@@ -587,52 +587,25 @@ test('actual selected read accepts absent target without inventing parent impact
   );
 });
 
-test('actual host action binds actor scope and cache failure never erases acknowledgement', async () => {
-  const source = readFileSync(
-    new URL(
-      '../../../src/app/dashboard/product/attributes/actions.ts',
-      import.meta.url
-    ),
-    'utf8'
-  );
-  const helper = source.slice(
-    source.indexOf('async function getSessionOpts('),
-    source.indexOf('export async function createAttributeAction(')
-  );
-  const action = source.slice(
-    source.indexOf('export async function updateAttributeDefinitionAction(')
-  );
-  let actorId = scope.actorId;
-  const calls = [];
-  const run = vm.runInNewContext(
-    stripTypeScriptTypes((helper + action).replace('export async', 'async')) +
-      '\nupdateAttributeDefinitionAction;',
-    {
-      auth: async () => ({
-        user: {
-          id: actorId,
-          tenantId: scope.tenantId,
-          tenantSlug: 'shop',
-          rustokToken: 'test'
-        }
-      }),
-      graphqlRequest: () => assert.fail('the SDK must own IO'),
-      isAttributeDefinitionRequest,
-      updateAttributeDefinition: async (opts, body, key) => {
-        calls.push({ opts, body, key });
-        return confirmed(body);
-      },
-      revalidatePath: () => {
-        throw new Error('Cache unavailable after commit');
-      }
-    }
-  );
+test('browser lifecycle SDK forwards the frozen scope and rejects another actor before dispatch', async () => {
+  const api = sdk();
   const original = request();
-  assert.equal((await run(original, id(8))).status, 'confirmed');
-  assert.equal(calls[0].body, original);
-  assert.equal(calls[0].key, id(8));
-  actorId = id(99);
-  assert.equal((await run(original, id(8))).status, 'unknown');
+  const calls = [];
+  const opts = {
+    expectedSessionId: id(12),
+    actorId: scope.actorId,
+    tenantId: scope.tenantId,
+    tenantSlug: 'shop',
+    graphql: async (...args) => {
+      calls.push(args);
+      return { updateProductAttributeDefinition: decision(original.input) };
+    }
+  };
+  assert.equal((await api.updateAttributeDefinition(opts, original, id(8))).status, 'confirmed');
+  assert.equal(calls[0][1].idempotencyKey, id(8));
+  assert.equal(calls[0][2], undefined);
+  assert.equal(calls[0][4].expectedSessionId, opts.expectedSessionId);
+  assert.equal((await api.updateAttributeDefinition({ ...opts, actorId: id(99) }, original, id(8))).status, 'unknown');
   assert.equal(calls.length, 1);
 });
 

@@ -70,8 +70,9 @@ export async function moveForumTopicReplyRange(
         reason: command.reason
       }
     },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return data.moveForumTopicReplyRange;

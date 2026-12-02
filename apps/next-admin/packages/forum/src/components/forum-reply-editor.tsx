@@ -29,7 +29,7 @@ export function ForumReplyEditor(props: ForumReplyEditorProps) {
     props.initialContentLocale,
     props.gqlOpts?.tenantId,
     props.gqlOpts?.tenantSlug,
-    props.gqlOpts?.token
+    props.gqlOpts?.expectedSessionId
   ]);
   return <ForumReplyEditorSession key={sessionKey} {...props} />;
 }

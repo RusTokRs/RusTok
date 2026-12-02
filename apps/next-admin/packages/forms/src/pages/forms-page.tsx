@@ -1,39 +1,32 @@
-import type { FormSubmission, GqlOpts } from '../api/forms';
+'use client';
+
+import { useCallback } from 'react';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { listFormSubmissions } from '../api/forms';
 import { SubmissionActions } from '../components/submission-actions';
-
-interface FormsPageProps {
-  token?: string | null;
-  tenantSlug?: string | null;
-  tenantId?: string | null;
-}
 
 /**
  * Form-submission inbox for the classic Next admin: the submissions collected by
  * builder/front-end forms, triaged through the same rustok-forms GraphQL state
  * machine (new → read → handled / spam) the Rust FFA admin uses.
  */
-export default async function FormsPage({
-  token,
-  tenantSlug,
-  tenantId
-}: FormsPageProps) {
-  const opts: GqlOpts = { token, tenantSlug, tenantId };
-  let items: FormSubmission[] = [];
-  let loadError: string | null = null;
-  try {
-    items = await listFormSubmissions({ page: 1, perPage: 50 }, opts);
-  } catch (cause) {
-    loadError =
-      cause instanceof Error ? cause.message : 'Failed to load submissions';
-  }
+export default function FormsPage() {
+  const { graphqlScope: opts } = useDashboardSessionScope();
+  const load = useCallback(async () => {
+    if (!opts) throw new Error('Sign in to continue.');
+    return listFormSubmissions({ page: 1, perPage: 50 }, opts);
+  }, [opts]);
+  const { result, reload } = useAdminQuery(load);
+  if (result.status === 'loading') return <p role='status'>Loading submissions…</p>;
+  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
+  if (!opts) return null;
+  const items = result.data;
 
   return (
     <section>
       <h1>Form submissions</h1>
-      {loadError ? (
-        <p role='alert'>Submissions could not be loaded: {loadError}</p>
-      ) : items.length === 0 ? (
+      {items.length === 0 ? (
         <p>No submissions yet.</p>
       ) : (
         <table>
@@ -60,6 +53,7 @@ export default async function FormsPage({
                 <td>
                   <SubmissionActions
                     opts={opts}
+                    onChanged={reload}
                     submissionId={submission.id}
                     state={submission.state}
                   />

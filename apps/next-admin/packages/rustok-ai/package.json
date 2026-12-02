@@ -7,5 +7,9 @@
   "dependencies": {
     "react": "^19.2.0"
   },
-  "license": "BUSL-1.1"
+  "license": "BUSL-1.1",
+  "exports": {
+    ".": "./src/index.tsx",
+    "./session-events": "./src/api/session-events.ts"
+  }
 }

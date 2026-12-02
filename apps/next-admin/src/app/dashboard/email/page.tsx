@@ -1,4 +1,3 @@
-import { auth } from '@/auth';
 import { PageContainer } from '@/widgets/app-shell';
 import { EmailSettingsPage } from '@rustok/email-admin';
 import { Suspense } from 'react';
@@ -7,10 +6,7 @@ export const metadata = {
   title: 'Dashboard: Email Settings'
 };
 
-export default async function Page() {
-  const session = await auth();
-  const token = session?.user?.rustokToken ?? null;
-  const tenantSlug = session?.user?.tenantSlug ?? null;
+export default function Page() {
 
   return (
     <PageContainer
@@ -21,7 +17,7 @@ export default async function Page() {
       <Suspense
         fallback={<div className='bg-muted h-64 animate-pulse rounded-xl' />}
       >
-        <EmailSettingsPage token={token} tenantSlug={tenantSlug} />
+        <EmailSettingsPage />
       </Suspense>
     </PageContainer>
   );

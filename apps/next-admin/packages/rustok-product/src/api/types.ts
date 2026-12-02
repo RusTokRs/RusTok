@@ -9,6 +9,7 @@
 /** Structural projection of the host executor; resolution/auth remain host-owned. */
 export interface GqlOpts {
   locale?: string;
+  expectedSessionId?: string | null;
   token?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
@@ -17,7 +18,12 @@ export interface GqlOpts {
     variables: TVariables,
     token?: string | null,
     tenantSlug?: string | null,
-    options?: { tenantId?: string | null; locale?: string; graphqlUrl?: string }
+    options?: {
+      expectedSessionId?: string | null;
+      tenantId?: string | null;
+      locale?: string;
+      graphqlUrl?: string;
+    }
   ) => Promise<TData>;
 }
 

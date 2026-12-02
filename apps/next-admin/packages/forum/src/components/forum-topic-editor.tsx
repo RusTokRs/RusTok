@@ -47,11 +47,13 @@ type FormValues = z.infer<typeof formSchema>;
 export function ForumTopicEditor({
   initialData,
   categories,
-  gqlOpts = {}
+  gqlOpts = {},
+  onChanged
 }: {
   initialData: ForumTopicDetail | null;
   categories: ForumCategoryOption[];
   gqlOpts?: GqlOpts;
+  onChanged: () => void;
 }) {
   const router = useRouter();
   const hostLocale = useLocale();
@@ -89,7 +91,7 @@ export function ForumTopicEditor({
       await pinForumTopic(initialData.id, nextPinned, gqlOpts);
       setIsPinned(nextPinned);
       toast.success(nextPinned ? 'Topic pinned' : 'Topic unpinned');
-      router.refresh();
+      onChanged();
     } catch {
       toast.error('Failed to update pin status');
     } finally {
@@ -105,7 +107,7 @@ export function ForumTopicEditor({
       await lockForumTopic(initialData.id, nextLocked, gqlOpts);
       setIsLocked(nextLocked);
       toast.success(nextLocked ? 'Topic locked' : 'Topic unlocked');
-      router.refresh();
+      onChanged();
     } catch {
       toast.error('Failed to update lock status');
     } finally {
@@ -120,7 +122,7 @@ export function ForumTopicEditor({
       await reopenForumTopic(initialData.id, gqlOpts);
       setTopicStatus('open');
       toast.success('Topic approved');
-      router.refresh();
+      onChanged();
     } catch {
       toast.error('Failed to approve topic');
     } finally {
@@ -141,7 +143,7 @@ export function ForumTopicEditor({
         setTopicStatus('closed');
         toast.success('Topic closed');
       }
-      router.refresh();
+      onChanged();
     } catch {
       toast.error('Failed to update topic status');
     } finally {
@@ -163,7 +165,7 @@ export function ForumTopicEditor({
         setIsDeleted(true);
         toast.success('Topic deleted');
       }
-      router.refresh();
+      onChanged();
     } catch {
       toast.error('Failed to update topic lifecycle');
     } finally {
@@ -214,7 +216,7 @@ export function ForumTopicEditor({
 
       toast.success(initialData ? 'Topic updated' : 'Topic created');
       router.push(`/dashboard/forum/topic?topic_id=${topic.id}`);
-      router.refresh();
+      onChanged();
     } catch {
       toast.error('Failed to save topic');
     }

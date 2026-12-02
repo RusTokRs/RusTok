@@ -1,17 +1,9 @@
-import { auth } from '@/auth';
-import { graphqlRequest } from '@/shared/api/graphql';
 import {
-  listProducts,
-  listCatalogCategorySearchOptions,
-  listCatalogAttributeSearchOptions,
-  listAdminCatalogFacets,
   normalizeProductAdminPagination,
-  normalizeProductAdminPageForTotal,
   normalizeProductStatus,
-  ProductTable
+  ProductCatalog
 } from '@rustok/product-admin';
 import { Button } from '@/shared/ui/shadcn/button';
-import { Card, CardContent } from '@/shared/ui/shadcn/card';
 import { PageContainer } from '@/widgets/app-shell';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
@@ -54,7 +46,6 @@ function parseAttributeFilters(value: string | string[] | undefined): string[] {
 }
 
 export default async function ProductPage({ searchParams }: PageProps) {
-  const session = await auth();
   const params = await searchParams;
   const rawPage = pickParam(params.page);
   const rawPerPage = pickParam(params.perPage);
@@ -193,13 +184,6 @@ export default async function ProductPage({ searchParams }: PageProps) {
   }
   const status = canonicalStatus;
 
-  const opts = {
-    graphql: graphqlRequest,
-    token: session?.user?.rustokToken ?? null,
-    tenantSlug: session?.user?.tenantSlug ?? null,
-    tenantId: session?.user?.tenantId ?? null
-  };
-
   const locale = await getLocale({
     headerName: EFFECTIVE_LOCALE_HEADER,
     cookieNames: [LOCALE_COOKIE],
@@ -217,72 +201,6 @@ export default async function ProductPage({ searchParams }: PageProps) {
     sortDirection,
     attributeFilters
   };
-  let result: Awaited<ReturnType<typeof listProducts>> | null = null;
-  let error: string | null = null;
-
-  try {
-    result = await listProducts(opts, filter, locale);
-  } catch {
-    // Transport failures can carry server-controlled details. The view
-    // displays only an operator-safe message, never a raw GraphQL payload.
-    error =
-      !opts.token || !opts.tenantSlug || !opts.tenantId
-        ? 'Sign in again to manage products.'
-        : 'Product catalog is temporarily unavailable.';
-  }
-
-  if (result) {
-    const normalizedPage = normalizeProductAdminPageForTotal(
-      page,
-      result.total,
-      perPage
-    );
-    if (normalizedPage !== page) {
-      const query = new URLSearchParams();
-      for (const [key, value] of Object.entries(params)) {
-        if (Array.isArray(value)) {
-          for (const entry of value) query.append(key, entry);
-        } else if (value !== undefined) {
-          query.append(key, value);
-        }
-      }
-      query.set('page', String(normalizedPage));
-      query.set('perPage', String(perPage));
-      redirect(`/dashboard/product?${query.toString()}`);
-    }
-  }
-
-  const products = result?.items ?? [];
-  const total = result?.total ?? 0;
-  const categoryOptions = result
-    ? await listCatalogCategorySearchOptions(opts, locale).catch(() => [])
-    : [];
-  const attributeOptions = result
-    ? await listCatalogAttributeSearchOptions(opts, locale).catch(() => [])
-    : [];
-  // Only eight facets can be counted per owner request. Prefer already selected
-  // attributes so their clear/toggle controls do not disappear in a large schema.
-  const selectedFacetCodes = new Set(
-    attributeFilters
-      .filter((entry) => entry.includes('='))
-      .map((entry) => entry.slice(0, entry.indexOf('=')).toLowerCase())
-  );
-  const orderedFacetCodes = [
-    ...attributeOptions
-      .filter((option) => selectedFacetCodes.has(option.value.toLowerCase()))
-      .map((option) => option.value),
-    ...attributeOptions
-      .filter((option) => !selectedFacetCodes.has(option.value.toLowerCase()))
-      .map((option) => option.value)
-  ];
-  const facets = result
-    ? await listAdminCatalogFacets(
-        opts,
-        filter,
-        orderedFacetCodes,
-        locale
-      ).catch(() => [])
-    : [];
   const routeQuery: Record<string, string> = Object.fromEntries(
     Object.entries(params).flatMap(([key, value]) => {
       const selected = pickParam(value);
@@ -291,6 +209,15 @@ export default async function ProductPage({ searchParams }: PageProps) {
   );
   if (attributeFilters.length > 0) {
     routeQuery.attribute_filters = attributeFilters.join(';');
+  }
+
+  const currentQuery = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (Array.isArray(value)) {
+      for (const entry of value) currentQuery.append(key, entry);
+    } else if (value !== undefined) {
+      currentQuery.append(key, value);
+    }
   }
 
   return (
@@ -308,27 +235,12 @@ export default async function ProductPage({ searchParams }: PageProps) {
       }
     >
       <div className='flex flex-1 flex-col space-y-4'>
-        {error ? (
-          <Card className='border-destructive/50'>
-            <CardContent className='text-destructive py-6 text-sm'>
-              {error}
-            </CardContent>
-          </Card>
-        ) : (
-          <ProductTable
-            data={products}
-            totalItems={total}
-            categoryOptions={categoryOptions}
-            attributeOptions={attributeOptions}
-            facets={facets}
-            categoryId={categoryId}
-            attributeFilters={attributeFilters}
-            sortBy={sortBy}
-            sortDirection={sortDirection}
-            perPage={perPage}
-            routeQuery={routeQuery}
-          />
-        )}
+        <ProductCatalog
+          filter={filter}
+          locale={locale}
+          routeQuery={routeQuery}
+          currentQuery={currentQuery.toString()}
+        />
       </div>
     </PageContainer>
   );

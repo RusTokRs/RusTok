@@ -3,7 +3,6 @@
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useLocale } from '@rustok/next-fluent/client';
-import { useRouter } from 'next/navigation';
 import { useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import {
@@ -20,7 +19,7 @@ import ar from '../locales/ar.json';
 import en from '../locales/en.json';
 import ru from '../locales/ru.json';
 
-type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug'>;
+type ClientGqlOpts = Pick<GqlOpts, 'tenantId' | 'tenantSlug' | 'expectedSessionId'>;
 
 function forumTopicSlugRenameCopy(locale: string) {
   const normalizedLocale = locale.toLowerCase();
@@ -31,14 +30,15 @@ function forumTopicSlugRenameCopy(locale: string) {
 
 export function ForumTopicSlugRename({
   topics,
-  gqlOpts = {}
+  gqlOpts = {},
+  onChanged
 }: {
   topics: ForumTopicSummary[];
   gqlOpts?: ClientGqlOpts;
+  onChanged: () => void;
 }) {
   const locale = useLocale();
   const copy = forumTopicSlugRenameCopy(locale);
-  const router = useRouter();
   const [topicId, setTopicId] = useState('');
   const [slug, setSlug] = useState('');
   const [pending, setPending] = useState(false);
@@ -65,7 +65,7 @@ export function ForumTopicSlugRename({
       setReceipt(result);
       setSlug(result.slug);
       toast.success(result.changed ? copy.renameSuccess : copy.renameReplay);
-      router.refresh();
+      onChanged();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : copy.renameFailure);
     } finally {

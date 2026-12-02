@@ -302,7 +302,7 @@ export async function listShippingProfiles(
     search?: string;
   } = {}
 ): Promise<ShippingProfileList> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage shipping profiles.');
   }
 
@@ -313,7 +313,8 @@ export async function listShippingProfiles(
     SHIPPING_PROFILES_QUERY,
     { tenantId: opts.tenantId, filter },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.shippingProfiles;
@@ -323,7 +324,7 @@ export async function getShippingProfile(
   opts: GqlOpts,
   id: string
 ): Promise<ShippingProfile | null> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage shipping profiles.');
   }
 
@@ -334,7 +335,8 @@ export async function getShippingProfile(
     SHIPPING_PROFILE_QUERY,
     { tenantId: opts.tenantId, id },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.shippingProfile;
@@ -344,7 +346,7 @@ export async function createShippingProfile(
   opts: GqlOpts,
   input: CreateShippingProfileInput
 ): Promise<ShippingProfile> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage shipping profiles.');
   }
 
@@ -355,7 +357,8 @@ export async function createShippingProfile(
     CREATE_SHIPPING_PROFILE_MUTATION,
     { tenantId: opts.tenantId, input },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.createShippingProfile;
@@ -366,7 +369,7 @@ export async function updateShippingProfile(
   id: string,
   input: UpdateShippingProfileInput
 ): Promise<ShippingProfile> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage shipping profiles.');
   }
 
@@ -377,7 +380,8 @@ export async function updateShippingProfile(
     UPDATE_SHIPPING_PROFILE_MUTATION,
     { tenantId: opts.tenantId, id, input },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.updateShippingProfile;
@@ -387,7 +391,7 @@ export async function deactivateShippingProfile(
   opts: GqlOpts,
   id: string
 ): Promise<ShippingProfile> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage shipping profiles.');
   }
 
@@ -398,7 +402,8 @@ export async function deactivateShippingProfile(
     DEACTIVATE_SHIPPING_PROFILE_MUTATION,
     { tenantId: opts.tenantId, id },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.deactivateShippingProfile;
@@ -408,7 +413,7 @@ export async function reactivateShippingProfile(
   opts: GqlOpts,
   id: string
 ): Promise<ShippingProfile> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage shipping profiles.');
   }
 
@@ -419,7 +424,8 @@ export async function reactivateShippingProfile(
     REACTIVATE_SHIPPING_PROFILE_MUTATION,
     { tenantId: opts.tenantId, id },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.reactivateShippingProfile;
@@ -430,7 +436,7 @@ export async function previewCartPromotion(
   cartId: string,
   input: AdminCartPromotionInput
 ): Promise<CartPromotionPreview> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage promotions.');
   }
 
@@ -441,7 +447,8 @@ export async function previewCartPromotion(
     PREVIEW_CART_PROMOTION_MUTATION,
     { tenantId: opts.tenantId, cartId, input },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.previewAdminCartPromotion;
@@ -452,7 +459,7 @@ export async function applyCartPromotion(
   cartId: string,
   input: AdminCartPromotionInput
 ): Promise<CartSnapshot> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage promotions.');
   }
 
@@ -463,7 +470,8 @@ export async function applyCartPromotion(
     APPLY_CART_PROMOTION_MUTATION,
     { tenantId: opts.tenantId, cartId, input },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.applyAdminCartPromotion;
@@ -479,7 +487,7 @@ export async function listOrderChanges(
     changeType?: string;
   } = {}
 ): Promise<OrderChangeList> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage order changes.');
   }
 
@@ -490,7 +498,8 @@ export async function listOrderChanges(
     ORDER_CHANGES_QUERY,
     { tenantId: opts.tenantId, filter },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.orderChanges;
@@ -500,7 +509,7 @@ export async function getOrderChange(
   opts: GqlOpts,
   id: string
 ): Promise<OrderChange | null> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage order changes.');
   }
 
@@ -511,7 +520,8 @@ export async function getOrderChange(
     ORDER_CHANGE_QUERY,
     { tenantId: opts.tenantId, id },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.orderChange;
@@ -523,7 +533,7 @@ export async function applyOrderChange(
   metadata?: string | null,
   differenceRefund?: ExchangeDifferenceRefundInput | null
 ): Promise<OrderChange> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage order changes.');
   }
 
@@ -541,7 +551,8 @@ export async function applyOrderChange(
     APPLY_ORDER_CHANGE_MUTATION,
     { tenantId: opts.tenantId, id, input: { metadata, differenceRefund } },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.applyOrderChange;
@@ -553,7 +564,7 @@ export async function cancelOrderChange(
   reason?: string | null,
   metadata?: string | null
 ): Promise<OrderChange> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage order changes.');
   }
 
@@ -568,7 +579,8 @@ export async function cancelOrderChange(
     CANCEL_ORDER_CHANGE_MUTATION,
     { tenantId: opts.tenantId, id, input: { reason, metadata } },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.cancelOrderChange;
@@ -579,7 +591,7 @@ export async function createOrderReturnDecision(
   orderId: string,
   input: CreateReturnDecisionInput
 ): Promise<ReturnDecisionResponse> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage return decisions.');
   }
 
@@ -590,7 +602,8 @@ export async function createOrderReturnDecision(
     CREATE_ORDER_RETURN_DECISION_MUTATION,
     { tenantId: opts.tenantId, orderId, input },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.createOrderReturnDecision;
@@ -600,7 +613,7 @@ export async function listOrders(
   opts: GqlOpts,
   filter?: OrdersFilter
 ): Promise<OrderList> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to view orders.');
   }
 
@@ -611,7 +624,8 @@ export async function listOrders(
     ORDERS_QUERY,
     { tenantId: opts.tenantId, filter },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.orders;
@@ -771,7 +785,7 @@ export async function getOrderDetail(
   opts: GqlOpts,
   id: string
 ): Promise<AdminOrderDetail | null> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to view orders.');
   }
 
@@ -782,7 +796,8 @@ export async function getOrderDetail(
     ORDER_QUERY,
     { tenantId: opts.tenantId, id },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.order;
@@ -852,7 +867,7 @@ export async function listPaymentCollections(
   opts: GqlOpts,
   filter?: PaymentCollectionsFilter
 ): Promise<PaymentCollectionList> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage payments.');
   }
 
@@ -863,7 +878,8 @@ export async function listPaymentCollections(
     PAYMENT_COLLECTIONS_QUERY,
     { tenantId: opts.tenantId, filter },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.paymentCollections;
@@ -897,7 +913,7 @@ export async function listRefunds(
   opts: GqlOpts,
   filter?: RefundsFilter
 ): Promise<RefundList> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage refunds.');
   }
 
@@ -908,7 +924,8 @@ export async function listRefunds(
     REFUNDS_QUERY,
     { tenantId: opts.tenantId, filter },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.refunds;
@@ -956,7 +973,7 @@ export async function listFulfillments(
   opts: GqlOpts,
   filter?: FulfillmentsFilter
 ): Promise<FulfillmentList> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage fulfillments.');
   }
 
@@ -967,7 +984,8 @@ export async function listFulfillments(
     FULFILLMENTS_QUERY,
     { tenantId: opts.tenantId, filter },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return response.fulfillments;

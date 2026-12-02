@@ -607,14 +607,17 @@ export function SearchAdminPage({
     null
   );
 
-  const runPreviewRequest = React.useEffectEvent(
+  const previewRequest = React.useRef(0);
+  const runPreviewRequest = React.useCallback(
     async (
       queryValue: string,
       filters: SearchPreviewFiltersInput,
       selectedRankingProfile: string,
       selectedPresetKey: string
     ) => {
+      const request = ++previewRequest.current;
       if (!expectedSessionId || !tenantSlug) {
+        setPreviewBusy(false);
         setPreviewError('Sign in to preview search results.');
         return;
       }
@@ -655,36 +658,46 @@ export function SearchAdminPage({
           { expectedSessionId, tenantSlug, graphqlUrl, graphql }
         );
 
-        setPreview(data.searchPreview);
+        if (request === previewRequest.current) setPreview(data.searchPreview);
       } catch (error: unknown) {
-        setPreviewError(errorMessage(error));
+        if (request === previewRequest.current) setPreviewError(errorMessage(error));
       } finally {
-        setPreviewBusy(false);
+        if (request === previewRequest.current) setPreviewBusy(false);
       }
-    }
+    },
+    [expectedSessionId, tenantSlug, graphqlUrl, graphql]
   );
 
-  React.useEffect(() => {
-    setQuery(initialQuery);
-    if (initialQuery.trim().length > 0) {
-      setActiveTab('playground');
-      void runPreviewRequest(
-        initialQuery,
-        {
-          channelId: undefined,
-          entityTypes: [],
-          sourceModules: [],
-          statuses: [],
-          categoryIds: [],
-          attributeFilters: [],
-          sortAttributeCode: undefined,
-          sortDesc: false
-        },
-        rankingProfile,
-        presetKey
-      );
+  const previewRouteQuery = React.useEffectEvent((value: string) => {
+    setQuery(value);
+    if (!value.trim()) {
+      setPreview(null);
+      setPreviewError(null);
+      setPreviewBusy(false);
+      return;
     }
-  }, [initialQuery, presetKey, rankingProfile, runPreviewRequest]);
+    setActiveTab('playground');
+    void runPreviewRequest(
+      value,
+      {
+        channelId: undefined,
+        entityTypes: [],
+        sourceModules: [],
+        statuses: [],
+        categoryIds: [],
+        attributeFilters: [],
+        sortAttributeCode: undefined,
+        sortDesc: false
+      },
+      rankingProfile,
+      presetKey
+    );
+  });
+
+  React.useEffect(() => {
+    previewRouteQuery(initialQuery);
+    return () => { previewRequest.current += 1; };
+  }, [initialQuery, expectedSessionId, tenantSlug, graphqlUrl, graphql]);
 
   React.useEffect(() => {
     let cancelled = false;

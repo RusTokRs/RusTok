@@ -107,14 +107,15 @@ test('formatSaveOutcome formats user-facing message based on restartRequired', (
   );
 });
 
-test('getIggyConnectorConfiguration executes CONFIGURATION_QUERY with token and tenantSlug', async () => {
+test('getIggyConnectorConfiguration executes CONFIGURATION_QUERY with session scope and tenantSlug', async () => {
   let capturedQuery = null;
-  let capturedToken = null;
+  let capturedSession = null;
   let capturedTenant = null;
 
-  const mockGraphql = async (query, vars, token, tenantSlug) => {
+  const mockGraphql = async (query, vars, bearer, tenantSlug, options) => {
     capturedQuery = query;
-    capturedToken = token;
+    assert.equal(bearer, undefined);
+    capturedSession = options.expectedSessionId;
     capturedTenant = tenantSlug;
     return {
       iggyConnectorConfiguration: {
@@ -138,12 +139,12 @@ test('getIggyConnectorConfiguration executes CONFIGURATION_QUERY with token and 
   const { getIggyConnectorConfiguration, CONFIGURATION_QUERY } =
     createApiModule(mockGraphql);
   const result = await getIggyConnectorConfiguration({
-    token: 'jwt-123',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
     tenantSlug: 'tenant-demo'
   });
 
   assert.equal(capturedQuery, CONFIGURATION_QUERY);
-  assert.equal(capturedToken, 'jwt-123');
+  assert.equal(capturedSession, '11111111-1111-4111-8111-111111111111');
   assert.equal(capturedTenant, 'tenant-demo');
   assert.equal(result.activeMode, 'bundled');
   assert.equal(result.configured, true);
@@ -178,7 +179,7 @@ test('saveIggyConnectorConfiguration executes UPDATE_MUTATION with payload', asy
   };
 
   const outcome = await saveIggyConnectorConfiguration(input, {
-    token: 'jwt-456'
+    expectedSessionId: '11111111-1111-4111-8111-111111111111'
   });
 
   assert.equal(capturedMutation, UPDATE_MUTATION);

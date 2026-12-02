@@ -54,13 +54,6 @@ use super::{
 #[derive(Default)]
 pub struct CommerceQuery;
 
-fn first_non_empty(values: impl IntoIterator<Item = String>) -> String {
-    values
-        .into_iter()
-        .find(|value| !value.trim().is_empty())
-        .unwrap_or_default()
-}
-
 fn shipping_option_graphql_read_port_context(
     tenant_id: Uuid,
     operation: &'static str,
@@ -2358,10 +2351,8 @@ impl CommerceQuery {
                 ))
             })?
             .into_iter()
-            .map(|category| GqlProductCatalogSearchOption {
-                value: category.id.to_string(),
-                label: first_non_empty([category.path, category.name, category.code]),
-            })
+            .filter_map(|category| category.into_search_filter_option())
+            .map(|(value, label)| GqlProductCatalogSearchOption { value, label })
             .collect();
         let attribute_options = schema_read_port
             .list_attributes(port_context.clone())
@@ -2374,14 +2365,8 @@ impl CommerceQuery {
                 ))
             })?
             .into_iter()
-            .filter(|attribute| attribute.is_filterable || attribute.is_sortable)
-            .map(|attribute| {
-                let label = first_non_empty([attribute.label, attribute.code.clone()]);
-                GqlProductCatalogSearchOption {
-                    value: attribute.code.clone(),
-                    label: format!("{label} ({})", attribute.code),
-                }
-            })
+            .filter_map(|attribute| attribute.into_search_filter_option())
+            .map(|(value, label)| GqlProductCatalogSearchOption { value, label })
             .collect();
 
         Ok(GqlProductCatalogSearchOptions {

@@ -264,6 +264,7 @@ function assertSearchUiCatalogTransportContract() {
   const adminModelPath = "crates/modules/rustok-search/admin/src/model.rs";
   const adminUiPath = "crates/modules/rustok-search/admin/src/ui/leptos.rs";
   const adminNativePath = "crates/modules/rustok-search/admin/src/transport/native_server_adapter.rs";
+  const adminNativeMappingPath = "crates/modules/rustok-search/admin/src/transport/native_server_adapter/mapping.rs";
   const storefrontModelPath = "crates/modules/rustok-search/storefront/src/model.rs";
   const storefrontCorePath = "crates/modules/rustok-search/storefront/src/core.rs";
   const storefrontUiPath = "crates/modules/rustok-search/storefront/src/ui/leptos.rs";
@@ -271,14 +272,17 @@ function assertSearchUiCatalogTransportContract() {
   const nextAdminPath = "apps/next-admin/packages/search/src/index.tsx";
   const nextStorefrontPath = "apps/next-frontend/packages/search/src/index.tsx";
   const nextProductPath = "apps/next-admin/packages/rustok-product/src/index.ts";
+  const nextProductTypesPath = "apps/next-admin/packages/rustok-product/src/api/types.ts";
   const nextStorefrontProductPath = "apps/next-frontend/packages/rustok-product/src/index.tsx";
   const nextSearchPagePath = "apps/next-admin/src/app/dashboard/search/page.tsx";
+  const nextSearchClientPath = "apps/next-admin/src/modules/search-admin-client.tsx";
   const nextStorefrontSearchFeaturePath = "apps/next-frontend/src/features/search/components/search-section.tsx";
   const nextStorefrontModulesPath = "apps/next-frontend/src/modules/index.ts";
   const nextStorefrontHomePath = "apps/next-frontend/src/app/[locale]/page.tsx";
   const productAdminLibPath = "crates/modules/rustok-product/admin/src/lib.rs";
   const productAdminModelPath = "crates/modules/rustok-product/admin/src/model.rs";
   const productAdminTransportPath = "crates/modules/rustok-product/admin/src/transport.rs";
+  const productAdminFacadePath = "crates/modules/rustok-product/admin/src/catalog_transport.rs";
   const productAdminNativePath = "crates/modules/rustok-product/admin/src/transport/native_server_adapter.rs";
   const adminBuildPath = "apps/admin/build.rs";
   const adminCompositionPath = "apps/admin/src/app/modules/search_composition.rs";
@@ -287,6 +291,7 @@ function assertSearchUiCatalogTransportContract() {
   const productStorefrontTransportPath = "crates/modules/rustok-product/storefront/src/transport/mod.rs";
   const productStorefrontNativePath = "crates/modules/rustok-product/storefront/src/transport/native_server_adapter.rs";
   const productStorefrontGraphqlPath = "crates/modules/rustok-product/storefront/src/transport/graphql_adapter.rs";
+  const productSchemaPath = "crates/modules/rustok-product/src/services/catalog_schema_service.rs";
   const searchStorefrontLibPath = "crates/modules/rustok-search/storefront/src/lib.rs";
   const storefrontBuildPath = "apps/storefront/build.rs";
   const storefrontCompositionPath = "apps/storefront/src/modules/search_composition.rs";
@@ -481,18 +486,21 @@ function assertSearchUiCatalogTransportContract() {
   }
 
   for (const marker of [
-    "label: bucket.label",
-    "count: bucket.count",
     "channel_id: filters.channel_id",
     "parse_optional_uuid(input.channel_id.as_deref())",
     "normalize_uuid_values(\"category_ids\", input.category_ids)",
     "normalize_attribute_filters(input.attribute_filters)",
     "normalize_attribute_code(input.sort_attribute_code)",
     "sort_desc: input.sort_desc.unwrap_or(false)",
-    "label: bucket.label",
+    "map_search_preview_payload(",
     "SearchAttributeFilterInput",
   ]) {
     assertContains(adminNative, marker, `${adminNativePath}: admin native catalog transport marker missing ${marker}`);
+  }
+
+  const adminNativeMapping = readRepo(adminNativeMappingPath);
+  for (const marker of ["value: bucket.value", "label: bucket.label", "count: bucket.count"]) {
+    assertContains(adminNativeMapping, marker, `${adminNativeMappingPath}: admin facet mapping missing ${marker}`);
   }
 
   for (const marker of [
@@ -540,15 +548,18 @@ function assertSearchUiCatalogTransportContract() {
   assertNotContains(nextStorefront, "rustok-product", `${nextStorefrontPath}: Next storefront search package must consume host-provided catalog metadata, not product internals`);
 
   for (const marker of [
-    "export type ProductCatalogSearchOption",
+    "ProductCatalogSearchOption",
     "listCatalogCategorySearchOptions",
     "listCatalogAttributeSearchOptions",
     "productAttributes(tenantId: $tenantId, locale: $locale)",
     "catalogCategories(tenantId: $tenantId, locale: $locale)",
-    "attribute.isFilterable || attribute.isSortable",
+    "attribute.isFilterable &&",
+    "attribute.scope === 'product' || attribute.scope === 'both'",
   ]) {
     assertContains(nextProduct, marker, `${nextProductPath}: product-owned search metadata marker missing ${marker}`);
   }
+  assertContains(readRepo(nextProductTypesPath), /export (?:interface|type) ProductCatalogSearchOption\b/,
+    `${nextProductTypesPath}: product-owned search metadata must publish its option type`);
 
   for (const marker of [
     "export type ProductCatalogSearchOption",
@@ -564,16 +575,20 @@ function assertSearchUiCatalogTransportContract() {
     assertContains(nextStorefrontProduct, marker, `${nextStorefrontProductPath}: Next storefront product-owned metadata marker missing ${marker}`);
   }
 
+  for (const marker of ["getLocale", "<SearchAdminClient", "locale={locale}"]) {
+    assertContains(nextSearchPage, marker, `${nextSearchPagePath}: Next host search page marker missing ${marker}`);
+  }
+  const nextSearchClient = readRepo(nextSearchClientPath);
   for (const marker of [
-    "getLocale",
     "listCatalogCategorySearchOptions",
     "listCatalogAttributeSearchOptions",
-    "loadCatalogSearchOptions",
-    "locale",
-    "categoryOptions={categoryOptions}",
-    "attributeOptions={attributeOptions}",
+    "useDashboardSessionScope()",
+    "enabledModules.includes('product')",
+    "expectedSessionId: scope.sessionId",
+    "categoryOptions={options?.categoryOptions}",
+    "attributeOptions={options?.attributeOptions}",
   ]) {
-    assertContains(nextSearchPage, marker, `${nextSearchPagePath}: Next host search composition marker missing ${marker}`);
+    assertContains(nextSearchClient, marker, `${nextSearchClientPath}: Next host search composition marker missing ${marker}`);
   }
 
   for (const marker of [
@@ -610,25 +625,29 @@ function assertSearchUiCatalogTransportContract() {
   }
 
   for (const marker of [
-    "pub async fn fetch_catalog_search_options",
-    "native_server_adapter::fetch_catalog_search_options(locale.clone())",
+    "pub(crate) async fn fetch_catalog_search_options",
+    "native_server_adapter::fetch_catalog_search_options(locale)",
     "graphql_adapter::fetch_bootstrap",
     "bootstrap.current_tenant.id",
     "graphql_adapter::fetch_catalog_categories",
     "locale.clone()",
     "graphql_adapter::fetch_product_attributes",
-    "attribute.is_filterable || attribute.is_sortable",
+    'attribute.is_filterable && matches!(attribute.scope.as_str(), "product" | "both")',
     "ProductCatalogSearchOption",
     "ProductCatalogSearchOptions",
   ]) {
     assertContains(productAdminTransport, marker, `${productAdminTransportPath}: product Leptos metadata helper marker missing ${marker}`);
+  }
+  const productAdminFacade = readRepo(productAdminFacadePath);
+  for (const marker of ["pub async fn fetch_catalog_search_options", "legacy::fetch_catalog_search_options("]) {
+    assertContains(productAdminFacade, marker, `${productAdminFacadePath}: product admin facade marker missing ${marker}`);
   }
 
   for (const marker of [
     "pub use model::{",
     "ProductCatalogSearchOption",
     "ProductCatalogSearchOptions",
-    "pub use transport::fetch_catalog_search_options;",
+    "pub use catalog_transport::fetch_catalog_search_options;",
   ]) {
     assertContains(productAdminLib, marker, `${productAdminLibPath}: product Leptos metadata export marker missing ${marker}`);
   }
@@ -641,7 +660,7 @@ function assertSearchUiCatalogTransportContract() {
     "Permission::PRODUCTS_READ",
     "list_categories(tenant.id, locale.trim())",
     "list_attributes(tenant.id, locale.trim())",
-    "attribute.is_filterable || attribute.is_sortable",
+    'attribute.is_filterable && matches!(attribute.scope.as_str(), "product" | "both")',
   ]) {
     assertContains(productAdminNative, marker, `${productAdminNativePath}: product native catalog metadata marker missing ${marker}`);
   }
@@ -694,15 +713,22 @@ function assertSearchUiCatalogTransportContract() {
     "pub async fn fetch_catalog_search_options",
     "storefront_catalog_search_options_native(locale)",
     'endpoint = "product/storefront/catalog-search-options"',
-    "TenantContext",
-    "ProductCatalogSchemaService",
-    'locale.trim().is_empty()',
-    '"locale is required"',
-    "list_categories(tenant.id, locale.trim())",
-    "list_attributes(tenant.id, locale.trim())",
-    "attribute.is_filterable || attribute.is_sortable",
+    'product_buyer_scope("storefront_catalog_search_options")',
+    "normalize_locale_tag(&locale)",
+    ".schema_read_port()",
+    ".list_categories(context.clone())",
+    ".list_attributes(context)",
+    "category.into_search_filter_option()",
+    "attribute.into_search_filter_option()",
   ]) {
     assertContains(productStorefrontNative, marker, `${productStorefrontNativePath}: product storefront native metadata marker missing ${marker}`);
+  }
+  const productSchema = readRepo(productSchemaPath);
+  for (const marker of [
+    "self.kind != CatalogCategoryKind::Structural",
+    '!self.is_filterable || !matches!(self.scope.as_str(), "product" | "both")',
+  ]) {
+    assertContains(productSchema, marker, `${productSchemaPath}: owner search filter eligibility marker missing ${marker}`);
   }
 
   for (const marker of [
@@ -732,7 +758,8 @@ function assertSearchUiCatalogTransportContract() {
     "schema_read_port",
     "list_categories(port_context",
     "list_attributes(port_context",
-    "attribute.is_filterable || attribute.is_sortable",
+    "category.into_search_filter_option()",
+    "attribute.into_search_filter_option()",
   ]) {
     assertContains(commerceQuery, marker, `${commerceQueryPath}: public storefront catalog metadata GraphQL marker missing ${marker}`);
   }

@@ -103,9 +103,9 @@ for (const [name, key, before, after, diagnostic] of [
   ],
   [
     'Variant controls read after network starts',
-    'routedEditor',
-    'let result = catalog_transport::update_product_variant(',
-    'sku.get_untracked(); let result = catalog_transport::update_product_variant(',
+    'variantMutation',
+    'catalog_transport::update_product_variant_with_key(',
+    'sku.get_untracked(); catalog_transport::update_product_variant_with_key(',
     /snapshotted before IO/
   ],
   [

@@ -268,7 +268,7 @@ export async function listProducts(
   filter: ListProductsFilter = {},
   locale?: string
 ) {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage products.');
   }
 
@@ -304,14 +304,15 @@ export async function listProducts(
       filter: gqlFilter
     },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
 
   return data.adminProductCatalog;
 }
 
 export async function getProduct(opts: GqlOpts, id: string, locale?: string) {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to manage products.');
   }
 
@@ -323,7 +324,8 @@ export async function getProduct(opts: GqlOpts, id: string, locale?: string) {
     PRODUCT_QUERY,
     { tenantId: opts.tenantId, id, locale },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
 
   return data.product;
@@ -417,7 +419,7 @@ export async function listAdminCatalogFacets(
   facetCodes: string[],
   locale: string
 ): Promise<ProductCatalogFacet[]> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     return [];
   }
 
@@ -458,11 +460,16 @@ export async function listAdminCatalogFacets(
       facetCodes: normalizedFacetCodes
     },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
 
   return data.adminProductCatalogFacets ?? [];
 }
+
+export { ProductRelations } from './pages/product-relations';
+export { ProductCatalog } from './pages/product-catalog';
+export { ProductEditorWorkspace } from './pages/product-editor-workspace';
 
 export type CreateProductPayload = {
   variantAxes?: import('./api/types').VariantAxisDraftInput[];
@@ -511,7 +518,7 @@ export async function createProduct(
   payload: CreateProductPayload,
   idempotencyKey: string = crypto.randomUUID()
 ): Promise<{ id: string; revision: number }> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     throw new Error('Sign in again to create products.');
   }
 
@@ -587,7 +594,8 @@ export async function createProduct(
     CREATE_PRODUCT_MUTATION,
     { idempotencyKey, input },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
 
   return data.createProduct;

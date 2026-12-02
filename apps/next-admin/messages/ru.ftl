@@ -96,6 +96,7 @@ app-nav-categories = Категории
 app-nav-commerce = Коммерция
 app-nav-attributes = Атрибуты
 app-nav-bundles = Комплекты
+app-nav-designSystem = Дизайн-система
 app-nav-email = Почта
 app-nav-events = События
 app-nav-forms = Формы

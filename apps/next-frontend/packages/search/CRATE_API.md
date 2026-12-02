@@ -71,7 +71,7 @@
    - Facet bucket mapping handles both localized labels and fallback raw bucket values.
 6. **Order of Operations & Concurrency**:
    - Query input uses `React.useDeferredValue(query)` to prioritize keystrokes over suggestion fetch updates.
-   - Effect callbacks use `React.useEffectEvent` to avoid stale closures while keeping dependencies minimal.
+   - Initial result loading follows the route query and request scope. A result request can update the UI only while it is the newest request, and cleanup discards responses from superseded suggestion and preset loads.
 
 ---
 

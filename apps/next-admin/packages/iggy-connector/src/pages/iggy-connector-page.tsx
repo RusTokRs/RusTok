@@ -1,32 +1,21 @@
+'use client';
+
+import { useCallback } from 'react';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { getIggyConnectorConfiguration } from '../api/iggy-connector';
 import { IggyConnectorForm } from '../components/iggy-connector-form';
 
-interface IggyConnectorPageProps {
-  token: string | null;
-  tenantSlug: string | null;
-}
+export function IggyConnectorPage() {
+  const { graphqlScope: opts } = useDashboardSessionScope();
+  const load = useCallback(async () => {
+    if (!opts) throw new Error('Sign in to continue.');
+    return getIggyConnectorConfiguration(opts);
+  }, [opts]);
+  const { result } = useAdminQuery(load);
+  if (result.status === 'loading') return <p role='status'>Loading Iggy connector…</p>;
+  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
+  if (!opts) return null;
 
-export async function IggyConnectorPage({
-  token,
-  tenantSlug
-}: IggyConnectorPageProps) {
-  try {
-    const configuration = await getIggyConnectorConfiguration({
-      token,
-      tenantSlug
-    });
-    return (
-      <IggyConnectorForm
-        configuration={configuration}
-        token={token}
-        tenantSlug={tenantSlug}
-      />
-    );
-  } catch {
-    return (
-      <p className='text-destructive text-sm'>
-        Iggy connector configuration could not be loaded.
-      </p>
-    );
-  }
+  return <IggyConnectorForm configuration={result.data} opts={opts} />;
 }

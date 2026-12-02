@@ -1,7 +1,4 @@
-import { auth } from '@/auth';
-import { graphqlRequest } from '@/shared/api/graphql';
-import { listRefunds, RefundsTable } from '@rustok/commerce-admin';
-import { Card, CardContent } from '@/shared/ui/shadcn/card';
+import { RefundsList } from '@rustok/commerce-admin';
 import { PageContainer } from '@/widgets/app-shell';
 
 export const metadata = {
@@ -22,31 +19,11 @@ function toPositiveInt(value: string | undefined, fallback: number): number {
 }
 
 export default async function RefundsPage({ searchParams }: PageProps) {
-  const session = await auth();
   const params = await searchParams;
   const page = toPositiveInt(pickParam(params.page), 1);
   const perPage = toPositiveInt(pickParam(params.perPage), 20);
   const status = pickParam(params.status)?.trim() || undefined;
   const orderId = pickParam(params.orderId)?.trim() || undefined;
-
-  const opts = {
-    graphql: graphqlRequest,
-    token: session?.user?.rustokToken ?? null,
-    tenantSlug: session?.user?.tenantSlug ?? null,
-    tenantId: session?.user?.tenantId ?? null
-  };
-
-  let result: Awaited<ReturnType<typeof listRefunds>> | null = null;
-  let error: string | null = null;
-
-  try {
-    result = await listRefunds(opts, { page, perPage, status, orderId });
-  } catch (err) {
-    error = err instanceof Error ? err.message : 'Failed to load refunds.';
-  }
-
-  const refunds = result?.items ?? [];
-  const total = result?.total ?? 0;
 
   return (
     <PageContainer
@@ -55,15 +32,7 @@ export default async function RefundsPage({ searchParams }: PageProps) {
       pageDescription='Refund records across all payment collections.'
     >
       <div className='flex flex-1 flex-col space-y-4'>
-        {error ? (
-          <Card className='border-destructive/50'>
-            <CardContent className='text-destructive py-6 text-sm'>
-              {error}
-            </CardContent>
-          </Card>
-        ) : (
-          <RefundsTable data={refunds} totalItems={total} />
-        )}
+        <RefundsList page={page} perPage={perPage} status={status} orderId={orderId} />
       </div>
     </PageContainer>
   );

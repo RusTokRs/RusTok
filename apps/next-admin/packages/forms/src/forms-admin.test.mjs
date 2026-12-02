@@ -104,7 +104,7 @@ test('listFormSubmissions passes filter arguments and auth context to gateway', 
     }
   ];
 
-  const api = createApiModule(async (query, vars, token, tenant) => {
+  const api = createApiModule(async (query, vars, bearer, tenant, options) => {
     assert.match(query, /FormSubmissions/);
     assert.deepEqual(vars, {
       filter: {
@@ -114,14 +114,15 @@ test('listFormSubmissions passes filter arguments and auth context to gateway', 
         perPage: 10
       }
     });
-    assert.equal(token, 'auth-token');
+    assert.equal(bearer, undefined);
+    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
     assert.equal(tenant, 'my-tenant');
     return { formSubmissions: mockSubmissions };
   });
 
   const res = await api.listFormSubmissions(
     { formId: 'contact-us', state: 'new', page: 2, perPage: 10 },
-    { token: 'auth-token', tenantSlug: 'my-tenant' }
+    { expectedSessionId: '11111111-1111-4111-8111-111111111111', tenantSlug: 'my-tenant' }
   );
 
   assert.deepEqual(res, mockSubmissions);
@@ -139,19 +140,20 @@ test('updateFormSubmissionState passes id, input, and auth context to gateway', 
     handledAt: '2026-10-31T10:05:00Z'
   };
 
-  const api = createApiModule(async (query, vars, token, tenant) => {
+  const api = createApiModule(async (query, vars, bearer, tenant, options) => {
     assert.match(query, /UpdateFormSubmissionState/);
     assert.deepEqual(vars, {
       id: 'sub-1',
       input: { state: 'handled' }
     });
-    assert.equal(token, 'secret-token');
+    assert.equal(bearer, undefined);
+    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
     assert.equal(tenant, 'tenant-slug');
     return { updateFormSubmissionState: updatedSubmission };
   });
 
   const res = await api.updateFormSubmissionState('sub-1', 'handled', {
-    token: 'secret-token',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
     tenantSlug: 'tenant-slug'
   });
 

@@ -1,19 +1,7 @@
-import { auth } from '@/auth';
-import {
-  persistRustokSessionCookies,
-  readRustokSessionCookies,
-  refreshRustokSession,
-  RustokSessionError
-} from '@/shared/api/auth-server';
-import { RUSTOK_EXPECTED_SESSION_ID_HEADER, isCanonicalSessionId, isRustokAccessTokenExpiring, isSameOriginRequest, matchesExpectedRustokSession, matchesRustokDirectSession } from '@/shared/api/auth-session';
+import { isSameOriginRequest } from '@/shared/api/auth-session';
+import { gatewaySessionHeaders, MAX_BODY_BYTES, readBoundedBody, RUSTOK_API_BASE_URL } from '@/shared/api/gateway-server';
 
-const API_BASE_URL = (
-  process.env.RUSTOK_API_URL ??
-  process.env.NEXT_PUBLIC_API_URL ??
-  'http://127.0.0.1:5150'
-).replace(/\/+$/, '');
-const GRAPHQL_URL = API_BASE_URL + '/api/graphql';
-const MAX_BODY_BYTES = 1024 * 1024;
+const GRAPHQL_URL = RUSTOK_API_BASE_URL + '/api/graphql';
 
 function graphQLError(
   code: string,
@@ -28,36 +16,6 @@ function graphQLError(
     },
     { status, headers: { 'cache-control': 'no-store' } }
   );
-}
-
-async function readBoundedBody(request: Request): Promise<string | null> {
-  const reader = request.body?.getReader();
-  if (!reader) return '';
-
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_BODY_BYTES) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -108,165 +66,16 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  const session = await auth();
-  if (!matchesExpectedRustokSession(
-    request.headers.get(RUSTOK_EXPECTED_SESSION_ID_HEADER),
-    session?.user?.rustokSessionId
-  )) {
-    return graphQLError('SESSION_LINEAGE_MISMATCH', 'Session identity does not match. Reopen the operation.', 409);
+  const admission = await gatewaySessionHeaders(request);
+  if ('error' in admission) {
+    const { code, message, status, outcome, retryable } = admission.error;
+    return graphQLError(code, message, status, outcome, retryable);
   }
-  const stored = await readRustokSessionCookies();
-  if (stored.invalid) {
-    return graphQLError(
-      'UNAUTHORIZED',
-      'Invalid Rustok session cookies. Sign in again.',
-      401
-    );
-  }
-  const upstreamHeaders = new Headers({
-    'content-type': 'application/json'
-  });
-
-  if (session?.user) {
-    const tenantSlug = session.user.tenantSlug;
-    const tenantId = session.user.tenantId;
-    const expectedSessionId = session.user.rustokSessionId;
-    if (!isCanonicalSessionId(expectedSessionId) || !isCanonicalSessionId(tenantId)) {
-      return graphQLError('UNAUTHORIZED', 'Session identity is unavailable. Sign in again.', 401);
-    }
-    const requestedTenantSlug = request.headers.get('x-tenant-slug');
-    const requestedTenantId = request.headers.get('x-tenant-id');
-
-    if (
-      !tenantSlug ||
-      (requestedTenantSlug !== null &&
-        requestedTenantSlug !== tenantSlug)
-    ) {
-      return graphQLError(
-        'FORBIDDEN',
-        'Workspace does not match the authenticated session',
-        403
-      );
-    }
-
-    if (
-      tenantId &&
-      requestedTenantId !== null &&
-      requestedTenantId !== tenantId
-    ) {
-      return graphQLError(
-        'FORBIDDEN',
-        'Tenant does not match the authenticated session',
-        403
-      );
-    }
-
-    if (!stored.accessToken && !stored.refreshCredential) {
-      return graphQLError(
-        'UNAUTHORIZED',
-        'Rustok session is unavailable. Sign in again.',
-        401
-      );
-    }
-
-    let accessToken = stored.accessToken;
-    if (accessToken && !matchesRustokDirectSession(accessToken, expectedSessionId, session.user.id, tenantId)) {
-      return graphQLError('SESSION_LINEAGE_MISMATCH', 'Session identity does not match. Sign in again.', 409);
-    }
-    if (!accessToken || isRustokAccessTokenExpiring(accessToken)) {
-      if (!stored.refreshCredential) {
-        return graphQLError(
-          'UNAUTHORIZED',
-          'Rustok session expired. Sign in again.',
-          401
-        );
-      }
-
-      try {
-        const refreshed = await refreshRustokSession(
-          stored.refreshCredential,
-          tenantSlug,
-          expectedSessionId,
-          tenantId,
-          request.headers
-        );
-        if (refreshed.user.id !== session.user.id ||
-          !matchesRustokDirectSession(refreshed.accessToken, expectedSessionId, session.user.id, tenantId)) {
-          // Do not attach another subject's credential to this Auth.js identity.
-          return graphQLError('FORBIDDEN', 'Session identity does not match', 403);
-        }
-        await persistRustokSessionCookies(refreshed);
-        accessToken = refreshed.accessToken;
-      } catch (error) {
-        if (error instanceof RustokSessionError && error.status === 409) {
-          // Rotation conflict and expected-lineage conflict both require
-          // explicit re-observation; never blindly replay a stale domain intent.
-          return graphQLError(
-            'SESSION_REFRESH_CONFLICT',
-            'Session refresh conflicted. Recheck the signed-in session.',
-            409,
-            'rejected'
-          );
-        }
-        if (
-          error instanceof RustokSessionError &&
-          error.status === 401
-        ) {
-          return graphQLError(
-            'UNAUTHORIZED',
-            'Rustok session could not be refreshed. Sign in again.',
-            401
-          );
-        }
-
-        if (error instanceof RustokSessionError && error.outcome === 'rejected') {
-          return graphQLError(
-            error.status === 429 ? 'RATE_LIMITED' : 'SESSION_REFRESH_REJECTED',
-            'Session refresh was rejected; the GraphQL operation was not forwarded.',
-            error.status,
-            'rejected',
-            error.status === 429
-          );
-        }
-        return graphQLError(
-          'SERVICE_UNAVAILABLE',
-          'Session could not be refreshed; the GraphQL operation was not forwarded.',
-          503,
-          'rejected',
-          true
-        );
-      }
-    }
-
-    upstreamHeaders.set('authorization', 'Bearer ' + accessToken);
-    upstreamHeaders.set('x-tenant-slug', tenantSlug);
-    if (tenantId) upstreamHeaders.set('x-tenant-id', tenantId);
-  } else {
-    if (stored.accessToken || stored.refreshCredential) {
-      return graphQLError(
-        'UNAUTHORIZED',
-        'Application session is unavailable. Sign in again.',
-        401
-      );
-    }
-
-    const tenantSlug = request.headers.get('x-tenant-slug');
-    if (tenantSlug) upstreamHeaders.set('x-tenant-slug', tenantSlug);
-  }
-
-  for (const name of [
-    'x-rustok-effective-locale',
-    'accept-language'
-  ]) {
-    const value = request.headers.get(name);
-    if (value) upstreamHeaders.set(name, value);
-  }
-
   let upstream: Response;
   try {
     upstream = await fetch(GRAPHQL_URL, {
       method: 'POST',
-      headers: upstreamHeaders,
+      headers: admission.headers,
       body,
       cache: 'no-store',
       redirect: 'error'

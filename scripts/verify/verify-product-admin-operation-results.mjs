@@ -422,33 +422,21 @@ assertContains(
   '<SchemaAuthoringCard',
   'apps/next-admin/packages/rustok-product/src/pages/attributes-page.tsx: the schema authoring card must stay mounted'
 );
-const nextAuthoringActions = readRepo(
-  'apps/next-admin/src/app/dashboard/product/attributes/actions.ts'
+const nextAuthoringPage = readRepo(
+  'apps/next-admin/packages/rustok-product/src/pages/attributes-page.tsx'
 );
 for (const marker of [
-  'export async function setCategorySchemaModeAction(',
-  'export async function createSchemaAttributeGroupAction(',
-  'export async function bindSchemaAttributeAction(',
-  'export async function createCategoryAttributeGroupAction(',
-  'export async function bindCategoryAttributeAction('
+  'await dispatch(opts, payload, locale)',
+  'onSetSchemaMode={write(setCatalogCategorySchemaMode)}',
+  'onCreateSchemaGroup={write(createProductAttributeSchemaGroup)}',
+  'onCreateCategoryGroup={write(createCategoryAttributeGroup)}',
+  'onBindSchemaAttribute={write(bindSchemaAttribute)}',
+  'onBindCategoryAttribute={write(bindCategoryAttribute)}'
 ]) {
   assertContains(
-    nextAuthoringActions,
+    nextAuthoringPage,
     marker,
-    `attributes/actions.ts: every schema authoring command needs a server action (${marker})`
-  );
-}
-for (const marker of [
-  'onSetSchemaMode={setCategorySchemaModeAction}',
-  'onCreateSchemaGroup={createSchemaAttributeGroupAction}',
-  'onCreateCategoryGroup={createCategoryAttributeGroupAction}',
-  'onBindSchemaAttribute={bindSchemaAttributeAction}',
-  'onBindCategoryAttribute={bindCategoryAttributeAction}'
-]) {
-  assertContains(
-    readRepo('apps/next-admin/src/app/dashboard/product/attributes/page.tsx'),
-    marker,
-    `apps/next-admin/.../attributes/page.tsx: the schema authoring actions must stay wired (${marker})`
+    `Next attribute workspace must bind each authoring command to the owner transport (${marker})`
   );
 }
 

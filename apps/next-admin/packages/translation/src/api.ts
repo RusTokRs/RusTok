@@ -85,7 +85,8 @@ const WORKFLOW_NOTE_FIELDS =
 
 type RequestContext = {
   graphql: AdminGraphqlExecutor;
-  token?: string | null;
+  expectedSessionId?: string | null;
+  tenantId?: string | null;
   tenantSlug?: string | null;
   graphqlUrl?: string;
 };
@@ -1005,9 +1006,9 @@ async function request<V, T>(
   return context.graphql<V, T>(
     query,
     variables,
-    context.token,
+    undefined,
     context.tenantSlug,
-    { graphqlUrl: context.graphqlUrl }
+    { graphqlUrl: context.graphqlUrl, tenantId: context.tenantId, expectedSessionId: context.expectedSessionId }
   );
 }
 

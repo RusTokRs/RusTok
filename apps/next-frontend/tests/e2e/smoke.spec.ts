@@ -9,3 +9,67 @@ test('next storefront host renders without browser runtime errors', async ({ pag
   await expect(page.locator('body')).toBeVisible();
   await expect.poll(() => pageErrors).toEqual([]);
 });
+
+test('storefront search keeps one request per submit and discards stale results', async ({ page }) => {
+  test.skip(
+    !process.env.RUSTOK_NEXT_FRONTEND_E2E_URL &&
+    !process.env.NEXT_PUBLIC_TENANT_SLUG &&
+    !process.env.NEXT_PUBLIC_DEFAULT_TENANT_SLUG,
+    'A mounted storefront with tenant module policy is required.'
+  );
+  const searches: string[] = [];
+  let releaseSlow!: () => void;
+  const slowResult = new Promise<void>((resolve) => { releaseSlow = resolve; });
+
+  await page.route('**/api/graphql', async (route) => {
+    const { query, variables } = route.request().postDataJSON();
+    if (query.includes('query StorefrontSearch(')) {
+      const search: string = variables.input.query;
+      searches.push(search);
+      if (searches.length > 20) return route.abort();
+      if (search === 'slow') await slowResult;
+      return route.fulfill({ json: { data: { storefrontSearch: {
+        total: 1, queryLogId: null, presetKey: null, tookMs: 1,
+        engine: 'postgres', rankingProfile: 'balanced', facets: [],
+        items: [{ id: search, entityType: 'product', sourceModule: 'product', title: `Result for ${search}`,
+          snippet: null, score: 1, locale: 'en', url: null, payload: '{}' }]
+      } } } });
+    }
+    if (query.includes('query StorefrontSearchSuggestions(')) {
+      return route.fulfill({ json: { data: { storefrontSearchSuggestions: [] } } });
+    }
+    if (query.includes('query StorefrontSearchFilterPresets')) {
+      return route.fulfill({ json: { data: { storefrontSearchFilterPresets: [] } } });
+    }
+    await route.continue();
+  });
+
+  try {
+    await page.goto('/en/search?q=canvas');
+    await expect(page.getByText('Result for canvas', { exact: true })).toBeVisible();
+    const initialSearches = searches.length;
+    const field = page.getByPlaceholder('Search products and published content');
+    const submit = page.getByRole('button', { name: 'Search', exact: true });
+    await field.fill('slow');
+    await submit.click();
+    await expect.poll(() => searches.includes('slow')).toBe(true);
+    await field.fill('latest');
+    await submit.click();
+    await expect(page.getByText('Result for latest', { exact: true })).toBeVisible();
+
+    const slowResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/graphql') &&
+      response.request().postDataJSON().variables?.input?.query === 'slow' &&
+      response.request().postDataJSON().query.includes('query StorefrontSearch(')
+    );
+    releaseSlow();
+    await (await slowResponse).finished();
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    await expect(page.getByText('Result for latest', { exact: true })).toBeVisible();
+    expect(searches.slice(initialSearches)).toEqual(['slow', 'latest']);
+  } finally {
+    releaseSlow();
+  }
+});

@@ -9,6 +9,10 @@
 'use client';
 
 import * as React from 'react';
+import { useLocale } from '@rustok/next-fluent/client';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
+import { listCatalogCategories } from '../api/categories';
 import {
   Card,
   CardContent,
@@ -34,75 +38,64 @@ import type {
 import { BrandsTable } from '../components/brands/brands-table';
 import { BrandCreateDialog } from '../components/brands/brand-create-dialog';
 
-export interface BrandsPageProps {
-  token: string | null;
-  tenantSlug: string | null;
-  tenantId: string | null;
-  locale?: string;
-  categories?: CatalogCategorySummary[];
+export function BrandsPage() {
+  const { scope, graphqlScope, loading } = useDashboardSessionScope();
+  const locale = useLocale();
+  const load = React.useCallback(async () => {
+    if (!graphqlScope) throw new Error('Sign in to manage brands.');
+    return listCatalogCategories(graphqlScope, locale);
+  }, [graphqlScope, locale]);
+  const { result } = useAdminQuery(load);
+  if (loading || result.status === 'loading') return <p role='status'>Loading brands…</p>;
+  if (!graphqlScope) return <p role='alert'>Sign in to manage brands.</p>;
+  return (
+    <>
+      {result.status === 'error' && <p role='alert'>Brand categories could not be loaded.</p>}
+      <BrandDirectory
+        key={JSON.stringify([scope?.key, locale])}
+        scope={graphqlScope}
+        locale={locale}
+        categories={result.status === 'ready' ? result.data : []}
+      />
+    </>
+  );
 }
 
-export function BrandsPage({
-  token,
-  tenantSlug,
-  tenantId,
-  locale = 'en',
-  categories = []
-}: BrandsPageProps) {
-  const opts: GqlOpts = React.useMemo(
-    () => ({ token, tenantSlug, tenantId, locale }),
-    [token, tenantSlug, tenantId, locale]
-  );
-
-  const [brands, setBrands] = React.useState<BrandSummary[]>([]);
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+function BrandDirectory({ scope, locale, categories }: {
+  scope: NonNullable<ReturnType<typeof useDashboardSessionScope>['graphqlScope']>;
+  locale: string;
+  categories: CatalogCategorySummary[];
+}) {
+  const opts: GqlOpts = React.useMemo(() => ({ ...scope, locale }), [scope, locale]);
 
   const [search, setSearch] = React.useState('');
   const [selectedCategoryId, setSelectedCategoryId] =
     React.useState<string>('all');
   const [statusFilter, setStatusFilter] = React.useState<string>('all');
 
-  const fetchBrands = React.useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const res = await listBrands(
-        opts,
-        {
-          search: search.trim() || null,
-          categoryId: selectedCategoryId !== 'all' ? selectedCategoryId : null,
-          isActive:
-            statusFilter === 'active'
-              ? true
-              : statusFilter === 'inactive'
-                ? false
-                : null,
-          page: 1,
-          perPage: 100
-        },
-        locale
-      );
-      setBrands(res.items);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load brands');
-    } finally {
-      setLoading(false);
-    }
-  }, [opts, search, selectedCategoryId, statusFilter, locale]);
-
-  React.useEffect(() => {
-    fetchBrands();
-  }, [fetchBrands]);
+  const fetchBrands = React.useCallback(() =>
+    listBrands(opts, {
+      search: search.trim() || null,
+      categoryId: selectedCategoryId !== 'all' ? selectedCategoryId : null,
+      isActive: statusFilter === 'all' ? null : statusFilter === 'active',
+      page: 1,
+      perPage: 100
+    }, locale),
+    [opts, search, selectedCategoryId, statusFilter, locale]
+  );
+  const { result, reload } = useAdminQuery(fetchBrands);
+  const brands: BrandSummary[] = result.status === 'ready' ? result.data.items : [];
+  const error = result.status === 'error' ? result.message : null;
+  const loading = result.status === 'loading';
 
   const handleCreateBrand = async (payload: CreateBrandPayload) => {
     await createBrand(opts, payload);
-    await fetchBrands();
+    reload();
   };
 
   const handleDeleteBrand = async (id: string) => {
     await deleteBrand(opts, id);
-    await fetchBrands();
+    reload();
   };
 
   return (

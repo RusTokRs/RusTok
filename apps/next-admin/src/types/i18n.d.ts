@@ -110,6 +110,8 @@ export type AppMessageKey =
   | 'app.nav.commerce'
   | 'app-nav-dashboard'
   | 'app.nav.dashboard'
+  | 'app-nav-designSystem'
+  | 'app.nav.designSystem'
   | 'app-nav-email'
   | 'app.nav.email'
   | 'app-nav-events'
@@ -2657,6 +2659,8 @@ export interface AppMessageArgs {
   'app.nav.commerce'?: Record<string, never>;
   'app-nav-commerce'?: Record<string, never>;
   'app.nav.dashboard'?: Record<string, never>;
+  'app-nav-designSystem'?: Record<string, never>;
+  'app.nav.designSystem'?: Record<string, never>;
   'app-nav-dashboard'?: Record<string, never>;
   'app.nav.email'?: Record<string, never>;
   'app-nav-email'?: Record<string, never>;

@@ -15,5 +15,5 @@ This package provides the administration interface for event-driven workflows, v
 ## Architecture
 
 - **Host Integration**: Registers `/dashboard/workflows` under the `modulePlugins` navigation group via `@/modules/registry`.
-- **Backend Boundary**: Communicates with the async-graphql workflow API via `graphqlRequest` with tenant and session token propagation.
+- **Backend Boundary**: Loads workflows and sends commands through the Next Admin GraphQL gateway with tenant and expected session binding.
 - **Shared FFA Primitives**: Renders data using `@/widgets/data-table`, `@/shared/ui/shadcn/*`, and `@/shared/ui/module-unavailable`.

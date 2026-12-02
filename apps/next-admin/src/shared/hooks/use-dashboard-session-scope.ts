@@ -6,6 +6,7 @@ import { isCanonicalSessionId } from '@/shared/api/auth-session';
 
 export interface DashboardSessionScope {
   key: string;
+  actorId: string;
   tenantSlug: string;
   tenantId: string;
   sessionId: string;
@@ -25,10 +26,16 @@ export function useDashboardSessionScope() {
     }
     return {
       key: JSON.stringify([id, tenantId, tenantSlug, sessionId]),
+      actorId: id,
       tenantSlug,
       tenantId,
       sessionId
     };
   }, [status, id, tenantSlug, tenantId, sessionId]);
-  return { scope, loading: status === 'loading' };
+  const graphqlScope = useMemo(() => scope ? {
+    tenantId: scope.tenantId,
+    tenantSlug: scope.tenantSlug,
+    expectedSessionId: scope.sessionId
+  } : null, [scope]);
+  return { scope, graphqlScope, loading: status === 'loading' };
 }

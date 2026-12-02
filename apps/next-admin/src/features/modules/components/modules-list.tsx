@@ -11,7 +11,6 @@ import {
 } from '@tabler/icons-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from '@rustok/next-fluent/client';
-import { useSession } from 'next-auth/react';
 import {
   startTransition,
   useCallback,
@@ -88,6 +87,7 @@ import { ForumModuleSettingsFields } from './module-settings-fields/forum';
 import { BlogModuleSettingsFields } from './module-settings-fields/blog';
 
 interface ModulesListProps {
+  apiOpts: GqlOpts;
   adminSurface: 'leptos-admin' | 'next-admin';
   modules: ModuleInfo[];
   marketplaceModules: MarketplaceModule[];
@@ -211,6 +211,7 @@ function normalizeCatalogFilters(filters: CatalogFilters): {
 }
 
 export function ModulesList({
+  apiOpts,
   adminSurface,
   modules: initialModules,
   marketplaceModules: initialMarketplaceModules,
@@ -297,19 +298,6 @@ export function ModulesList({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const t = useTranslations('modules');
-  const { data: session } = useSession();
-  const apiOpts = useMemo(
-    () => ({
-      token: session?.user?.rustokToken ?? null,
-      tenantSlug: session?.user?.tenantSlug ?? null,
-      tenantId: session?.user?.tenantId ?? null
-    }),
-    [
-      session?.user?.rustokToken,
-      session?.user?.tenantSlug,
-      session?.user?.tenantId
-    ]
-  );
   const activeScope = useRef<GqlOpts | null>(null);
   useLayoutEffect(() => {
     activeScope.current = apiOpts;
@@ -1514,7 +1502,7 @@ export function ModulesList({
 
         <TabsContent value='installed' className='space-y-6'>
           <RecoveryWorkspace
-            key={`${session?.user?.id ?? ''}:${session?.user?.tenantId ?? ''}`}
+            key={apiOpts.expectedSessionId}
             apiOpts={apiOpts}
             onModuleUpdated={(updated) => {
               setModules((current) =>

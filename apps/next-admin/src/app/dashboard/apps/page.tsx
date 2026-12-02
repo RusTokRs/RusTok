@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useSession } from 'next-auth/react';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { toast } from 'sonner';
 
 import { OAuthApp } from '@/entities/oauth-app';
@@ -11,15 +11,18 @@ import {
   RevokeAppDialog,
   RotateSecretDialog
 } from '@/features/oauth-apps';
-import { listOAuthApps } from '@/shared/api/oauth-apps';
+import { listOAuthApps, type OAuthAppSession } from '@/shared/api/oauth-apps';
 import { OAuthAppsTable } from '@/widgets/oauth-apps-table';
 import { Button } from '@/shared/ui/shadcn/button';
 
 export default function OAuthAppsPage() {
-  const { data: session } = useSession();
-  const token = session?.user?.rustokToken;
-  const tenantSlug = session?.user?.tenantSlug;
+  const { scope, graphqlScope, loading } = useDashboardSessionScope();
+  if (loading) return <p role='status'>Loading app connections…</p>;
+  if (!graphqlScope) return <p role='alert'>Sign in to manage app connections.</p>;
+  return <OAuthAppsWorkspace key={scope?.key} session={graphqlScope} />;
+}
 
+function OAuthAppsWorkspace({ session }: { session: OAuthAppSession }) {
   const [apps, setApps] = useState<OAuthApp[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -29,16 +32,12 @@ export default function OAuthAppsPage() {
   const [revokeApp, setRevokeApp] = useState<OAuthApp | null>(null);
 
   useEffect(() => {
-    if (!token) {
-      return;
-    }
-
     let cancelled = false;
 
     const loadApps = async () => {
       setIsLoading(true);
       try {
-        const nextApps = await listOAuthApps(token, tenantSlug);
+        const nextApps = await listOAuthApps(session);
         if (!cancelled) {
           setApps(nextApps);
         }
@@ -62,7 +61,7 @@ export default function OAuthAppsPage() {
     return () => {
       cancelled = true;
     };
-  }, [tenantSlug, token]);
+  }, [session]);
 
   const upsertApp = (nextApp: OAuthApp) => {
     setApps((current) => {
@@ -93,8 +92,6 @@ export default function OAuthAppsPage() {
     setRevokeApp(null);
   };
 
-  const canCreate = Boolean(token && tenantSlug);
-
   return (
     <div className='space-y-6'>
       <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
@@ -107,7 +104,7 @@ export default function OAuthAppsPage() {
             rotate client credentials.
           </p>
         </div>
-        <Button onClick={() => setCreateOpen(true)} disabled={!canCreate}>
+        <Button onClick={() => setCreateOpen(true)}>
           Create New App
         </Button>
       </div>
@@ -121,16 +118,14 @@ export default function OAuthAppsPage() {
       />
 
       <CreateAppDialog
-        token={token}
-        tenantSlug={tenantSlug}
+        session={session}
         open={createOpen}
         onOpenChange={setCreateOpen}
         onSuccess={handleCreateSuccess}
       />
 
       <EditAppDialog
-        token={token}
-        tenantSlug={tenantSlug}
+        session={session}
         app={editApp}
         open={!!editApp}
         onOpenChange={(open) => !open && setEditApp(null)}
@@ -138,8 +133,7 @@ export default function OAuthAppsPage() {
       />
 
       <RotateSecretDialog
-        token={token}
-        tenantSlug={tenantSlug}
+        session={session}
         app={rotateApp}
         open={!!rotateApp}
         onOpenChange={(open) => !open && setRotateApp(null)}
@@ -147,8 +141,7 @@ export default function OAuthAppsPage() {
       />
 
       <RevokeAppDialog
-        token={token}
-        tenantSlug={tenantSlug}
+        session={session}
         app={revokeApp}
         open={!!revokeApp}
         onOpenChange={(open) => !open && setRevokeApp(null)}

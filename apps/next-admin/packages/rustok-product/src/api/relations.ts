@@ -75,7 +75,7 @@ export async function fetchProductRelations(
   productId: string,
   relationType?: ProductRelationType
 ): Promise<ProductRelation[]> {
-  if (!opts.token || !opts.tenantSlug) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug) {
     throw new Error('Unauthorized');
   }
 
@@ -90,7 +90,8 @@ export async function fetchProductRelations(
       relationType: relationType || undefined
     },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return data.productRelations || [];
@@ -104,7 +105,7 @@ export async function addProductRelation(
   input: AddProductRelationInput,
   idempotencyKey = crypto.randomUUID()
 ): Promise<ProductRelation> {
-  if (!opts.token || !opts.tenantSlug) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug) {
     throw new Error('Unauthorized');
   }
 
@@ -116,7 +117,8 @@ export async function addProductRelation(
     ADD_RELATION_MUTATION,
     { idempotencyKey, input },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return requireOwnerResult(data.addProductRelation, 'Product relation creation');
@@ -130,7 +132,7 @@ export async function removeProductRelation(
   id: string,
   idempotencyKey = crypto.randomUUID()
 ): Promise<boolean> {
-  if (!opts.token || !opts.tenantSlug) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug) {
     throw new Error('Unauthorized');
   }
 
@@ -142,7 +144,8 @@ export async function removeProductRelation(
     REMOVE_RELATION_MUTATION,
     { idempotencyKey, id },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   return requireOwnerWriteConfirmation(data.removeProductRelation, 'Product relation removal');
@@ -158,7 +161,7 @@ export async function reorderProductRelations(
   orderedRelationIds: string[],
   idempotencyKey = crypto.randomUUID()
 ): Promise<ProductRelation[]> {
-  if (!opts.token || !opts.tenantSlug) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug) {
     throw new Error('Unauthorized');
   }
 
@@ -180,7 +183,8 @@ export async function reorderProductRelations(
       orderedRelationIds
     },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
 
   const result = requireOwnerResult(

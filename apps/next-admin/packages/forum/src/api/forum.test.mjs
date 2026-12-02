@@ -22,13 +22,14 @@ const loadTopics = (gateway) =>
 test('admin selectors load all topics beyond 100 with the same tenant, auth and locale', async () => {
   const all = Array.from({ length: 237 }, (_, n) => ({ id: `topic-${n}` }));
   const calls = [];
-  const list = loadTopics(async (query, variables, token, tenant) => {
+  const list = loadTopics(async (query, variables, bearer, tenant, options) => {
     assert.match(query, /nextCursor/);
     assert.match(query, /after: \$after/);
     assert.equal(variables.tenantId, 'tenant-id');
     assert.equal(variables.locale, 'ru');
     assert.equal(variables.perPage, 100);
-    assert.equal(token, 'token');
+    assert.equal(bearer, undefined);
+    assert.deepEqual(options, { tenantId: 'tenant-id', expectedSessionId: 'session-id' });
     assert.equal(tenant, 'tenant-slug');
     calls.push(variables.after);
     const offset = Number(variables.after ?? 0);
@@ -41,7 +42,7 @@ test('admin selectors load all topics beyond 100 with the same tenant, auth and 
   });
   assert.deepEqual(
     await list(
-      { tenantId: 'tenant-id', token: 'token', tenantSlug: 'tenant-slug' },
+      { tenantId: 'tenant-id', expectedSessionId: 'session-id', tenantSlug: 'tenant-slug' },
       { locale: 'ru' }
     ),
     all

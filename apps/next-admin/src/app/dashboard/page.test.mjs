@@ -1,36 +1,41 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import ts from 'typescript';
+import { createRequire } from 'node:module';
 import React from 'react';
 import * as jsx from 'react/jsx-runtime';
 
-async function dashboard(fetchEnabledModules) {
+const require = createRequire(import.meta.url);
+const { transformSync } = require('next/dist/compiled/babel/core');
+
+async function dashboard({ enabledModules = [], error } = {}) {
   const calls = [];
+  let request;
+  let result = { status: 'loading' };
   const component = () => null;
   const mocks = {
     'next/link': { default: component },
-    react: { default: React },
-    'next/navigation': {
-      redirect: () => {
-        throw new Error('redirect');
+    react: { default: React, useCallback: (fn) => fn },
+    'next-auth/react': { useSession: () => ({ data: { user: { name: 'Admin' } } }) },
+    '@/shared/hooks/use-dashboard-session-scope': {
+      useDashboardSessionScope: () => ({ scope: { key: 'key', tenantSlug: 'tenant', tenantId: 'tenant-id', sessionId: 'session-id' } })
+    },
+    '@/shared/hooks/use-admin-query': {
+      useAdminQuery: (load) => {
+        request = load();
+        return { result };
       }
     },
-    '@/auth': {
-      auth: async () => ({
-        user: { rustokToken: 'token', tenantSlug: 'tenant' }
-      })
+    '@/shared/lib/enabled-modules-context': {
+      useEnabledModulesContext: () => ({ enabledModules })
     },
     '@/shared/api/graphql': {
-      graphqlRequest: async (query) =>
-        query.includes('DashboardStats')
+      graphqlRequest: async (query, vars, bearer, tenantSlug, options) => {
+        calls.push({ bearer, tenantSlug, options });
+        if (error) throw error;
+        return query.includes('DashboardStats')
           ? { dashboardStats: { totalUsers: 7, usersChange: 0 } }
-          : { recentActivity: [] }
-    },
-    '@/shared/api/modules': {
-      fetchEnabledModules: async (opts) => {
-        calls.push(opts);
-        return fetchEnabledModules();
+          : { recentActivity: [] };
       }
     },
     '@/shared/ui/shadcn/badge': { Badge: component },
@@ -54,23 +59,36 @@ async function dashboard(fetchEnabledModules) {
     'react/jsx-runtime': jsx
   };
   const source = await readFile(new URL('./page.tsx', import.meta.url), 'utf8');
-  const code = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-      esModuleInterop: true
-    }
-  }).outputText;
+  const code = transformSync(source, {
+    filename: 'page.tsx',
+    configFile: false,
+    babelrc: false,
+    presets: [[require('next/babel'), {
+      'preset-env': { modules: 'commonjs', targets: { node: 'current' } },
+      'preset-react': { runtime: 'automatic' }
+    }]]
+  }).code;
   const loaded = { exports: {} };
   new Function('module', 'exports', 'require', code)(
     loaded,
     loaded.exports,
     (name) => {
+      if (name.startsWith('@babel/runtime/helpers/')) return require(name);
       assert.ok(Object.hasOwn(mocks, name), `unexpected import ${name}`);
       return mocks[name];
     }
   );
-  return { page: loaded.exports.default, calls };
+  const render = async () => {
+    loaded.exports.default();
+    result = await request.then(
+      (data) => ({ status: 'ready', data }),
+      (reason) => ({ status: 'error', message: reason.message })
+    );
+    const page = loaded.exports.default();
+    await request.catch(() => {});
+    return page;
+  };
+  return { page: render, calls };
 }
 
 function text(element) {
@@ -82,22 +100,27 @@ function text(element) {
     : '';
 }
 
-test('dashboard shows policy failures instead of fabricated zero statistics', async () => {
-  const { page, calls } = await dashboard(() => {
-    throw new Error('policy unavailable');
-  });
+test('dashboard shows overview failures instead of fabricated zero statistics', async () => {
+  const { page, calls } = await dashboard({ error: new Error('data unavailable') });
   const content = text(await page());
   assert.match(content, /Dashboard data is unavailable/);
-  assert.match(content, /policy unavailable/);
+  assert.match(content, /data unavailable/);
   assert.doesNotMatch(
     content,
     /modules currently enabled|Total users|No recent activity yet/
   );
-  assert.deepEqual(calls, [{ token: 'token', tenantSlug: 'tenant' }]);
+  assert.ok(calls.length > 0);
+  for (const call of calls) {
+    assert.deepEqual(call, {
+      bearer: undefined,
+      tenantSlug: 'tenant',
+      options: { tenantId: 'tenant-id', expectedSessionId: 'session-id' }
+    });
+  }
 });
 
 test('dashboard renders the validated enabled module count', async () => {
-  const { page } = await dashboard(() => ['forum', 'blog']);
+  const { page } = await dashboard({ enabledModules: ['forum', 'blog'] });
   const content = text(await page());
   assert.match(content, /2\s+modules currently enabled/);
   assert.match(content, /forum/);

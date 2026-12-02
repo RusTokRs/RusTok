@@ -3,7 +3,8 @@ export type { AdminGraphqlExecutor };
 
 export type TranslationAdminPageProps = {
   graphql: AdminGraphqlExecutor;
-  token?: string | null;
+  expectedSessionId?: string | null;
+  tenantId?: string | null;
   tenantSlug?: string | null;
   graphqlUrl?: string;
 };
