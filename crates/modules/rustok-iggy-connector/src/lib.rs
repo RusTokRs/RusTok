@@ -310,16 +310,6 @@ impl Default for TopicTopologyOptions {
     }
 }
 
-impl TopicTopologyOptions {
-    fn message_expiry_micros(&self) -> u64 {
-        self.message_expiry_micros.unwrap_or(u64::MAX)
-    }
-
-    fn max_topic_size_bytes(&self) -> u64 {
-        self.max_topic_size_bytes.unwrap_or(u64::MAX)
-    }
-}
-
 #[cfg(feature = "iggy")]
 impl From<TopicDurability> for Durability {
     fn from(value: TopicDurability) -> Self {
@@ -1081,8 +1071,14 @@ impl ExternalConnector {
                 "Iggy topic expiry and size must use None for unbounded values; zero is reserved by the broker".into(),
             ));
         }
-        let expected_message_expiry = IggyExpiry::from(policy.message_expiry_micros());
-        let expected_max_topic_size = MaxTopicSize::from(policy.max_topic_size_bytes());
+        let expected_message_expiry = policy
+            .message_expiry_micros
+            .map(IggyExpiry::from)
+            .unwrap_or(IggyExpiry::NeverExpire);
+        let expected_max_topic_size = policy
+            .max_topic_size_bytes
+            .map(MaxTopicSize::from)
+            .unwrap_or(MaxTopicSize::Unlimited);
         let expected_durability: Durability = policy.durability.into();
         let expected_offset_durability: Durability = policy.consumer_offset_durability.into();
 
