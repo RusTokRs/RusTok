@@ -142,7 +142,7 @@ an override policy for Rust catalogs.
 Schema extraction validates and normalizes its locale argument through the same
 64-byte-bounded locale parser used by catalog construction. Rich entry schemas keep
 message values and attributes separate, resolve message/term references transitively,
-account for named term arguments, and reject missing/cyclic references. Cross-locale
+respect term-local argument scope, and reject missing/cyclic references with an explicit worklist. Cross-locale
 validation rejects duplicate normalized locale identities and normalizes the configured
 default locale before comparing values and attributes with default-locale contracts.
 
@@ -177,14 +177,6 @@ and are **not** implemented by the current runtime:
 - **`normalize_admin_locale` is host policy inside this crate.** It collapses
   every request to `ru` or `en` and exists only for packages that have not yet
   migrated to a Fluent catalog. Do not use it in new code.
-- **Term variables are over-reported by schema extraction.** Variables that a
-  Fluent term references but that are not bound by explicit term arguments are
-  propagated into the calling message's contract, even though `fluent-bundle`
-  resolves a term only against its own arguments. No workspace catalog defines
-  terms today, so this is latent.
-- **`t!` targets the `UiMessages`-shaped facades.** `UiLocaleTranslator` and
-  `LazyUiLocaleTranslator` bind a locale up front and therefore expose a
-  three-argument `format`, which the macro's argument arms do not match.
 
 ## Docs
 

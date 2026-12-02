@@ -47,7 +47,7 @@
 2. **Zero DOM or Framework Bindings**: No dependencies on Leptos, Dioxus, React, or browser global DOM objects.
 3. **Bounded Header Processing**: `Accept-Language` header parsing is bounded by `MAX_ACCEPT_LANGUAGE_LEN` (1024 bytes) and `MAX_ACCEPT_LANGUAGE_RANGES` (32 ranges).
 4. **BiDi Isolation**: Formatted variables are wrapped in bidirectional isolate marks preventing script direction tampering.
-5. **Deterministic Fallback**: Missing keys never panic; they return the key itself wrapped as a fallback in lenient mode or a typed `I18nError` in strict mode.
+5. **Deterministic Fallback**: Missing keys never panic; they return the caller-provided literal fallback in lenient mode or a typed `I18nError` in strict mode.
 
 ## Dependencies & Boundaries
 

@@ -159,7 +159,7 @@ runtime filesystem discovery.
 
 27. **Reference-aware startup schema validation.**
     Strict preparation separates message-value and attribute contracts, follows message/term references,
-    handles named term arguments, rejects unresolved/cyclic graphs, and validates attribute variable parity.
+    respects term-local argument scope, rejects unresolved/cyclic graphs using an explicit worklist, and validates attribute variable parity.
     Lazy initialization retains a typed schema diagnostic for otherwise parseable catalogs without changing
     fail-soft rendering semantics.
 

@@ -131,3 +131,8 @@ Before adding another `pub` item, answer all of the following:
 - Is request-controlled input bounded where this crate owns the parsing boundary?
 
 If the answer reveals an implementation detail rather than a consumer contract, prefer `pub(crate)` from the start.
+
+The `t!` macro accepts unbound facades with an explicit locale and locale-bound
+translators without a locale argument. Both forms support identifier and string
+argument names. Message schema variables include transitive message references
+but do not leak term-local parameters into the external argument contract.

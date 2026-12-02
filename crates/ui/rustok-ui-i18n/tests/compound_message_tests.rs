@@ -137,8 +137,8 @@ welcome = { base }
             actual,
         } if locale == "ru"
             && message == "base"
-            && expected == vec!["brand".to_string(), "name".to_string()]
-            && actual == vec!["brand".to_string(), "user".to_string()]
+            && expected == vec!["name".to_string()]
+            && actual == vec!["user".to_string()]
     ));
 }
 
@@ -230,5 +230,35 @@ literal = { -case-brand(case: "for") }
     assert_eq!(
         strip_bidi_isolates(&messages.t(Some("en"), "literal", "fallback")),
         "for RusTok"
+    );
+}
+
+#[test]
+fn unbound_term_variables_do_not_become_external_message_arguments() {
+    const SOURCE: &str = r#"
+-choice = { $kind ->
+    [formal] Formal
+   *[other] Default
+}
+bridge = { -choice }
+outer = { bridge }
+    .label = { -choice(kind: "formal") }
+"#;
+    let schemas = extract_locale_entry_schemas("en", SOURCE).expect("schema should parse");
+    assert!(schemas["bridge"].value.as_ref().unwrap().variables.is_empty());
+    assert!(schemas["outer"].value.as_ref().unwrap().variables.is_empty());
+    assert!(schemas["outer"].attributes["label"].variables.is_empty());
+
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let args = fluent_args!(kind = "formal");
+    assert_eq!(
+        strip_bidi_isolates(&messages.format(Some("en"), "outer", Some(&args), "fallback")),
+        "Default"
+    );
+    assert_eq!(
+        strip_bidi_isolates(&messages.format_attribute(
+            Some("en"), "outer", "label", None, "fallback",
+        )),
+        "Formal"
     );
 }

@@ -176,6 +176,17 @@ impl<'a> UiTranslator<'a> {
         .unwrap_or_else(|| fallback.to_string())
     }
 
+    /// Formats a message through the same facade contract used by `t!`.
+    pub fn format<'args>(
+        &self,
+        locale: Option<&str>,
+        key: &str,
+        args: Option<&FluentArgs<'args>>,
+        fallback: &str,
+    ) -> String {
+        self.format_message(locale, key, args, fallback)
+    }
+
     pub fn format_message<'args>(
         &self,
         locale: Option<&str>,
@@ -485,7 +496,6 @@ impl SchemaNodeId {
 #[derive(Debug, Clone)]
 struct PatternReference {
     target: SchemaNodeId,
-    supplied_variables: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -517,17 +527,14 @@ fn collect_expression_contract(expr: &ast::Expression<&str>, out: &mut PatternCo
 fn collect_call_arguments_contract(
     arguments: &ast::CallArguments<&str>,
     out: &mut PatternContract,
-) -> BTreeSet<String> {
+) {
     for positional in &arguments.positional {
         collect_inline_contract(positional, out);
     }
 
-    let mut supplied = BTreeSet::new();
     for named in &arguments.named {
-        supplied.insert(named.name.name.to_string());
         collect_inline_contract(&named.value, out);
     }
-    supplied
 }
 
 fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut PatternContract) {
@@ -548,30 +555,23 @@ fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut Patte
                 }
                 None => SchemaNodeId::MessageValue(id.name.to_string()),
             };
-            out.references.push(PatternReference {
-                target,
-                supplied_variables: BTreeSet::new(),
-            });
+            out.references.push(PatternReference { target });
         }
         ast::InlineExpression::TermReference {
             id,
             attribute,
             arguments,
         } => {
-            let supplied_variables = arguments
-                .as_ref()
-                .map(|arguments| collect_call_arguments_contract(arguments, out))
-                .unwrap_or_default();
+            if let Some(arguments) = arguments {
+                collect_call_arguments_contract(arguments, out);
+            }
             let target = match attribute {
                 Some(attribute) => {
                     SchemaNodeId::TermAttribute(id.name.to_string(), attribute.name.to_string())
                 }
                 None => SchemaNodeId::TermValue(id.name.to_string()),
             };
-            out.references.push(PatternReference {
-                target,
-                supplied_variables,
-            });
+            out.references.push(PatternReference { target });
         }
         _ => {}
     }
@@ -596,49 +596,80 @@ fn insert_schema_node(
 
 fn resolve_node_variables(
     locale: &str,
-    node: &SchemaNodeId,
+    root: &SchemaNodeId,
     nodes: &BTreeMap<SchemaNodeId, PatternContract>,
     memo: &mut BTreeMap<SchemaNodeId, BTreeSet<String>>,
-    visiting: &mut BTreeSet<SchemaNodeId>,
 ) -> Result<BTreeSet<String>, BundleBuildError> {
-    if let Some(variables) = memo.get(node) {
-        return Ok(variables.clone());
-    }
-    if !visiting.insert(node.clone()) {
-        return Err(BundleBuildError::CyclicReference {
-            locale: locale.to_string(),
-            reference: node.display_name(),
-        });
-    }
+    // Acyclic reference chains can be arbitrarily deep. Use explicit enter/exit
+    // frames so validation does not consume one native stack frame per node.
+    let mut work = vec![(root, false)];
+    let mut visiting = BTreeSet::new();
 
-    let Some(contract) = nodes.get(node) else {
-        return Err(BundleBuildError::UnresolvedReference {
-            locale: locale.to_string(),
-            message: node.display_name(),
-            reference: node.display_name(),
-        });
-    };
-    let mut variables = contract.direct_variables.clone();
-
-    for reference in &contract.references {
-        if !nodes.contains_key(&reference.target) {
+    while let Some((node, exiting)) = work.pop() {
+        if memo.contains_key(node) {
+            continue;
+        }
+        let Some(contract) = nodes.get(node) else {
             return Err(BundleBuildError::UnresolvedReference {
                 locale: locale.to_string(),
                 message: node.display_name(),
-                reference: reference.target.display_name(),
+                reference: node.display_name(),
+            });
+        };
+
+        if exiting {
+            let mut variables = contract.direct_variables.clone();
+            for reference in &contract.references {
+                // Fluent terms resolve variables against their own call arguments,
+                // not the caller's external arguments. Still traverse term edges
+                // to validate missing references and cycles.
+                if matches!(
+                    &reference.target,
+                    SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _)
+                ) {
+                    continue;
+                }
+                let Some(referenced) = memo.get(&reference.target) else {
+                    return Err(BundleBuildError::UnresolvedReference {
+                        locale: locale.to_string(),
+                        message: node.display_name(),
+                        reference: reference.target.display_name(),
+                    });
+                };
+                variables.extend(referenced.iter().cloned());
+            }
+            visiting.remove(node);
+            memo.insert(node.clone(), variables);
+            continue;
+        }
+
+        if !visiting.insert(node) {
+            return Err(BundleBuildError::CyclicReference {
+                locale: locale.to_string(),
+                reference: node.display_name(),
             });
         }
-        let referenced = resolve_node_variables(locale, &reference.target, nodes, memo, visiting)?;
-        variables.extend(
-            referenced
-                .into_iter()
-                .filter(|name| !reference.supplied_variables.contains(name)),
-        );
+
+        work.push((node, true));
+        for reference in contract.references.iter().rev() {
+            if !nodes.contains_key(&reference.target) {
+                return Err(BundleBuildError::UnresolvedReference {
+                    locale: locale.to_string(),
+                    message: node.display_name(),
+                    reference: reference.target.display_name(),
+                });
+            }
+            work.push((&reference.target, false));
+        }
     }
 
-    visiting.remove(node);
-    memo.insert(node.clone(), variables.clone());
-    Ok(variables)
+    memo.get(root)
+        .cloned()
+        .ok_or_else(|| BundleBuildError::UnresolvedReference {
+            locale: locale.to_string(),
+            message: root.display_name(),
+            reference: root.display_name(),
+        })
 }
 
 fn parse_locale_entry_schemas_for_normalized_locale(
@@ -716,7 +747,7 @@ fn parse_locale_entry_schemas_for_normalized_locale(
 
     let mut memo = BTreeMap::new();
     for node in nodes.keys() {
-        resolve_node_variables(locale, node, &nodes, &mut memo, &mut BTreeSet::new())?;
+        resolve_node_variables(locale, node, &nodes, &mut memo)?;
     }
 
     let mut result = BTreeMap::new();
@@ -728,7 +759,6 @@ fn parse_locale_entry_schemas_for_normalized_locale(
                     &SchemaNodeId::MessageValue(message.clone()),
                     &nodes,
                     &mut memo,
-                    &mut BTreeSet::new(),
                 )?,
             })
         } else {
@@ -741,7 +771,6 @@ fn parse_locale_entry_schemas_for_normalized_locale(
                 &SchemaNodeId::MessageAttribute(message.clone(), attribute.clone()),
                 &nodes,
                 &mut memo,
-                &mut BTreeSet::new(),
             )?;
             attribute_schemas.insert(attribute, MessageSchema { variables });
         }
