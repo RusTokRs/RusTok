@@ -4,9 +4,23 @@
   "runner": "scripts/verify/verify-owner-fba-runtime-order.mjs",
   "status": "executable_no_compile",
   "contract_version": "outbox.relay_control.v1",
-  "fallback_profiles": ["embedded_native"],
-  "degraded_modes": ["pause_relay_worker", "surface_dlq_retry_needed"],
-  "source_markers": ["fn require_outbox_relay_policy", "require_policy(PortCallPolicy::write())", "outbox.idempotency_required", "outbox.deadline_required"],
+  "fallback_profiles": [
+    "embedded_native"
+  ],
+  "degraded_modes": [
+    "pause_relay_worker",
+    "surface_dlq_retry_needed"
+  ],
+  "source_markers": [
+    "fn require_outbox_relay_policy",
+    "require_policy(PortCallPolicy::write())",
+    "outbox.idempotency_required",
+    "outbox.deadline_required",
+    "PLATFORM_TENANT_ID",
+    "PortActorKind::Service",
+    "PortActorKind::System",
+    "outbox.relay_platform_actor_required"
+  ],
   "cases": [
     {
       "operation": "process_pending_once",

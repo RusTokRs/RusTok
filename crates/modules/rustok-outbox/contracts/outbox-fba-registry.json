@@ -14,7 +14,13 @@
       "context": "rustok_api::ports::PortContext",
       "error": "rustok_api::ports::PortError",
       "idempotency_required": true,
-      "deadline_required": true
+      "deadline_required": true,
+      "tenant_scope": "platform",
+      "allowed_actor_kinds": [
+        "service",
+        "system"
+      ],
+      "idempotency_semantics": "required per-invocation metadata; no durable same-key replay"
     }
   ],
   "consumers": [
@@ -63,7 +69,8 @@
           "typed_port_error_mapping",
           "context_deadline_preserved",
           "write_idempotency_preserved",
-          "relay_metrics_projection_preserved"
+          "relay_metrics_projection_preserved",
+          "platform_service_actor_required"
         ]
       }
     ],

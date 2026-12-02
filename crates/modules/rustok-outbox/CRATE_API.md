@@ -7,44 +7,45 @@
 ## Primary Public Types and Signatures
 
 - `pub struct TransactionalEventBus`
-- `pub async fn TransactionalEventBus::publish_root_in_tx(...)`
-- `pub async fn TransactionalEventBus::publish_root_in_tx_with_envelope_id(...) -> Result<Uuid>`
-- `pub async fn TransactionalEventBus::publish_in_tx(...)`
-- `pub async fn TransactionalEventBus::publish_contract_in_tx<C, E>(...) where E: EventContract`
-- `pub async fn TransactionalEventBus::publish_contract_direct_in_tx<C, E>(...) -> Result<()> where C: ConnectionTrait, E: EventContract`
-- `pub async fn TransactionalEventBus::publish_contract_in_tx_with_causation<C, E>(...) where E: EventContract`
-- `pub async fn TransactionalEventBus::publish_contract_in_tx_with_causation_and_envelope_id<C, E>(...) -> Result<Uuid> where E: EventContract`
-- `pub async fn TransactionalEventBus::publish_contract_direct_in_tx_with_causation_and_envelope_id<C, E>(...) -> Result<Uuid> where E: EventContract`
-- `pub async fn TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id<C, E>(...) -> Result<Uuid, ContractEventWriteOnceError> where E: EventContract`
-- `pub async fn TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id_and_causation<C, E>(...) -> Result<Uuid, ContractEventWriteOnceError> where E: EventContract`
+- `pub async fn TransactionalEventBus::publish_root_in_tx(txn: &DatabaseTransaction, ...)`
+- `pub async fn TransactionalEventBus::publish_root_envelope_in_tx(txn: &DatabaseTransaction, ...) -> Result<Uuid>`
+- `pub async fn TransactionalEventBus::publish_root_in_tx_with_envelope_id(txn: &DatabaseTransaction, ...) -> Result<Uuid>`
+- `pub async fn TransactionalEventBus::publish_in_tx(txn: &DatabaseTransaction, ...)`
+- `pub async fn TransactionalEventBus::publish_contract_in_tx<E>(txn: &DatabaseTransaction, ...) where E: EventContract`
+- `pub async fn TransactionalEventBus::publish_contract_direct_in_tx<E>(txn: &DatabaseTransaction, ...) -> Result<()> where E: EventContract`
+- `pub async fn TransactionalEventBus::publish_contract_in_tx_with_causation<E>(txn: &DatabaseTransaction, ...) where E: EventContract`
+- `pub async fn TransactionalEventBus::publish_contract_in_tx_with_causation_and_envelope_id<E>(txn: &DatabaseTransaction, ...) -> Result<Uuid> where E: EventContract`
+- `pub async fn TransactionalEventBus::publish_contract_direct_in_tx_with_causation_and_envelope_id<E>(txn: &DatabaseTransaction, ...) -> Result<Uuid> where E: EventContract`
+- `pub async fn TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id<E>(txn: &DatabaseTransaction, ...) -> Result<Uuid, ContractEventWriteOnceError> where E: EventContract`
+- `pub async fn TransactionalEventBus::publish_contract_once_direct_in_tx_with_envelope_id_and_causation<E>(txn: &DatabaseTransaction, ...) -> Result<Uuid, ContractEventWriteOnceError> where E: EventContract`
 - `pub enum ContractEventWriteOnceError { Conflict, Unavailable }`
-- `pub struct OutboxRelay`, `pub struct RelayConfig`, `pub struct RelayMetricsSnapshot`
 - `pub struct OutboxTransport`
+- `pub async fn OutboxTransport::write_to_outbox(&DatabaseTransaction, ...)` / `write_contract_to_outbox(&DatabaseTransaction, ...)`
+- `pub struct OutboxRelay`, `pub struct RelayConfig`, `pub struct RelayMetricsSnapshot`
+- `pub struct OutboxRelayPort` and `pub async fn OutboxRelayPort::process_pending_once(...)`
 - `pub struct OutboxConsumer`
 - `OutboxConsumer::register_required_event_types(...)` / `retire_if_drained(...)`
-- `OutboxConsumer::acknowledge_contract_envelope_in_transaction(...)` and
-  `acknowledge_payload_in_transaction(...)` verify source UUID, tenant, event type,
-  and the complete canonical payload inside the owner's transaction
-- `OutboxConsumer::backfill_contract_acknowledgement(...)` and
-  `backfill_payload_acknowledgement(...)` accept an absent source only after the caller
-  proves a durable terminal owner/poison receipt; present rows still verify tenant/type
-  and, for payload backfill, the complete canonical payload
-- Live new-effect ACK requires an existing canonical source row; terminal backfill is a
-  separate, explicitly trusted path for startup sweeps and post-commit cursor retries
+- `OutboxConsumer::acknowledge_contract_envelope_in_transaction(...)` and `acknowledge_payload_in_transaction(...)` verify source UUID, tenant, event type, and the complete canonical payload inside the owner's transaction
+- `OutboxConsumer::backfill_contract_acknowledgement(...)` and `backfill_payload_acknowledgement(...)` accept an absent source only after the caller proves a durable terminal owner/poison receipt; present rows still verify tenant/type and, for payload backfill, the complete canonical payload
+- Live new-effect ACK requires an existing canonical source row; terminal backfill is a separate, explicitly trusted path for startup sweeps and post-commit cursor retries
 - `pub trait TransactionalEventWriter`
 - `pub struct SysEventsMigration`
 - `pub struct OutboxRetention`, `pub struct OutboxRetentionConfig`, `pub struct OutboxPruneReport`
 - `pub async fn OutboxRetention::prune_once(&self) -> Result<OutboxPruneReport>`
 - `pub fn OutboxRetentionConfig::validate(&self) -> Result<()>`
-- `pub const DEFAULT_OUTBOX_RETENTION_BATCH_SIZE: u64`
-- `pub async fn create_sys_events_schema(manager) -> Result<(), DbErr>` / `drop_sys_events_schema` (`migration`)
-- `pub async fn create_sys_events_claim_index(manager)` / `create_sys_events_retention_index(manager)` / `drop_sys_events_claim_index` / `drop_sys_events_retention_index` (`migration`)
-- `pub async fn create_sys_events_superseded_indexes(manager)` / `drop_sys_events_superseded_indexes` (`migration`)
-- `pub async fn add_sys_events_tenant_column(manager)` / `drop_sys_events_tenant_column` / `create_sys_events_tenant_index` / `drop_sys_events_tenant_index` / `add_sys_events_integrity_checks` / `drop_sys_events_integrity_checks` (`migration`)
-- `pub async fn idempotency::renew_lease(database, lease)` / `idempotency::prune_terminal_receipts(database, older_than, batch_size)` (`idempotency`)
+- `pub const DEFAULT_OUTBOX_RETENTION_BATCH_SIZE: u64` / `pub const MAX_OUTBOX_RETENTION_BATCH_SIZE: u64`
+- `pub async fn idempotency::complete(&DatabaseTransaction, ...)`
+- `pub async fn idempotency::fail(&DatabaseConnection, ...)` / `idempotency::release_retryable(&DatabaseConnection, ...)`
+- `pub async fn idempotency::renew_lease(database, lease)` / `idempotency::prune_terminal_receipts(database, older_than, batch_size)`
 - `pub struct replay_audit::ReplayAuditIdentity` / `ReplayAuditRecord`
 - `pub async fn replay_audit::append(transaction, identity) -> Result<ReplayAuditRecord, DbErr>` / `verify(transaction, record)` (successful operator replay in the owner transaction after the source transition and before receipt completion; no separate commit)
 - `pub use entity::{Entity as SysEvents, Model as SysEvent}`
+
+All `_in_tx` publication helpers and successful owner-receipt completion require a live `&DatabaseTransaction`. Terminal failure and retryable release happen after the owner transaction has rolled back and therefore accept `&DatabaseConnection` only.
+
+`OutboxRelayPort` is a global platform capability: it requires the `platform` tenant, a non-empty service/system actor identity, a deadline, and a per-invocation idempotency key. The key is required call metadata, not a durable same-key replay receipt; each invocation is a new poll pass.
+
+Checkpointed fanout requires an explicit canonical delivery route. The default `unclassified` route and padded/blank route identities are rejected before primary publication.
 
 ## Events
 
@@ -90,6 +91,12 @@
 - Reimplements relay leases, retry, DLQ, or retention in an owner-specific writer.
 - Prunes `pending` or `failed` rows, or prunes without a bounded batch and a configured window.
 - Duplicates the `sys_events` DDL in a platform migration instead of calling the owner schema helper.
+
+- Passes a `DatabaseConnection` to an `_in_tx` writer or `idempotency::complete`; the API requires the owner `DatabaseTransaction`.
+- Calls `idempotency::fail` or `release_retryable` before the owner transaction has rolled back.
+- Uses the default `unclassified` delivery route for checkpointed fanout.
+- Invokes global relay control from a tenant/user actor instead of the platform service/system context.
+- Assumes reusing an `OutboxRelayPort` idempotency key durably deduplicates a pass; the key is per-invocation policy metadata only.
 
 ## Minimum Contract Set
 
