@@ -362,3 +362,37 @@ fn catalog_admission_rejects_unaddressable_message_and_attribute_ids() {
         assert_eq!(report.diagnostics().len(), 1);
     }
 }
+
+#[test]
+fn rejected_identifiers_have_bounded_printable_diagnostics() {
+    use rustok_ui_i18n::validate_message_attribute;
+
+    let invalid = "field\n\u{001b}\u{202e}\0";
+    for error in [
+        validate_message_key(invalid).expect_err("invalid key"),
+        validate_message_attribute(invalid).expect_err("invalid attribute"),
+    ] {
+        let identifier = match &error {
+            I18nError::InvalidMessageKey { key, .. } => key,
+            I18nError::InvalidMessageAttribute { attribute, .. } => attribute,
+            other => panic!("unexpected error: {other:?}"),
+        };
+        assert!(identifier.starts_with("field"));
+        assert!(identifier.bytes().all(|byte| byte.is_ascii_graphic() || byte == b' '));
+        assert!(!error.to_string().contains('\n'));
+        assert!(!error.to_string().contains('\u{202e}'));
+    }
+
+    let oversized = "a".repeat(1024 * 1024);
+    assert!(matches!(
+        validate_message_attribute(&oversized),
+        Err(I18nError::InvalidMessageAttribute { attribute, .. })
+            if attribute.len() == 131 && attribute.ends_with("...")
+    ));
+    let messages = UiMessages::new("en", &[("en", "field = Field\n")]);
+    assert_eq!(messages.t(Some("en"), &oversized, "fallback"), "fallback");
+    assert_eq!(
+        messages.format_attribute(Some("en"), &oversized, &oversized, None, "fallback"),
+        "fallback"
+    );
+}

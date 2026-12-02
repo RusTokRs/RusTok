@@ -289,3 +289,35 @@ fn ftl_numeric_literals_must_preserve_their_decimal_value() {
     assert_eq!(prepared.try_format(Some("en"), "large", None).unwrap(), "9,007,199,254,740,992");
     assert_eq!(prepared.try_format(Some("en"), "ordinary", None).unwrap(), "0.1");
 }
+
+#[test]
+fn maximum_fraction_digits_clamps_inherited_scale_without_erasing_it() {
+    const SOURCE: &str = r#"
+kept = { NUMBER(1.00, maximumFractionDigits: 3) }
+clamped = { NUMBER(1.000, maximumFractionDigits: 1) }
+nested = { NUMBER(NUMBER($n, minimumFractionDigits: 2), maximumFractionDigits: 3) }
+plural = { NUMBER(1.00, maximumFractionDigits: 3) ->
+    [one] one
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("valid catalog");
+    let args = fluent_args!(n = 1);
+    for (key, expected) in [
+        ("kept", "1.00"),
+        ("clamped", "1.0"),
+        ("nested", "1.00"),
+        ("plural", "other"),
+    ] {
+        for result in [
+            eager.try_format(Some("en"), key, Some(&args)),
+            lazy.try_format(Some("en"), key, Some(&args)),
+            prepared.try_format(Some("en"), key, Some(&args)),
+        ] {
+            assert_eq!(result.expect("formatted value"), expected, "{key}");
+        }
+    }
+}

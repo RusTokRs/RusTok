@@ -51,9 +51,15 @@ function parseQuality(value: string): number | null {
 }
 
 function parseRange(raw: string): AcceptLanguagePreference | null {
+  // Reject malformed HTTP field bytes before trimming, even inside an
+  // ignored parameter. SP and HTAB are the only accepted whitespace.
+  for (let index = 0; index < raw.length; index++) {
+    const unit = raw.charCodeAt(index);
+    if (unit > 0x7e || (unit < 0x20 && unit !== 0x09)) return null;
+  }
   const segments = raw.trim().split(';');
   const range = segments[0]?.trim();
-  if (!range) return null;
+  if (!range || range.length > 64) return null;
   if (range !== '*' && !/^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$/.test(range)) {
     return null;
   }
@@ -85,7 +91,13 @@ function parseRange(raw: string): AcceptLanguagePreference | null {
 export function parseAcceptLanguage(
   header: string | null | undefined
 ): AcceptLanguagePreference[] {
-  if (!header || header.length > MAX_ACCEPT_LANGUAGE_LEN) return [];
+  // UTF-16 length is a cheap lower bound on UTF-8 bytes. Encode only after
+  // the first bound so an oversized value cannot force a large allocation.
+  if (
+    !header ||
+    header.length > MAX_ACCEPT_LANGUAGE_LEN ||
+    new TextEncoder().encode(header).byteLength > MAX_ACCEPT_LANGUAGE_LEN
+  ) return [];
 
   const rawRanges = header.split(',');
   if (rawRanges.length > MAX_ACCEPT_LANGUAGE_RANGES) return [];

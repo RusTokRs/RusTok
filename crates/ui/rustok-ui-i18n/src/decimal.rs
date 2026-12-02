@@ -235,10 +235,11 @@ fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<Flue
         // A source literal or nested NUMBER may have its own visible scale.
         // An explicit maximum may reduce that inherited scale, but never an
         // explicit, contradictory minimum in the same call.
+        let inherited_minimum = opts.minimum_fraction_digits.unwrap_or(0);
         let minimum = if named.get("minimumFractionDigits").is_some() {
-            opts.minimum_fraction_digits.unwrap_or(0)
+            inherited_minimum
         } else {
-            0
+            inherited_minimum.min(maximum)
         };
         round_half_expand(&mut decimal, -i16::try_from(maximum).ok()?);
         decimal.trim_end();

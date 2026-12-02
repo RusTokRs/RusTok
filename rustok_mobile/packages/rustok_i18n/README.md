@@ -399,3 +399,10 @@ prefix q=0/quality policy is unchanged (it is not an inferred-equivalence
 exclusion policy). Eight new core regressions cover candidate order, variants,
 conflicts, lookup/date output, exclusions/weights, lazy preparation and immutable
 candidate snapshots. Tests were not run.
+
+### HTTP field byte safety
+
+`parseAcceptLanguageStrict` skips individual ranges containing non-ASCII bytes,
+DEL or control characters other than horizontal tab before trimming or parsing
+parameters. This matches the Rust owner boundary while retaining valid ranges
+and their original ordering. Direct POSIX locale parsing remains a separate API.

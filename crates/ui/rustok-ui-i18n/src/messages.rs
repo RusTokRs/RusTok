@@ -1457,27 +1457,22 @@ fn validate_identifier(value: &str, allow_dots: bool) -> Result<(), MessageKeyEr
 }
 
 fn diagnostic_identifier(value: &str) -> String {
-    if value.is_empty() {
-        String::new()
-    } else {
-        truncate_for_diagnostic(value, 128)
+    // Inspect only a bounded prefix, including on the rejection path. Public
+    // identifiers are ASCII; never reflect control characters or Unicode bidi
+    // overrides from invalid input into Display or tracing diagnostics.
+    const MAX_DIAGNOSTIC_BYTES: usize = 128;
+    let mut diagnostic = String::with_capacity(value.len().min(MAX_DIAGNOSTIC_BYTES) + 3);
+    for byte in value.bytes().take(MAX_DIAGNOSTIC_BYTES) {
+        diagnostic.push(if byte.is_ascii_graphic() || byte == b' ' {
+            char::from(byte)
+        } else {
+            '?'
+        });
     }
-}
-
-fn truncate_for_diagnostic(s: &str, max_bytes: usize) -> String {
-    if s.len() <= max_bytes {
-        s.to_string()
-    } else {
-        let mut truncated = String::with_capacity(max_bytes + 3);
-        for c in s.chars() {
-            if truncated.len() + c.len_utf8() > max_bytes {
-                break;
-            }
-            truncated.push(c);
-        }
-        truncated.push_str("...");
-        truncated
+    if value.len() > MAX_DIAGNOSTIC_BYTES {
+        diagnostic.push_str("...");
     }
+    diagnostic
 }
 
 pub(crate) type ConcurrentFluentBundle = FluentBundle<FluentResource>;
@@ -1819,11 +1814,9 @@ pub(crate) fn resolve_candidates_with_provider<'bundle, 'args>(
         }),
         LookupResult::Missing => None,
         LookupResult::Failed(error) => {
-            tracing::warn!(
-                %error,
-                key = %truncate_for_diagnostic(&part.diagnostic_key(key), 128),
-                "Fluent message resolution failed"
-            );
+            // The typed error already includes the bounded diagnostic identity.
+            // Do not concatenate the original key/attribute on the error path.
+            tracing::warn!(%error, "Fluent message resolution failed");
             None
         }
     }

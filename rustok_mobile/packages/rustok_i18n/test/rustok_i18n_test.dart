@@ -870,6 +870,15 @@ void main() {
       expect(preferences.map((p) => p.order), [6, 7]);
     });
 
+    test('malformed field bytes do not become valid preferences', () {
+      const header =
+          'fr\r\n, de;ignored=\u0000, \u00a0es, ja;q=1\u007f, \ten;q=0.8\t, ru;q=0.7';
+      final preferences = parseAcceptLanguageStrict(header);
+      expect(preferences.map((p) => p.tag), ['en', 'ru']);
+      expect(preferences.map((p) => p.order), [4, 5]);
+      expect(preferences.map((p) => p.quality), [800, 700]);
+    });
+
     test('quality syntax retains Rust owner behavior', () {
       final preferences = parseAcceptLanguageStrict(
           'fr;q=1., de;q=0., en;Q=0.010, ru;q=NaN, pt;q=.5, '

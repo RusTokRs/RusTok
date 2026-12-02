@@ -81,7 +81,15 @@ List<AcceptLanguagePreference> parseAcceptLanguageStrict(String header) {
 
   final preferences = <AcceptLanguagePreference>[];
   for (var sourceIndex = 0; sourceIndex < rawRanges.length; sourceIndex++) {
-    final subParts = rawRanges[sourceIndex].trim().split(';');
+    final rawRange = rawRanges[sourceIndex];
+    // Match the Rust owner: only ASCII field bytes and SP/HTAB whitespace
+    // are permitted. Do not trim control or Unicode characters into a valid
+    // range, including when they occur in ignored parameters.
+    if (rawRange.codeUnits.any(
+        (unit) => unit > 0x7e || (unit < 0x20 && unit != 0x09))) {
+      continue;
+    }
+    final subParts = rawRange.trim().split(';');
     final rawTag = subParts.first.trim();
     if (rawTag.isEmpty || rawTag.contains('.') || rawTag.contains('@')) continue;
     final String tag;
