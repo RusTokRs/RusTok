@@ -843,6 +843,14 @@ pub(crate) fn extract_entry_schemas<'a, 's: 'a>(
     for entry in entries {
         match entry {
             ast::Entry::Message(message) => {
+                validate_identifier(message.id.name, false).map_err(|reason| {
+                    BundleBuildError::InvalidEntryIdentifier {
+                        locale: locale.to_string(),
+                        message: diagnostic_identifier(message.id.name),
+                        attribute: None,
+                        reason,
+                    }
+                })?;
                 let message_id = message.id.name.to_string();
                 if !seen_entries.insert(message_id.clone()) {
                     return Err(BundleBuildError::DuplicateEntry {
@@ -860,6 +868,14 @@ pub(crate) fn extract_entry_schemas<'a, 's: 'a>(
                 }
                 let mut attributes = Vec::new();
                 for attribute in &message.attributes {
+                    validate_identifier(attribute.id.name, false).map_err(|reason| {
+                        BundleBuildError::InvalidEntryIdentifier {
+                            locale: locale.to_string(),
+                            message: diagnostic_identifier(&message_id),
+                            attribute: Some(diagnostic_identifier(attribute.id.name)),
+                            reason,
+                        }
+                    })?;
                     let attribute_id = attribute.id.name.to_string();
                     insert_schema_node(
                         locale,
@@ -1218,6 +1234,14 @@ impl UiMessages {
         self.fluent_catalog_report().diagnostics()
     }
 
+    /// Iterates cached lenient construction diagnostics. The first call
+    /// initializes the eager catalog; subsequent calls reuse its report.
+    /// Cross-locale schema parity remains a separate strict validation policy.
+    /// This is the eager counterpart of [`crate::LazyUiMessages::known_diagnostics`].
+    pub fn known_diagnostics(&self) -> impl Iterator<Item = &BundleBuildError> {
+        self.initialization_diagnostics().iter()
+    }
+
     /// Prepares one effective locale for repeated lookups through the lazy catalog.
     pub fn for_locale(&self, locale: Option<&str>) -> UiLocaleTranslator<'_> {
         UiLocaleTranslator::new(self.fluent_catalog(), locale, self.default_locale)
@@ -1441,27 +1465,22 @@ fn validate_identifier(value: &str, allow_dots: bool) -> Result<(), MessageKeyEr
 }
 
 fn diagnostic_identifier(value: &str) -> String {
-    if value.is_empty() {
-        String::new()
-    } else {
-        truncate_for_diagnostic(value, 128)
+    // Inspect only a bounded prefix, including on the rejection path. Public
+    // identifiers are ASCII; never reflect control characters or Unicode bidi
+    // overrides from invalid input into Display or tracing diagnostics.
+    const MAX_DIAGNOSTIC_BYTES: usize = 128;
+    let mut diagnostic = String::with_capacity(value.len().min(MAX_DIAGNOSTIC_BYTES) + 3);
+    for byte in value.bytes().take(MAX_DIAGNOSTIC_BYTES) {
+        diagnostic.push(if byte.is_ascii_graphic() || byte == b' ' {
+            char::from(byte)
+        } else {
+            '?'
+        });
     }
-}
-
-fn truncate_for_diagnostic(s: &str, max_bytes: usize) -> String {
-    if s.len() <= max_bytes {
-        s.to_string()
-    } else {
-        let mut truncated = String::with_capacity(max_bytes + 3);
-        for c in s.chars() {
-            if truncated.len() + c.len_utf8() > max_bytes {
-                break;
-            }
-            truncated.push(c);
-        }
-        truncated.push_str("...");
-        truncated
+    if value.len() > MAX_DIAGNOSTIC_BYTES {
+        diagnostic.push_str("...");
     }
+    diagnostic
 }
 
 pub(crate) type ConcurrentFluentBundle = FluentBundle<FluentResource>;
@@ -1803,11 +1822,9 @@ pub(crate) fn resolve_candidates_with_provider<'bundle, 'args>(
         }),
         LookupResult::Missing => None,
         LookupResult::Failed(error) => {
-            tracing::warn!(
-                %error,
-                key = %truncate_for_diagnostic(&part.diagnostic_key(key), 128),
-                "Fluent message resolution failed"
-            );
+            // The typed error already includes the bounded diagnostic identity.
+            // Do not concatenate the original key/attribute on the error path.
+            tracing::warn!(%error, "Fluent message resolution failed");
             None
         }
     }

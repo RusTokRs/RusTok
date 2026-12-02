@@ -156,7 +156,17 @@ pub(crate) fn is_safe_fluent_number(number: &FluentNumber) -> bool {
     {
         return false;
     }
-    number.value.to_string().split_once('.').is_none_or(|(_, fraction)| {
+    let rendered = number.value.to_string();
+    // Above 2^53 a shortest round-trip decimal can differ from the exact
+    // integer stored in f64. Accept only values whose display and numeric
+    // selector denote that same integer. Fractional floats retain the
+    // existing shortest-decimal representation contract.
+    if number.value.abs() >= 9_007_199_254_740_992.0
+        && rendered != format!("{:.0}", number.value)
+    {
+        return false;
+    }
+    rendered.split_once('.').is_none_or(|(_, fraction)| {
         fraction.len() <= MAX_FLUENT_FRACTION_DIGITS
     })
 }
@@ -225,10 +235,11 @@ fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<Flue
         // A source literal or nested NUMBER may have its own visible scale.
         // An explicit maximum may reduce that inherited scale, but never an
         // explicit, contradictory minimum in the same call.
+        let inherited_minimum = opts.minimum_fraction_digits.unwrap_or(0);
         let minimum = if named.get("minimumFractionDigits").is_some() {
-            opts.minimum_fraction_digits.unwrap_or(0)
+            inherited_minimum
         } else {
-            0
+            inherited_minimum.min(maximum)
         };
         round_half_expand(&mut decimal, -i16::try_from(maximum).ok()?);
         decimal.trim_end();
@@ -265,8 +276,13 @@ pub(crate) fn bounded_integer(value: &FluentValue<'_>, min: usize, max: usize) -
     if !raw.is_finite() || raw.fract() != 0.0 {
         return None;
     }
-    // Parse the small integer rather than relying on saturating float casts.
-    let integer = raw.to_string().parse::<usize>().ok()?;
+    // Signed zero is numerically zero, including in authored FTL literals.
+    // Parse other integers rather than relying on saturating float casts.
+    let integer = if raw == 0.0 {
+        0
+    } else {
+        raw.to_string().parse::<usize>().ok()?
+    };
     (min..=max).contains(&integer).then_some(integer)
 }
 

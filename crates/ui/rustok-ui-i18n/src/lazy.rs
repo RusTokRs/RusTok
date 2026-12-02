@@ -29,6 +29,8 @@ struct LazyBundle {
     source: &'static str,
     bundle: OnceLock<Result<ConcurrentFluentBundle, BundleBuildError>>,
     diagnostic_logged: Once,
+    // Report a default configuration failure only if this resource is unusable.
+    missing_default: Option<BundleBuildError>,
 }
 
 impl LazyBundle {
@@ -38,6 +40,7 @@ impl LazyBundle {
             source,
             bundle: OnceLock::new(),
             diagnostic_logged: Once::new(),
+            missing_default: None,
         }
     }
 
@@ -51,6 +54,9 @@ impl LazyBundle {
         if let Err(error) = result {
             self.diagnostic_logged.call_once(|| {
                 tracing::error!(%error, locale, "Skipping invalid lazily loaded Fluent bundle");
+                if let Some(error) = &self.missing_default {
+                    tracing::error!(%error, default_locale = locale, "Configured Fluent default locale is absent from the usable catalog");
+                }
             });
         }
 
@@ -59,6 +65,15 @@ impl LazyBundle {
 
     fn loaded_error(&self) -> Option<&BundleBuildError> {
         self.bundle.get().and_then(|result| result.as_ref().err())
+    }
+
+    fn known_errors(&self) -> [Option<&BundleBuildError>; 2] {
+        // Observe the result once per entry: concurrent loading cannot expose
+        // the missing-default error without its cause.
+        match self.loaded_error() {
+            Some(error) => [Some(error), self.missing_default.as_ref()],
+            None => [None, None],
+        }
     }
 
     fn is_loaded(&self) -> bool {
@@ -96,10 +111,16 @@ impl LazyCatalogIndex {
         }
 
         match normalize_default_locale(default_locale) {
-            Ok(normalized) if !entries.contains_key(&normalized) => {
-                diagnostics.push(BundleBuildError::MissingDefaultLocale { locale: normalized });
+            Ok(normalized) => {
+                let missing = BundleBuildError::MissingDefaultLocale {
+                    locale: normalized.clone(),
+                };
+                if let Some(entry) = entries.get_mut(&normalized) {
+                    entry.missing_default = Some(missing);
+                } else {
+                    diagnostics.push(missing);
+                }
             }
-            Ok(_) => {}
             Err(error) => diagnostics.push(error),
         }
 
@@ -238,19 +259,40 @@ impl LazyUiMessages {
 
     /// Returns declaration diagnostics discovered during lazy catalog initialization.
     ///
-    /// This compatibility-shaped accessor does not include malformed FTL resources
-    /// that have not been requested. See [`Self::loaded_bundle_diagnostics`] for
-    /// attempted locale loads and [`Self::validate`] for a complete fail-closed check.
+    /// This compatibility-shaped accessor is declaration-only, even after a
+    /// locale has failed to load. See [`Self::known_diagnostics`] for all observed
+    /// failures and [`Self::validate`] for a complete fail-closed check.
     pub fn initialization_diagnostics(&self) -> &[BundleBuildError] {
         self.declaration_diagnostics()
     }
 
-    /// Iterates errors from locale bundles whose lazy initialization was attempted.
+    /// Iterates resource errors from attempted loads in canonical locale order.
+    /// Does not include declaration or default-configuration errors; use
+    /// [`Self::known_diagnostics`] for those.
     pub fn loaded_bundle_diagnostics(&self) -> impl Iterator<Item = &BundleBuildError> {
         self.index()
             .entries
             .values()
             .filter_map(LazyBundle::loaded_error)
+    }
+
+    /// Iterates declaration and observed resource/configuration diagnostics
+    /// without loading additional resources.
+    ///
+    /// Declaration errors come first in input order, then observed resource
+    /// errors in canonical locale order. A failed declared default also yields
+    /// `MissingDefaultLocale` immediately after its resource error. An unattempted
+    /// default is not presumed missing. Concurrent loads may become visible
+    /// during iteration; this is not an atomic catalog snapshot.
+    /// Cross-locale schema parity and unattempted loads require [`Self::validate`].
+    pub fn known_diagnostics(&self) -> impl Iterator<Item = &BundleBuildError> {
+        let index = self.index();
+        index.diagnostics.iter().chain(
+            index
+                .entries
+                .values()
+                .flat_map(|entry| entry.known_errors().into_iter().flatten()),
+        )
     }
 
     /// Precomputes one locale fallback chain while retaining per-locale lazy loading.

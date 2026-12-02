@@ -9,6 +9,7 @@
  */
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 
 use fluent_syntax::ast;
 
@@ -91,11 +92,29 @@ pub(crate) fn validate_pattern_formatting(
                     return Err(error(FormattingFailure::Number));
                 }
                 pending.push(Pending::Inline(selector));
+                let mut identifiers = BTreeSet::new();
+                let mut numbers = BTreeSet::new();
                 for variant in variants {
-                    if let ast::VariantKey::NumberLiteral { value } = &variant.key
-                        && !valid_number_literal(value)
-                    {
-                        return Err(error(FormattingFailure::Number));
+                    let unique = match &variant.key {
+                        ast::VariantKey::Identifier { name } => identifiers.insert(*name),
+                        ast::VariantKey::NumberLiteral { value } => {
+                            if !valid_number_literal(value) {
+                                return Err(error(FormattingFailure::Number));
+                            }
+                            let number = value
+                                .parse::<f64>()
+                                .map_err(|_| error(FormattingFailure::Number))?;
+                            // Exact variants match numeric value, not authored scale.
+                            // IEEE equality also treats signed zero as equal.
+                            let bits = if number == 0.0 { 0 } else { number.to_bits() };
+                            numbers.insert(bits)
+                        }
+                    };
+                    if !unique {
+                        return Err(BundleBuildError::DuplicateVariantKey {
+                            locale: locale.to_string(),
+                            message: message.to_string(),
+                        });
                     }
                     pending.push(Pending::Pattern(&variant.value));
                 }

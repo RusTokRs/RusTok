@@ -167,3 +167,8 @@ hints, not backend receipts or multi-tab locks; reset never deletes a Cart or ca
 The source-only regression command is `npm run test:storefront-buyer` (not run by the agent).
 Shared Input/NativeSelect/Label live in `packages/rustok-ui-controls`, with no host aliases or
 Pricing/auth/domain policy. See the Product/Cart plans for the unexecuted release gates.
+
+Explicit host locale matching delegates to the pinned next-fluent Unicode
+locale utility after raw and canonical length checks. Invalid tags do not
+become supported locales by chopping their first subtag. Storefront middleware
+negotiation remains owned by the pinned next-fluent package.

@@ -311,3 +311,88 @@ Future test work:
 6. Keep request-controlled parsing/diagnostics bounded before allocation/logging where the API owns that input boundary.
 7. Make performance changes from benchmark evidence rather than replacing simple structures speculatively.
 8. Treat public enum/type changes as semver work even while the crate remains pre-1.0.
+
+### Checked macro cutover
+
+The infallible-shape `fluent_args!` and the argument-bearing `t!`/`module_t!`
+forms now share `try_fluent_args!` admission. The first invalid value aborts
+construction; a rejected set has no usable partial arguments and retains no
+original numeric payload. High-level strict resolution keeps the existing
+numeric/non-numeric error categories; lenient resolution retains its literal
+fallback. Direct upstream `FluentArgs` and preconverted values remain outside
+original-integer precision guarantees. Regression sources are authored, not run.
+
+### Numeric selector dependency correction
+
+The release-pinned Fluent 0.16.0 source used by the workspace corrects
+exact numeric variant matching to compare values only. Retained source and
+licenses are in `crates/utils/fluent-bundle-vendored`; the workspace lockfile
+selects that package. Regression cases cover fraction scale, grouping, padding,
+ordinal mode, nested rounding, signed zero and preservation of source order
+and plural-category behavior. Runtime verification remains open. This correction can
+be retired when the upstream compatible release passes the same tests.
+
+### Select variant identity validation
+
+Resource admission and standalone schema extraction reject repeated identifier
+keys and numerically equivalent keys within a select expression (including
+signed zero). The diagnostic is `BundleBuildError::DuplicateVariantKey`.
+Distinct exact numeric and category keys retain Fluent source-order semantics.
+Regression sources cover strict and lenient builders, attributes, and independent
+select expressions. Runtime verification and cross-adapter parity remain open.
+
+### Missing term interpolation diagnostics
+
+The workspace-patched Fluent resolver now records a missing-variable error for
+term-local interpolation, including interpolation through a message reference
+or in the selected branch. Optional term selectors keep the default variant
+behavior, and external arguments cannot fill term parameters. Strict lookup
+returns the existing formatting error; lenient lookup uses its literal fallback.
+Regression sources exercise raw Fluent and eager, lazy, prepared and locale-bound
+facades, attributes, and optional selectors. Runtime and Next adapter parity
+verification remain open.
+
+### Fraction precision boundary consistency
+
+Percent NUMBER now preserves the scaled exact or numeric ratio's visible
+fractional scale up to maximumFractionDigits, while retaining half-expand
+rounding and minimumFractionDigits as a padding floor. This also preserves
+inherited literal/nested NUMBER scale. The shared integral option parser
+accepts signed zero wherever zero is within the option's allowed bounds,
+without weakening positive precision or negative-value checks. Regression
+sources cover eager, lazy and prepared catalogs, rounding carry, zero,
+negative amounts, exact strings, literals and nested numeric calls.
+Runtime verification and cross-adapter parity remain open.
+
+### Shared locale syntax and variant uniqueness
+
+Request and extension-free declaration canonicalization now share the ICU path.
+Repeated base variant subtags are rejected before parser deduplication, including
+case and underscore aliases; malformed declarations cannot shadow valid catalog
+identities or become usable defaults. Extension payload subtags are not subject to
+base-variant uniqueness. Existing length bounds, extension-free declarations and
+full request projection remain intact. Regression sources cover eager/lazy
+catalog admission, strict preparation, schema extraction, fallback chains and
+Accept-Language projections. Runtime verification remains open.
+
+### Accept-Language parameter syntax and preferred-locale path
+
+Malformed parameter names no longer silently promote a range to implicit q=1.
+Unknown valid HTTP-token names remain ignored, preserving the tolerance contract.
+The preferred-locale helpers share the whole-header bounds and select the first
+highest-quality projected locale in a single pass without sorting or deduplicating
+all preferences. Rust, Next admin and mobile Dart parser regressions cover the
+same malformed-name and unknown-parameter cases. Runtime verification remains open.
+
+### Observed lazy catalog diagnostics
+
+The shared known_diagnostics accessor on eager/lazy facades and the module
+macro exposes cached lenient failures. Lazy diagnostics combine declarations
+with observed resource failures in canonical locale order and report
+MissingDefaultLocale after a declared default fails to load. The original
+initialization_diagnostics slice remains declaration-only in lazy mode and
+loaded_bundle_diagnostics remains resource-only. Unattempted locales are not
+loaded or presumed missing, and a concurrent iterator is not an atomic snapshot.
+Regression sources cover alias collisions, failure caching, valid/missing/failed
+defaults and macro access. Strict full validation remains separate.
+Runtime verification remains open.

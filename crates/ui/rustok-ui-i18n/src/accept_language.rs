@@ -84,12 +84,31 @@ impl AcceptLanguagePreference {
 /// ignored so one bad client preference cannot discard later valid preferences.
 /// Wildcards and `q=0` exclusions are retained in the typed result. Complete
 /// Unicode locale identity, including extensions, is canonicalized and preserved.
+/// Unknown parameter names are ignored only when they are nonempty HTTP tokens;
+/// malformed names, missing q-values and duplicate q parameters reject the range.
 ///
 /// The function parses only the field value; query/cookie/header precedence,
 /// tenant allowlists, and effective-locale fallback remain host/runtime policy.
 pub fn try_parse_accept_language(
     header: &str,
 ) -> Result<Vec<AcceptLanguagePreference>, AcceptLanguageError> {
+    check_header_bounds(header)?;
+
+    let mut preferences = header
+        .split(',')
+        .enumerate()
+        .filter_map(|(source_index, range)| parse_preference(range, source_index))
+        .collect::<Vec<_>>();
+    preferences.sort_by(|left, right| {
+        right
+            .quality_thousandths
+            .cmp(&left.quality_thousandths)
+            .then_with(|| left.source_index.cmp(&right.source_index))
+    });
+    Ok(preferences)
+}
+
+fn check_header_bounds(header: &str) -> Result<(), AcceptLanguageError> {
     if header.len() > MAX_ACCEPT_LANGUAGE_LEN {
         return Err(AcceptLanguageError::HeaderTooLong {
             length: header.len(),
@@ -104,19 +123,7 @@ pub fn try_parse_accept_language(
             max_count: MAX_ACCEPT_LANGUAGE_RANGES,
         });
     }
-
-    let mut preferences = header
-        .split(',')
-        .enumerate()
-        .filter_map(|(source_index, range)| parse_preference(range, source_index))
-        .collect::<Vec<_>>();
-    preferences.sort_by(|left, right| {
-        right
-            .quality_thousandths
-            .cmp(&left.quality_thousandths)
-            .then_with(|| left.source_index.cmp(&right.source_index))
-    });
-    Ok(preferences)
+    Ok(())
 }
 
 /// Lenient bounded parser for request paths that use absence/default on failure.
@@ -145,12 +152,39 @@ pub fn accept_language_catalog_locales(header: &str) -> Vec<String> {
 
 /// Returns the highest-quality complete Unicode locale from an optional field value.
 pub fn preferred_locale_from_accept_language(header: Option<&str>) -> Option<String> {
-    header.and_then(|header| accept_language_locales(header).into_iter().next())
+    preferred_locale(header?, |locale| Some(locale.to_string()))
 }
 
 /// Returns the highest-quality extension-free catalog locale from an optional field value.
 pub fn preferred_catalog_locale_from_accept_language(header: Option<&str>) -> Option<String> {
-    header.and_then(|header| accept_language_catalog_locales(header).into_iter().next())
+    preferred_locale(header?, normalize_locale_tag)
+}
+
+// Select one locale without allocating and sorting the entire preference list.
+fn preferred_locale(
+    header: &str,
+    mut project: impl FnMut(&str) -> Option<String>,
+) -> Option<String> {
+    check_header_bounds(header).ok()?;
+    let mut best_quality = 0;
+    let mut best = None;
+    for (source_index, range) in header.split(',').enumerate() {
+        let Some(preference) = parse_preference(range, source_index) else {
+            continue;
+        };
+        if preference.quality_thousandths <= best_quality {
+            continue;
+        }
+        let Some(locale) = preference.locale().and_then(&mut project) else {
+            continue;
+        };
+        best_quality = preference.quality_thousandths;
+        best = Some(locale);
+        if best_quality == 1_000 {
+            break;
+        }
+    }
+    best
 }
 
 fn collect_locales(header: &str, mut project: impl FnMut(&str) -> Option<String>) -> Vec<String> {
@@ -173,6 +207,14 @@ fn collect_locales(header: &str, mut project: impl FnMut(&str) -> Option<String>
 }
 
 fn parse_preference(range: &str, source_index: usize) -> Option<AcceptLanguagePreference> {
+    // HTTP field values use ASCII language ranges and SP/HTAB whitespace.
+    // Do not normalize CR/LF, other control bytes or Unicode whitespace into
+    // otherwise valid preferences (including inside ignored parameters).
+    if !range.is_ascii()
+        || range.bytes().any(|byte| byte.is_ascii_control() && byte != b'\t')
+    {
+        return None;
+    }
     let mut segments = range.trim().split(';');
     let raw_range = segments.next()?.trim();
     if raw_range.is_empty() {
@@ -189,20 +231,22 @@ fn parse_preference(range: &str, source_index: usize) -> Option<AcceptLanguagePr
 
     for parameter in segments {
         let parameter = parameter.trim();
-        let Some((name, value)) = parameter.split_once('=') else {
-            if parameter.eq_ignore_ascii_case("q") {
-                return None;
-            }
-            continue;
+        let (name, value) = match parameter.split_once('=') {
+            Some((name, value)) => (name.trim(), Some(value.trim())),
+            None => (parameter, None),
         };
-        if !name.trim().eq_ignore_ascii_case("q") {
+        // Ignore valid unknown names, not malformed names that could hide q.
+        if !is_parameter_name(name) {
+            return None;
+        }
+        if !name.eq_ignore_ascii_case("q") {
             continue;
         }
         if quality_seen {
             return None;
         }
         quality_seen = true;
-        quality_thousandths = parse_quality(value.trim())?;
+        quality_thousandths = parse_quality(value?)?;
     }
 
     Some(AcceptLanguagePreference {
@@ -210,6 +254,13 @@ fn parse_preference(range: &str, source_index: usize) -> Option<AcceptLanguagePr
         quality_thousandths,
         source_index,
     })
+}
+
+fn is_parameter_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
+        })
 }
 
 fn parse_quality(value: &str) -> Option<u16> {
@@ -302,6 +353,52 @@ mod tests {
             preferred_catalog_locale_from_accept_language(header),
             Some("de-DE".to_string())
         );
+    }
+
+    #[test]
+    fn malformed_field_bytes_do_not_become_valid_preferences() {
+        assert_eq!(
+            accept_language_locales("fr\r\n, de;ignored=\0, \u{a0}es, ja;q=1\x7f, \ten;q=0.8\t, ru;q=0.7"),
+            vec!["en", "ru"]
+        );
+    }
+
+    #[test]
+    fn malformed_parameter_names_cannot_gain_implicit_maximum_quality() {
+        let header = "de;q 0, fr;q:0, es;q 0=1, it;=0, ja;, nl;Q, pt;q=0;q=1, ru;extra=value;q=0.7, en;flag;Q = 0.8";
+        assert_eq!(accept_language_locales(header), vec!["en", "ru"]);
+        assert_eq!(accept_language_catalog_locales(header), vec!["en", "ru"]);
+        assert_eq!(
+            preferred_locale_from_accept_language(Some(header)).as_deref(),
+            Some("en"),
+        );
+    }
+
+    #[test]
+    fn preferred_single_pass_matches_ordered_projections() {
+        let oversized = "a".repeat(MAX_ACCEPT_LANGUAGE_LEN + 1);
+        let too_many = std::iter::repeat_n("en", MAX_ACCEPT_LANGUAGE_RANGES + 1)
+            .collect::<Vec<_>>().join(",");
+        for header in [
+            "", "*, fr;q=0, de;q=0.5, en;q=0.5",
+            "iw;q=0.3, he;q=0.9, HE;q=0.5",
+            "de-DE-u-nu-latn;q=0.9, en;q=0.5",
+            "fr;q 0, en;q=0.1, ru;q=1",
+            "en;q=0, *;q=1", "en, fr", oversized.as_str(), too_many.as_str(),
+        ] {
+            assert_eq!(
+                preferred_locale_from_accept_language(Some(header)),
+                accept_language_locales(header).into_iter().next(),
+                "{header}",
+            );
+            assert_eq!(
+                preferred_catalog_locale_from_accept_language(Some(header)),
+                accept_language_catalog_locales(header).into_iter().next(),
+                "{header}",
+            );
+        }
+        assert_eq!(preferred_locale_from_accept_language(None), None);
+        assert_eq!(preferred_catalog_locale_from_accept_language(None), None);
     }
 
     #[test]

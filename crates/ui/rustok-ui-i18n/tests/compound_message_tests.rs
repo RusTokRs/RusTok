@@ -114,12 +114,12 @@ fn entry_schema_keeps_value_and_attribute_contracts_separate() {
 fn strict_schema_resolves_transitive_message_and_term_variables() {
     const DEFAULT: &str = r#"
 -brand = { $brand }
-base = Hello, { $name } from { -brand }
+base = Hello, { $name } from { -brand(brand: "RusTok") }
 welcome = { base }
 "#;
     const INVALID: &str = r#"
 -brand = { $brand }
-base = Привет, { $user } от { -brand }
+base = Привет, { $user } от { -brand(brand: "RusTok") }
 welcome = { base }
 "#;
 
@@ -478,4 +478,77 @@ fn runtime_admission_retains_full_parser_comment_diagnostics() {
     const GOOD: &str = "### Resource\n\n## Group\n\n# Message\nvalue = Value\n";
     let messages = UiMessages::new("en", &[("en", GOOD)]);
     assert_eq!(messages.prepare().unwrap().t(Some("en"), "value", "fallback"), "Value");
+}
+
+#[test]
+fn missing_term_interpolation_is_a_formatting_error_not_successful_placeholder() {
+    use rustok_ui_i18n::{LazyUiMessages, build_fluent_bundle};
+
+    const SOURCE: &str = r#"
+-name = { $name }
+-choice = { $kind ->
+    [named] Hello, { $name }
+   *[other] Default
+}
+bridge = { -name }
+missing = { bridge }
+selected = { -choice(kind: "named") }
+optional = { -choice }
+provided = { -choice(kind: "named", name: "Ada") }
+field = Label
+    .label = { -name }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("valid term references");
+    // An external argument must not satisfy the missing local parameter.
+    let external = fluent_args!(name = "External", kind = "named");
+    for key in ["missing", "selected"] {
+        for result in [
+            eager.try_format(Some("en"), key, Some(&external)),
+            lazy.try_format(Some("en"), key, Some(&external)),
+            prepared.try_format(Some("en"), key, Some(&external)),
+            eager.for_locale(Some("en")).try_format(key, Some(&external)),
+            lazy.for_locale(Some("en")).try_format(key, Some(&external)),
+            prepared.for_locale(Some("en")).try_format(key, Some(&external)),
+        ] {
+            assert!(matches!(
+                result,
+                Err(I18nError::FormattingFailed { errors, .. }) if !errors.is_empty()
+            ), "{key}");
+        }
+        assert_eq!(eager.format(Some("en"), key, Some(&external), "fallback"), "fallback");
+        assert_eq!(lazy.format(Some("en"), key, Some(&external), "fallback"), "fallback");
+        assert_eq!(prepared.format(Some("en"), key, Some(&external), "fallback"), "fallback");
+    }
+
+    for result in [
+        eager.try_format_attribute(Some("en"), "field", "label", None),
+        lazy.try_format_attribute(Some("en"), "field", "label", None),
+        prepared.try_format_attribute(Some("en"), "field", "label", None),
+    ] {
+        assert!(matches!(
+            result,
+            Err(I18nError::FormattingFailed { errors, .. }) if !errors.is_empty()
+        ));
+    }
+    assert_eq!(eager.format_attribute(Some("en"), "field", "label", None, "fallback"), "fallback");
+
+    for (key, expected) in [("optional", "Default"), ("provided", "Hello, Ada")] {
+        for result in [
+            eager.try_format(Some("en"), key, Some(&external)),
+            lazy.try_format(Some("en"), key, Some(&external)),
+            prepared.try_format(Some("en"), key, Some(&external)),
+        ] {
+            assert_eq!(strip_bidi_isolates(&result.unwrap()), expected);
+        }
+    }
+
+    // Low-level callers also receive a resolver diagnostic, not just the UI facade.
+    let bundle = build_fluent_bundle("en", SOURCE).unwrap();
+    let message = bundle.get_message("missing").unwrap();
+    let mut errors = Vec::new();
+    let _ = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
+    assert!(!errors.is_empty());
 }

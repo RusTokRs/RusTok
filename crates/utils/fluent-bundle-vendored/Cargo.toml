@@ -1,0 +1,24 @@
+[package]
+name = "fluent-bundle"
+version = "0.16.0"
+edition = "2021"
+rust-version = "1.67.0"
+description = "A low-level implementation of a collection of localization messages for a single locale for Project Fluent"
+homepage = "https://www.projectfluent.org"
+repository = "https://github.com/projectfluent/fluent-rs"
+license = "Apache-2.0 OR MIT"
+readme = "README.md"
+
+[dependencies]
+fluent-langneg = "0.13"
+fluent-syntax = "0.12.0"
+intl_pluralrules = "7.0"
+rustc-hash = "2.1"
+unic-langid = "0.9"
+intl-memoizer = "0.5.3"
+self_cell = "1.2"
+smallvec = "1.13"
+
+[features]
+default = []
+all-benchmarks = []

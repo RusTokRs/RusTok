@@ -31,7 +31,9 @@ policy, and final effective-locale selection.
 `UiMessages` retains the compatibility behavior of constructing one complete catalog on first access.
 For large embedded language sets, `LazyUiMessages` indexes canonical declarations once and parses only
 locale bundles reached by actual fallback chains. Complete `validate()`/`prepare()` calls remain eager
-and fail closed for CI/startup assurance. Lazy parsing saves startup work and resident bundle state, not
+and fail closed for CI/startup assurance. `known_diagnostics()` exposes declaration errors and
+observed resource/default failures without parsing additional lazy resources; the module
+macro exposes the same accessor. Lazy parsing saves startup work and resident bundle state, not
 embedded binary bytes; external/downloadable resources remain an adapter concern.
 
 ## Integration
@@ -80,5 +82,8 @@ never send monetary values through Fluent's f64 numeric argument path.
 
 Fluent NUMBER currency and percent styles use the same exact display adapters with a finite
 per-catalog cache. Currency accepts strings only, while percent accepts strings or bounded
-numeric ratios and optional fractional rounding after scaling. They produce display text;
+numeric ratios and optional fractional rounding after scaling. The percent maximum
+preserves the input's scaled fractional zeroes up to that maximum, and the minimum
+sets a padding floor. Signed zero is valid where zero precision is allowed.
+They produce display text;
 use a separate numeric selector. Direct dimension-style selectors fail catalog validation.

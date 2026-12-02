@@ -173,10 +173,84 @@ fn module_macro_supports_explicit_lazy_catalogs() {
     assert_eq!(lazy_macro_consumer::loaded_count(), 1);
     lazy_macro_consumer::validate().expect("the complete lazy macro catalog must validate");
     assert!(lazy_macro_consumer::initialization_diagnostics().is_empty());
+    assert_eq!(lazy_macro_consumer::known_diagnostics().count(), 0);
+    assert_eq!(lazy_macro_consumer::loaded_count(), 1);
 }
 
 #[test]
 fn lazy_runtime_remains_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<LazyUiMessages>();
+}
+
+#[test]
+fn known_diagnostics_reports_failed_default_without_loading_other_locales() {
+    use rustok_ui_i18n::UiMessages;
+
+    const BUNDLES: &[(&str, &str)] = &[
+        ("fr_CA", "this is not valid fluent"),
+        ("fr-CA", "hello = Shadowed\n"),
+        ("en", EN),
+        ("de", "also not valid fluent"),
+        ("ar", AR),
+    ];
+    let lazy = LazyUiMessages::new("fr-CA", BUNDLES);
+    let eager = UiMessages::new("fr-CA", BUNDLES);
+
+    // Diagnostics must neither parse resources nor presume an unattempted
+    // declared default is missing.
+    assert!(matches!(
+        lazy.known_diagnostics().collect::<Vec<_>>().as_slice(),
+        [BundleBuildError::DuplicateLocale { locale }] if locale == "fr-CA"
+    ));
+    assert_eq!(lazy.loaded_locales().count(), 0);
+    assert_eq!(lazy.loaded_bundle_diagnostics().count(), 0);
+
+    assert_eq!(lazy.t(Some("ar"), "hello", "fallback"), "مرحبًا");
+    assert_eq!(lazy.known_diagnostics().count(), 1);
+    assert_eq!(lazy.loaded_locales().collect::<Vec<_>>(), vec!["ar"]);
+
+    assert_eq!(lazy.t(None, "hello", "fallback"), "Hello");
+    let observed = lazy.known_diagnostics().collect::<Vec<_>>();
+    assert!(matches!(
+        observed.as_slice(),
+        [
+            BundleBuildError::DuplicateLocale { locale: duplicate },
+            BundleBuildError::FluentParse { locale: broken, .. },
+            BundleBuildError::MissingDefaultLocale { locale: missing },
+        ] if duplicate == "fr-CA" && broken == "fr-CA" && missing == "fr-CA"
+    ));
+    assert_eq!(lazy.initialization_diagnostics().len(), 1);
+    assert_eq!(lazy.loaded_bundle_diagnostics().count(), 1);
+    assert_eq!(lazy.loaded_locales().collect::<Vec<_>>(), vec!["ar", "en"]);
+    assert!(eager.known_diagnostics().any(|error| matches!(
+        error, BundleBuildError::MissingDefaultLocale { locale } if locale == "fr-CA"
+    )));
+
+    // Diagnostic references are cached, not regenerated per lookup.
+    assert_eq!(lazy.t(Some("fr_CA"), "hello", "fallback"), "Hello");
+    let again = lazy.known_diagnostics().collect::<Vec<_>>();
+    assert!(observed.iter().zip(&again).all(|(a, b)| std::ptr::eq(*a, *b)));
+    assert_eq!(again.len(), observed.len());
+
+    assert_eq!(lazy.t(Some("de"), "hello", "fallback"), "Hello");
+    assert_eq!(lazy.loaded_bundle_diagnostics().count(), 2);
+    assert_eq!(lazy.known_diagnostics().count(), 4);
+    assert!(matches!(lazy.prepare(), Err(BundleBuildError::FluentParse { .. })));
+}
+
+#[test]
+fn known_diagnostics_does_not_duplicate_missing_default_or_report_valid_default() {
+    const BUNDLES: &[(&str, &str)] = &[("en", EN), ("fr", FR)];
+    let missing = LazyUiMessages::new("de", BUNDLES);
+    assert_eq!(missing.t(None, "hello", "fallback"), "Hello");
+    assert!(matches!(
+        missing.known_diagnostics().collect::<Vec<_>>().as_slice(),
+        [BundleBuildError::MissingDefaultLocale { locale }] if locale == "de"
+    ));
+    let valid = LazyUiMessages::new("fr", BUNDLES);
+    assert_eq!(valid.known_diagnostics().count(), 0);
+    assert_eq!(valid.t(None, "hello", "fallback"), "Bonjour");
+    assert_eq!(valid.known_diagnostics().count(), 0);
+    assert_eq!(valid.loaded_locales().collect::<Vec<_>>(), vec!["fr"]);
 }

@@ -316,3 +316,20 @@ This does not make cookie delivery transactional. Cleanup errors after
 revocation, expired Auth.js identity with a remaining Rustok cookie,
 concurrent login/logout and stale domain intent remain recovery gates.
 Mounted verification with the locked Auth.js dependency is pending.
+
+### Accept-Language field bounds
+
+The Next admin host parser applies the Rust owner's 4096-byte UTF-8 field
+bound, 64 raw-range bound and 64-byte individual locale bound. Individual
+ranges containing non-ASCII or forbidden control bytes are ignored before
+trimming, including malformed ignored parameters. This does not change host
+precedence or the supported-locale allowlist. Run `npm run test:i18n` in this
+application to exercise the focused parser regression.
+
+The proxy and request configuration now share `resolveEffectiveLocale` from
+`src/i18n/config.ts`. Invalid or unsupported query/cookie/header values cannot
+mask a valid lower-priority preference. HTTP ranges are canonicalized by the
+pinned next-fluent Unicode locale utility and ranked by exact quality before
+matching the host allowlist. Wildcards and q=0 ranges are not positive candidates;
+the configured default still applies when no positive supported preference
+matches. This is not a full RFC exclusion-based negotiation engine.

@@ -135,3 +135,102 @@ fn raw_error_sentinel_cannot_silently_choose_a_default_variant() {
     }
     assert_eq!(eager.format(Some("en"), "value", Some(&args), "fallback"), "fallback");
 }
+
+#[test]
+fn checked_integers_reject_shortest_roundtrip_that_hides_binary_rounding() {
+    assert!(matches!(
+        try_fluent_args!(count = 1_000_000_000_000_000_100_u64),
+        Err(FluentArgumentError::InvalidNumber)
+    ));
+    assert!(matches!(
+        try_fluent_args!(count = -1_000_000_000_000_000_100_i64),
+        Err(FluentArgumentError::InvalidNumber)
+    ));
+    assert!(try_fluent_args!(count = 1_000_000_000_000_000_000_u64).is_ok());
+}
+
+#[test]
+fn infallible_argument_macro_rejects_lossy_integers_without_partial_args() {
+    const SOURCE: &str = "value = { $count ->\n    [9007199254740992] rounded\n   *[other] other\n}\n";
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+
+    let mut calls = 0;
+    let args = fluent_args!(
+        name = { calls += 1; "Ada" },
+        count = { calls += 1; 9_007_199_254_740_993_u64 },
+        count = { calls += 1; 1_u64 },
+    );
+    assert_eq!(calls, 2);
+    assert!(args.get("name").is_none());
+    assert!(args.get("count").is_none());
+    assert_eq!(args.iter().count(), 1);
+    for result in [
+        eager.try_format(Some("en"), "value", Some(&args)),
+        lazy.try_format(Some("en"), "value", Some(&args)),
+        prepared.try_format(Some("en"), "value", Some(&args)),
+    ] {
+        assert!(matches!(result, Err(I18nError::InvalidNumericArgument { .. })));
+    }
+
+    let explicit = fluent_args!("count" => FluentValue::Error);
+    assert!(matches!(
+        eager.try_format(Some("en"), "value", Some(&explicit)),
+        Err(I18nError::InvalidArgument { .. })
+    ));
+    assert!(fluent_args!().iter().next().is_none());
+
+    let checked = fluent_args!(count = 9_007_199_254_740_992_u64);
+    assert_eq!(eager.try_format(Some("en"), "value", Some(&checked)).unwrap(), "rounded");
+}
+
+#[test]
+fn translation_macros_share_checked_conversion_for_every_facade() {
+    const SOURCE: &str = "value = { $count }\n";
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let translator = prepared.translator();
+    let bound = translator.for_locale(Some("en"));
+    let lazy_bound = lazy.for_locale(Some("en"));
+    let invalid = 9_007_199_254_740_993_u64;
+
+    for value in [
+        t!(eager, Some("en"), "value", "fallback", count = invalid),
+        t!(lazy, Some("en"), "value", "fallback", "count" => invalid),
+        t!(prepared, Some("en"), "value", "fallback", count = invalid),
+        t!(translator, Some("en"), "value", "fallback", count = invalid),
+        t!(bound, "value", "fallback", count = invalid),
+        t!(lazy_bound, "value", "fallback", "count" => invalid),
+    ] {
+        assert_eq!(value, "fallback");
+    }
+
+    mod module {
+        use rustok_ui_i18n::{declare_module_i18n, module_t};
+
+        declare_module_i18n!("en", &[("en", "value = { $count }\n")]);
+
+        pub fn render(count: u64) -> String {
+            module_t!(Some("en"), "value", "fallback", count = count)
+        }
+    }
+
+    assert_eq!(module::render(invalid), "fallback");
+    assert_eq!(module::render(42), "42");
+    assert_eq!(t!(bound, "value", "fallback", count = 42), "42");
+}
+
+#[test]
+fn borrowed_fluent_values_use_the_same_admission_checks() {
+    let good = FluentValue::from(42_u64);
+    let invalid = FluentValue::from(f64::INFINITY);
+    assert_eq!(try_fluent_args!(count = &good).unwrap().get("count"), Some(&good));
+    assert!(matches!(
+        try_fluent_args!(count = &invalid),
+        Err(FluentArgumentError::InvalidNumber)
+    ));
+}

@@ -105,3 +105,24 @@ fn strict_default_locale_validation_is_bounded_before_normalization_allocates() 
     ));
     assert!(!prepare_error.to_string().contains(OVERSIZED_LOCALE));
 }
+
+#[test]
+fn canonical_alias_expansion_cannot_create_an_unreachable_locale() {
+    use rustok_ui_i18n::{locale_candidates, normalize_unicode_locale};
+
+    // CLDR maps sh to sr-Latn, adding five bytes to the identity.
+    assert_eq!(normalize_locale_tag("sh").as_deref(), Some("sr-Latn"));
+    let raw = "sh-abcde-fghij-klmno-pqrst-uvwxy-zabcd-efghi-jklmn-opqrs-tuvwx";
+    assert!(raw.len() <= 64 && raw.len() + 5 > 64);
+    assert_eq!(normalize_unicode_locale(raw), None);
+    assert_eq!(normalize_locale_tag(raw), None);
+    assert_eq!(locale_candidates(Some(raw), "en"), vec!["en"]);
+    assert!(matches!(
+        build_fluent_bundle(raw, FTL),
+        Err(BundleBuildError::LocaleTooLong { max_len: 64, .. })
+    ));
+    assert!(matches!(
+        try_build_fluent_catalog(&[(raw, FTL)]),
+        Err(BundleBuildError::LocaleTooLong { max_len: 64, .. })
+    ));
+}

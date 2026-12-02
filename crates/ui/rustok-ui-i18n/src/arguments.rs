@@ -115,6 +115,18 @@ impl<'a> TryFluentValue<'a> for FluentNumber {
     }
 }
 
+impl<'a> TryFluentValue<'a> for &FluentValue<'a> {
+    fn try_into_fluent_value(self) -> Result<FluentValue<'a>, FluentArgumentError> {
+        checked_value(self.clone())
+    }
+}
+
+impl<'a> TryFluentValue<'a> for &FluentNumber {
+    fn try_into_fluent_value(self) -> Result<FluentValue<'a>, FluentArgumentError> {
+        checked_value(FluentValue::Number(self.clone()))
+    }
+}
+
 impl<'a> TryFluentValue<'a> for String {
     fn try_into_fluent_value(self) -> Result<FluentValue<'a>, FluentArgumentError> {
         Ok(self.into())

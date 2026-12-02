@@ -48,6 +48,26 @@ fn parse_unicode_locale(locale: &str) -> Option<IcuLocale> {
     // compatibility policy of this crate by normalizing legacy underscore input
     // before parsing the complete Unicode locale, including extensions.
     let normalized = trimmed.replace('_', "-");
+    let locale = parse_canonical_locale(&normalized)?;
+    // An alias can add subtags. Never return a canonical identity that our
+    // own bounded parsers would reject on the next lookup.
+    (locale.to_string().len() <= MAX_LOCALE_TAG_LEN).then_some(locale)
+}
+
+// Both request and catalog identities must reject repeated authored variants
+// before a language-identifier parser can silently sort/deduplicate them.
+// The base identity ends at the first extension singleton: extension payload
+// subtags are not base variants, even when they have the same spelling.
+fn parse_canonical_locale(normalized: &str) -> Option<IcuLocale> {
+    let mut variants: Vec<&str> = Vec::new();
+    for subtag in normalized.split('-').skip(1).take_while(|subtag| subtag.len() != 1) {
+        if unic_langid::subtags::Variant::from_bytes(subtag.as_bytes()).is_ok() {
+            if variants.iter().any(|previous| previous.eq_ignore_ascii_case(subtag)) {
+                return None;
+            }
+            variants.push(subtag);
+        }
+    }
     let mut locale = normalized.parse::<IcuLocale>().ok()?;
     LocaleCanonicalizer::new_extended().canonicalize(&mut locale);
     Some(locale)
@@ -65,14 +85,6 @@ fn parse_locale_tag(locale: &str) -> Option<LanguageIdentifier> {
         .and_then(icu_to_fluent_langid)
 }
 
-fn canonicalize_language_identifier(langid: LanguageIdentifier) -> LanguageIdentifier {
-    let Ok(mut locale) = langid.to_string().parse::<IcuLocale>() else {
-        return langid;
-    };
-    LocaleCanonicalizer::new_extended().canonicalize(&mut locale);
-    icu_to_fluent_langid(&locale).unwrap_or(langid)
-}
-
 pub(crate) fn parse_language_identifier(
     locale: &str,
 ) -> Result<LanguageIdentifier, BundleBuildError> {
@@ -85,13 +97,28 @@ pub(crate) fn parse_language_identifier(
 
     let trimmed = locale.trim();
     let normalized = trimmed.replace('_', "-");
-    normalized
-        .parse()
-        .map(canonicalize_language_identifier)
-        .map_err(|source| BundleBuildError::InvalidLocale {
-            locale: locale.to_string(),
-            source,
-        })
+    let invalid = |source| BundleBuildError::InvalidLocale {
+        locale: locale.to_string(),
+        source,
+    };
+    // Keep the extension-free declaration contract and its existing error
+    // type, but canonicalize the original input through the same ICU path
+    // as requests. Do not fall back to an identity ICU rejected.
+    normalized.parse::<LanguageIdentifier>().map_err(invalid)?;
+    let canonical = parse_canonical_locale(&normalized).ok_or_else(|| {
+        invalid(unic_langid::parser::ParserError::InvalidSubtag.into())
+    })?;
+    let langid = icu_to_fluent_langid(&canonical).ok_or_else(|| {
+        invalid(unic_langid::parser::ParserError::InvalidSubtag.into())
+    })?;
+    let length = langid.to_string().len();
+    if length > MAX_LOCALE_TAG_LEN {
+        return Err(BundleBuildError::LocaleTooLong {
+            length,
+            max_len: MAX_LOCALE_TAG_LEN,
+        });
+    }
+    Ok(langid)
 }
 
 /// Normalizes the admin UI effective locale to either "ru" or "en".
@@ -320,7 +347,9 @@ pub fn push_locale_candidate(candidates: &mut Vec<String>, locale: Option<&str>)
 
 fn push_langid_candidate(candidates: &mut Vec<String>, langid: &LanguageIdentifier) {
     let locale = langid.to_string();
-    push_unique_internal(candidates, &locale);
+    if locale.len() <= MAX_LOCALE_TAG_LEN {
+        push_unique_internal(candidates, &locale);
+    }
 }
 
 fn push_unique_internal(candidates: &mut Vec<String>, locale: &str) {

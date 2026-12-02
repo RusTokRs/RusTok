@@ -265,6 +265,8 @@ fn ftl_numeric_literals_must_preserve_their_decimal_value() {
 
     for source in [
         "value = { 9007199254740993 }\n",
+        "value = { 1000000000000000100 }\n",
+        "value = { -1000000000000000100 }\n",
         "value = { NUMBER(1.0000000000000001) }\n",
         "value = { NUMBER($n, maximumFractionDigits: 2.0000000000000001) }\n",
         "value = { NUMBER(0.1234567890123456789, style: \"percent\") }\n",
@@ -286,4 +288,209 @@ fn ftl_numeric_literals_must_preserve_their_decimal_value() {
     assert_eq!(prepared.try_format(Some("en"), "scaled", None).unwrap(), "1.00");
     assert_eq!(prepared.try_format(Some("en"), "large", None).unwrap(), "9,007,199,254,740,992");
     assert_eq!(prepared.try_format(Some("en"), "ordinary", None).unwrap(), "0.1");
+}
+
+#[test]
+fn maximum_fraction_digits_clamps_inherited_scale_without_erasing_it() {
+    const SOURCE: &str = r#"
+kept = { NUMBER(1.00, maximumFractionDigits: 3) }
+clamped = { NUMBER(1.000, maximumFractionDigits: 1) }
+nested = { NUMBER(NUMBER($n, minimumFractionDigits: 2), maximumFractionDigits: 3) }
+plural = { NUMBER(1.00, maximumFractionDigits: 3) ->
+    [one] one
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("valid catalog");
+    let args = fluent_args!(n = 1);
+    for (key, expected) in [
+        ("kept", "1.00"),
+        ("clamped", "1.0"),
+        ("nested", "1.00"),
+        ("plural", "other"),
+    ] {
+        for result in [
+            eager.try_format(Some("en"), key, Some(&args)),
+            lazy.try_format(Some("en"), key, Some(&args)),
+            prepared.try_format(Some("en"), key, Some(&args)),
+        ] {
+            assert_eq!(result.expect("formatted value"), expected, "{key}");
+        }
+    }
+}
+
+#[test]
+fn exact_numeric_variants_match_value_independently_of_formatting_options() {
+    const SOURCE: &str = r#"
+scaled = { NUMBER($n, minimumFractionDigits: 2) ->
+    [1] exact
+    [one] category
+   *[other] other
+}
+literal-scale = { $n ->
+    [1.00] exact
+   *[other] other
+}
+grouping = { NUMBER($n, useGrouping: "false", minimumIntegerDigits: 4) ->
+    [1] exact
+   *[other] other
+}
+ordinal = { NUMBER($n, type: "ordinal") ->
+    [1] exact
+    [two] second
+   *[other] other
+}
+nested = { NUMBER(NUMBER($n, minimumFractionDigits: 2), maximumFractionDigits: 0) ->
+    [1] exact
+   *[other] other
+}
+negative = { NUMBER($n, minimumFractionDigits: 2) ->
+    [-1] exact
+   *[other] other
+}
+zero = { NUMBER($n, minimumFractionDigits: 2) ->
+    [0] exact
+   *[other] other
+}
+category = { NUMBER($n, minimumFractionDigits: 2) ->
+    [one] one
+   *[other] other
+}
+order = { $n ->
+    [one] category
+    [1] exact
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("valid catalog");
+    for (key, n, expected) in [
+        ("scaled", 1.0, "exact"),
+        ("scaled", 2.0, "other"),
+        ("literal-scale", 1.0, "exact"),
+        ("grouping", 1.0, "exact"),
+        ("ordinal", 1.0, "exact"),
+        ("ordinal", 2.0, "second"),
+        ("nested", 1.4, "exact"),
+        ("negative", -1.0, "exact"),
+        ("zero", -0.0, "exact"),
+        ("category", 1.0, "other"),
+        ("order", 1.0, "category"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en"), key, Some(&args)),
+            lazy.try_format(Some("en"), key, Some(&args)),
+            prepared.try_format(Some("en"), key, Some(&args)),
+            prepared.for_locale(Some("en")).try_format(key, Some(&args)),
+            lazy.for_locale(Some("en")).try_format(key, Some(&args)),
+        ] {
+            assert_eq!(result.expect("numeric selector"), expected, "{key} with {n}");
+        }
+    }
+}
+
+#[test]
+fn duplicate_select_keys_fail_all_catalog_admission_paths() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    for source in [
+        "value = { $n ->\n    [1] first\n    [1.00] shadowed\n   *[other] other\n}\n",
+        "value = { $n ->\n    [-0] first\n    [0.0] shadowed\n   *[other] other\n}\n",
+        "value = { $n ->\n    [one] first\n    [one] shadowed\n   *[other] other\n}\n",
+        "value = { $n ->\n    [one] first\n   *[one] shadowed\n}\n",
+        "value = ok\n    .label = { $n ->\n        [2] first\n        [2.0] shadowed\n       *[other] other\n    }\n",
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::DuplicateVariantKey { .. })
+        ), "{source}");
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::DuplicateVariantKey { .. })
+        ), "{source}");
+        let report = rustok_ui_i18n::build_fluent_catalog_report(&[("en", source)]);
+        assert!(report.catalog().is_empty());
+        assert!(matches!(
+            report.diagnostics(),
+            [BundleBuildError::DuplicateVariantKey { .. }]
+        ), "{source}");
+    }
+}
+
+#[test]
+fn distinct_select_keys_and_independent_select_expressions_remain_valid() {
+    const SOURCE: &str = r#"
+value = { $n ->
+    [1.00] exact
+    [one] category
+   *[other] other
+}
+second = { $n ->
+    [1] exact again
+    [-1] negative
+   *[other] other
+}
+"#;
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let prepared = messages.prepare().expect("distinct keys");
+    let args = fluent_args!(n = 1);
+    assert_eq!(prepared.try_format(Some("en"), "value", Some(&args)).unwrap(), "exact");
+    assert_eq!(prepared.try_format(Some("en"), "second", Some(&args)).unwrap(), "exact again");
+}
+
+#[test]
+fn signed_zero_is_a_valid_zero_fraction_precision_but_not_positive_precision() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    const SOURCE: &str = r#"
+round = { NUMBER($n, maximumFractionDigits: -0) }
+minimum = { NUMBER($n, minimumFractionDigits: -0) }
+nested = { NUMBER(NUMBER($n, minimumFractionDigits: 2), maximumFractionDigits: -0) }
+plural = { NUMBER($n, maximumFractionDigits: -0) ->
+    [one] one
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("signed zero is zero precision");
+
+    for (key, n, expected) in [
+        ("round", 1.6, "2"),
+        ("minimum", 1.25, "1.25"),
+        ("nested", 1.4, "1"),
+        ("plural", 1.4, "one"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en"), key, Some(&args)),
+            lazy.try_format(Some("en"), key, Some(&args)),
+            prepared.try_format(Some("en"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}");
+        }
+    }
+
+    for source in [
+        "value = { NUMBER($n, minimumIntegerDigits: -0) }\n",
+        "value = { NUMBER($n, minimumSignificantDigits: -0) }\n",
+        "value = { NUMBER($n, maximumSignificantDigits: -0) }\n",
+        "value = { NUMBER($n, maximumFractionDigits: -1) }\n",
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+    }
 }
