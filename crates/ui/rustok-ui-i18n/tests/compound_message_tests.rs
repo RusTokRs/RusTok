@@ -742,3 +742,48 @@ fn inline_placeables_share_the_exact_pattern_placeable_budget() {
     let _ = bundle.format_pattern(over.value().unwrap(), None, &mut errors);
     assert_eq!(errors, vec![FluentError::ResolverError(ResolverError::TooManyPlaceables)]);
 }
+
+#[test]
+fn raw_fluent_cycle_detection_distinguishes_identical_term_patterns() {
+    use fluent_bundle::{FluentBundle, FluentError, FluentResource, resolver::ResolverError};
+
+    const SOURCE: &str = r#"
+-first = { $kind ->
+    [next] { -second(kind: "stop") }
+   *[other] Done
+}
+-second = { $kind ->
+    [next] { -second(kind: "stop") }
+   *[other] Done
+}
+value = { -first(kind: "next") }
+cycle = { cycle }
+safe = Safe
+"#;
+    // Raw Fluent checks the active runtime path. The UI catalog admission
+    // deliberately rejects every reference-graph cycle, even unselected ones.
+    let resource = FluentResource::try_new(SOURCE.to_owned()).expect("valid FTL");
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_resource(resource).unwrap();
+
+    let mut errors = Vec::new();
+    let message = bundle.get_message("value").unwrap();
+    let output = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(strip_bidi_isolates(&output), "Done");
+
+    let message = bundle.get_message("cycle").unwrap();
+    let _ = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
+    assert_eq!(errors, vec![FluentError::ResolverError(ResolverError::Cyclic)]);
+    errors.clear();
+
+    let message = bundle.get_message("safe").unwrap();
+    let output = bundle.format_pattern(message.value().unwrap(), None, &mut errors);
+    assert_eq!(output, "Safe");
+    assert!(errors.is_empty());
+
+    assert!(matches!(
+        extract_locale_entry_schemas("en", SOURCE),
+        Err(BundleBuildError::CyclicReference { .. })
+    ));
+}

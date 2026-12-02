@@ -23,6 +23,9 @@ The local functional corrections are:
   consume the same 100-placeable budget as pattern placeables. Budget exhaustion
   reports `TooManyPlaceables` once; nested and literal error placeholders are
   non-recursive and cannot panic.
+- `src/resolver/scope.rs`: cycle tracking compares active pattern identities,
+  not structural AST equality. Identically authored distinct terms no longer
+  produce false runtime cycle errors; revisiting the same node still fails.
 
 The workspace patch selects this source for all consumers of fluent-bundle
 0.16.0; it is excluded from workspace membership like other third-party

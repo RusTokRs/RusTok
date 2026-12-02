@@ -160,3 +160,35 @@ fn deep_reference_graph_validation_uses_an_explicit_worklist() {
         Err(BundleBuildError::CyclicReference { .. })
     ));
 }
+
+#[test]
+fn schema_export_preserves_shared_dependencies_and_term_parameter_isolation() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    const SOURCE: &str = r#"
+shared = { $name }
+    .label = { $label }
+left = { shared } { $left }
+right = { shared } { $right }
+-local = { shared } { $internal }
+root = { left } { right } { shared } { -local(name: "Local", internal: "Inner") }
+    .label = { shared.label } { $suffix }
+after = { root } { root.label }
+"#;
+    let schemas = extract_locale_entry_schemas("en", SOURCE).unwrap();
+    let names = |key: &str| schemas[key].value.as_ref().unwrap().variables.clone();
+    assert_eq!(names("shared"), ["name".to_string()].into_iter().collect());
+    assert_eq!(names("root"), ["left", "name", "right"].map(str::to_string).into_iter().collect());
+    assert_eq!(schemas["root"].attributes["label"].variables,
+        ["label", "suffix"].map(str::to_string).into_iter().collect());
+    assert_eq!(names("after"),
+        ["label", "left", "name", "right", "suffix"].map(str::to_string).into_iter().collect());
+
+    let bundle = build_fluent_bundle("en", SOURCE).expect("shared acyclic dependencies are valid");
+    let args = rustok_ui_i18n::fluent_args!(name = "External", left = "L", right = "R", label = "Label", suffix = "S");
+    let message = bundle.get_message("root").unwrap();
+    let mut errors = Vec::new();
+    let output = bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(output.replace(['\u{2068}', '\u{2069}'], ""), "External L External R External Local Inner");
+}

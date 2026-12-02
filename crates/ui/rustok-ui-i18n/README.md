@@ -285,3 +285,9 @@ Nested Fluent placeables share the resolver's 100-placeable budget. Exhaustion
 returns a typed `I18nError::FormattingFailed` (with `TooManyPlaceables`) rather
 than panicking while writing diagnostic placeholders. Lenient rendering uses
 its caller fallback, not partial output or another locale.
+
+Schema graph validation resolves each node once and moves its completed variable
+set into the exported message schema. The patched raw Fluent resolver detects
+cycles by active AST node identity rather than structural equality; strict UI
+catalog admission still rejects all static reference cycles, including unselected
+branches.

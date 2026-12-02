@@ -601,7 +601,7 @@ fn resolve_node_variables(
     root: &SchemaNodeId,
     nodes: &BTreeMap<SchemaNodeId, PatternContract>,
     memo: &mut BTreeMap<SchemaNodeId, BTreeSet<String>>,
-) -> Result<BTreeSet<String>, BundleBuildError> {
+) -> Result<(), BundleBuildError> {
     // Acyclic reference chains can be arbitrarily deep. Use explicit enter/exit
     // frames so validation does not consume one native stack frame per node.
     let mut work = vec![(root, false)];
@@ -665,12 +665,21 @@ fn resolve_node_variables(
         }
     }
 
-    memo.get(root)
-        .cloned()
+    Ok(())
+}
+
+// The graph has already been completely resolved. Move the public variable
+// sets out of the memo instead of cloning them during validation and export.
+fn take_schema_variables(
+    locale: &str,
+    node: SchemaNodeId,
+    memo: &mut BTreeMap<SchemaNodeId, BTreeSet<String>>,
+) -> Result<BTreeSet<String>, BundleBuildError> {
+    memo.remove(&node)
         .ok_or_else(|| BundleBuildError::UnresolvedReference {
             locale: locale.to_string(),
-            message: root.display_name(),
-            reference: root.display_name(),
+            message: node.display_name(),
+            reference: node.display_name(),
         })
 }
 
@@ -788,10 +797,9 @@ pub(crate) fn extract_entry_schemas<'a, 's: 'a>(
     for (message, (has_value, attributes)) in messages {
         let value = if has_value {
             Some(MessageSchema {
-                variables: resolve_node_variables(
+                variables: take_schema_variables(
                     locale,
-                    &SchemaNodeId::MessageValue(message.clone()),
-                    &nodes,
+                    SchemaNodeId::MessageValue(message.clone()),
                     &mut memo,
                 )?,
             })
@@ -800,10 +808,9 @@ pub(crate) fn extract_entry_schemas<'a, 's: 'a>(
         };
         let mut attribute_schemas = BTreeMap::new();
         for attribute in attributes {
-            let variables = resolve_node_variables(
+            let variables = take_schema_variables(
                 locale,
-                &SchemaNodeId::MessageAttribute(message.clone(), attribute.clone()),
-                &nodes,
+                SchemaNodeId::MessageAttribute(message.clone(), attribute.clone()),
                 &mut memo,
             )?;
             attribute_schemas.insert(attribute, MessageSchema { variables });

@@ -240,3 +240,7 @@ by both bundle admission and schema extraction. The patch does not change public
 Resolver budget exhaustion includes nested inline placeables and retains the
 upstream `TooManyPlaceables` diagnostic in `I18nError::FormattingFailed`.
 The limit remains 100 per resolution; failure does not affect later lookups.
+
+Raw Fluent runtime cycle tracking uses the identity of an active pattern, not its
+contents. UI catalog admission remains deliberately stricter: every static
+message/term reference cycle is rejected, whether or not a branch is selected.

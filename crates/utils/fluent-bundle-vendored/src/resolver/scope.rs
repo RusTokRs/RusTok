@@ -106,7 +106,10 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         W: fmt::Write,
         M: MemoizerKind,
     {
-        if self.traveled.contains(&pattern) {
+        // A cycle revisits the same active AST node, not merely a pattern
+        // with equal contents. Distinct terms can have identical patterns
+        // and different local arguments.
+        if self.traveled.iter().any(|active| std::ptr::eq(*active, pattern)) {
             self.add_error(ResolverError::Cyclic);
             w.write_char('{')?;
             exp.write_error(w)?;

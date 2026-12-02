@@ -448,3 +448,14 @@ validation remain unchanged. Regression sources cover nested scopes, selectors,
 message indirection, attributes, missing parameters and external argument
 isolation. The former public diagnostic variant remains for compatibility.
 Runtime verification remains open.
+
+### Runtime cycle identity and schema export
+
+Raw Fluent cycle tracking now compares active AST pattern addresses without
+structural traversal. Distinct identical term bodies with different local
+arguments can resolve without a false cycle. Strict UI admission continues to
+reject all static cycles. The schema worklist no longer clones a complete set
+on every root validation or at export; it moves validated message variable sets
+out of the memo after the full graph pass. Regression sources cover raw cycle
+identity, true cycles, shared dependencies and isolated term parameters.
+Runtime verification remains open.
