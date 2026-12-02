@@ -4,7 +4,7 @@ use rustok_core::events::{EventTransport, TransactionalEventWriter};
 use rustok_events::{
     ContractEventEnvelope, DomainEvent, EventContract, EventEnvelope, ValidateEvent,
 };
-use sea_orm::{ConnectionTrait, DatabaseTransaction};
+use sea_orm::DatabaseTransaction;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -40,14 +40,12 @@ impl TransactionalEventBus {
     /// This is intended for domain helpers that receive only the active
     /// transaction. It preserves both `DomainEvent::validate()` and registered
     /// envelope/schema validation before inserting into the canonical outbox.
-    pub async fn publish_root_in_tx<C>(
-        txn: &C,
+    pub async fn publish_root_in_tx(
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         event: DomainEvent,
     ) -> Result<()>
-    where
-        C: ConnectionTrait,
     {
         Self::publish_root_in_tx_with_envelope_id(txn, tenant_id, actor_id, event)
             .await
@@ -56,9 +54,7 @@ impl TransactionalEventBus {
 
     /// Persists an already-created root envelope without changing its identity.
     /// The owner can return or reference the same envelope after the transaction commits.
-    pub async fn publish_root_envelope_in_tx<C>(txn: &C, envelope: EventEnvelope) -> Result<Uuid>
-    where
-        C: ConnectionTrait,
+    pub async fn publish_root_envelope_in_tx(txn: &DatabaseTransaction, envelope: EventEnvelope) -> Result<Uuid>
     {
         validate_event(&envelope.event)?;
         envelope
@@ -71,14 +67,12 @@ impl TransactionalEventBus {
 
     /// Publishes a validated registered root event and returns the exact durable
     /// envelope identity written by the same owner transaction.
-    pub async fn publish_root_in_tx_with_envelope_id<C>(
-        txn: &C,
+    pub async fn publish_root_in_tx_with_envelope_id(
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         event: DomainEvent,
     ) -> Result<Uuid>
-    where
-        C: ConnectionTrait,
     {
         if tenant_id.is_nil() {
             return Err(rustok_core::Error::Validation(
@@ -95,14 +89,13 @@ impl TransactionalEventBus {
 
     /// Persists one fresh sealed fact on the caller's existing owner transaction.
     /// No broker IO, alternate queue, synthetic causation or write-once receipt is introduced.
-    pub async fn publish_contract_direct_in_tx<C, E>(
-        txn: &C,
+    pub async fn publish_contract_direct_in_tx<E>(
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         event: E,
     ) -> Result<()>
     where
-        C: ConnectionTrait,
         E: EventContract,
     {
         if tenant_id.is_nil() {
@@ -120,15 +113,14 @@ impl TransactionalEventBus {
     /// The typed envelope retains the exact predecessor envelope identity in
     /// `causation_id`. The canonical outbox row is written in the supplied
     /// transaction and its own envelope identity is returned for diagnostics.
-    pub async fn publish_contract_direct_in_tx_with_causation_and_envelope_id<C, E>(
-        txn: &C,
+    pub async fn publish_contract_direct_in_tx_with_causation_and_envelope_id<E>(
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         causation_id: Uuid,
         event: E,
     ) -> Result<Uuid>
     where
-        C: ConnectionTrait,
         E: EventContract,
     {
         if tenant_id.is_nil() {
@@ -154,15 +146,14 @@ impl TransactionalEventBus {
     /// same envelope UUID; reuse of that UUID for different envelope scope or
     /// typed payload returns `Conflict`. Delivery remains owned by
     /// `OutboxRelay` after commit.
-    pub async fn publish_contract_once_direct_in_tx_with_envelope_id<C, E>(
-        txn: &C,
+    pub async fn publish_contract_once_direct_in_tx_with_envelope_id<E>(
+        txn: &DatabaseTransaction,
         envelope_id: Uuid,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         event: E,
     ) -> std::result::Result<Uuid, ContractEventWriteOnceError>
     where
-        C: ConnectionTrait,
         E: EventContract,
     {
         if envelope_id.is_nil() || tenant_id.is_nil() {
@@ -192,8 +183,8 @@ impl TransactionalEventBus {
     /// envelope scope and typed payload. Reusing the envelope UUID with another
     /// causation UUID is a conflict. Delivery still starts only after the owner
     /// transaction commits and remains owned by `OutboxRelay`.
-    pub async fn publish_contract_once_direct_in_tx_with_envelope_id_and_causation<C, E>(
-        txn: &C,
+    pub async fn publish_contract_once_direct_in_tx_with_envelope_id_and_causation<E>(
+        txn: &DatabaseTransaction,
         envelope_id: Uuid,
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
@@ -201,7 +192,6 @@ impl TransactionalEventBus {
         event: E,
     ) -> std::result::Result<Uuid, ContractEventWriteOnceError>
     where
-        C: ConnectionTrait,
         E: EventContract,
     {
         if envelope_id.is_nil() || tenant_id.is_nil() || causation_id.is_nil() {
