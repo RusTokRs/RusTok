@@ -81,6 +81,7 @@ pub fn EnabledModulesProvider(children: Children) -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
     let auth = use_auth();
+    let path = use_context::<rustok_ui_transport::UiTransportPath>();
     let source_auth = auth.clone();
     let refresh_generation = RwSignal::new(0_u64);
 
@@ -113,7 +114,7 @@ pub fn EnabledModulesProvider(children: Children) -> impl IntoView {
             {
                 Err("module availability scope is missing".to_string())
             } else {
-                transport::fetch_module_effective_policy(token_value, tenant_value)
+                transport::fetch_module_effective_policy(token_value, tenant_value, path)
                     .await
                     .map(|policy| policy.enabled_module_slugs())
                     .map_err(|error| error.to_string())

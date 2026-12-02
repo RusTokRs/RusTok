@@ -1,0 +1,174 @@
+use leptos::prelude::*;
+use leptos_ui_routing::use_route_query_value;
+use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_grid::GridMessages;
+use rustok_ui_leptos::{Alert, Button, Input};
+use rustok_ui_transport::UiTransportPath;
+use uuid::Uuid;
+
+use crate::core::{self, editor, list, settings};
+use crate::i18n::t;
+use crate::model::{Record, RecordFilter, RecordPage};
+use crate::transport::{AdminClient, form::{RECORD_ACTION, SETTINGS_ACTION}};
+
+pub(super) const RECORDS: &str = "/modules/__ROUTE__/records";
+const RECORD_ID: &str = "record_id";
+const RECORD_LOCALE: &str = "record_locale";
+
+pub(super) fn active() -> bool {
+    use_context::<UiTransportPath>() == Some(UiTransportPath::Graphql)
+}
+
+#[component]
+pub(super) fn RecordPanel(locale: Option<String>) -> impl IntoView {
+    let id = use_route_query_value(RECORD_ID).get_untracked().and_then(|id| Uuid::parse_str(&id).ok());
+    let is_new = use_route_query_value("editor").get_untracked().as_deref() == Some("new");
+    let record_locale = use_route_query_value(RECORD_LOCALE).get_untracked().or_else(|| locale.clone());
+    let client = AdminClient::with_path(use_token().get_untracked(), use_tenant().get_untracked(), UiTransportPath::Graphql);
+    let data = Resource::new(|| (), move |_| {
+        let client = client.clone();
+        let record_locale = record_locale.clone();
+        async move {
+            if let Some(id) = id {
+                return client.get(id, record_locale).await.map(Some);
+            }
+            Ok(None)
+        }
+    });
+    view! {
+        <Suspense>
+            {move || {
+                let locale = locale.clone();
+                data.get().map(|result| match result {
+                    Ok(Some(record)) => view! { <RecordForm record=Some(record) locale=locale /> }.into_any(),
+                    Ok(None) if is_new => view! { <RecordForm record=None locale=locale /> }.into_any(),
+                    Ok(None) => ().into_any(),
+                    Err(error) => view! { <Alert>{editor::failure_copy(&error, false, locale.as_deref())}</Alert> }.into_any(),
+                })
+            }}
+        </Suspense>
+    }
+}
+
+#[component]
+fn RecordForm(record: Option<Record>, locale: Option<String>) -> impl IntoView {
+    let copy = |key, fallback| t(locale.as_deref(), key, fallback);
+    let language = record.as_ref().map(|record| record.requested_locale.clone())
+        .or_else(|| locale.clone()).unwrap_or_else(|| "en".into());
+    let title = record.as_ref().map(editor::editor_title).unwrap_or_default().to_owned();
+    let publication = record.as_ref().map(|record| if record.published {
+        copy("record-withdraw", "Withdraw")
+    } else {
+        copy("record-publish", "Publish")
+    });
+    let save = copy("record-save", "Save title");
+    let close = copy("record-close", "Close editor");
+    let locale_label = copy("record-locale", "Content language");
+    let title_label = copy("record-title", "Title");
+    let translation = record.as_ref().map(|record| {
+        let label = copy("record-load-locale", "Open language");
+        view! {
+            <form method="get" action=RECORDS class="flex gap-2 items-end">
+                <input type="hidden" name=RECORD_ID value=record.id.to_string() />
+                <div>
+                    <label for="open-record-locale">{locale_label.clone()}</label>
+                    <Input id="open-record-locale" name=RECORD_LOCALE default_value=language.clone() required=true />
+                </div>
+                <Button r#type="submit">{label}</Button>
+            </form>
+        }
+    });
+    let heading = if record.is_some() { copy("record-edit-heading", "Edit record") } else { copy("record-create-heading", "New record") };
+    view! {
+        <section class="space-y-4" aria-label=heading.clone()>
+            <h2 class="text-lg font-semibold">{heading}</h2>
+            {translation}
+            <form method="post" action=RECORD_ACTION class="space-y-3">
+                {record.as_ref().map(|record| view! {
+                    <input type="hidden" name=RECORD_ID value=record.id.to_string() />
+                    <input type="hidden" name="revision" value=record.revision.clone() />
+                })}
+                <label for="record-form-locale">{locale_label}</label>
+                <Input id="record-form-locale" name=editor::LOCALE default_value=language required=true />
+                <label for="record-form-title">{title_label}</label>
+                <Input id="record-form-title" name=editor::TITLE default_value=title />
+                <div class="flex items-center gap-2">
+                    <button type="submit" name="command" value="save" class="rounded-md bg-primary px-3 py-2 text-primary-foreground">{save}</button>
+                    {publication.map(|label| view! { <button type="submit" name="command" value="publication" class="rounded-md border px-3 py-2">{label}</button> })}
+                    <a href=RECORDS class="text-primary underline">{close}</a>
+                </div>
+            </form>
+        </section>
+    }
+}
+
+#[component]
+pub(super) fn SettingsForm(settings: settings::Settings, locale: Option<String>) -> impl IntoView {
+    let copy = |key, fallback| t(locale.as_deref(), key, fallback);
+    let fields = settings.fields();
+    let saved = use_route_query_value("saved").get_untracked().as_deref() == Some("1");
+    view! {
+        <form method="post" action=SETTINGS_ACTION class="space-y-4">
+            <input type="hidden" name="revision" value=settings.revision().to_string() />
+            <input type="hidden" name="idempotency_key" value=Uuid::new_v4().to_string() />
+            <label for="record-settings-page-size">{copy("settings-page-size", "Default records per page")}</label>
+            <Input id="record-settings-page-size" name=settings::PAGE_SIZE r#type="number" default_value=fields.page_size required=true />
+            <label class="flex items-center gap-2">
+                <input type="checkbox" name=settings::PUBLIC_DISCOVERY checked=fields.public_discovery />
+                {copy("settings-discovery", "Public discovery")}
+            </label>
+            <Button r#type="submit">{copy("settings-save", "Save settings")}</Button>
+            {saved.then(|| view! { <p role="status">{copy("settings-saved", "Settings saved.")}</p> })}
+        </form>
+    }
+}
+
+fn list_href(filter: &RecordFilter, page: usize) -> String {
+    let fields = list::FilterFields::from(filter);
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair(list::PAGE, &page.to_string());
+    query.append_pair(list::SEARCH, &fields.search);
+    query.append_pair(list::PUBLICATION, &fields.publication);
+    query.append_pair(list::ORDER, &fields.order);
+    if let Some(size) = filter.per_page {
+        query.append_pair(list::PER_PAGE, &size.to_string());
+    }
+    format!("{RECORDS}?{}", query.finish())
+}
+
+#[component]
+pub(super) fn RecordTable(page: RecordPage, filter: RecordFilter, locale: Option<String>) -> impl IntoView {
+    let columns = core::columns(locale.as_deref());
+    let pager = core::pagination(&page);
+    let previous = pager.page.checked_sub(1).filter(|page| *page > 0).map(|page| list_href(&filter, page));
+    let next = (pager.page < pager.total_pages()).then(|| list_href(&filter, pager.page + 1));
+    let messages = GridMessages::for_locale(locale.as_deref());
+    let edit_label = t(locale.as_deref(), "record-edit-action", "Edit");
+    let empty = t(locale.as_deref(), "records-empty", "No records found");
+    let header = columns.iter().map(|column| view! { <th scope="col" class="px-3 py-2 text-left">{column.title.clone()}</th> }).collect_view();
+    let rows = page.items.into_iter().map(|record| {
+        let cells = columns.iter().map(|column| {
+            let body = if column.id == "edit" {
+                view! { <a class="text-primary underline" href=format!("{RECORDS}?{RECORD_ID}={}", record.id) aria-label=format!("{edit_label} {}", record.title)>{edit_label.clone()}</a> }.into_any()
+            } else {
+                core::cell(&record, &column.id, locale.as_deref()).into_any()
+            };
+            view! { <td class="px-3 py-2">{body}</td> }
+        }).collect_view();
+        view! { <tr class="border-b">{cells}</tr> }
+    }).collect_view();
+    view! {
+        <div class="overflow-x-auto rounded-md border">
+            <table class="w-full text-sm">
+                <thead><tr class="border-b">{header}</tr></thead>
+                <tbody>{rows}</tbody>
+            </table>
+            {(pager.total == 0).then(|| view! { <p class="p-3">{empty}</p> })}
+            <nav class="flex gap-3 p-3">
+                {previous.map(|href| view! { <a class="text-primary underline" href=href>{messages.text("grid.previous")}</a> })}
+                <span aria-current="page">{pager.page}</span>
+                {next.map(|href| view! { <a class="text-primary underline" href=href>{messages.text("grid.next")}</a> })}
+            </nav>
+        </div>
+    }
+}

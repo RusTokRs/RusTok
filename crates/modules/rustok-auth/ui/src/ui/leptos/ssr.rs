@@ -5,6 +5,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, header},
     response::Response,
 };
+use leptos::prelude::{ServerFnError, use_context};
 
 #[derive(Clone, Copy)]
 pub enum SnapshotTenant<'a> {
@@ -64,6 +65,31 @@ pub async fn verified_snapshot_from_headers(
         },
         Some(cookie),
     )
+}
+
+/// Admit a plain HTML form on the standalone host. Fetch Metadata is set by
+/// the browser and cannot be set by a cross-origin form. Missing or ambiguous
+/// metadata fails closed. The snapshot must come from the host's middleware.
+pub async fn same_origin_form_session() -> Result<crate::model::AuthSession, ServerFnError> {
+    let denied = || ServerFnError::new("An authenticated same-origin form is required");
+    let headers = leptos_axum::extract::<HeaderMap>().await.map_err(|_| denied())?;
+    let single = |name: &str, expected: &str| {
+        let mut values = headers.get_all(name).iter();
+        values.next().and_then(|value| value.to_str().ok()) == Some(expected)
+            && values.next().is_none()
+    };
+    if headers.contains_key(header::AUTHORIZATION)
+        || !single("sec-fetch-site", "same-origin")
+        || !single("sec-fetch-mode", "navigate")
+        || !single("sec-fetch-dest", "document")
+    {
+        return Err(denied());
+    }
+    let snapshot = use_context::<ServerAuthSnapshot>().ok_or_else(denied)?;
+    if snapshot.user.is_none() {
+        return Err(denied());
+    }
+    snapshot.session.ok_or_else(denied)
 }
 
 /// Do not consume credentials for HEAD, prefetch or subresources.

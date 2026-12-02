@@ -141,12 +141,12 @@ creates drafts and writes Search refresh requests to the platform Outbox in
 the same transaction as publication, edits to published copy, and withdrawal.
 The module registers the localized Search projection through the neutral owner
 source contract. Storefront corpus admission belongs to the host.
-Hosts can also attach the platform cache with `with_public_cache`. The
-published reader checks the live owner revision before cache lookup, so edits
-and withdrawal take effect even if previous cache entries remain until expiry.
-The generated native and GraphQL storefront detail routes use `PublicRecordReader`,
-which reads from the owner repository directly. Generation does not bind those
-routes to `with_public_cache`.
+Add `--with-public-cache` to a mounted storefront profile to cache record
+details through the host's Cache service. Native and GraphQL use the same
+reader. It checks Channel, tenant discovery and the live owner revision before
+lookup. Missing cache infrastructure or a failed cache read falls back to the
+owner repository. Embedded callers may use `with_public_cache` to supply a
+backend explicitly.
 The admin list uses `rustok-search::TableSearch` over the current owner titles,
 including drafts and all translations. PostgreSQL supports the platform's
 full-text syntax and literal substrings. SQLite supports literal substrings.

@@ -19,9 +19,9 @@ use sea_orm::{DatabaseConnection, EntityTrait};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
-const PUBLIC_CHANNEL: Uuid = Uuid::from_u128(123);
+pub(super) const PUBLIC_CHANNEL: Uuid = Uuid::from_u128(123);
 
-struct FixtureChannel;
+pub(super) struct FixtureChannel;
 
 #[async_trait::async_trait]
 impl ChannelPublicModuleReadPort for FixtureChannel {

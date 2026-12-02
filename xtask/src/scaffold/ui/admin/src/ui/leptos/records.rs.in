@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::core::list;
 use crate::i18n::t;
 use crate::model::{Principal, Rejection, RequestFailure};
-use crate::transport::AdminClient;
+use crate::transport::{AdminClient, selected_path};
 
 use super::{editor::RecordEditor, list_filters::RecordFilters, table::RecordTable};
 
@@ -38,6 +38,7 @@ pub(super) fn RecordWorkspace(locale: Option<String>) -> impl IntoView {
     let apply_filters =
         Callback::new(move |write| query.with_value(|query| query.apply_query_write(write)));
     let token = use_token();
+    let path = selected_path();
     let tenant = use_tenant();
     let user = use_current_user();
     let principal = Memo::new(move |_| Principal {
@@ -74,8 +75,8 @@ pub(super) fn RecordWorkspace(locale: Option<String>) -> impl IntoView {
                 locale.get_value(),
             )
         },
-        |(filter, token, principal, locale)| async move {
-            let result = AdminClient::new(token, principal.tenant.clone())
+        move |(filter, token, principal, locale)| async move {
+            let result = AdminClient::with_path(token, principal.tenant.clone(), path)
                 .list(filter, locale)
                 .await;
             (principal, result)
@@ -93,13 +94,30 @@ pub(super) fn RecordWorkspace(locale: Option<String>) -> impl IntoView {
         "records-loading",
         "Loading records",
     );
+    let new_record = {
+        #[cfg(feature = "ssr")]
+        if super::standalone::active() {
+            view! { <a class="text-primary underline" href=format!("{}?editor=new", super::standalone::RECORDS)>{new_label}</a> }.into_any()
+        } else {
+            view! { <Button disabled=editing on_click=Box::new(move || open.run(None))>{new_label}</Button> }.into_any()
+        }
+        #[cfg(not(feature = "ssr"))]
+        view! { <Button disabled=editing on_click=Box::new(move || open.run(None))>{new_label}</Button> }.into_any()
+    };
+    #[cfg(feature = "ssr")]
+    let standalone = super::standalone::active();
+    #[cfg(feature = "ssr")]
+    let standalone_editor = standalone.then(|| view! { <super::standalone::RecordPanel locale=locale.get_value() /> });
+    #[cfg(not(feature = "ssr"))]
+    let standalone_editor = ();
     view! {
         <section class="space-y-4">
             <div class="flex items-center justify-between gap-3">
                 <h1 class="text-xl font-semibold">{title}</h1>
-                <Button disabled=editing on_click=Box::new(move || open.run(None))>{new_label}</Button>
+                {new_record}
             </div>
             <RecordFilters filter=filter locale=locale.get_value() on_apply=apply_filters />
+            {standalone_editor}
             {move || {
                 let current = principal.get();
                 selection.get().filter(|open| open.principal == current).map(|selected| {
@@ -116,6 +134,10 @@ pub(super) fn RecordWorkspace(locale: Option<String>) -> impl IntoView {
                     let locale = locale.get_value();
                     let current = principal.get();
                     page.get().filter(|(owner, _)| *owner == current).map(|(_, page)| match page {
+                        #[cfg(feature = "ssr")]
+                        Ok(page) if standalone => view! {
+                            <super::standalone::RecordTable page=page filter=filter.get_untracked() locale=locale />
+                        }.into_any(),
                         Ok(page) => view! {
                             <RecordTable page=page filter=filter query=query.get_value() locale=locale open=open editing=editing />
                         }.into_any(),

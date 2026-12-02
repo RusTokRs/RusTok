@@ -89,6 +89,8 @@ owner lookup for each candidate batch.
 
 The embedded public reader can use its host's typed Cache service. It checks
 current publication and revision against owner storage before cache lookup.
+The generated storefront enables this binding only with `--with-public-cache`
+and shares the reader between native and GraphQL requests.
 Tenant, record, owner revision, requested locale and fallback locale identify a
 cached response. A mutation makes the previous revision unreachable. A failed
 cache read falls back to the authoritative owner query.

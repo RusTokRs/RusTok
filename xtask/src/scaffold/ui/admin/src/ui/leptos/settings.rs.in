@@ -14,12 +14,15 @@ use crate::core::settings::{
 };
 use crate::i18n::t;
 use crate::model::{Principal, Rejection, RequestFailure};
-use crate::transport::AdminClient;
+use crate::transport::{AdminClient, selected_path};
 
 #[component]
 pub(super) fn SettingsPage(locale: Option<String>, show_records: bool) -> impl IntoView {
     let locale = StoredValue::new(locale);
     let token = use_token();
+    let path = selected_path();
+    #[cfg(feature = "ssr")]
+    let standalone = super::standalone::active();
     let tenant = use_tenant();
     let user = use_current_user();
     let principal = Memo::new(move |_| Principal {
@@ -29,7 +32,7 @@ pub(super) fn SettingsPage(locale: Option<String>, show_records: bool) -> impl I
     let settings = Resource::new(
         move || principal.get(),
         move |owner| {
-            let client = AdminClient::new(token.get_untracked(), owner.tenant.clone());
+            let client = AdminClient::with_path(token.get_untracked(), owner.tenant.clone(), path);
             async move { (owner, client.settings().await) }
         },
     );
@@ -55,6 +58,10 @@ pub(super) fn SettingsPage(locale: Option<String>, show_records: bool) -> impl I
                     settings.get().filter(|(owner, _)| *owner == active).map(|(owner, result)| {
                         match result {
                             Ok(view) => match Settings::from_view(view) {
+                                #[cfg(feature = "ssr")]
+                                Some(settings) if show_records && standalone => view! {
+                                    <super::standalone::SettingsForm settings=settings locale=locale />
+                                }.into_any(),
                                 Some(settings) if show_records => view! {
                                     <SettingsForm initial=settings locale=locale reload=reload owner=owner principal=principal />
                                 }.into_any(),

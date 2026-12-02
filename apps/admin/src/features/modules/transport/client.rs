@@ -21,8 +21,9 @@ fn selected_transport_path() -> UiTransportPath {
 pub async fn fetch_module_effective_policy(
     token: Option<String>,
     tenant_slug: Option<String>,
+    host_path: Option<UiTransportPath>,
 ) -> Result<ModuleEffectivePolicy, ApiError> {
-    match selected_transport_path() {
+    match host_path.unwrap_or_else(selected_transport_path) {
         UiTransportPath::NativeServer => module_effective_policy_native()
             .await
             .map_err(map_server_fn_error),

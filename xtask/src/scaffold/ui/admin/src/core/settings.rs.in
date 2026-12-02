@@ -32,6 +32,11 @@ pub(crate) struct SaveSettings {
 }
 
 impl Settings {
+    #[cfg(feature = "ssr")]
+    pub fn revision(&self) -> i64 {
+        self.revision
+    }
+
     pub fn from_view(view: StaticTenantModuleView) -> Option<Self> {
         if view.module_slug != "__SLUG__" || view.revision < 0 {
             return None;

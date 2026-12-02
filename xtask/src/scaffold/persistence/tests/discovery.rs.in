@@ -102,6 +102,8 @@ pub(super) async fn assert_public_discovery_policy(
 
     let enabled = writer.toggle(toggle(intent.revision, true)).await.unwrap();
     assert!(owner.public_discovery_allowed(tenant).await.unwrap());
+    #[cfg(feature = "graphql")]
+    let storefront = assert_storefront_cache(db, tenant, record.id).await;
     if let Some(search) = &search {
         let result = search.find_visible(tenant, "en", "Published").await;
         assert_eq!(
@@ -129,6 +131,8 @@ pub(super) async fn assert_public_discovery_policy(
         .await
         .unwrap();
     let warm_hits = backend.stats().hits;
+    #[cfg(feature = "graphql")]
+    assert!(storefront.detail(Some(super::search::PUBLIC_CHANNEL)).await.is_null());
     assert!(matches!(
         owner.get_published(tenant, record.id, "en", None).await,
         Err(RecordError::NotFound)
@@ -173,4 +177,74 @@ pub(super) async fn assert_public_discovery_policy(
         owner.get_published(tenant, record.id, "en", None).await,
         Err(RecordError::NotFound)
     ));
+}
+
+#[cfg(feature = "graphql")]
+struct StorefrontDetail {
+    schema: async_graphql::Schema<
+        __OWNER__::graphql::__MODULE_STEM__Query,
+        async_graphql::EmptyMutation,
+        async_graphql::EmptySubscription,
+    >,
+    tenant: rustok_api::TenantContext,
+    request: rustok_api::RequestContext,
+    id: Uuid,
+}
+
+#[cfg(feature = "graphql")]
+impl StorefrontDetail {
+    async fn detail(&self, channel_id: Option<Uuid>) -> serde_json::Value {
+        let mut context = self.request.clone();
+        context.channel_id = channel_id;
+        let request = async_graphql::Request::new(include_str!("../../contracts/graphql/storefront_record.graphql"))
+            .variables(async_graphql::Variables::from_json(json!({ "id": self.id, "locale": "en" })))
+            .data(self.tenant.clone())
+            .data(context);
+        let response = self.schema.execute(request).await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        response.data.into_json().unwrap()["storefront__MODULE_STEM__Record"].clone()
+    }
+}
+
+#[cfg(feature = "graphql")]
+async fn assert_storefront_cache(db: &DatabaseConnection, tenant_id: Uuid, id: Uuid) -> StorefrontDetail {
+    use __OWNER__::{PublicRecordReader, graphql::{__MODULE_STEM__Query, attach_schema_data}};
+    use async_graphql::{EmptyMutation, EmptySubscription, Schema};
+    use rustok_api::{HostRuntimeContext, RequestContext, TenantContext, graphql::GraphqlRuntimeInputs};
+    use rustok_cache::CacheRuntime;
+    use rustok_channel_ports::ChannelPublicModuleReadPort;
+    use std::{sync::Arc, time::Duration};
+
+    use super::search::{FixtureChannel, PUBLIC_CHANNEL};
+
+    let channel: Arc<dyn ChannelPublicModuleReadPort> = Arc::new(FixtureChannel);
+    let service = CacheService::from_url(None);
+    let cache_backend = service
+        .backend_weighted("__SLUG__-public-record", Duration::from_secs(300), 8 * 1024 * 1024)
+        .await;
+    let settings = DatabaseStaticModuleSettingsReader::shared(db.clone());
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(settings.clone())
+        .with_shared_value(channel)
+        .with_shared_value(CacheRuntime { service, environment: "scaffold-route-test".into() });
+    let tenant = TenantContext {
+        id: tenant_id, slug: "fixture".into(), name: "Fixture".into(), domain: None,
+        settings: json!({}), default_locale: "en".into(), is_active: true,
+    };
+    let request = RequestContext {
+        tenant_id, user_id: None, channel_id: Some(PUBLIC_CHANNEL), channel_slug: Some("main".into()),
+        channel_resolution_source: None, locale: "en".into(), correlation_id: Uuid::new_v4().to_string(),
+    };
+    let native = PublicRecordReader::from_runtime(&host, settings);
+    assert_eq!(native.get(&tenant, &request, id).await.unwrap().unwrap().title, "Published");
+    let schema = Schema::build(__MODULE_STEM__Query::default(), EmptyMutation, EmptySubscription)
+        .data(attach_schema_data(&GraphqlRuntimeInputs::new(host)).unwrap()).finish();
+    let checked = StorefrontDetail { schema, tenant, request, id };
+    let after_native = cache_backend.stats();
+    assert_eq!(checked.detail(Some(PUBLIC_CHANNEL)).await["title"], "Published");
+    let after_graphql = cache_backend.stats();
+    assert_eq!(after_graphql.hits > after_native.hits, __PUBLIC_CACHE_ENABLED__);
+    assert!(checked.detail(Some(Uuid::new_v4())).await.is_null());
+    assert_eq!(cache_backend.stats().hits, after_graphql.hits);
+    checked
 }

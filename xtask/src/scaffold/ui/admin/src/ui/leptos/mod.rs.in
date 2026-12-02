@@ -3,6 +3,8 @@ mod list_filters;
 mod records;
 mod settings;
 mod table;
+#[cfg(feature = "ssr")]
+mod standalone;
 
 use leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;

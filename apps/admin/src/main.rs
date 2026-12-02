@@ -363,6 +363,7 @@ async fn main() {
                     .map(|parts| request_auth_snapshot(&parts))
                     .unwrap_or_default();
                 provide_server_auth_snapshot(snapshot);
+                provide_context(rustok_ui_transport::UiTransportPath::Graphql);
                 provide_context(index_upstream.clone());
                 if let Some(nonce) = request_csp_nonce() {
                     // Module surfaces cannot name the Axum-side nonce type. They read the UI

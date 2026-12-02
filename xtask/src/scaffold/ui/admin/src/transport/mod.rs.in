@@ -3,6 +3,8 @@
 mod graphql_adapter;
 mod native_server_adapter;
 mod settings;
+#[cfg(feature = "ssr")]
+pub(crate) mod form;
 
 use leptos::prelude::ServerFnError;
 use rustok_graphql::{GraphqlHttpError, GraphqlOperationError};
@@ -14,12 +16,14 @@ use uuid::Uuid;
 use crate::core::editor::Operation;
 use crate::model::{Record, RecordFilter, RecordPage, RecordTitle, Rejection, RequestFailure};
 
-pub const fn selected_path() -> UiTransportPath {
-    if cfg!(any(feature = "ssr", feature = "hydrate")) {
-        UiTransportPath::NativeServer
-    } else {
-        UiTransportPath::Graphql
-    }
+pub fn selected_path() -> UiTransportPath {
+    leptos::prelude::use_context::<UiTransportPath>().unwrap_or_else(|| {
+        if cfg!(any(feature = "ssr", feature = "hydrate")) {
+            UiTransportPath::NativeServer
+        } else {
+            UiTransportPath::Graphql
+        }
+    })
 }
 
 /// Auth state projected by the host. The native server derives authority from
@@ -28,6 +32,7 @@ pub const fn selected_path() -> UiTransportPath {
 pub struct AdminClient {
     token: Option<String>,
     tenant: Option<String>,
+    path: UiTransportPath,
 }
 
 macro_rules! document {
@@ -42,7 +47,11 @@ macro_rules! document {
 
 impl AdminClient {
     pub fn new(token: Option<String>, tenant: Option<String>) -> Self {
-        Self { token, tenant }
+        Self::with_path(token, tenant, selected_path())
+    }
+
+    pub(crate) fn with_path(token: Option<String>, tenant: Option<String>, path: UiTransportPath) -> Self {
+        Self { token, tenant, path }
     }
 
     pub async fn list(
@@ -150,7 +159,7 @@ impl AdminClient {
     ) -> Result<T, RequestFailure> {
         execute_selected_transport(
             surface,
-            selected_path(),
+            self.path,
             || async { owner_reply(native.await, native_rejection) },
             || async {
                 let result = graphql_adapter::request(
