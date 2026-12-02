@@ -18894,6 +18894,8 @@ dependencies = [
  "fluent-syntax",
  "icu_decimal",
  "icu_locale",
+ "icu_provider",
+ "intl-memoizer",
  "proptest",
  "tracing",
  "unic-langid",

@@ -60,4 +60,6 @@ embedded binary bytes; external/downloadable resources remain an adapter concern
 
 For exact numeric display use `UiDecimalFormatter`; reuse it for a render scope. Preserve the numeric
 selector separately from the localized display value. Currency rounding and time-zone choices remain
-host/domain responsibilities. Automatic Fluent number localization is not yet implemented.
+host/domain responsibilities. Fluent numeric interpolation and the supported subset of `NUMBER`
+use cached ICU4X formatters bound to the source catalog locale. Request Unicode extensions are only
+honored by the explicit exact formatter; catalog declarations remain extension-free.

@@ -115,6 +115,8 @@ pub enum BundleBuildError {
         message: String,
         function: String,
     },
+    /// A pattern contains an unsafe number literal or unsupported NUMBER options.
+    InvalidNumber { locale: String, message: String },
     /// A message/term reference graph contains a cycle.
     CyclicReference { locale: String, reference: String },
 }
@@ -218,6 +220,9 @@ impl fmt::Display for BundleBuildError {
                 f,
                 "Fluent pattern '{message}' in locale '{locale}' calls unsupported function '{function}'"
             ),
+            Self::InvalidNumber { locale, message } => write!(
+                f, "Fluent pattern '{message}' in locale '{locale}' contains an unsafe number or unsupported NUMBER options"
+            ),
             Self::CyclicReference { locale, reference } => {
                 write!(
                     f,
@@ -262,6 +267,8 @@ pub enum I18nError {
         key: String,
         errors: Vec<fluent_bundle::FluentError>,
     },
+    /// A numeric argument exceeds Fluent's supported decimal/plural operand contract.
+    InvalidNumericArgument { locale: String, key: String },
     /// Message key is invalid.
     InvalidMessageKey {
         key: String,
@@ -301,6 +308,9 @@ impl fmt::Display for I18nError {
                     "Formatting errors for message '{key}' in locale '{locale}': {errors:?}"
                 )
             }
+            Self::InvalidNumericArgument { locale, key } => write!(
+                f, "Invalid numeric argument for message '{key}' in locale '{locale}'"
+            ),
             Self::InvalidMessageKey { key, reason } => {
                 if key.is_empty() {
                     write!(f, "Invalid message key: {reason}")

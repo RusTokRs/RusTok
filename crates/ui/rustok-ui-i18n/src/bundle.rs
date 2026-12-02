@@ -12,8 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fluent_bundle::FluentResource;
 use fluent_bundle::concurrent::FluentBundle;
+use fluent_syntax::ast;
 use unic_langid::LanguageIdentifier;
 
+use crate::decimal::{checked_number, format_fluent_value, pattern_has_invalid_number};
 use crate::error::BundleBuildError;
 use crate::locale::parse_language_identifier;
 
@@ -74,8 +76,9 @@ pub(crate) fn build_fluent_bundle_from_parsed(
 ) -> Result<FluentBundle<FluentResource>, BundleBuildError> {
     let mut bundle = FluentBundle::new_concurrent(vec![langid]);
     bundle.set_use_isolating(true);
+    bundle.set_formatter(Some(format_fluent_value));
     bundle
-        .add_function(NUMBER_FUNCTION, fluent_bundle::builtins::NUMBER)
+        .add_function(NUMBER_FUNCTION, checked_number)
         .map_err(|error| BundleBuildError::AddResource {
             locale: normalized_locale.to_string(),
             errors: vec![error],
@@ -86,6 +89,7 @@ pub(crate) fn build_fluent_bundle_from_parsed(
             errors: errors.into_iter().map(|e| format!("{e:?}")).collect(),
         }
     })?;
+    validate_resource_numbers(normalized_locale, &resource)?;
     bundle
         .add_resource(resource)
         .map_err(|errors| BundleBuildError::AddResource {
@@ -93,6 +97,36 @@ pub(crate) fn build_fluent_bundle_from_parsed(
             errors,
         })?;
     Ok(bundle)
+}
+
+fn validate_resource_numbers(locale: &str, resource: &FluentResource) -> Result<(), BundleBuildError> {
+    let check = |pattern: &ast::Pattern<&str>, message: String| {
+        if pattern_has_invalid_number(pattern) {
+            Err(BundleBuildError::InvalidNumber { locale: locale.to_string(), message })
+        } else {
+            Ok(())
+        }
+    };
+    for entry in resource.entries() {
+        match entry {
+            ast::Entry::Message(message) => {
+                if let Some(value) = &message.value {
+                    check(value, message.id.name.to_string())?;
+                }
+                for attribute in &message.attributes {
+                    check(&attribute.value, format!("{}.{}", message.id.name, attribute.id.name))?;
+                }
+            }
+            ast::Entry::Term(term) => {
+                check(&term.value, format!("-{}", term.id.name))?;
+                for attribute in &term.attributes {
+                    check(&attribute.value, format!("-{}.{}", term.id.name, attribute.id.name))?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Builds a concurrent `FluentBundle` from raw FTL source string.

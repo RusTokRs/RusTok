@@ -169,13 +169,16 @@ default locale before comparing values and attributes with default-locale contra
 These are tracked in [`docs/implementation-plan.md`](./docs/implementation-plan.md)
 and are **not** implemented by the current runtime:
 
-- **Fluent numeric/date formatting is incomplete.** `UiDecimalFormatter` provides
-  exact CLDR decimal display formatting with grouping and Unicode numbering preferences;
-  pass its output as display text, not as a numeric selector. Fluent 0.16's native
-  `NUMBER` function is registered, including ordinal plural selection and its
-  native numeric options. Automatic localized digit grouping and numbering systems
-  for Fluent numeric arguments, currency formatting, and date/time rendering remain pending. `DATETIME` is not registered.
-  Strict schema validation rejects unregistered functions before startup.
+- **Fluent numeric/date formatting has a bounded subset.** Numeric interpolation and
+  `NUMBER` use ICU4X decimal formatting in the source catalog locale, with grouping,
+  `minimumIntegerDigits` (1–21), `minimumFractionDigits` (0–19), and cardinal/ordinal
+  selection. Unsafe numeric arguments and literals are rejected before Fluent can
+  construct its unchecked plural operands. Rounding options, significant digits,
+  percent, currency, and `DATETIME` are not implemented; unsupported `NUMBER` options
+  are rejected rather than silently ignored. Use `UiDecimalFormatter` for exact
+  decimal display, large numbers, and full Unicode numbering-system preferences,
+  separately from the numeric plural selector. Strict schema validation rejects
+  unregistered functions before startup.
 - **`normalize_admin_locale` is host policy inside this crate.** It collapses
   every request to `ru` or `en` and exists only for packages that have not yet
   migrated to a Fluent catalog. Do not use it in new code.

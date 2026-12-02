@@ -10,10 +10,15 @@
 
 use std::fmt;
 
+use fluent_bundle::types::number::{FluentNumber, FluentNumberStyle};
+use fluent_bundle::{FluentArgs, FluentValue};
+use fluent_syntax::ast;
 use icu_decimal::DecimalFormatter;
 use icu_decimal::input::Decimal;
 use icu_decimal::options::{DecimalFormatterOptions, GroupingStrategy};
 use icu_locale::Locale;
+use intl_memoizer::{Memoizable, concurrent::IntlLangMemoizer};
+use unic_langid::LanguageIdentifier;
 
 use crate::normalize_unicode_locale;
 
@@ -118,4 +123,155 @@ fn is_exact_decimal(value: &str) -> bool {
         && fraction.is_none_or(|fraction| {
             !fraction.is_empty() && fraction.bytes().all(|digit| digit.is_ascii_digit())
         })
+}
+
+// Fluent 0.16 stores numbers as f64, and intl_pluralrules stores the
+// integer/fraction operands in u64. Limit the visible fraction to 19 digits:
+// 10^19 and every 19-digit coefficient fit in u64, including zero padding.
+const MAX_FLUENT_FRACTION_DIGITS: usize = 19;
+const MAX_FLUENT_INTEGER_DIGITS: usize = 21;
+
+pub(crate) fn is_safe_fluent_number(number: &FluentNumber) -> bool {
+    let options = &number.options;
+    if !number.value.is_finite()
+        || number.value.abs() >= 18_446_744_073_709_551_616.0
+        || options.style != FluentNumberStyle::Decimal
+        || options.currency.is_some()
+        || options.maximum_fraction_digits.is_some()
+        || options.minimum_significant_digits.is_some()
+        || options.maximum_significant_digits.is_some()
+        || options.minimum_fraction_digits.is_some_and(|n| n > MAX_FLUENT_FRACTION_DIGITS)
+        || options.minimum_integer_digits.is_some_and(|n| !(1..=MAX_FLUENT_INTEGER_DIGITS).contains(&n))
+    {
+        return false;
+    }
+    number.value.to_string().split_once('.').is_none_or(|(_, fraction)| {
+        fraction.len() <= MAX_FLUENT_FRACTION_DIGITS
+    })
+}
+
+pub(crate) fn checked_number<'a>(positional: &[FluentValue<'a>], named: &FluentArgs) -> FluentValue<'a> {
+    if positional.len() != 1 {
+        return FluentValue::Error;
+    }
+    let result = fluent_bundle::builtins::NUMBER(positional, named);
+    match &result {
+        FluentValue::Number(number) if is_safe_fluent_number(number) => result,
+        _ => FluentValue::Error,
+    }
+}
+
+// Fluent's memoizer is already scoped to the source catalog locale. There
+// are exactly two cache keys (grouped/ungrouped), never request-derived keys.
+impl Memoizable for UiDecimalFormatter {
+    type Args = bool;
+    type Error = DecimalFormatError;
+
+    fn construct(locale: LanguageIdentifier, use_grouping: bool) -> Result<Self, Self::Error> {
+        Self::new(&locale.to_string(), use_grouping)
+    }
+}
+
+pub(crate) fn format_fluent_value(value: &FluentValue<'_>, memoizer: &IntlLangMemoizer) -> Option<String> {
+    let FluentValue::Number(number) = value else {
+        return None;
+    };
+    // Never delegate unsafe values to Fluent's unchecked zero-padding code.
+    // The high-level lookup and catalog ingestion report typed errors first.
+    if !is_safe_fluent_number(number) {
+        return Some("�".to_string());
+    }
+    let raw = number.value.to_string();
+    let mut decimal = Decimal::try_from_str(&raw).ok()?;
+    if let Some(minimum) = number.options.minimum_integer_digits {
+        decimal.pad_start(i16::try_from(minimum).ok()?);
+    }
+    if let Some(minimum) = number.options.minimum_fraction_digits {
+        let existing = raw.split_once('.').map_or(0, |(_, fraction)| fraction.len());
+        decimal.pad_end(-i16::try_from(minimum.max(existing)).ok()?);
+    }
+    memoizer
+        .with_try_get::<UiDecimalFormatter, _, _>(number.options.use_grouping, |formatter| {
+            formatter.formatter.format_to_string(&decimal)
+        })
+        .ok()
+}
+
+fn valid_number_literal(raw: &str) -> bool {
+    raw.parse::<FluentNumber>().is_ok_and(|number| is_safe_fluent_number(&number))
+}
+
+fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
+    if arguments.positional.len() != 1
+        || matches!(arguments.positional.first(), Some(ast::InlineExpression::StringLiteral { .. }))
+    {
+        return false;
+    }
+    arguments.named.iter().all(|argument| {
+        match (argument.name.name, &argument.value) {
+            ("type", ast::InlineExpression::StringLiteral { value }) => matches!(*value, "cardinal" | "ordinal"),
+            ("style", ast::InlineExpression::StringLiteral { value }) => *value == "decimal",
+            ("useGrouping", ast::InlineExpression::StringLiteral { value }) => matches!(*value, "true" | "false"),
+            ("minimumIntegerDigits", ast::InlineExpression::NumberLiteral { value }) => value
+                .parse::<usize>().is_ok_and(|n| (1..=MAX_FLUENT_INTEGER_DIGITS).contains(&n)),
+            ("minimumFractionDigits", ast::InlineExpression::NumberLiteral { value }) => value
+                .parse::<usize>().is_ok_and(|n| n <= MAX_FLUENT_FRACTION_DIGITS),
+            _ => false,
+        }
+    })
+}
+
+/// Check numeric literals and NUMBER options before they can enter Fluent's
+/// unchecked plural operand conversion, including nested selects and terms.
+pub(crate) fn pattern_has_invalid_number(pattern: &ast::Pattern<&str>) -> bool {
+    enum Pending<'a, 's> {
+        Pattern(&'a ast::Pattern<&'s str>),
+        Expression(&'a ast::Expression<&'s str>),
+        Inline(&'a ast::InlineExpression<&'s str>),
+    }
+    let mut pending = vec![Pending::Pattern(pattern)];
+    while let Some(next) = pending.pop() {
+        match next {
+            Pending::Pattern(pattern) => {
+                for element in &pattern.elements {
+                    if let ast::PatternElement::Placeable { expression } = element {
+                        pending.push(Pending::Expression(expression));
+                    }
+                }
+            }
+            Pending::Expression(ast::Expression::Inline(inline)) => pending.push(Pending::Inline(inline)),
+            Pending::Expression(ast::Expression::Select { selector, variants }) => {
+                pending.push(Pending::Inline(selector));
+                for variant in variants {
+                    if let ast::VariantKey::NumberLiteral { value } = &variant.key
+                        && !valid_number_literal(value)
+                    {
+                        return true;
+                    }
+                    pending.push(Pending::Pattern(&variant.value));
+                }
+            }
+            Pending::Inline(ast::InlineExpression::NumberLiteral { value }) => {
+                if !valid_number_literal(value) {
+                    return true;
+                }
+            }
+            Pending::Inline(ast::InlineExpression::Placeable { expression }) => {
+                pending.push(Pending::Expression(expression));
+            }
+            Pending::Inline(ast::InlineExpression::FunctionReference { id, arguments }) => {
+                if id.name == crate::bundle::NUMBER_FUNCTION && !valid_number_call(arguments) {
+                    return true;
+                }
+                pending.extend(arguments.positional.iter().map(Pending::Inline));
+                pending.extend(arguments.named.iter().map(|argument| Pending::Inline(&argument.value)));
+            }
+            Pending::Inline(ast::InlineExpression::TermReference { arguments: Some(arguments), .. }) => {
+                pending.extend(arguments.positional.iter().map(Pending::Inline));
+                pending.extend(arguments.named.iter().map(|argument| Pending::Inline(&argument.value)));
+            }
+            Pending::Inline(_) => {}
+        }
+    }
+    false
 }

@@ -17,6 +17,8 @@ fluent-bundle.workspace = true
 fluent-syntax.workspace = true
 icu_decimal.workspace = true
 icu_locale.workspace = true
+icu_provider.workspace = true
+intl-memoizer.workspace = true
 unic-langid.workspace = true
 tracing.workspace = true
 

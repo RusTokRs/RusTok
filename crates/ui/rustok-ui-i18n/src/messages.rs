@@ -12,13 +12,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Once, OnceLock};
 
 use fluent_bundle::concurrent::FluentBundle;
-use fluent_bundle::{FluentArgs, FluentResource};
+use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use fluent_syntax::ast;
 
 use crate::bundle::{
     FluentCatalog, FluentCatalogBuildReport, NUMBER_FUNCTION, build_fluent_catalog_report,
     try_build_fluent_catalog,
 };
+use crate::decimal::{is_safe_fluent_number, pattern_has_invalid_number};
 use crate::error::{BundleBuildError, I18nError, MessageKeyError};
 use crate::locale::{locale_candidates, parse_language_identifier};
 
@@ -584,6 +585,12 @@ fn insert_schema_node(
     id: SchemaNodeId,
     pattern: &ast::Pattern<&str>,
 ) -> Result<(), BundleBuildError> {
+    if pattern_has_invalid_number(pattern) {
+        return Err(BundleBuildError::InvalidNumber {
+            locale: locale.to_string(),
+            message: id.display_name(),
+        });
+    }
     let mut contract = PatternContract::default();
     collect_pattern_contract(pattern, &mut contract);
     for function in &contract.functions {
@@ -1395,6 +1402,14 @@ fn lookup_fluent_candidates_with<'bundle, 'args>(
                 continue;
             };
 
+            if args.is_some_and(|args| args.iter().any(|(_, value)| {
+                matches!(value, FluentValue::Number(number) if !is_safe_fluent_number(number))
+            })) {
+                return LookupResult::Failed(I18nError::InvalidNumericArgument {
+                    locale: candidate.clone(),
+                    key: part.diagnostic_key(key),
+                });
+            }
             let mut errors = vec![];
             let formatted = bundle.format_pattern(pattern, args, &mut errors);
             if !errors.is_empty() {

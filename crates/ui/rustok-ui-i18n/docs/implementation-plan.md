@@ -238,9 +238,11 @@ on intuition alone.
 `UiDecimalFormatter` now provides reusable exact decimal display formatting through ICU4X 2.2,
 including grouping and supported Unicode numbering-system preferences. Its bounded decimal strings
 preserve scale without a binary-float round trip; callers pass display text separately from numeric
-plural selectors. Fluent 0.16's native `NUMBER` function is registered and strict validation rejects
-unregistered functions, including `DATETIME`. Automatic Fluent number localization, currency and
-date/time formatting remain pending. Introduce it through approved ICU4X dependencies and Fluent integration; keep currency
+plural selectors. Fluent numeric interpolation and the supported subset of `NUMBER` now use cached ICU4X
+decimal formatters in the source catalog locale. Numeric arguments, literals and NUMBER options are
+bounded before unchecked upstream plural operand conversion. Rounding, significant digits, percent,
+currency and date/time formatting remain pending; strict validation rejects unregistered functions
+including `DATETIME`. Keep currency
 precision and time-zone policy with their respective owners and framework/transport concerns outside
 this crate.
 
