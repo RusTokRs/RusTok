@@ -14,7 +14,7 @@ crate-type = ["rlib"]
 
 [features]
 default = []
-hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate", "rustok-grid-leptos/hydrate"]
+hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate", "rustok-grid-leptos/hydrate", "rustok-ui-leptos/hydrate"]
 ssr = [
   "leptos/ssr",
   "rustok-auth-ui/ssr",
@@ -23,8 +23,10 @@ ssr = [
   "dep:leptos_axum",
   "dep:rustok-core",
   "dep:rustok-modules",
-  "dep:rustok-rbac",
+  "rustok-rbac/graphql",
+  "dep:async-graphql",
   "rustok-grid-leptos/ssr",
+  "rustok-ui-leptos/ssr",
 ]
 
 [dependencies]
@@ -35,12 +37,17 @@ rustok-auth-ui.workspace = true
 rustok-api = { workspace = true, default-features = false, optional = true }
 rustok-grid.workspace = true
 rustok-grid-leptos = { workspace = true, default-features = false }
+rustok-ui-leptos = { path = "../../../ui/rustok-ui/leptos", default-features = false }
+rustok-graphql.workspace = true
+rustok-ui-transport.workspace = true
+async-graphql = { workspace = true, optional = true }
 
 rustok-ui-i18n.workspace = true
 rustok-core = { workspace = true, optional = true }
 rustok-modules = { workspace = true, optional = true }
 rustok-rbac = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
 tracing.workspace = true
 
 [lints]

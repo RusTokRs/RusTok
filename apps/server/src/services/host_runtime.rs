@@ -79,6 +79,23 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
         .with_shared_value(transactional_event_bus_from_context(ctx))
         .with_shared_value(registry);
     let host = extensions.apply_to_host_runtime(host).with_shared_value(extensions.clone());
+    // Native FFA admin adapters reuse the same RBAC role writer and module
+    // availability provider as GraphQL; no parallel mutation authority is created.
+    let host = if extensions
+        .get::<rustok_auth::UserAdminMutationRuntime>()
+        .is_some()
+    {
+        host.with_shared_value(crate::graphql::rbac_runtime::rbac_graphql_role_writer_from_context(ctx))
+    } else {
+        host
+    };
+    let host = if let Some(availability) =
+        crate::services::rbac_module_availability::rbac_module_availability_handle(ctx)
+    {
+        host.with_shared_value(availability)
+    } else {
+        host
+    };
     let host = attach_commerce_provider_registries(host, ctx)?;
     let host = host.with_shared_value(marketplace_catalog);
     let host = attach_storage_runtime(host, ctx);

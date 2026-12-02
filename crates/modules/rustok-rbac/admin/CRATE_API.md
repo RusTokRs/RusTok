@@ -1,11 +1,11 @@
 # rustok-rbac-admin / CRATE_API
 
 ## Platform Capability Bindings
-- Implements Leptos FFA UI components for RBAC runtime overview, roles, and permissions inspection.
-- Integrates with `rustok-grid-leptos`, `rustok-ui-core`, `rustok-ui-i18n`, and `rustok-auth-ui`.
+- Implements Leptos FFA UI components for RBAC runtime overview, role create/update/delete, and permissions inspection.
+- Integrates with `rustok-grid-leptos`, `rustok-ui-leptos`, `rustok-ui-transport`, `rustok-graphql`, `rustok-ui-core`, `rustok-ui-i18n`, and `rustok-auth-ui`.
 
 ## Domain Collaborations
-- Collaborates with `rustok-rbac` for system roles, permissions catalog, and policy matrices.
+- Collaborates with `rustok-rbac` for system roles, permissions catalog, policy matrices, and the authoritative `RbacMutation` resolvers.
 - Collaborates with `apps/admin` as a registered admin module package.
 
 ## Public surface
@@ -18,11 +18,14 @@
 
 ### Domain Invariants
 - FFA boundary separation: `core/` contains no UI framework types.
-- Native server functions consume host-provided `HostRuntimeContext`.
+- Native server functions consume host-provided `HostRuntimeContext`, including the same role writer and module-availability handles used by GraphQL.
+- Both native and GraphQL mutations invoke the exact same `rustok-rbac::graphql::RbacMutation` owner resolvers; the UI adapters contain no direct SQL or parallel role-write policy.
 - Role catalog and permission metadata are resolved strictly from tenant-persisted RBAC state via `rustok-rbac`, `ModuleRegistry`, and effective module policy without hardcoded defaults or shadow storage.
+- Permission editor input is normalized in the framework-agnostic core; permission ownership, availability, actor-ceiling and dormant-grant checks remain owner-enforced.
 
 ### Events / Outbox Side Effects
-- Read-only admin inspection package; does not emit domain events or mutate database rows directly.
+- The adapter emits no duplicate domain events and does not mutate database rows directly. The RBAC owner owns transaction commit, durable permission-invalidation generation, and local/distributed cache invalidation.
 
 ### Errors / Failure Codes
-- Bootstrap and server execution errors are surfaced through typed UI error signals.
+- Native/GraphQL transport errors are preserved through `UiTransportError`; owner errors are surfaced through the role editor's error signal.
+- Mutations are at-most-once and never retry through the other adapter after an uncertain result.
