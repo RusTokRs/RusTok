@@ -292,7 +292,7 @@ impl IggyConfig {
             policy(self.retention.system_max_age_days, None),
         );
         options.insert(
-            "module_build".to_string(),
+            "module-build".to_string(),
             policy(0, None),
         );
         options.insert(
@@ -557,7 +557,7 @@ mod tests {
             Some(365 * IggyConfig::MICROS_PER_DAY)
         );
         assert_eq!(
-            connector_config.topic_options["module_build"].message_expiry_micros,
+            connector_config.topic_options["module-build"].message_expiry_micros,
             None
         );
     }
