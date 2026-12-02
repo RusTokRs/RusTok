@@ -1277,6 +1277,11 @@ impl IggyConnector for ExternalConnector {
         }
         #[cfg(feature = "iggy")]
         {
+            if *self.connected.read().await {
+                return Err(ConnectorError::Config(
+                    "Iggy connector is already connected; shut it down before reconnecting".into(),
+                ));
+            }
             if config.partitions == 0 {
                 return Err(ConnectorError::Config(
                     "Iggy topic partitions must be greater than zero".to_string(),
@@ -1295,6 +1300,7 @@ impl IggyConnector for ExternalConnector {
             *self.partitions.write().await = config.partitions;
             *self.replication_factor.write().await = config.replication_factor;
             *self.topic_options.write().await = config.topic_options.clone();
+            self.admitted_topics.write().await.clear();
 
             let client = Self::create_and_connect(&remote_config).await?;
             *self.client.write().await = Some(client);
