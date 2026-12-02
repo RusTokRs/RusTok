@@ -21,6 +21,7 @@ use icu_locale::Locale;
 use intl_memoizer::{Memoizable, concurrent::IntlLangMemoizer};
 use unic_langid::LanguageIdentifier;
 
+use crate::dimension::{DimensionCache, dimension_style, valid_dimension_call};
 use crate::formatting::{FormattingFailure, mark_format_failure};
 use crate::normalize_unicode_locale;
 
@@ -137,7 +138,7 @@ fn is_exact_decimal(value: &str) -> bool {
 // Fluent 0.16 stores numbers as f64, and intl_pluralrules stores the
 // integer/fraction operands in u64. Limit the visible fraction to 19 digits:
 // 10^19 and every 19-digit coefficient fit in u64, including zero padding.
-const MAX_FLUENT_FRACTION_DIGITS: usize = 19;
+pub(crate) const MAX_FLUENT_FRACTION_DIGITS: usize = 19;
 const MAX_FLUENT_INTEGER_DIGITS: usize = 21;
 const MAX_FLUENT_SIGNIFICANT_DIGITS: usize = 21;
 
@@ -161,9 +162,13 @@ pub(crate) fn is_safe_fluent_number(number: &FluentNumber) -> bool {
 }
 
 pub(crate) fn checked_number<'a>(
+    dimensions: &DimensionCache,
     positional: &[FluentValue<'a>],
     named: &FluentArgs,
 ) -> FluentValue<'a> {
+    if dimension_style(named) {
+        return dimensions.format(positional, named);
+    }
     let [FluentValue::Number(input)] = positional else {
         mark_format_failure(FormattingFailure::Number);
         return FluentValue::Error;
@@ -185,7 +190,7 @@ pub(crate) fn checked_number<'a>(
     }
 }
 
-fn round_half_expand(decimal: &mut Decimal, position: i16) {
+pub(crate) fn round_half_expand(decimal: &mut Decimal, position: i16) {
     decimal.round_with_mode(
         position,
         SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfExpand),
@@ -252,7 +257,7 @@ fn normalize_number(mut number: FluentNumber, named: &FluentArgs) -> Option<Flue
     is_safe_fluent_number(&number).then_some(number)
 }
 
-fn bounded_integer(value: &FluentValue<'_>, min: usize, max: usize) -> Option<usize> {
+pub(crate) fn bounded_integer(value: &FluentValue<'_>, min: usize, max: usize) -> Option<usize> {
     let FluentValue::Number(number) = value else {
         return None;
     };
@@ -354,11 +359,9 @@ pub(crate) fn valid_number_literal(raw: &str) -> bool {
 }
 
 pub(crate) fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
-    if arguments.positional.len() != 1
-        || matches!(arguments.positional.first(), Some(ast::InlineExpression::StringLiteral { .. }))
-    {
+    let [positional] = arguments.positional.as_slice() else {
         return false;
-    }
+    };
     // Share runtime option validation with the FTL admission path. Named
     // arguments in this supported subset must be literal strings or numbers.
     let mut named = FluentArgs::new();
@@ -370,5 +373,9 @@ pub(crate) fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
         };
         named.set(argument.name.name, value);
     }
-    valid_number_options(&named)
+    if dimension_style(&named) {
+        return valid_dimension_call(positional, &named);
+    }
+    !matches!(positional, ast::InlineExpression::StringLiteral { .. })
+        && valid_number_options(&named)
 }

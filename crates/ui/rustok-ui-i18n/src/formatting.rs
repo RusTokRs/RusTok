@@ -14,6 +14,7 @@ use fluent_syntax::ast;
 
 use crate::datetime::valid_datetime_call;
 use crate::decimal::{valid_number_call, valid_number_literal};
+use crate::dimension::is_display_number_selector;
 use crate::error::BundleBuildError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +81,9 @@ pub(crate) fn invalid_pattern_formatting(pattern: &ast::Pattern<&str>) -> Option
             }
             Pending::Expression(ast::Expression::Inline(inline)) => pending.push(Pending::Inline(inline)),
             Pending::Expression(ast::Expression::Select { selector, variants }) => {
+                if is_display_number_selector(selector) {
+                    return Some(FormattingFailure::Number);
+                }
                 pending.push(Pending::Inline(selector));
                 for variant in variants {
                     if let ast::VariantKey::NumberLiteral { value } = &variant.key
