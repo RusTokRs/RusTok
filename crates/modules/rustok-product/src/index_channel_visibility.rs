@@ -42,6 +42,48 @@ pub enum ProductChannelVisibilityError {
     SlugTooLong,
 }
 
+fn canonical_channel_slug(raw: &str) -> Result<String, ProductChannelVisibilityError> {
+    let normalized = raw.trim().to_ascii_lowercase();
+    if normalized.is_empty() || normalized.contains('\0') {
+        return Err(ProductChannelVisibilityError::Invalid);
+    }
+    if normalized.len() > MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES {
+        return Err(ProductChannelVisibilityError::SlugTooLong);
+    }
+    Ok(normalized)
+}
+
+/// Normalize authored visibility without dropping malformed elements. An explicit
+/// empty array is the only authored list that may become unrestricted.
+pub(crate) fn normalize_product_visibility(
+    metadata: &mut JsonValue,
+) -> Result<(), ProductChannelVisibilityError> {
+    let object = metadata
+        .as_object_mut()
+        .ok_or(ProductChannelVisibilityError::Invalid)?;
+    let Some(visibility) = object.get_mut("channel_visibility") else {
+        return Ok(());
+    };
+    let values = visibility
+        .as_object_mut()
+        .and_then(|object| object.get_mut("allowed_channel_slugs"))
+        .ok_or(ProductChannelVisibilityError::Invalid)?;
+    let slugs = values
+        .as_array()
+        .ok_or(ProductChannelVisibilityError::Invalid)?;
+    if slugs.len() > MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS {
+        return Err(ProductChannelVisibilityError::TooManySlugs);
+    }
+    let canonical = slugs
+        .iter()
+        .map(|value| {
+            canonical_channel_slug(value.as_str().ok_or(ProductChannelVisibilityError::Invalid)?)
+        })
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    *values = JsonValue::Array(canonical.into_iter().map(JsonValue::String).collect());
+    Ok(())
+}
+
 pub fn decode_product_visibility(
     metadata: &JsonValue,
 ) -> Result<ProductChannelVisibility, ProductChannelVisibilityError> {
@@ -71,12 +113,9 @@ pub fn decode_product_visibility(
         let raw = value
             .as_str()
             .ok_or(ProductChannelVisibilityError::Invalid)?;
-        let normalized = raw.trim().to_ascii_lowercase();
-        if normalized.is_empty() || normalized != raw || !canonical.insert(normalized.clone()) {
+        let normalized = canonical_channel_slug(raw)?;
+        if normalized != raw || !canonical.insert(normalized) {
             return Err(ProductChannelVisibilityError::Invalid);
-        }
-        if normalized.len() > MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES {
-            return Err(ProductChannelVisibilityError::SlugTooLong);
         }
     }
 
@@ -105,6 +144,36 @@ mod tests {
             .freshness_key(),
             "restricted:[\"alpha\",\"beta\"]"
         );
+    }
+
+    #[test]
+    fn write_normalization_preserves_valid_restrictions_and_rejects_invalid_lists() {
+        let mut metadata = serde_json::json!({
+            "channel_visibility": {
+                "allowed_channel_slugs": [" Beta ", "alpha", "BETA"],
+                "source": "operator"
+            }
+        });
+        normalize_product_visibility(&mut metadata).unwrap();
+        assert_eq!(
+            metadata,
+            serde_json::json!({
+                "channel_visibility": {"allowed_channel_slugs": ["alpha", "beta"], "source": "operator"}
+            })
+        );
+        assert!(matches!(decode_product_visibility(&metadata), Ok(ProductChannelVisibility::Restricted(_))));
+        for mut invalid in [
+            serde_json::json!({"channel_visibility": null}),
+            serde_json::json!({"channel_visibility": {}}),
+            serde_json::json!({"channel_visibility": {"allowed_channel_slugs": ["web", null]}}),
+            serde_json::json!({"channel_visibility": {"allowed_channel_slugs": [" "]}}),
+            serde_json::json!({"channel_visibility": {"allowed_channel_slugs": ["x".repeat(101)]}}),
+            serde_json::json!({"channel_visibility": {"allowed_channel_slugs": vec!["web"; MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS + 1]}}),
+        ] {
+            let before = invalid.clone();
+            assert!(normalize_product_visibility(&mut invalid).is_err());
+            assert_eq!(invalid, before);
+        }
     }
 
     #[test]

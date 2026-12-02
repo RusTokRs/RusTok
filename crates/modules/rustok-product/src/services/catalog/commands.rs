@@ -424,7 +424,7 @@ impl CatalogService {
             .metadata
             .clone()
             .unwrap_or_else(|| serde_json::json!({}));
-        let (normalized_metadata, normalized_tags) = normalize_create_product_metadata(
+        let (mut normalized_metadata, normalized_tags) = normalize_create_product_metadata(
             input.tags.clone(),
             input
                 .shipping_profile_slug
@@ -432,6 +432,8 @@ impl CatalogService {
                 .or_else(|| shipping_profile_slug.clone()),
             product_metadata,
         );
+        crate::index_channel_visibility::normalize_product_visibility(&mut normalized_metadata)
+            .map_err(|error| CommerceError::Validation(error.to_string()))?;
 
         let taxonomy_port = self.taxonomy();
         validate_variant_axis_configuration_in(
@@ -977,7 +979,9 @@ impl CatalogService {
             Patch::Set(category_id) => product_active.primary_category_id = Set(Some(*category_id)),
             Patch::Clear => product_active.primary_category_id = Set(None),
         }
-        if let Some((metadata, _)) = metadata_update.as_ref() {
+        if let Some((metadata, _)) = metadata_update.as_mut() {
+            crate::index_channel_visibility::normalize_product_visibility(metadata)
+                .map_err(|error| CommerceError::Validation(error.to_string()))?;
             product_active.metadata = Set(metadata.clone());
         }
         product_active.revision = Set(next_revision(existing_product.revision)?);

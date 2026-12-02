@@ -3,6 +3,10 @@ use crate::dto::{
     VariantResponse,
 };
 use crate::entities;
+use crate::index_channel_visibility::{
+    MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES, MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS,
+    ProductChannelVisibility, decode_product_visibility,
+};
 use crate::error::{CommerceError, CommerceResult};
 use crate::ports::{AsTaxonomyConnection, ProductTaxonomyPort};
 use crate::services::catalog_schema_service::effective_forms::load_taxonomy_category_parent_map;
@@ -80,29 +84,13 @@ pub fn is_metadata_visible_for_public_channel(
     metadata: &Value,
     public_channel_slug: Option<&str>,
 ) -> bool {
-    let Some(object) = metadata.as_object() else {
-        return false;
-    };
-    let Some(visibility) = object.get("channel_visibility") else {
-        return true;
-    };
-    let Some(values) = visibility
-        .as_object()
-        .and_then(|object| object.get("allowed_channel_slugs"))
-        .and_then(Value::as_array)
-    else {
-        return false;
-    };
-    let allowed_channel_slugs = extract_allowed_channel_slugs(metadata);
-    let malformed_nonempty_allowlist = !values.is_empty() && allowed_channel_slugs.is_empty();
-
-    // A malformed non-empty allowlist must not collapse to the empty-list
-    // "visible everywhere" default.
-    if malformed_nonempty_allowlist {
-        return false;
+    match decode_product_visibility(metadata) {
+        Ok(ProductChannelVisibility::Unrestricted) => true,
+        Ok(ProductChannelVisibility::Restricted(slugs)) => {
+            is_allowlist_visible_for_public_channel(&slugs, public_channel_slug)
+        }
+        Err(_) => false,
     }
-
-    is_allowlist_visible_for_public_channel(&allowed_channel_slugs, public_channel_slug)
 }
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
@@ -792,51 +780,87 @@ pub fn product_channel_visibility_condition(
     backend: DbBackend,
     public_channel_slug: Option<&str>,
 ) -> Condition {
-    // Only an absent channel_visibility key or an explicit empty array denotes
-    // unrestricted visibility. Missing/malformed nested fields are not absence.
+    // Match Rust's trim() (Unicode White_Space) and ASCII-only lowercasing.
+    // CASE protects array functions from malformed persisted metadata.
+    let shape = if backend == DbBackend::Sqlite {
+        Expr::cust(format!(
+            "CASE
+                WHEN NOT json_valid(metadata) THEN FALSE
+                WHEN json_type(metadata) <> 'object' THEN FALSE
+                WHEN json_type(metadata, '$.channel_visibility') IS NULL THEN TRUE
+                WHEN json_type(metadata, '$.channel_visibility') = 'object'
+                     AND json_type(metadata, '$.channel_visibility.allowed_channel_slugs') = 'array'
+                THEN json_array_length(metadata, '$.channel_visibility.allowed_channel_slugs') <= {MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS}
+                     AND NOT EXISTS (
+                         SELECT 1 FROM json_each(metadata, '$.channel_visibility.allowed_channel_slugs')
+                         WHERE type <> 'text'
+                            OR length(CAST(value AS BLOB)) NOT BETWEEN 1 AND {MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES}
+                            OR instr(value, char(0)) > 0
+                            OR value COLLATE BINARY <> trim(value, char(9,10,11,12,13,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288))
+                            OR value GLOB '*[A-Z]*'
+                     )
+                     AND (SELECT count(DISTINCT value COLLATE BINARY)
+                          FROM json_each(metadata, '$.channel_visibility.allowed_channel_slugs'))
+                         = json_array_length(metadata, '$.channel_visibility.allowed_channel_slugs')
+                ELSE FALSE
+             END"
+        ))
+    } else {
+        Expr::cust(format!(
+            r#"CASE
+                WHEN jsonb_typeof(metadata) <> 'object' THEN FALSE
+                WHEN metadata -> 'channel_visibility' IS NULL THEN TRUE
+                WHEN jsonb_typeof(metadata -> 'channel_visibility') = 'object'
+                     AND jsonb_typeof(metadata #> '{{channel_visibility,allowed_channel_slugs}}') = 'array'
+                THEN jsonb_array_length(metadata #> '{{channel_visibility,allowed_channel_slugs}}') <= {MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS}
+                     AND NOT EXISTS (
+                         SELECT 1
+                         FROM jsonb_array_elements(metadata #> '{{channel_visibility,allowed_channel_slugs}}') AS slugs(item)
+                         WHERE jsonb_typeof(item) <> 'string'
+                            OR octet_length(item #>> '{{}}') NOT BETWEEN 1 AND {MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES}
+                            OR (item #>> '{{}}') COLLATE "C" <> translate(
+                                btrim(item #>> '{{}}', U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000'),
+                                'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'
+                            ) COLLATE "C"
+                     )
+                     AND (SELECT count(DISTINCT item)
+                          FROM jsonb_array_elements(metadata #> '{{channel_visibility,allowed_channel_slugs}}') AS slugs(item))
+                         = jsonb_array_length(metadata #> '{{channel_visibility,allowed_channel_slugs}}')
+                ELSE FALSE
+             END"#
+        ))
+    };
+
+    let shape = Condition::all().add(shape);
     if backend == DbBackend::Sqlite {
-        let shape = Condition::all().add(Expr::cust(
-            "json_type(metadata) = 'object'
-             AND (json_type(metadata, '$.channel_visibility') IS NULL
-                  OR (json_type(metadata, '$.channel_visibility') = 'object'
-                      AND json_type(metadata, '$.channel_visibility.allowed_channel_slugs') = 'array'))",
-        ));
         return shape.add(match normalize_public_channel_slug(public_channel_slug) {
             None => Condition::all().add(Expr::cust(
                 "COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'",
             )),
             Some(slug) => Condition::all().add(Expr::cust_with_values(
-                "COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'
+                "(COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'
                  OR EXISTS (
                      SELECT 1
                      FROM json_each(metadata, '$.channel_visibility.allowed_channel_slugs')
-                     WHERE type = 'text' AND value = ?
-                 )",
+                     WHERE type = 'text' AND value COLLATE BINARY = ?
+                 ))",
                 vec![SqlValue::from(slug)],
             )),
         });
     }
 
-    let shape = Condition::all().add(Expr::cust(
-        "jsonb_typeof(metadata) = 'object'
-         AND (metadata -> 'channel_visibility' IS NULL
-              OR (jsonb_typeof(metadata -> 'channel_visibility') = 'object'
-                  AND jsonb_typeof(metadata #> '{channel_visibility,allowed_channel_slugs}') = 'array'))",
-    ));
     shape.add(match normalize_public_channel_slug(public_channel_slug) {
         None => Condition::all().add(Expr::cust(
             "COALESCE(metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb",
         )),
-        Some(slug) => {
-            Condition::all().add(Expr::cust_with_values(
-                "COALESCE(metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb
-                 OR metadata @> jsonb_build_object(
-                     'channel_visibility',
-                     jsonb_build_object('allowed_channel_slugs', jsonb_build_array($1::text))
-                 )",
-                vec![SqlValue::from(slug)],
-            ))
-        }
+        Some(slug) => Condition::all().add(Expr::cust_with_values(
+            "(COALESCE(metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb
+             OR metadata @> jsonb_build_object(
+                 'channel_visibility',
+                 jsonb_build_object('allowed_channel_slugs', jsonb_build_array($1::text))
+             ))",
+            vec![SqlValue::from(slug)],
+        )),
     })
 }
 
@@ -1579,6 +1603,13 @@ mod product_handle_and_visibility_tests {
             (json!({"channel_visibility": {"allowed_channel_slugs": []}}), true, true),
             (json!({"channel_visibility": {"allowed_channel_slugs": ["web"]}}), false, true),
             (json!({"channel_visibility": {"allowed_channel_slugs": ["mobile"]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", null]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", "web"]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", "WEB"]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", " x "]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", "\u{00a0}x"]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", "x".repeat(101)]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": vec!["web"; super::MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS + 1]}}), false, false),
             (json!({"channel_visibility": {"allowed_channel_slugs": "web"}}), false, false),
             (json!({"channel_visibility": {"allowed_channel_slugs": null}}), false, false),
             (json!({"channel_visibility": {}}), false, false),

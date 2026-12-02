@@ -314,8 +314,10 @@ async fn resolve_values(
 async fn save_product_metadata(
     db: &impl ConnectionTrait,
     row: product::Model,
-    metadata: Value,
+    mut metadata: Value,
 ) -> CommerceResult<()> {
+    crate::index_channel_visibility::normalize_product_visibility(&mut metadata)
+        .map_err(|error| CommerceError::Validation(error.to_string()))?;
     let revision = next_revision(row.revision)?;
     let mut active: product::ActiveModel = row.into();
     active.metadata = Set(metadata);

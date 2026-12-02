@@ -70,10 +70,15 @@
 - Storefront visibility rejects malformed persisted channel-visibility containers before
   returning a detail, SEO identity, list item, or facet count. Only an absent visibility key
   or an explicit empty allowlist means unrestricted visibility; malformed nested shapes
-  cannot collapse into the unrestricted default. The native Rust predicate and PostgreSQL/
-  SQLite query predicates enforce the same shape requirement. Existing write normalization
-  and Index's stricter element validation remain separate boundaries. The SQLite regression
-  source was added but not executed.
+  cannot collapse into the unrestricted default. Product's native predicate now uses
+  the same strict decoder as Index; the PostgreSQL and SQLite query predicates enforce
+  the same array shape, count, element type, UTF-8 byte limit, ASCII case, Unicode edge
+  whitespace, and uniqueness requirements before matching a channel. Product create,
+  update, and attached-value metadata writes normalize valid slugs and refuse malformed
+  arrays before persistence rather than silently dropping their entries. The historical
+  PostgreSQL normalization trigger still needs a separately verified storage migration;
+  direct SQL writers are not certified and already-lost legacy intent cannot be inferred.
+  Rust and SQLite regression sources were extended but not executed.
 - Product owner metadata (`tags`, `shipping_profile`, `shipping_profile_slug`,
   `channel_visibility`) is excluded from effective Flex custom-field definitions in
   embedded, projected, and port-selected schema reads. An attached-field command
