@@ -9,7 +9,7 @@ status: verified
 
 # Iggy Reference Package (RusToK)
 
-Last updated: **2026-11-16**.
+Last updated: **2026-12-02**.
 
 > This package captures the working Iggy integration layer in RusToK (`rustok-iggy`, `rustok-iggy-connector`, `rustok-outbox`) and protects against incorrect migrations from Kafka/NATS.
 
@@ -224,10 +224,28 @@ credentials through the mounted file.
   },
   "topology": {
     "stream_name": "rustok",
-    "domain_partitions": 8
+    "domain_partitions": 8,
+    "replication_factor": 1,
+    "durability": "persisted",
+    "consumer_offset_durability": "persisted"
+  },
+  "retention": {
+    "domain_max_age_days": 30,
+    "domain_max_size_gb": 10,
+    "system_max_age_days": 7,
+    "dlq_max_age_days": 365
   }
 }
 ```
+
+Iggy topic settings are applied during topology setup. The defaults use
+persisted message and consumer-offset durability, replication factor 1,
+30-day domain retention with a 10 GiB domain topic cap, 7-day system
+retention, and 365-day DLQ retention. Set an age or size to zero for no
+expiry or unlimited size. Existing topic replication factor and durability
+are create-only; a mismatch fails startup and requires a deliberate topic
+migration. Retention/size changes are applied to existing topics and can make
+old segments eligible for deletion.
 
 ## 9) Synchronization with code (procedure)
 
