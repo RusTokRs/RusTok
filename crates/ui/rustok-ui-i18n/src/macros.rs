@@ -205,6 +205,9 @@ macro_rules! module_t {
 /// ```
 /// This avoids eagerly constructing every Fluent bundle, but `include_str!` bytes
 /// remain embedded in the binary. `validate()` still checks the complete catalog.
+/// Generated `known_diagnostics()` observes declaration and attempted-load errors
+/// without loading unused locales; `initialization_diagnostics()` remains declaration-only
+/// in lazy mode and retains its eager behavior otherwise.
 ///
 /// Custom invocation from an external consumer, including a renamed crate import:
 /// ```
@@ -325,10 +328,17 @@ macro_rules! declare_module_i18n {
             MESSAGES.validate()
         }
 
-        /// Returns typed diagnostics from catalog initialization.
+        /// Returns typed initialization diagnostics (declaration-only in lazy mode).
         #[inline]
         pub fn initialization_diagnostics() -> &'static [$crate::BundleBuildError] {
             MESSAGES.initialization_diagnostics()
+        }
+
+        /// Iterates known declaration, resource and default-configuration errors.
+        /// Does not trigger additional locale loads in lazy mode.
+        #[inline]
+        pub fn known_diagnostics() -> impl Iterator<Item = &'static $crate::BundleBuildError> {
+            MESSAGES.known_diagnostics()
         }
 
         /// Fail-closed catalog contract for the declaring package.
@@ -359,6 +369,8 @@ macro_rules! declare_module_i18n {
                     diagnostics.is_empty(),
                     "module i18n catalog reported initialization diagnostics: {diagnostics:?}"
                 );
+                let known = super::known_diagnostics().collect::<Vec<_>>();
+                assert!(known.is_empty(), "module i18n catalog reported known diagnostics: {known:?}");
             }
         }
     };

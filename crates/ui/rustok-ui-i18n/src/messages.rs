@@ -1234,6 +1234,14 @@ impl UiMessages {
         self.fluent_catalog_report().diagnostics()
     }
 
+    /// Iterates cached lenient construction diagnostics. The first call
+    /// initializes the eager catalog; subsequent calls reuse its report.
+    /// Cross-locale schema parity remains a separate strict validation policy.
+    /// This is the eager counterpart of [`crate::LazyUiMessages::known_diagnostics`].
+    pub fn known_diagnostics(&self) -> impl Iterator<Item = &BundleBuildError> {
+        self.initialization_diagnostics().iter()
+    }
+
     /// Prepares one effective locale for repeated lookups through the lazy catalog.
     pub fn for_locale(&self, locale: Option<&str>) -> UiLocaleTranslator<'_> {
         UiLocaleTranslator::new(self.fluent_catalog(), locale, self.default_locale)

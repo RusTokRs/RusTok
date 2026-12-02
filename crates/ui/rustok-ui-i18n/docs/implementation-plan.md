@@ -383,3 +383,16 @@ The preferred-locale helpers share the whole-header bounds and select the first
 highest-quality projected locale in a single pass without sorting or deduplicating
 all preferences. Rust, Next admin and mobile Dart parser regressions cover the
 same malformed-name and unknown-parameter cases. Runtime verification remains open.
+
+### Observed lazy catalog diagnostics
+
+The shared known_diagnostics accessor on eager/lazy facades and the module
+macro exposes cached lenient failures. Lazy diagnostics combine declarations
+with observed resource failures in canonical locale order and report
+MissingDefaultLocale after a declared default fails to load. The original
+initialization_diagnostics slice remains declaration-only in lazy mode and
+loaded_bundle_diagnostics remains resource-only. Unattempted locales are not
+loaded or presumed missing, and a concurrent iterator is not an atomic snapshot.
+Regression sources cover alias collisions, failure caching, valid/missing/failed
+defaults and macro access. Strict full validation remains separate.
+Runtime verification remains open.

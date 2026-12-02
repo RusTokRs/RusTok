@@ -32,6 +32,12 @@ New module-owned UI code should prefer `rustok_ui_i18n::prelude::*` when a glob 
 - `AcceptLanguagePreference` / `AcceptLanguageError`
 
 `FluentArgs` is retained in this tier because argument-bearing public formatting methods accept it directly and the public macros construct it. `LazyUiMessages` is a high-level opt-in rather than a replacement for `UiMessages`: it keeps embedded bytes static but defers each locale's Fluent parse and bundle allocation until lookup reaches that locale. `declared_locales()` reports canonical declarations without claiming their unparsed FTL is usable; `loaded_locales()` reports successful loads. Its `validate()` and `prepare()` methods still inspect the complete catalog.
+Both facades and the module macro expose `known_diagnostics()`: eager iteration reuses
+the cached lenient report, while lazy iteration combines declaration errors with observed
+resource errors and a missing-default error if its declared resource has failed.
+Lazy `initialization_diagnostics()` remains declaration-only and
+`loaded_bundle_diagnostics()` remains resource-only. No unused locale is loaded for
+lazy diagnostics; concurrent iteration is not an atomic snapshot.
 
 The prelude is additive. Existing crate-root imports remain valid.
 

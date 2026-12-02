@@ -31,7 +31,9 @@ policy, and final effective-locale selection.
 `UiMessages` retains the compatibility behavior of constructing one complete catalog on first access.
 For large embedded language sets, `LazyUiMessages` indexes canonical declarations once and parses only
 locale bundles reached by actual fallback chains. Complete `validate()`/`prepare()` calls remain eager
-and fail closed for CI/startup assurance. Lazy parsing saves startup work and resident bundle state, not
+and fail closed for CI/startup assurance. `known_diagnostics()` exposes declaration errors and
+observed resource/default failures without parsing additional lazy resources; the module
+macro exposes the same accessor. Lazy parsing saves startup work and resident bundle state, not
 embedded binary bytes; external/downloadable resources remain an adapter concern.
 
 ## Integration
