@@ -199,9 +199,14 @@ and are **not** implemented by the current runtime:
 - **Date/time formatting is a bounded ICU4X subset.** `UiDateTimeFormatter` and
   Fluent `DATETIME` support ISO dates, ISO wall times (optionally UTC Z), and UTC Unix
   milliseconds, with date styles short/medium/long/full and time styles short/medium.
-  No options means medium date. The caller owns time-zone conversion; named zones,
-  offset input, time-zone names, fractional-second strings, individual ECMA-402
-  field options and time styles long/full are not supported. The explicit formatter
+  No options means medium date. Without a zone the existing ISO wall-time/UTC
+  behavior is unchanged. An explicit IANA `timeZone` or Rust
+  `format_in_time_zone` / `format_unix_millis_in_time_zone` uses bundled chrono-tz
+  rules, including DST and historical offsets. Zoned strings accept Z, ±HH:MM and
+  optional 1–9 fractional digits. Offset-free local times in gaps or overlaps
+  are rejected; date-only values are not instants. The host chooses the zone.
+  Localized zone-name display, fractional-second display, individual ECMA-402
+  fields and time styles long/full remain unsupported. The explicit formatter
   honors complete Unicode locale preferences, while Fluent uses the source catalog locale.
 - **`normalize_admin_locale` is host policy inside this crate.** It collapses
   every request to `ru` or `en` and exists only for packages that have not yet

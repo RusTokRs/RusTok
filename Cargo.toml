@@ -246,6 +246,7 @@ playwright-rs = "0.20.1"
 
 # Time
 chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10.4"
 
 # Text Processing & Localization
 diff = "0.1.13"

@@ -33,6 +33,7 @@
 - `FluentCatalog`: Compiled fluent catalog map.
 - `UiDecimalFormatter`: Reusable exact decimal display formatter with typed `DecimalFormatError` failures.
 - `UiPercentFormatter`, `UiCurrencyFormatter`: Exact ratio and major-unit currency display, without domain rounding.
+- `UiDateTimeFormatter`: Locale-aware date/time formatting with explicit IANA-zone conversion and typed errors.
 - `AcceptLanguagePreference`: Structured header language preference entry.
 - `I18nError`: Comprehensive translation and resolution error type.
 
@@ -54,7 +55,8 @@
 ## Dependencies & Boundaries
 
 - **Upstream Dependencies**:
-  - `icu_datetime`: Locale-aware dates and time, with caller-owned time-zone conversion.
+  - `icu_datetime`: Locale-aware dates and time, with caller-owned time-zone selection.
+  - `chrono-tz`: Bundled IANA transition rules for explicit time-zone conversion.
   - `icu_decimal`: Exact locale-aware decimal display, grouping and supported numbering systems.
   - `icu_experimental`: Pinned private locale-aware currency and percentage display adapters.
   - `fluent-bundle`, `fluent-syntax`: Mozilla Project Fluent parsing and runtime formatting.

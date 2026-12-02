@@ -154,6 +154,15 @@ and wall times; `format_unix_millis` displays UTC instants. `DateTimeFormatError
 input. Fluent `DATETIME($date, dateStyle: "long", timeStyle: "short")` uses the source catalog
 locale, with numeric values interpreted as UTC milliseconds. No machine time-zone inference.
 
+For an explicit IANA zone, use `format_in_time_zone(value, zone)` or
+`format_unix_millis_in_time_zone(millis, zone)`, or `DATETIME($instant, timeZone: "Europe/Paris")`.
+The latter takes a catalog-literal zone; dynamically chosen user zones use the Rust API.
+Zoned strings require time fields, and may include Z, ±HH:MM and 1–9 fractional digits.
+An offset identifies the instant; without one, interpret the value as wall time in the supplied
+zone and reject DST gaps or overlaps with typed `DateTimeFormatError` variants. Fluent reports
+`DateTimeFormattingFailed` for runtime failures. Conversion uses the bundled IANA rules, never
+an OS zone database or system default. Date/time styles do not display the zone name or fraction.
+
 ### Exact percent and currency display
 
 `UiPercentFormatter::new(locale)?.format("0.1250")` displays a ratio as a percentage without

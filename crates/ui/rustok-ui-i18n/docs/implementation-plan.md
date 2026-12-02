@@ -251,9 +251,12 @@ requires an exact string and rejects precision overrides, percent scales a ratio
 optional half-expand fraction rounding. Both return display strings, and direct use as
 a selector fails catalog admission. Accounting and full ECMA-402 parity remain pending. ICU4X date/time display is available via
 `UiDateTimeFormatter` and `DATETIME` with bounded ISO and UTC millisecond inputs, a finite style
-cache, and typed callback failures. Named time zones, DST conversion, and full ECMA-402 options
-remain outside this subset. Strict validation rejects unsupported function names and options. Keep currency
-precision and time-zone policy with their respective owners and framework/transport concerns outside
+cache, and typed callback failures. An explicit IANA time zone now converts instants with bundled
+chrono-tz transition rules and rejects ambiguous/nonexistent offset-free local times. Zoned input
+supports explicit offsets and fractional seconds; existing unzoned behavior remains unchanged.
+Localized zone names, fractional-second display and full ECMA-402 options remain outside this subset.
+Strict validation rejects unsupported function names and options. Keep currency precision and
+time-zone selection policy with their respective owners and framework/transport concerns outside
 this crate.
 
 ## Verification matrix

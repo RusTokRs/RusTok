@@ -70,7 +70,9 @@ reports NUMBER callback failures even when upstream Fluent records no resolver d
 
 Date/time display uses ICU4X `UiDateTimeFormatter` and Fluent `DATETIME`. The explicit formatter
 honors complete Unicode calendar/hour-cycle preferences. Fluent uses the source catalog locale
-and caches a finite set of date/time styles. Time-zone conversion stays with the host.
+and caches a finite set of date/time styles. Explicit IANA time-zone conversion uses bundled
+chrono-tz data, without adding a zone to the formatter cache key. Hosts select the zone;
+ambiguous/nonexistent wall times are rejected instead of being silently disambiguated.
 
 Exact percentage and currency display uses `UiPercentFormatter` and `UiCurrencyFormatter`,
 with the experimental ICU dependency pinned and private. Preserve the domain's supplied scale;

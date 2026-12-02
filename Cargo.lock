@@ -19095,6 +19095,7 @@ name = "rustok-ui-i18n"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "chrono-tz",
  "criterion",
  "fixed_decimal",
  "fluent-bundle",
