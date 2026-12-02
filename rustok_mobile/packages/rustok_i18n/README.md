@@ -141,7 +141,8 @@ list sorted by quality and original raw-range position. It throws
 `AcceptLanguageLimit.ranges` for whole-header overflow. The bounds are **4096 UTF-8
 bytes before trimming** and **64 raw comma-separated ranges**, including empty,
 malformed and rejected ranges. Malformed individual preferences are skipped;
-unknown parameters remain ignored, matching the Rust owner's tolerance policy.
+unknown valid HTTP-token parameter names remain ignored, matching the Rust owner's tolerance policy.
+Malformed parameter names reject their individual range rather than assigning implicit q=1.
 Underscores are accepted; POSIX `.UTF-8`/`@modifier` suffixes are not HTTP tags.
 
 ```dart

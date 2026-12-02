@@ -83,7 +83,9 @@ before canonicalization, and compares variable
 sets across non-default messages.
 
 The `Accept-Language` APIs own only bounded field syntax, exact q-value ordering, and locale
-canonicalization/projection. They deliberately do not encode host precedence, tenant allowlists,
+canonicalization/projection. Unknown HTTP-token parameter names are ignored, but malformed
+parameter names reject the affected range. Preferred-locale helpers preserve the ordered
+projections' result in a single pass. They deliberately do not encode host precedence, tenant allowlists,
 or final default selection. They stay outside the prelude so module-owned UI packages consume an
 effective locale instead of starting local negotiation chains.
 

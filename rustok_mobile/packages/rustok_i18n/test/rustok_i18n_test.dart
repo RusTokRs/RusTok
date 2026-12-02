@@ -981,6 +981,13 @@ void main() {
           supportedLocales: ['ru', 'EN_us'], defaultLocale: 'en-US'), 'EN_us');
     });
 
+    test('malformed parameter names do not grant implicit maximum quality', () {
+      const header = 'de;q 0, fr;q:0, es;q 0=1, it;=0, ja;, nl;Q, pt;q=0;q=1, ru;extra=value;q=0.7, en;flag;Q = 0.8';
+      final preferences = parseAcceptLanguageStrict(header);
+      expect(preferences.map((p) => p.tag).toList(), ['en', 'ru']);
+      expect(preferences.map((p) => p.quality).toList(), [800, 700]);
+    });
+
     test('q=0 exclusions apply to explicit matching and fallback choices', () {
       expect(negotiateLocale(acceptLanguageHeader: 'en;q=0',
           supportedLocales: ['en', 'en-US', 'ru']), 'ru');

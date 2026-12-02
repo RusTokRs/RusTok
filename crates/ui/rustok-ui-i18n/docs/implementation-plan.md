@@ -374,3 +374,12 @@ base-variant uniqueness. Existing length bounds, extension-free declarations and
 full request projection remain intact. Regression sources cover eager/lazy
 catalog admission, strict preparation, schema extraction, fallback chains and
 Accept-Language projections. Runtime verification remains open.
+
+### Accept-Language parameter syntax and preferred-locale path
+
+Malformed parameter names no longer silently promote a range to implicit q=1.
+Unknown valid HTTP-token names remain ignored, preserving the tolerance contract.
+The preferred-locale helpers share the whole-header bounds and select the first
+highest-quality projected locale in a single pass without sorting or deduplicating
+all preferences. Rust, Next admin and mobile Dart parser regressions cover the
+same malformed-name and unknown-parameter cases. Runtime verification remains open.

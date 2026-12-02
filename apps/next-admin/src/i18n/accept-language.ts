@@ -78,13 +78,11 @@ function parseRange(raw: string): AcceptLanguagePreference | null {
   for (const parameter of segments.slice(1)) {
     const trimmed = parameter.trim();
     const eq = trimmed.indexOf('=');
-    if (eq < 0) {
-      // A bare `q` parameter is malformed; drop the whole range.
-      if (trimmed.toLowerCase() === 'q') return null;
-      continue;
-    }
-    if (trimmed.slice(0, eq).trim().toLowerCase() !== 'q') continue;
-    if (qualitySeen) return null;
+    const name = (eq < 0 ? trimmed : trimmed.slice(0, eq)).trim();
+    // Ignore valid unknown names, not malformed names that could hide q.
+    if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(name)) return null;
+    if (name.toLowerCase() !== 'q') continue;
+    if (eq < 0 || qualitySeen) return null;
     qualitySeen = true;
 
     const parsed = parseQuality(trimmed.slice(eq + 1).trim());

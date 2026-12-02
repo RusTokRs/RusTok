@@ -48,3 +48,12 @@ test('proxy and request config share quality-ranked host precedence', async () =
   assert.equal(matchSupportedLocale('ru-!'), undefined);
   assert.equal(matchSupportedLocale('ru' + ' '.repeat(63)), undefined);
 });
+
+test('malformed parameter names do not grant implicit maximum quality', () => {
+  const header = 'de;q 0, fr;q:0, es;q 0=1, it;=0, ja;, nl;Q, pt;q=0;q=1, ru;extra=value;q=0.7, en;flag;Q = 0.8';
+  assert.deepEqual(parseAcceptLanguage(header), [
+    { range: 'en', qualityThousandths: 800 },
+    { range: 'ru', qualityThousandths: 700 }
+  ]);
+  assert.deepEqual(acceptedLanguageRanges(header), ['en', 'ru']);
+});

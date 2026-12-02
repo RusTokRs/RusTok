@@ -75,6 +75,9 @@ bytes from native/WASM binaries. Truly downloadable catalogs require a host-owne
 implemented separately in `rustok-api`, Page Builder, and host code. It bounds raw headers to 4096 bytes
 and 64 ranges, uses integer thousandths rather than floats for q-values, preserves wildcard and `q=0`
 entries in the typed result, and ignores malformed individual ranges without losing later valid values.
+Unknown parameter names remain compatible HTTP tokens; malformed names (including malformed q
+spellings such as `q 0`) reject the affected range instead of assigning implicit maximum quality.
+The preferred-locale helpers use a bounded single pass without sorting all preferences.
 `accept_language_locales` preserves full Unicode locale extensions; the explicitly named
 `accept_language_catalog_locales` projects them to Fluent identities. This does not move effective-locale
 policy into the crate: hosts still decide query/cookie/header priority, tenant allowlists, defaults, and

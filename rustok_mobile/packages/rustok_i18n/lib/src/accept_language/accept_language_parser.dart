@@ -64,7 +64,7 @@ List<AcceptLanguagePreference> parseAcceptLanguage(String? header) {
 ///
 /// Throws [AcceptLanguageLimitException] above 4096 UTF-8 bytes or 64 raw
 /// comma-separated ranges, before trimming or filtering. Malformed individual
-/// ranges/qualities are skipped. Unknown parameters are ignored, as in the Rust
+/// ranges/qualities are skipped. Unknown valid HTTP-token parameter names are ignored, as in the Rust
 /// owner contract. Underscore separators are accepted for compatibility, but
 /// POSIX encoding/modifier suffixes are not HTTP locale identifiers.
 List<AcceptLanguagePreference> parseAcceptLanguageStrict(String header) {
@@ -108,6 +108,10 @@ List<AcceptLanguagePreference> parseAcceptLanguageStrict(String header) {
       final param = subParts[i].trim();
       final separator = param.indexOf('=');
       final name = (separator < 0 ? param : param.substring(0, separator)).trim();
+      if (!_parameterName.hasMatch(name)) {
+        malformed = true;
+        break;
+      }
       if (name.toLowerCase() != 'q') continue;
       if (separator < 0 || qualitySeen) {
         malformed = true;
@@ -136,6 +140,8 @@ List<AcceptLanguagePreference> parseAcceptLanguageStrict(String header) {
   });
   return List.unmodifiable(preferences);
 }
+
+final _parameterName = RegExp(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]+$");
 
 /// Parses an RFC 9110 quality value into thousandths, or `null` when malformed.
 ///
