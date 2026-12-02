@@ -324,12 +324,12 @@ original-integer precision guarantees. Regression sources are authored, not run.
 
 ### Numeric selector dependency correction
 
-The release-pinned Fluent 0.16.0 source used by the workspace has one functional
-patch: exact numeric variant matching compares values only. Retained source and
+The release-pinned Fluent 0.16.0 source used by the workspace corrects
+exact numeric variant matching to compare values only. Retained source and
 licenses are in `crates/utils/fluent-bundle-vendored`; the workspace lockfile
 selects that package. Regression cases cover fraction scale, grouping, padding,
 ordinal mode, nested rounding, signed zero and preservation of source order
-and plural-category behavior. Runtime verification remains open. The patch can
+and plural-category behavior. Runtime verification remains open. This correction can
 be retired when the upstream compatible release passes the same tests.
 
 ### Select variant identity validation
@@ -340,3 +340,14 @@ signed zero). The diagnostic is `BundleBuildError::DuplicateVariantKey`.
 Distinct exact numeric and category keys retain Fluent source-order semantics.
 Regression sources cover strict and lenient builders, attributes, and independent
 select expressions. Runtime verification and cross-adapter parity remain open.
+
+### Missing term interpolation diagnostics
+
+The workspace-patched Fluent resolver now records a missing-variable error for
+term-local interpolation, including interpolation through a message reference
+or in the selected branch. Optional term selectors keep the default variant
+behavior, and external arguments cannot fill term parameters. Strict lookup
+returns the existing formatting error; lenient lookup uses its literal fallback.
+Regression sources exercise raw Fluent and eager, lazy, prepared and locale-bound
+facades, attributes, and optional selectors. Runtime and Next adapter parity
+verification remain open.

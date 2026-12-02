@@ -161,7 +161,10 @@ respect term-local argument scope, and reject missing/cyclic references with an 
 Every resource admission path and standalone schema extraction reject reads after a nested term
 clears the caller's local arguments in Fluent 0.16, including transitive message references and
 branch-dependent paths. Valid nested terms with no later variable reads and mutually exclusive
-branches remain supported.
+branches remain supported. Missing term-local interpolation values produce resolver errors
+through the workspace-patched Fluent dependency; strict lookup fails and lenient lookup
+uses the literal fallback. Omitted term-local selectors may still select their default
+branch, and external arguments never supply term-local values.
 High-level lookup rejects explicit `FluentValue::Error` arguments before selection. Cross-locale
 validation rejects duplicate normalized locale identities and normalizes the configured
 default locale before comparing values and attributes with default-locale contracts.
@@ -262,4 +265,5 @@ are rejected at resource admission and standalone schema extraction with
 remain valid. Variant source order and the
 existing NUMBER rounding contract remain unchanged. This is not a replacement
 of Fluent's plural-rule data or resolver. Raw upstream consumers outside this
-workspace must use the patched dependency to obtain this behavior.
+workspace must use the patched dependency to obtain these exact numeric matching and
+missing term interpolation diagnostics.

@@ -105,9 +105,10 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 if let Some(arg) = args.and_then(|args| args.get(id.name)) {
                     arg.write(w, scope)
                 } else {
-                    if scope.local_args.is_none() {
-                        scope.add_error(self.into());
-                    }
+                    // Interpolation requires a value even inside a term.
+                    // Only selector resolution may omit a term parameter to
+                    // intentionally choose a default variant.
+                    scope.add_error(self.into());
                     w.write_char('{')?;
                     self.write_error(w)?;
                     w.write_char('}')

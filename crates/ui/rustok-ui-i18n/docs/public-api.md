@@ -153,7 +153,11 @@ argument names. Message schema variables include transitive message references
 but do not leak term-local parameters into the external argument contract. All resource admission
 and schema extraction paths reject unsafe reads after nested term calls clear the local argument
 scope in Fluent 0.16; the typed error is `BundleBuildError::UnsafeTermScope`. Missing and cyclic
-references also fail admission. Strict preparation reuses the runtime AST schemas for cross-locale
+references also fail admission. During rendering, a missing term-local interpolation
+produces `I18nError::FormattingFailed` via the patched Fluent resolver rather than a
+successful placeholder. Lenient lookup returns the literal fallback. Optional missing
+term-local selectors retain their default-variant behavior; external arguments cannot
+satisfy local term parameters. Strict preparation reuses the runtime AST schemas for cross-locale
 parity; lenient initialization skips invalid resources with diagnostics. Explicit raw
 `FluentValue::Error` arguments are rejected by high-level resolution as `I18nError::InvalidArgument`.
 

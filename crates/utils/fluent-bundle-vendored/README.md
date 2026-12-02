@@ -5,17 +5,22 @@ A minimal local patch of the crates.io release **0.16.0**, pinned to upstream
 (the release's .cargo_vcs_info.json). The source is distributed under its original
 MIT OR Apache-2.0 licenses, retained alongside this file.
 
-The only functional change is in `src/types/mod.rs`: exact numeric select
-variant matching compares the numerical values, not formatting options. The
-public `PartialEq` contract, selector evaluation order and plural category
-selection are unchanged. This fixes e.g. a numeric selector with
-`minimumFractionDigits: 2` failing to match `[1]`.
+The local functional corrections are:
+
+- `src/types/mod.rs`: exact numeric select variant matching compares numerical
+  values, not formatting options. Public `PartialEq`, selector order and plural
+  category selection are unchanged. For example, `minimumFractionDigits: 2`
+  no longer prevents matching `[1]`.
+- `src/resolver/inline_expression.rs`: interpolating a missing term-local
+  variable records a resolver error instead of returning an unreported
+  placeholder. Missing term-local selector variables still choose the default
+  variant; external arguments do not populate term-local parameters.
 
 The workspace patch selects this source for all consumers of fluent-bundle
 0.16.0; it is excluded from workspace membership like other third-party
-vendored dependencies. Regressions live in rustok-ui-i18n's decimal formatting
-integration tests. No new runtime dependencies. Remove the patch once a
-compatible upstream release includes the correction and passes the regressions.
+vendored dependencies. Regressions live in rustok-ui-i18n's decimal formatting and compound-message
+integration tests. No new runtime dependencies. Retire each correction once
+a compatible upstream release includes it and passes the corresponding regressions.
 
 ## Upstream README
 
