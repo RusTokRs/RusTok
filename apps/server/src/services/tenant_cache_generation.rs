@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use futures::FutureExt;
+use futures_util::FutureExt;
 use rustok_cache::{
     BoundedCacheEventDedupe, BoundedCacheInvalidationGapTracker, BoundedInvalidationTrackerError,
     CacheBackendGenerationError, CacheInvalidationMessage, CacheInvalidationObservation,
