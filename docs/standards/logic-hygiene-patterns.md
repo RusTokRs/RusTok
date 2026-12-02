@@ -363,6 +363,23 @@ without evidence of a failure is recorded separately below.
   identifier represents absence, prefer `Option<Uuid>` over a Nil UUID sentinel.
 - **Verification:** Scoped compilation and Doctor hygiene scan.
 
+### P-VISIBILITY-NORMALIZATION-WIDENS-ACCESS
+
+- **Category:** Visibility integrity. **Dimensions:** Preconditions and side effects.
+- **Observed behavior:** The Product metadata trigger discarded malformed allowlist
+  elements and replaced some malformed containers with an empty allowlist. Product
+  interprets an empty allowlist as unrestricted.
+- **Owner contract:** Normalize valid input in the Product writer. Keep the storage
+  check and SQL read admission on the same strict predicate. Reject malformed writes
+  and filter historical invalid rows before counting or pagination.
+
+  ```sql
+  WHERE rustok_product_channel_visibility_valid(metadata)
+  ```
+
+- **Detection:** Run `rg -n 'normalize_channel_visibility|channel_visibility_valid' crates/modules/rustok-product/src`
+  and compare the active trigger and public query predicate against the Product decoder.
+
 ### P-MIGRATION-OMITTED-LOCAL-SOURCE — migration source coverage
 
 - **Category** — Source provenance. **Logic dimensions** — Preconditions and bounds, branch completeness.

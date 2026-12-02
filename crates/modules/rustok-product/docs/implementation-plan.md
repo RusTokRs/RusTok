@@ -1767,6 +1767,16 @@ and [source packet](../../rustok-inventory/contracts/evidence/source-index-consu
 - [ ] Admit full downstream Product step-8 evidence. Source/worker registration and initial pending
       enqueue are authored only; no test/build/runtime/readiness evidence is claimed here.
 
+## Product channel visibility storage
+
+Migration `m20261202_000050_enforce_product_channel_visibility` replaces database-side
+normalization with admission of canonical metadata. Apply it in a maintenance window
+before rolling out the runtime that calls its validator. The migration performs no
+data rewrite. Review historical invalid or ambiguous unrestricted values against
+authoritative business records. Repair confirmed restrictions through the Product
+owner so the normal revision and convergence paths pick up the change. Roll runtime
+code back before reverting the migration if rollback is needed.
+
 ## Historical Audit Remediation Contracts
 
 The following remediations from the product module audit are codified in code and verified by automated guards:

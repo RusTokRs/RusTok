@@ -103,6 +103,7 @@ impl MigrationSource for ProductModule {
         [
             "m20261109_000040_fix_index_graph_update_trigger",
             "m20261116_000041_move_product_attached_localized_values",
+            "m20261202_000050_enforce_product_channel_visibility",
         ]
         .into_iter()
         .map(|migration| {
