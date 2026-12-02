@@ -1,13 +1,16 @@
 use std::any::Any;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use futures::FutureExt;
 use rustok_cache::{
     BoundedCacheEventDedupe, BoundedCacheInvalidationGapTracker, BoundedInvalidationTrackerError,
     CacheBackendGenerationError, CacheInvalidationMessage, CacheInvalidationObservation,
     CacheInvalidationPayloadError, CacheService, DurableCacheInvalidationRecord,
-    VersionedCacheInvalidation, bind_cache_backend_generation_aliases,
+    LocalCacheInvalidationSubscription, VersionedCacheInvalidation,
+    bind_cache_backend_generation_aliases,
     cache_backend_generation_snapshot, observe_cache_backend_generation,
 };
 use rustok_core::events::{
@@ -570,15 +573,27 @@ pub async fn start_tenant_cache_generation_listener(
     let state = TenantCacheGenerationListenerState::new(redis_required);
     let listener =
         TenantCacheGenerationListener::new(cache.clone(), Some(ctx.effective_policy_cache()));
-    let Some(()) = await_worker_startup_or_stop(&stop, async {
+    // Subscribe before the durable read: once the listener handle is published, the
+    // delivery gate may admit mutations, and every local invalidation must be queued.
+    let local = cache
+        .invalidations()
+        .subscribe_local_channel(TENANT_CACHE_GENERATION_CHANNEL);
+    let Some(initial_recovery_succeeded) = await_worker_startup_or_stop(&stop, async {
         match listener.recover_shared_generation().await {
-            Ok(_) if !redis_required => state.mark_local_healthy().await,
-            Ok(_) => state.mark_reconciliation_healthy().await,
-            Err(_error) if redis_required => {
+            Ok(_) if !redis_required => {
+                state.mark_local_healthy().await;
+                true
+            }
+            Ok(_) => {
+                state.mark_reconciliation_healthy().await;
+                true
+            }
+            Err(error) if redis_required => {
                 state
                     .mark_reconciliation_degraded("tenant cache generation startup recovery failed")
                     .await;
                 tracing::warn!(
+                    %error,
                     error_code = "tenant_cache_generation_startup_recovery_failed",
                     "Tenant cache generation startup recovery failed; isolated boot namespace remains active"
                 );
@@ -586,12 +601,14 @@ pub async fn start_tenant_cache_generation_listener(
                     "tenant.cache.generation",
                     "startup_recovery",
                 );
+                false
             }
-            Err(_error) => {
+            Err(error) => {
                 state
                     .mark_local_degraded("local tenant cache generation startup recovery failed")
                     .await;
                 tracing::warn!(
+                    %error,
                     error_code = "tenant_cache_generation_local_startup_recovery_failed",
                     "Local tenant cache generation startup recovery failed"
                 );
@@ -599,6 +616,7 @@ pub async fn start_tenant_cache_generation_listener(
                     "tenant.cache.generation",
                     "startup_recovery",
                 );
+                false
             }
         }
     }).await else {
@@ -614,65 +632,16 @@ pub async fn start_tenant_cache_generation_listener(
     } else {
         1
     };
-    let mut local = cache
-        .invalidations()
-        .subscribe_local_channel(TENANT_CACHE_GENERATION_CHANNEL);
-    let local_listener = listener.clone();
-    let local_state = Arc::clone(&state);
-    let local_task = tokio::spawn(run_until_stopped(stop.subscribe(), async move {
-        let runtime = EventConsumerRuntime::new("tenant_cache_generation_local");
-        runtime.restarted("startup");
-        loop {
-            match local.recv().await {
-                Ok(message) => match local_listener.handle_message(message).await {
-                    Ok(()) => {
-                        local_state.mark_local_healthy().await;
-                    }
-                    Err(_error) => {
-                        local_state
-                            .mark_local_degraded("local tenant cache generation apply failed")
-                            .await;
-                        tracing::error!(
-                            error_code = "tenant_cache_generation_local_apply_failed",
-                            "Local tenant cache generation apply failed"
-                        );
-                        rustok_telemetry::metrics::record_event_error(
-                            "tenant.cache.generation",
-                            "local_apply",
-                        );
-                    }
-                },
-                Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                    runtime.lagged(skipped);
-                    match local_listener.recover_shared_generation().await {
-                        Ok(_) => local_state.mark_local_healthy().await,
-                        Err(_error) => {
-                            local_state
-                                .mark_local_degraded(
-                                    "tenant cache generation recovery after local lag failed",
-                                )
-                                .await;
-                            tracing::error!(
-                                error_code = "tenant_cache_generation_local_lag_recovery_failed",
-                                "Tenant cache generation recovery after local lag failed"
-                            );
-                            rustok_telemetry::metrics::record_event_error(
-                                "tenant.cache.generation",
-                                "local_lag_recovery",
-                            );
-                        }
-                    }
-                }
-                Err(broadcast::error::RecvError::Closed) => {
-                    runtime.closed();
-                    local_state
-                        .mark_local_degraded("local tenant generation subscription closed")
-                        .await;
-                    break;
-                }
-            }
-        }
-    }));
+    let local_task = tokio::spawn(run_until_stopped(
+        stop.subscribe(),
+        supervise_local_worker(
+            cache.clone(),
+            listener.clone(),
+            Arc::clone(&state),
+            local,
+            initial_recovery_succeeded,
+        ),
+    ));
     tasks.push(local_task);
 
     if cache.redis_client_initialized() {
@@ -794,6 +763,139 @@ pub async fn start_tenant_cache_generation_listener(
         tasks: Arc::new(std::sync::Mutex::new(Some(tasks))),
     });
     Ok(())
+}
+
+async fn recover_local_generation_until_ready(
+    listener: &TenantCacheGenerationListener,
+    state: &TenantCacheGenerationListenerState,
+    recovery_reason: &'static str,
+) {
+    loop {
+        match listener.recover_shared_generation().await {
+            Ok(_) => {
+                state.mark_local_healthy().await;
+                return;
+            }
+            Err(error) => {
+                state
+                    .mark_local_degraded("tenant cache generation local recovery failed")
+                    .await;
+                tracing::warn!(
+                    %error,
+                    recovery_reason,
+                    "Tenant cache generation local recovery failed; retrying"
+                );
+                rustok_telemetry::metrics::record_event_error(
+                    "tenant.cache.generation",
+                    recovery_reason,
+                );
+                tokio::time::sleep(LISTENER_RESTART_DELAY).await;
+            }
+        }
+    }
+}
+
+async fn run_local_worker(
+    mut local: LocalCacheInvalidationSubscription,
+    listener: TenantCacheGenerationListener,
+    state: Arc<TenantCacheGenerationListenerState>,
+) {
+    let runtime = EventConsumerRuntime::new("tenant_cache_generation_local");
+    runtime.restarted("startup");
+    loop {
+        match local.recv().await {
+            Ok(message) => match listener.handle_message(message).await {
+                Ok(()) => state.mark_local_healthy().await,
+                Err(_error) => {
+                    state
+                        .mark_local_degraded("local tenant cache generation apply failed")
+                        .await;
+                    tracing::error!(
+                        error_code = "tenant_cache_generation_local_apply_failed",
+                        "Local tenant cache generation apply failed"
+                    );
+                    rustok_telemetry::metrics::record_event_error(
+                        "tenant.cache.generation",
+                        "local_apply",
+                    );
+                    recover_local_generation_until_ready(
+                        &listener,
+                        &state,
+                        "local_apply_recovery",
+                    )
+                    .await;
+                }
+            },
+            Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                runtime.lagged(skipped);
+                state
+                    .mark_local_degraded("tenant cache generation recovery after local lag failed")
+                    .await;
+                recover_local_generation_until_ready(
+                    &listener,
+                    &state,
+                    "local_lag_recovery",
+                )
+                .await;
+            }
+            Err(broadcast::error::RecvError::Closed) => {
+                runtime.closed();
+                state
+                    .mark_local_degraded("local tenant generation subscription closed")
+                    .await;
+                return;
+            }
+        }
+    }
+}
+
+async fn supervise_local_worker(
+    cache: CacheService,
+    listener: TenantCacheGenerationListener,
+    state: Arc<TenantCacheGenerationListenerState>,
+    initial: LocalCacheInvalidationSubscription,
+    initial_recovery_succeeded: bool,
+) {
+    let mut initial = Some(initial);
+    let mut initial_recovery_succeeded = initial_recovery_succeeded;
+    loop {
+        let local = initial.take().unwrap_or_else(|| {
+            cache
+                .invalidations()
+                .subscribe_local_channel(TENANT_CACHE_GENERATION_CHANNEL)
+        });
+        let needs_recovery = !initial_recovery_succeeded;
+        initial_recovery_succeeded = false;
+        let worker_listener = listener.clone();
+        let worker_state = Arc::clone(&state);
+        let outcome = AssertUnwindSafe(async move {
+            if needs_recovery {
+                recover_local_generation_until_ready(
+                    &worker_listener,
+                    &worker_state,
+                    "local_restart_recovery",
+                )
+                .await;
+            }
+            run_local_worker(local, worker_listener, worker_state).await;
+        })
+        .catch_unwind()
+        .await;
+
+        state
+            .mark_local_degraded("local tenant cache generation worker stopped")
+            .await;
+        if outcome.is_err() {
+            tracing::error!("Tenant cache generation local worker panicked; restarting");
+        } else {
+            tracing::error!("Tenant cache generation local worker exited; restarting");
+        }
+        rustok_telemetry::metrics::record_event_error(
+            "tenant.cache.generation",
+            "local_worker_restart",
+        );
+        tokio::time::sleep(LISTENER_RESTART_DELAY).await;
+    }
 }
 
 pub(crate) async fn take_listener_tasks_for_shutdown(
@@ -1389,6 +1491,51 @@ mod tests {
             task.abort();
             let _ = task.await;
         }
+    }
+
+    #[tokio::test]
+    async fn local_worker_supervisor_recovers_after_closed_subscription() {
+        let _guard = generation_test_lock().lock().await;
+        bind_tenant_backend_generations().unwrap();
+        let cache = CacheService::from_url(None);
+        let listener = TenantCacheGenerationListener::new(cache.clone(), None);
+        listener
+            .recover_shared_generation()
+            .await
+            .expect("initial tenant generation recovery");
+        let state = TenantCacheGenerationListenerState::new(false);
+        state.mark_local_healthy().await;
+
+        let closed_cache = CacheService::from_url(None);
+        let initial = closed_cache
+            .invalidations()
+            .subscribe_local_channel(TENANT_CACHE_GENERATION_CHANNEL);
+        drop(closed_cache);
+
+        let task = tokio::spawn(supervise_local_worker(
+            cache,
+            listener,
+            Arc::clone(&state),
+            initial,
+            true,
+        ));
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while state.snapshot().await.local_ready {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("closed local subscription should mark the listener degraded");
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !state.snapshot().await.local_ready {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("restarted local worker should reconcile before becoming ready");
+
+        task.abort();
+        let _ = task.await;
     }
 
     #[tokio::test]
