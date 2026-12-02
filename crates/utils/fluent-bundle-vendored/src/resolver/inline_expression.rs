@@ -1,11 +1,11 @@
-use super::scope::Scope;
+use super::scope::{BoundedWriter, Scope};
 use super::{ResolveValue, ResolverError, WriteValue};
 
 use std::borrow::Borrow;
 use std::fmt;
 
 use fluent_syntax::ast;
-use fluent_syntax::unicode::{unescape_unicode, unescape_unicode_to_string};
+use fluent_syntax::unicode::unescape_unicode;
 
 use crate::entry::GetEntry;
 use crate::memoizer::MemoizerKind;
@@ -60,6 +60,9 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 arguments,
             } => {
                 let (_, resolved_named_args) = scope.get_arguments(arguments.as_ref());
+                if scope.dirty {
+                    return Ok(());
+                }
 
                 // Each term has its own arguments; restore the caller's scope
                 // even when the nested reference produces a resolver/write error.
@@ -165,14 +168,44 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
         M: MemoizerKind,
     {
         match self {
-            Self::StringLiteral { value } => unescape_unicode_to_string(value).into(),
+            Self::StringLiteral { value } => {
+                // Decode into a bounded buffer instead of allocating from the
+                // authored length (which may include escapes).
+                let mut result = String::new();
+                let mut writer = BoundedWriter::new(&mut result);
+                let status = unescape_unicode(&mut writer, value);
+                if writer.exceeded {
+                    scope.fail_output_limit();
+                    return FluentValue::Error;
+                }
+                status.expect("Failed to write to a string.");
+                if scope.charge_argument_bytes(result.len()) {
+                    result.into()
+                } else {
+                    FluentValue::Error
+                }
+            },
             Self::NumberLiteral { value } => FluentValue::try_number(value),
             Self::VariableReference { id } => {
                 if let Some(local_args) = &scope.local_args {
                     if let Some(arg) = local_args.get(id.name) {
+                        if let FluentValue::String(value) = arg {
+                            if value.len() > scope.remaining_argument_bytes {
+                                scope.fail_output_limit();
+                                return FluentValue::Error;
+                            }
+                            scope.remaining_argument_bytes -= value.len();
+                        }
                         return arg.clone();
                     }
                 } else if let Some(arg) = scope.args.and_then(|args| args.get(id.name)) {
+                    if let FluentValue::String(value) = arg {
+                        if value.len() > scope.remaining_argument_bytes {
+                            scope.fail_output_limit();
+                            return FluentValue::Error;
+                        }
+                        scope.remaining_argument_bytes -= value.len();
+                    }
                     return arg.into_owned();
                 }
 
@@ -187,8 +220,16 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
             _ => {
                 let before = scope.error_count;
                 let mut result = String::new();
-                self.write(&mut result, scope).expect("Failed to write");
-                if scope.dirty || scope.error_count != before {
+                let mut writer = BoundedWriter::new(&mut result);
+                let status = self.write(&mut writer, scope);
+                if writer.exceeded {
+                    scope.fail_output_limit();
+                    return FluentValue::Error;
+                }
+                status.expect("Failed to write to a string.");
+                if scope.dirty || scope.error_count != before
+                    || !scope.charge_argument_bytes(result.len())
+                {
                     FluentValue::Error
                 } else {
                     result.into()

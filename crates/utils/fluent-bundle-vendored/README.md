@@ -30,6 +30,12 @@ The local functional corrections are:
   functions share one error-aware resolution path. Unknown functions and failed
   callbacks produce diagnostics; enclosing callbacks are not invoked with
   unresolved arguments or partially rendered references.
+- `src/resolver/{scope,pattern,inline_expression,errors}.rs` and `src/bundle.rs`:
+  bound each formatted buffer and cumulative materialized string arguments to
+  1 MiB of UTF-8 bytes. Limit failures report `OutputLimitExceeded` once;
+  `format_pattern` discards the result, and `write_pattern` returns a write error
+  (already streamed bytes cannot be retracted). User callbacks/transforms can
+  allocate their own results before the resolver checks their lengths.
 
 The workspace patch selects this source for all consumers of fluent-bundle
 0.16.0; it is excluded from workspace membership like other third-party

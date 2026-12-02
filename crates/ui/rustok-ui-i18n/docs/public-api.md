@@ -263,3 +263,9 @@ registered callbacks; nested callbacks do not receive unresolved arguments.
 The high-level facade retains `NumericFormattingFailed` and
 `DateTimeFormattingFailed` for specific formatter failures, and preserves
 other resolver diagnostics as `FormattingFailed`.
+
+The exported `MAX_FORMATTED_BYTES` limits final/temporary formatted buffers
+and cumulative string argument materialization independently to 1 MiB of UTF-8
+bytes. Exceeding the limit produces a raw `OutputLimitExceeded` diagnostic and
+high-level `FormattingFailed`; streaming output can retain an already-written
+prefix. This is not a general process-memory or callback allocation limit.

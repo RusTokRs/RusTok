@@ -10,6 +10,36 @@ use std::fmt;
 
 const MAX_PLACEABLES: u8 = 100;
 
+/// Maximum UTF-8 bytes in a formatted pattern or temporary pattern buffer.
+/// The same limit bounds the cumulative string argument materialization budget.
+pub const MAX_FORMATTED_BYTES: usize = 1024 * 1024;
+
+/// A writer that rejects oversized chunks before forwarding or allocating them.
+/// Ordinary errors from the underlying writer are not classified as limit errors.
+pub(crate) struct BoundedWriter<'a, W> {
+    inner: &'a mut W,
+    remaining: usize,
+    pub(crate) exceeded: bool,
+}
+
+impl<'a, W: fmt::Write> BoundedWriter<'a, W> {
+    pub(crate) fn new(inner: &'a mut W) -> Self {
+        Self { inner, remaining: MAX_FORMATTED_BYTES, exceeded: false }
+    }
+}
+
+impl<W: fmt::Write> fmt::Write for BoundedWriter<'_, W> {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        if self.exceeded || value.len() > self.remaining {
+            self.exceeded = true;
+            return Err(fmt::Error);
+        }
+        self.inner.write_str(value)?;
+        self.remaining -= value.len();
+        Ok(())
+    }
+}
+
 /// State for a single `ResolveValue::to_value` call.
 pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     /// The current `FluentBundle` instance.
@@ -27,6 +57,8 @@ pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     pub errors: Option<&'errors mut Vec<FluentError>>,
     /// Count failures even when the caller does not collect diagnostics.
     pub(super) error_count: usize,
+    pub(super) remaining_argument_bytes: usize,
+    pub(crate) output_limit_hit: bool,
     /// Makes the resolver bail.
     pub dirty: bool,
 }
@@ -45,6 +77,8 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             traveled: Default::default(),
             errors,
             error_count: 0,
+            remaining_argument_bytes: MAX_FORMATTED_BYTES,
+            output_limit_hit: false,
             dirty: false,
         }
     }
@@ -54,6 +88,23 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         if let Some(errors) = self.errors.as_mut() {
             errors.push(error.into());
         }
+    }
+
+    pub(crate) fn fail_output_limit(&mut self) {
+        self.dirty = true;
+        if !self.output_limit_hit {
+            self.output_limit_hit = true;
+            self.add_error(ResolverError::OutputLimitExceeded { max_bytes: MAX_FORMATTED_BYTES });
+        }
+    }
+
+    pub(super) fn charge_argument_bytes(&mut self, bytes: usize) -> bool {
+        if bytes > self.remaining_argument_bytes {
+            self.fail_output_limit();
+            return false;
+        }
+        self.remaining_argument_bytes -= bytes;
+        true
     }
 
     /// Charge both pattern and nested inline placeables to the same budget.
@@ -178,6 +229,11 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         if matches!(result, FluentValue::Error) {
             self.add_error(ResolverError::FunctionFailed { id: id.to_string() });
         }
+        if let FluentValue::String(value) = &result {
+            if !self.charge_argument_bytes(value.len()) {
+                return Some(FluentValue::Error);
+            }
+        }
         Some(result)
     }
 
@@ -190,14 +246,21 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         M: MemoizerKind,
     {
         if let Some(ast::CallArguments { positional, named }) = arguments {
-            let positional = positional.iter().map(|expr| expr.resolve(self)).collect();
-
-            let named = named
-                .iter()
-                .map(|arg| (arg.name.name, arg.value.resolve(self)))
-                .collect();
-
-            (positional, named)
+            let mut resolved_positional = Vec::new();
+            let mut resolved_named = FluentArgs::new();
+            for expr in positional {
+                if self.dirty {
+                    break;
+                }
+                resolved_positional.push(expr.resolve(self));
+            }
+            for arg in named {
+                if self.dirty {
+                    break;
+                }
+                resolved_named.set(arg.name.name, arg.value.resolve(self));
+            }
+            (resolved_positional, resolved_named)
         } else {
             (Vec::new(), FluentArgs::new())
         }

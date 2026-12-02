@@ -491,3 +491,16 @@ report raw resolver errors. Specific high-level NUMBER/DATETIME error variants
 remain stable when the only resolver diagnostics are generic function failures.
 Regression sources cover nested calls, reference arguments, selectors, missing
 arguments and subsequent successful lookups. Runtime verification remains open.
+
+### Bounded Fluent output and argument materialization
+
+Each formatted buffer uses a bounded writer that rejects chunks before copying.
+The single-text fast path and final transformed output are checked as well.
+String arguments share a per-resolution byte budget, including cloned variable
+values, decoded literals, intermediate references and callback string results.
+Limit failures stop outer callbacks, preserve one typed resolver diagnostic and
+discard raw formatted output; streaming writers can retain a bounded prefix.
+The 1 MiB bound is a protective policy, not a measured memory cap. User callbacks
+and transforms can allocate before their result length is checked. Regression
+sources cover multibyte boundaries, repeated interpolation, raw writers,
+function arguments and subsequent lookups. Runtime verification remains open.

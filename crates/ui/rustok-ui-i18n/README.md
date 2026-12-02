@@ -313,3 +313,11 @@ selectors. Failed argument resolution prevents enclosing callbacks from
 running with error sentinels or partially rendered references. UI lookup
 preserves specific NUMBER/DATETIME errors when no independent resolver error
 is present; ordinary missing term-local selectors still choose their default.
+
+`MAX_FORMATTED_BYTES` (1,048,576 UTF-8 bytes) bounds each final or temporary
+formatted buffer and the cumulative materialization of string arguments per
+resolution. Exceeding either limit reports `ResolverError::OutputLimitExceeded`
+through `I18nError::FormattingFailed`. Lenient rendering uses the caller fallback.
+Raw `format_pattern` discards oversized results; streaming `write_pattern`
+returns `fmt::Error` and may have written a bounded prefix. The limit does not
+bound arbitrary allocation inside user-provided callbacks or transforms.

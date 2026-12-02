@@ -882,3 +882,99 @@ valid = { NUMBER(2) }
     }
     assert_eq!(eager.t(Some("en"), "valid", "fallback"), "2");
 }
+
+#[test]
+fn formatted_output_is_bounded_in_utf8_bytes_across_catalog_facades() {
+    use fluent_bundle::{FluentError, resolver::ResolverError};
+    use rustok_ui_i18n::{LazyUiMessages, MAX_FORMATTED_BYTES, build_fluent_bundle};
+
+    const SOURCE: &str = "value = { $text }\nrepeat = { $text }{ $text }\nfield = Label\n    .label = { $text }\nsafe = Safe\n";
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let raw = build_fluent_bundle("en", SOURCE).unwrap();
+    let limit = MAX_FORMATTED_BYTES;
+    let exact = "é".repeat(limit / 2);
+    let args = fluent_args!(text = exact.as_str());
+    assert_eq!(eager.try_format(Some("en"), "value", Some(&args)).unwrap(), exact);
+    let over = format!("{exact}x");
+    let args = fluent_args!(text = over.as_str());
+    let error = FluentError::ResolverError(ResolverError::OutputLimitExceeded { max_bytes: limit });
+    for key in ["value", "repeat"] {
+        for result in [
+            eager.try_format(Some("en"), key, Some(&args)),
+            lazy.try_format(Some("en"), key, Some(&args)),
+            prepared.try_format(Some("en"), key, Some(&args)),
+        ] {
+            assert!(matches!(result, Err(I18nError::FormattingFailed { errors, .. }) if errors == vec![error.clone()]));
+        }
+        assert_eq!(eager.format(Some("en"), key, Some(&args), "fallback"), "fallback");
+    }
+    assert!(matches!(
+        lazy.try_format_attribute(Some("en"), "field", "label", Some(&args)),
+        Err(I18nError::FormattingFailed { errors, .. }) if errors == vec![error.clone()]
+    ));
+    let message = raw.get_message("repeat").unwrap();
+    let pattern = message.value().unwrap();
+    let half = "a".repeat(limit / 2);
+    let args = fluent_args!(text = half.as_str());
+    // Each argument fits, but repeated interpolation plus FSI/PDI does not.
+    let mut errors = Vec::new();
+    assert_eq!(raw.format_pattern(pattern, Some(&args), &mut errors), "");
+    assert_eq!(errors, vec![error.clone()]);
+    errors.clear();
+    let mut streamed = String::new();
+    assert!(raw.write_pattern(&mut streamed, pattern, Some(&args), &mut errors).is_err());
+    assert!(streamed.len() <= limit);
+    assert_eq!(errors, vec![error.clone()]);
+    assert_eq!(eager.t(Some("en"), "safe", "fallback"), "Safe");
+
+    // The raw single-text fast path is bounded too.
+    let source = format!("value = {}\n", "x".repeat(limit + 1));
+    let raw = build_fluent_bundle("en", &source).unwrap();
+    let message = raw.get_message("value").unwrap();
+    let mut errors = Vec::new();
+    assert_eq!(raw.format_pattern(message.value().unwrap(), None, &mut errors), "");
+    assert_eq!(errors, vec![error]);
+}
+
+#[test]
+fn function_arguments_share_a_byte_budget_and_oversized_callbacks_fail() {
+    use fluent_bundle::{FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue, resolver::ResolverError};
+    use rustok_ui_i18n::MAX_FORMATTED_BYTES;
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    const SOURCE: &str = r#"
+multiple = { OUTER($text, $text) }
+bridge = { $text }
+reference = { OUTER(bridge, bridge) }
+oversized = { OUTER(BIG()) }
+direct = { BIG() }
+valid = { OUTER("ok") }
+"#;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&calls);
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_function("OUTER", move |_, _| {
+        observed.fetch_add(1, Ordering::Relaxed);
+        FluentValue::from("Called")
+    }).unwrap();
+    bundle.add_function("BIG", |_, _| FluentValue::from("x".repeat(MAX_FORMATTED_BYTES + 1))).unwrap();
+    bundle.add_resource(FluentResource::try_new(SOURCE.to_owned()).unwrap()).unwrap();
+    let mut args = FluentArgs::new();
+    args.set("text", "a".repeat(MAX_FORMATTED_BYTES / 2 + 1));
+    let expected = FluentError::ResolverError(ResolverError::OutputLimitExceeded { max_bytes: MAX_FORMATTED_BYTES });
+    for key in ["multiple", "reference", "oversized", "direct"] {
+        let message = bundle.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        assert_eq!(bundle.format_pattern(message.value().unwrap(), Some(&args), &mut errors), "", "{key}");
+        assert_eq!(errors, vec![expected.clone()], "{key}");
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let message = bundle.get_message("valid").unwrap();
+    let mut errors = Vec::new();
+    assert_eq!(bundle.format_pattern(message.value().unwrap(), None, &mut errors), "Called");
+    assert!(errors.is_empty());
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
