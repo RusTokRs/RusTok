@@ -102,7 +102,9 @@ boundary or constrain unrelated scripts and tabs.
 
 Native SSR/hydrate sign-in and registration generate an independent 256-bit OS
 CSPRNG seed before the API call. The BFF retains it with the bare refresh token
-and tenant in one canonical HttpOnly envelope. The server-only exchange derives
+and tenant in one canonical HttpOnly envelope. Upstream Auth requests carry the
+slug as `X-Tenant-Slug`. Tenant-scoped SSR refresh also carries the independently
+resolved tenant UUID as `X-Tenant-ID`. The server-only exchange derives
 a distinct HMAC-SHA256 operation proof for each presented generation, forwards
 only the bare token and proof, and retries an ambiguous upstream refresh once.
 The same envelope works across replicas; it is not a browser-readable credential.

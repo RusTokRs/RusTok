@@ -1,0 +1,75 @@
+use std::path::PathBuf;
+
+use super::ScaffoldOptions;
+
+pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, String)> {
+    let Some(resource) = &options.fba_resource else {
+        return Vec::new();
+    };
+    let name = crate::manifest_validation::to_pascal_case(
+        options
+            .entity
+            .as_deref()
+            .expect("validated persisted FBA profile"),
+    );
+    let package = options.crate_name();
+    let port_path = format!("ports/proto/rustok/{}/record.proto", options.slug);
+    let sources = [
+        ("ports/Cargo.toml", include_str!("fba/ports.toml.in")),
+        ("ports/build.rs", include_str!("fba/build.rs.in")),
+        ("ports/src/lib.rs", include_str!("fba/contract.rs.in")),
+        ("ports/src/grpc/mod.rs", include_str!("fba/grpc.rs.in")),
+        ("ports/src/grpc/client.rs", include_str!("fba/client.rs.in")),
+        ("ports/src/grpc/server.rs", include_str!("fba/server.rs.in")),
+        (port_path.as_str(), include_str!("fba/record.proto.in")),
+        (
+            "src/services/record/port.rs",
+            include_str!("fba/owner.rs.in"),
+        ),
+        (
+            "src/services/record/deployment.rs",
+            include_str!("fba/deployment.rs.in"),
+        ),
+        ("src/bin/service.rs", include_str!("fba/service.rs.in")),
+        ("tests/fba.rs", include_str!("fba/scenario.rs.in")),
+    ];
+    sources
+        .into_iter()
+        .chain(
+            options
+                .has_publication()
+                .then_some([
+                    (
+                        "src/services/record/visibility.rs",
+                        include_str!("fba/visibility.rs.in"),
+                    ),
+                    (
+                        "src/services/record/index/mod.rs",
+                        include_str!("fba/index.rs.in"),
+                    ),
+                    (
+                        "src/services/record/index/reader.rs",
+                        include_str!("persistence/index_reader.rs.in"),
+                    ),
+                    ("ports/src/grpc/replay.rs", include_str!("fba/replay.rs.in")),
+                ])
+                .into_iter()
+                .flatten(),
+        )
+        .map(|(path, source)| {
+            let code = super::persistence::select_profile(source, options.has_publication(), false)
+                .replace("__PACKAGE__", &package)
+                .replace("__OWNER__", &package.replace('-', "_"))
+                .replace("__SLUG__", &options.slug)
+                .replace("__ENV__", &options.slug.to_ascii_uppercase())
+                .replace("__MODULE__", module)
+                .replace("__ENTITY__", &name)
+                .replace(
+                    "__ENTITY_SLUG__",
+                    options.entity.as_deref().unwrap_or_default(),
+                )
+                .replace("__RESOURCE__", resource);
+            (PathBuf::from(path), code)
+        })
+        .collect()
+}

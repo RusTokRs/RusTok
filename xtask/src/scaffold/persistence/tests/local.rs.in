@@ -1,0 +1,32 @@
+mod fixtures;
+
+use __OWNER__::{__ENTITY__Service, RecordError};
+use rustok_api::Resource;
+use rustok_core::{SecurityContext, UserRole};
+use sea_orm::Database;
+
+use fixtures::{seed, title};
+
+#[tokio::test]
+async fn local_records_enforce_tenant_permissions_and_revision() {
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    let (tenant, foreign_tenant) = seed(&db).await;
+    // Choose the platform permission resource for the owner operation before
+    // connecting a transport. An adapter must supply the resolved tenant.
+    let service = __ENTITY__Service::new(db, Resource::Posts);
+    let actor = SecurityContext::system();
+    let denied = SecurityContext::from_permissions(UserRole::Customer, None, []);
+    assert!(matches!(service.create(tenant, &denied, title("en", "First")).await, Err(RecordError::Forbidden)));
+    let first = service.create(tenant, &actor, title("en", "First")).await.unwrap();
+    assert_eq!(first.revision, 1);
+
+    let fallback = service.get(tenant, &actor, first.id, "fr", Some("en")).await.unwrap();
+    assert_eq!((fallback.requested_locale.as_str(), fallback.effective_locale.as_str()), ("fr", "en"));
+    assert!(matches!(service.get(foreign_tenant, &actor, first.id, "en", None).await, Err(RecordError::NotFound)));
+
+    let saved = service.save_title(tenant, &actor, first.id, first.revision, title("fr", "Titre")).await.unwrap();
+    assert_eq!((saved.revision, saved.title.as_str()), (2, "Titre"));
+    assert_eq!(saved.available_locales, ["en", "fr"]);
+    assert!(matches!(service.save_title(tenant, &actor, first.id, first.revision, title("fr", "Obsolete")).await, Err(RecordError::Conflict)));
+    assert_eq!(service.get(tenant, &actor, first.id, "fr", None).await.unwrap(), saved);
+}

@@ -1,10 +1,12 @@
 use rustok_api::Action;
 use rustok_core::SecurityContext;
-use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::{__ENTITY__View, RecordError, domain};
+// @embedded-projections
+use sea_orm::DatabaseConnection;
 use crate::integrations::cache::PublicRecordCache;
+// @end-embedded-projections
 
 use super::{__ENTITY__Service, repository};
 
@@ -27,11 +29,14 @@ impl __ENTITY__Service {
             id,
             requested.as_str(),
             fallback.as_ref().map(|locale| locale.as_str()),
+            // @publication
             false,
+            // @end-publication
         )
         .await
     }
 
+    // @embedded-projections
     pub async fn get_published(
         &self,
         tenant_id: Uuid,
@@ -45,8 +50,10 @@ impl __ENTITY__Service {
         }
         read_published(&self.db, self.public_cache.as_ref(), tenant_id, id, requested_locale, tenant_default_locale).await
     }
+    // @end-embedded-projections
 }
 
+// @embedded-projections
 pub(super) async fn read_published(
     db: &DatabaseConnection,
     cache: Option<&PublicRecordCache>,
@@ -67,3 +74,4 @@ pub(super) async fn read_published(
     }
     load().await
 }
+// @end-embedded-projections

@@ -1,0 +1,118 @@
+use rustok_api::{PortActor, PortCallPolicy, PortContext, PortError};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[cfg(any(feature = "grpc-client", feature = "grpc-server"))]
+pub mod grpc;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveTitle {
+    pub locale: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordView {
+    pub id: Uuid,
+    pub revision: i64,
+    // @publication
+    pub published: bool,
+    // @end-publication
+    pub title: String,
+    pub requested_locale: String,
+    pub effective_locale: String,
+    pub available_locales: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecordOperation {
+    Get { id: Uuid, fallback_locale: Option<String> },
+    Create(SaveTitle),
+    SaveTitle { id: Uuid, revision: i64, input: SaveTitle },
+    // @publication
+    SetPublication { id: Uuid, revision: i64, published: bool, locale: String },
+    ReadPublished { id: Uuid },
+    // @end-publication
+}
+
+// @publication
+/// Candidate identity from a host projection. All three fields must match the owner.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PublishedKey {
+    pub id: Uuid,
+    pub locale: String,
+    pub revision: i64,
+}
+
+pub const MAX_PUBLICATION_KEYS: usize = 128;
+
+#[derive(Debug)]
+pub enum IndexReplay {
+    Record(Uuid),
+    Scan {
+        locale: Option<String>,
+        after: Option<rustok_api::localized_index::LocalizedIndexKey>,
+        limit: usize,
+    },
+    Load(Vec<rustok_api::localized_index::LocalizedIndexKey>),
+}
+// @end-publication
+
+const MAX_DEADLINE_MS: u64 = 15_000;
+
+/// Checks the scoped service principal before the selected adapter calls the owner.
+pub fn validate_service_actor(context: &PortContext, actor: Uuid) -> Result<(), PortError> {
+    if context.actor != PortActor::service(actor.to_string())
+        || !context.claims.is_empty() || !context.roles.is_empty()
+        || context.channel.is_some() || context.causation_id.is_some()
+    {
+        return Err(PortError::forbidden("record.actor_invalid", "Unsupported record service principal or scope"));
+    }
+    Ok(())
+}
+
+impl RecordOperation {
+    pub fn validate_context(&self, context: &PortContext) -> Result<u64, PortError> {
+        let policy = match self {
+            Self::Get { .. } => PortCallPolicy::read(),
+            // @publication
+            Self::ReadPublished { .. } => PortCallPolicy::read(),
+            // @end-publication
+            _ => PortCallPolicy::write(),
+        };
+        validate_context(context, policy)
+    }
+}
+
+pub fn validate_context(context: &PortContext, policy: PortCallPolicy) -> Result<u64, PortError> {
+        context.require_policy(policy)?;
+        if context.correlation_id.trim().is_empty()
+            || context.correlation_id.len() > 128
+            || context.traceparent.as_ref().is_some_and(|value| value.len() > 128)
+            || context.idempotency_key.as_ref().is_some_and(|value| value.len() > 128)
+        {
+            return Err(PortError::validation("record.context_invalid", "Invalid record request metadata"));
+        }
+        context.deadline_ms
+            .filter(|deadline| *deadline <= MAX_DEADLINE_MS)
+            .ok_or_else(|| PortError::timeout("record.deadline_invalid", "Invalid record deadline"))
+}
+
+/// Host composition injects an embedded or remote implementation of this contract.
+#[async_trait::async_trait]
+pub trait RecordPort: Send + Sync {
+    async fn execute(&self, context: PortContext, operation: RecordOperation)
+        -> Result<RecordView, PortError>;
+
+    // @publication
+    /// Filter exact owner-publication candidates in one tenant snapshot.
+    async fn filter_published(
+        &self, context: PortContext, candidates: Vec<PublishedKey>,
+    ) -> Result<Vec<PublishedKey>, PortError>;
+
+    /// Read the current owner snapshot for Index refresh or replay.
+    async fn replay_index(
+        &self, context: PortContext, operation: IndexReplay,
+    ) -> Result<rustok_api::localized_index::LocalizedIndexPage, PortError>;
+    // @end-publication
+}

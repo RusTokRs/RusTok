@@ -53,6 +53,7 @@ url = { workspace = true, optional = true }
 uuid.workspace = true
 
 [dev-dependencies]
+any_spawner = { workspace = true, features = ["futures-executor"] }
 async-trait.workspace = true
 axum.workspace = true
 rustok-migrations.workspace = true

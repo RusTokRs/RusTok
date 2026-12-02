@@ -35,11 +35,13 @@ impl MigrationTrait for Migration {
                             .timestamp_with_time_zone()
                             .not_null(),
                     )
+                    // @publication
                     .col(
                         ColumnDef::new(Alias::new("published_at"))
                             .timestamp_with_time_zone()
                             .null(),
                     )
+                    // @end-publication
                     .check(Expr::cust("revision > 0"))
                     .foreign_key(
                         ForeignKey::create()
@@ -50,6 +52,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
+        // @publication
         manager
             .create_index(
                 Index::create()
@@ -61,6 +64,7 @@ impl MigrationTrait for Migration {
                     .to_owned(),
             )
             .await?;
+        // @end-publication
         manager
             .create_table(
                 Table::create()

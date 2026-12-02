@@ -1,0 +1,50 @@
+use std::{env, io, net::SocketAddr, sync::Arc};
+
+use __OWNER__::EmbeddedRecords;
+use __OWNER___ports::grpc::RecordsGrpcService;
+use sea_orm::{ConnectionTrait, Database};
+use tonic::transport::{Identity, Server, ServerTlsConfig};
+use uuid::Uuid;
+
+fn setting(key: &str) -> Result<String, io::Error> {
+    env::var(key).map_err(|_| invalid(format!("Missing setting {key}")))
+}
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let address: SocketAddr = setting("__ENV___GRPC_BIND")?.parse()?;
+    let actor: Uuid = setting("__ENV___GRPC_ACTOR")?.parse()?;
+    let tenants = setting("__ENV___GRPC_TENANTS")?.split(',').map(str::parse).collect::<Result<Vec<Uuid>, _>>()?;
+    let secret = setting("__ENV___GRPC_TOKEN")?;
+    let database = Database::connect(setting("__ENV___DATABASE_URL")?).await
+        .map_err(|_| invalid("Could not connect to the owner database"))?;
+    // The deployment provisions migrations before starting the process.
+    database.execute_unprepared("SELECT 1 FROM __SLUG___records WHERE 1 = 0").await?;
+    database.execute_unprepared("SELECT 1 FROM __SLUG___record_translations WHERE 1 = 0").await?;
+    rustok_outbox_storage::idempotency::verify_readable_schema(&database).await?;
+    let owner = Arc::new(EmbeddedRecords::new(database, actor, tenants)?);
+    let adapter = RecordsGrpcService::new(owner, &secret, actor)?;
+    // @publication
+    let adapter = match env::var("__ENV___INDEX_TOKEN") {
+        Ok(token) => adapter.with_index_token(&token)?,
+        Err(env::VarError::NotPresent) => adapter,
+        Err(env::VarError::NotUnicode(_)) => return Err(invalid("Invalid __ENV___INDEX_TOKEN").into()),
+    };
+    // @end-publication
+    let mut server = Server::builder();
+    match (env::var_os("__ENV___TLS_CERT"), env::var_os("__ENV___TLS_KEY")) {
+        (Some(cert), Some(key)) => {
+            let identity = Identity::from_pem(std::fs::read(cert)?, std::fs::read(key)?);
+            server = server.tls_config(ServerTlsConfig::new().identity(identity))?;
+        }
+        (None, None) if address.ip().is_loopback()
+            && env::var("__ENV___ALLOW_INSECURE_LOOPBACK").as_deref() == Ok("true") => {}
+        _ => return Err(invalid("Configure TLS or explicitly enable plaintext loopback").into()),
+    }
+    server.add_service(adapter.into_server()).serve(address).await?;
+    Ok(())
+}

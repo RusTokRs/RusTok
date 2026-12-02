@@ -261,6 +261,8 @@ mod tests {
 
     #[test]
     fn draft_form_renders_localized_labels_and_accessible_fields() {
+        any_spawner::Executor::init_futures_executor()
+            .expect("initialize the SSR render test executor");
         Owner::new().with(|| {
             provide_context(rustok_auth_ui::ui::leptos::AuthContext::new());
             let html = view! {

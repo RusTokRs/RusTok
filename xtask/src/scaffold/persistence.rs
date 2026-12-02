@@ -1,4 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use chrono::{NaiveDate, Utc};
 
 use super::ScaffoldOptions;
 
@@ -7,6 +10,99 @@ pub(super) const DEFAULT_PAGE_SIZE: u16 = 25;
 pub(super) const MAX_PAGE_SIZE: u16 = 100;
 pub(super) const MAX_TITLE_CHARS: u32 = 200;
 pub(super) const PUBLIC_DISCOVERY_KEY: &str = "public_discovery_enabled";
+
+// Publication sections are selected at generation time. A local owner has no
+// dormant capability code or Cargo features to remove after generation.
+pub(super) fn select_profile(
+    source: &str,
+    publication: bool,
+    embedded_projections: bool,
+) -> String {
+    let mut output = String::with_capacity(source.len());
+    let mut include = true;
+    for line in source.split_inclusive('\n') {
+        match line.trim() {
+            "// @publication" => include = publication,
+            "// @compact" => include = !publication,
+            "// @embedded-projections" => include = embedded_projections,
+            "// @end-publication" | "// @end-compact" | "// @end-embedded-projections" => include = true,
+            _ if include => output.push_str(line),
+            _ => {}
+        }
+    }
+    output
+}
+
+pub(super) fn migration_prefix(root: &Path) -> Result<String> {
+    let crates = root.join("crates");
+    let crates = crates
+        .to_str()
+        .context("Migration source path must be valid UTF-8")?;
+    let pattern = format!("{}/**/m[0-9]*", glob::Pattern::escape(crates));
+    let mut latest = None;
+    for path in glob::glob(&pattern)? {
+        let path = path?;
+        if path.extension().is_some_and(|extension| extension != "rs") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let mut parts = stem.split('_');
+        let (Some(date), Some(sequence), Some(_)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let date = date.trim_start_matches('m');
+        if date.len() != 8
+            || sequence.len() != 6
+            || !sequence.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            continue;
+        }
+        if let (Ok(date), Ok(sequence)) = (
+            NaiveDate::parse_from_str(date, "%Y%m%d"),
+            sequence.parse::<u32>(),
+        ) {
+            latest = latest.max(Some((date, sequence)));
+        }
+    }
+    next_migration_prefix(Utc::now().date_naive(), latest)
+}
+
+fn next_migration_prefix(today: NaiveDate, latest: Option<(NaiveDate, u32)>) -> Result<String> {
+    let (date, sequence) = match latest {
+        Some((date, sequence)) if date >= today && sequence < 999_999 => (date, sequence + 1),
+        Some((date, _)) if date >= today => {
+            (date.succ_opt().context("Migration date exhausted")?, 1)
+        }
+        _ => (today, 1),
+    };
+    Ok(format!("m{}_{sequence:06}", date.format("%Y%m%d")))
+}
+
+#[cfg(test)]
+mod migration_prefix_tests {
+    use super::*;
+
+    #[test]
+    fn scaffold_appends_even_when_latest_migration_is_ahead_of_the_clock() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        let later = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        assert_eq!(
+            next_migration_prefix(today, None).unwrap(),
+            "m20261202_000001"
+        );
+        assert_eq!(
+            next_migration_prefix(today, Some((later, 242))).unwrap(),
+            "m20261203_000243"
+        );
+        assert_eq!(
+            next_migration_prefix(today, Some((later, 999_999))).unwrap(),
+            "m20261204_000001"
+        );
+    }
+}
 
 pub(super) fn record_settings_manifest() -> String {
     format!(
@@ -18,11 +114,12 @@ pub(super) fn render(
     options: &ScaffoldOptions,
     entity: &str,
     module: &str,
+    migration_prefix: &str,
 ) -> Vec<(PathBuf, String)> {
     let entity_type = crate::manifest_validation::to_pascal_case(entity);
     let table = format!("{}_records", options.slug);
     let translations = format!("{}_record_translations", options.slug);
-    let migration = format!("m20261126_000001_create_{}_records", options.slug);
+    let migration = format!("{migration_prefix}_create_{}_records", options.slug);
     let crate_path = options.crate_name().replace('-', "_");
     let module_stem = module
         .strip_suffix("Module")
@@ -36,8 +133,24 @@ pub(super) fn render(
     } else {
         "Option::<String>::None".into()
     };
+    let publication = options.has_publication();
+    let embedded_projections = options.has_embedded_projections();
     let render = |source: &str| {
-        source
+        select_profile(source, publication, embedded_projections)
+            .replace("// __RECORD_PORT_MODULE__", if options.fba_resource.is_some() {
+                if publication {
+                    "mod port;\nmod index;\npub(crate) use index::register as register_index;\nmod visibility;\npub use port::EmbeddedRecords;\n#[cfg(feature = \"grpc-client\")]\nmod deployment;\n#[cfg(feature = \"grpc-client\")]\npub use deployment::RecordDeployment;"
+                } else {
+                    "mod port;\npub use port::EmbeddedRecords;\n#[cfg(feature = \"grpc-client\")]\nmod deployment;\n#[cfg(feature = \"grpc-client\")]\npub use deployment::RecordDeployment;"
+                }
+            } else { "" })
+            .replace("// __RECORD_PORT_EXPORT__", if options.fba_resource.is_some() {
+                if publication {
+                    "pub(crate) use record::register_index;\npub use record::EmbeddedRecords;\n#[cfg(feature = \"grpc-client\")]\npub use record::RecordDeployment;"
+                } else {
+                    "pub use record::EmbeddedRecords;\n#[cfg(feature = \"grpc-client\")]\npub use record::RecordDeployment;"
+                }
+            } else { "" })
             .replace("__ENTITY__", &entity_type)
             .replace("__PUBLIC_SEARCH_ROUTE__", &search_route)
             .replace("__STOREFRONT_ROUTE_SEGMENT__", &format!("{:?}", options.mounts_record_storefront().then(|| options.kebab_name())))
@@ -74,42 +187,134 @@ pub(super) fn render(
             .replace("__DEFAULT_PAGE_SIZE__", &DEFAULT_PAGE_SIZE.to_string())
             .replace("__MAX_PAGE_SIZE__", &MAX_PAGE_SIZE.to_string())
             .replace("__MAX_TITLE_CHARS__", &MAX_TITLE_CHARS.to_string())
+            .replace("__MAX_LOCALIZED_COPIES__", if publication {
+                "rustok_core::search_projection::MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY"
+            } else { "32" })
     };
     let migration_path = format!("src/migrations/{migration}.rs");
-    [
-        ("src/domain/mod.rs", include_str!("persistence/domain.rs.in")),
+    let owner = [
+        (
+            "src/domain/mod.rs",
+            include_str!("persistence/domain.rs.in"),
+        ),
         ("src/dto/mod.rs", include_str!("persistence/dto.rs.in")),
-        ("src/entities/mod.rs", "pub(crate) mod record;\npub(crate) mod translation;\n"),
-        ("src/entities/record.rs", include_str!("persistence/record.rs.in")),
-        ("src/entities/translation.rs", include_str!("persistence/translation.rs.in")),
+        (
+            "src/entities/mod.rs",
+            "pub(crate) mod record;\npub(crate) mod translation;\n",
+        ),
+        (
+            "src/entities/record.rs",
+            include_str!("persistence/record.rs.in"),
+        ),
+        (
+            "src/entities/translation.rs",
+            include_str!("persistence/translation.rs.in"),
+        ),
         ("src/error/mod.rs", include_str!("persistence/error.rs.in")),
-        ("src/integrations/mod.rs", "pub(crate) mod cache;\npub(crate) mod index;\npub(crate) mod search;\n"),
-        ("src/integrations/cache.rs", include_str!("persistence/cache.rs.in")),
-        ("src/integrations/index.rs", include_str!("persistence/index.rs.in")),
-        ("src/integrations/index/publication.rs", include_str!("persistence/index_publication.rs.in")),
-        ("src/integrations/search.rs", include_str!("persistence/search.rs.in")),
-        ("src/integrations/search/visibility.rs", include_str!("persistence/search_visibility.rs.in")),
-        ("src/migrations/mod.rs", "mod __MIGRATION__;\n\npub(crate) use __MIGRATION__::Migration;\npub(crate) const ID: &str = stringify!(__MIGRATION__);\n"),
+        (
+            "src/migrations/mod.rs",
+            "mod __MIGRATION__;\n\npub(crate) use __MIGRATION__::Migration;\npub(crate) const ID: &str = stringify!(__MIGRATION__);\n",
+        ),
         (&migration_path, include_str!("persistence/migration.rs.in")),
-        ("src/services/mod.rs", "mod record;\n\npub use record::__ENTITY__Service;\npub(crate) use record::resolve_public_discovery;\n// __ADMIN_EXPORTS__\n// __PUBLIC_EXPORTS__\n"),
-        ("src/services/record/mod.rs", include_str!("persistence/service.rs.in")),
-        ("src/services/record/commands.rs", include_str!("persistence/commands.rs.in")),
-        ("src/services/record/list.rs", include_str!("persistence/list.rs.in")),
-        ("src/services/record/publication.rs", include_str!("persistence/publication.rs.in")),
-        ("src/services/record/queries.rs", include_str!("persistence/queries.rs.in")),
-        ("src/services/record/settings.rs", include_str!("persistence/settings.rs.in")),
-        ("src/services/record/repository/mod.rs", include_str!("persistence/repository.rs.in")),
-        ("src/services/record/repository/list.rs", include_str!("persistence/list_repository.rs.in")),
-        ("tests/record/main.rs", include_str!("persistence/tests/main.rs.in")),
-        ("tests/record/discovery.rs", include_str!("persistence/tests/discovery.rs.in")),
-        ("tests/record/fixtures.rs", include_str!("persistence/tests/fixtures.rs.in")),
-        ("tests/record/lifecycle.rs", include_str!("persistence/tests/lifecycle.rs.in")),
-        ("tests/record/list.rs", include_str!("persistence/tests/list.rs.in")),
-        ("tests/record/rollback.rs", include_str!("persistence/tests/rollback.rs.in")),
-        ("tests/record/search.rs", include_str!("persistence/tests/search.rs.in")),
-        ("tests/record/settings.rs", include_str!("persistence/tests/settings.rs.in")),
-    ]
-    .into_iter()
+        (
+            "src/services/mod.rs",
+            include_str!("persistence/services.rs.in"),
+        ),
+        (
+            "src/services/record/mod.rs",
+            include_str!("persistence/service.rs.in"),
+        ),
+        (
+            "src/services/record/commands.rs",
+            include_str!("persistence/commands.rs.in"),
+        ),
+        (
+            "src/services/record/queries.rs",
+            include_str!("persistence/queries.rs.in"),
+        ),
+        (
+            "src/services/record/repository/mod.rs",
+            include_str!("persistence/repository.rs.in"),
+        ),
+        (
+            "tests/record/fixtures.rs",
+            include_str!("persistence/tests/fixtures.rs.in"),
+        ),
+    ];
+    let rich = [
+        (
+            "src/integrations/mod.rs",
+            "pub(crate) mod cache;\npub(crate) mod index;\npub(crate) mod search;\n",
+        ),
+        (
+            "src/integrations/cache.rs",
+            include_str!("persistence/cache.rs.in"),
+        ),
+        (
+            "src/integrations/index.rs",
+            include_str!("persistence/index.rs.in"),
+        ),
+        ("src/integrations/index/reader.rs", include_str!("persistence/index_reader.rs.in")),
+        (
+            "src/integrations/index/publication.rs",
+            include_str!("persistence/index_publication.rs.in"),
+        ),
+        (
+            "src/integrations/search.rs",
+            include_str!("persistence/search.rs.in"),
+        ),
+        (
+            "src/integrations/search/visibility.rs",
+            include_str!("persistence/search_visibility.rs.in"),
+        ),
+        (
+            "src/services/record/list.rs",
+            include_str!("persistence/list.rs.in"),
+        ),
+        (
+            "src/services/record/settings.rs",
+            include_str!("persistence/settings.rs.in"),
+        ),
+        (
+            "src/services/record/repository/list.rs",
+            include_str!("persistence/list_repository.rs.in"),
+        ),
+        (
+            "tests/record/main.rs",
+            include_str!("persistence/tests/main.rs.in"),
+        ),
+        (
+            "tests/record/discovery.rs",
+            include_str!("persistence/tests/discovery.rs.in"),
+        ),
+        (
+            "tests/record/lifecycle.rs",
+            include_str!("persistence/tests/lifecycle.rs.in"),
+        ),
+        (
+            "tests/record/list.rs",
+            include_str!("persistence/tests/list.rs.in"),
+        ),
+        (
+            "tests/record/rollback.rs",
+            include_str!("persistence/tests/rollback.rs.in"),
+        ),
+        (
+            "tests/record/search.rs",
+            include_str!("persistence/tests/search.rs.in"),
+        ),
+        (
+            "tests/record/settings.rs",
+            include_str!("persistence/tests/settings.rs.in"),
+        ),
+    ];
+    owner.into_iter()
+    .chain(publication.then_some((
+        "src/services/record/publication.rs",
+        include_str!("persistence/publication.rs.in"),
+    )))
+    .chain(embedded_projections.then_some(rich).into_iter().flatten())
+    .chain((!embedded_projections).then_some(("tests/record/main.rs", include_str!("persistence/tests/local.rs.in"))))
     .chain(options.has_record_graphql().then_some([
         ("src/services/record/public_list.rs", include_str!("persistence/public_list.rs.in")),
         ("src/graphql/mod.rs", include_str!("persistence/graphql/mod.rs.in")),
@@ -134,6 +339,12 @@ pub(super) fn render(
     ]))
     .map(|(path, source)| {
         let source = render(source);
+        let source = if path == "src/dto/mod.rs" && options.fba_resource.is_some() {
+            let exports = format!(
+                "pub use {crate_path}_ports::{{RecordView as {entity_type}View, SaveTitle as Save{entity_type}Title}};\n"
+            );
+            exports
+        } else { source };
         let source = if options.has_record_graphql() {
             source.replace("// __PUBLIC_ADAPTER__", "#[cfg(feature = \"storefront\")]\npub(super) mod public_list;")
                 .replace("// __PUBLIC_EXPORTS__", "#[cfg(feature = \"storefront\")]\npub use record::public_list::{PublicRecord, PublicRecordPage, PublicRecordReader};")
@@ -299,6 +510,143 @@ Publication, withdrawal and edits to published copy append the Search and sealed
 ### Errors / Failure Codes
 
 `RecordError` distinguishes invalid input, denial, missing records, revision conflicts, database and Outbox failures.{graphql_doc}
+"#
+    );
+    (readme, docs, plan, api)
+}
+
+pub(super) fn local_documentation(
+    options: &ScaffoldOptions,
+    entity: &str,
+    module: &str,
+) -> (String, String, String, String) {
+    let name = crate::manifest_validation::to_pascal_case(entity);
+    let package = options.crate_name();
+    let slug = &options.slug;
+    let environment = slug.to_ascii_uppercase();
+    let publication = if options.has_publication() {
+        "The published port also supports publication, withdrawal and exact current publication checks. Lifecycle changes commit Search and Index refresh events with the owner write. The standalone owner exposes exact Index replay with a separate read-only credential."
+    } else {
+        ""
+    };
+    let (fba_status, fba_evidence) = if options.fba_resource.is_some() {
+        (
+            "in_progress",
+            "Embedded and gRPC bindings generated. Run the fixture with `--features service,grpc-client --test fba`.",
+        )
+    } else {
+        (
+            "not_started",
+            "Headless embedded owner. Run the generated migration and service tests.",
+        )
+    };
+    let index = if options.has_publication() && options.fba_resource.is_some() {
+        format!(
+            "\nFor a separate owner, set `{environment}_INDEX_TOKEN` on both processes to a dedicated read-only credential. On the host set `{environment}_INDEX_PROVIDER=grpc`, `{environment}_INDEX_ENDPOINT` to the owner HTTPS origin, and `{environment}_GRPC_ACTOR` to the owner service actor. The owner relay sends the committed facts to Index. The host reads the exact locale copies from the owner. Public Index queries deny rows for this replay-only binding.\n"
+        )
+    } else {
+        String::new()
+    };
+
+    let readme = format!(
+        r#"# {package}
+
+{}
+
+## Purpose
+Own tenant-scoped {entity} records with localized titles.
+
+## Entry points
+- `{module}` registers the schema migration.
+- `{name}Service` creates records, reads localized titles and saves explicit locale copies.
+
+## Documentation
+- [Owner contract](./CRATE_API.md)
+- [Architecture](./docs/README.md)
+- [Implementation plan](./docs/implementation-plan.md)
+"#,
+        options.description
+    );
+    let docs = format!(
+        r#"# {name} owner architecture
+
+## Purpose
+Keep the locale-neutral owner identity and localized titles in separate tenant-scoped tables.
+
+## Responsibility Zone
+- `src/domain/` validates locale, title and revision.
+- `src/entities/` and `src/migrations/` own schema and relations.
+- `src/services/record/` owns the transaction, typed access checks and private repository.
+
+## Integration
+Compose the service with its platform permission resource. The caller supplies the resolved tenant and principal. See the [capability integration guide](../../../../docs/backend/module-backend-implementation.md#connecting-platform-capabilities) when a consumer requires an additional adapter.
+{index}
+
+## Verification
+Run `cargo test -p {package} --test record`.
+
+## Related Documentation
+See the [owner plan](./implementation-plan.md).
+"#
+    );
+    let plan = format!(
+        r#"# {package} implementation plan
+
+## Current state
+The embedded localized record service and its schema are implemented.
+{publication}
+
+## FFA/FBA status
+
+- FFA status: `not_started`
+- FBA status: `{fba_status}`
+- Evidence: {fba_evidence}
+- Last verified at (UTC): not verified
+- Owner: {slug} module owner.
+
+## Release and Data Rollback Readiness
+
+- Runtime kind: Optional
+- Rollback unit: Component
+- Data boundary owner: `{slug}`
+- Native migrations: owner record and translation tables
+- Supported migration policy: additive baseline, production execution unverified
+- Predecessor standby strategy: none
+- Rollback eligibility: `DeniedMaintenanceOnly`
+- Recovery invariants: revision and locale copy commit in one owner transaction.
+
+## Verification
+
+- `cargo xtask module lint {slug}`
+- `cargo xtask module validate {slug}`
+- `cargo test -p {package} --lib --test record`
+"#
+    );
+    let api = format!(
+        r#"# {package} / CRATE_API
+
+## Embedded owner service
+`{name}Service` requires a typed platform permission resource. Operations accept a trusted tenant and security context.
+
+## Platform Capability Bindings
+The service uses the platform's typed permissions, locale policy and migration composition.
+
+## Domain Collaborations
+Platform identity owns tenants. The module owns the records and their translations.
+
+## Minimum Contract Set
+
+### Input DTOs/Commands
+`Save{name}Title` carries an explicit write locale and title. Use `create` for a new record, `save_title` with the predecessor revision to edit a locale, and `get` to resolve a requested locale.
+
+### Domain Invariants
+The base row is locale-neutral. The owner reports requested, effective and available locales. Fallback applies to reads. The record and its locale copy commit together.
+
+### Events / Outbox Side Effects
+Create and edit commit the owner record and translation in one transaction. {publication}
+
+### Errors / Failure Codes
+`RecordError` distinguishes denial, invalid input, missing records or translations, revision conflicts and storage failures.
 "#
     );
     (readme, docs, plan, api)

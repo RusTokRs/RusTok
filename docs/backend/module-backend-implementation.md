@@ -128,7 +128,10 @@ UI as absent, not as an unmounted draft.
 `--no-db` must produce no entities, migrations or durable storage claims. A
 DB request authorizes persistence through a named owner entity and defined
 migration contract. `--with-db --entity <name>` selects a tenant-owned record
-with localized titles. `--no-ui` must produce no UI packages or advertised
+with localized titles. Add `--local-records` for an embedded, headless owner
+with locale fallback, typed permissions and revision-checked edits. It emits
+the two owner tables and no publication schema or capability adapters.
+`--no-ui` must produce no UI packages or advertised
 routes. `--ui admin|storefront|dual` requests UI, not an entitlement to publish
 a Leptos/Next.js route without a working backend and transport contract.
 
@@ -185,7 +188,9 @@ The default `cargo xtask scaffold` renderer emits a minimal native runtime
 and internal contract tests. With `--with-db --entity <name>` it also emits a
 localized record owner with migrations, RBAC, revision-checked draft and
 publication operations, transactional Outbox, a Search source and a host-bindable
-Cache adapter. Its integration test applies those migrations and exercises the
+Cache adapter. A wired persisted owner is included in the server and migration
+CLI's composed inventory. The generator allocates the migration identity after
+the existing migration history. Its integration test applies the owner migrations and exercises the
 same Search audience executor the storefront uses, with a fixture-owned corpus.
 `--ui admin|storefront|dual` for a draft creates Leptos FFA development
 packages within the Cargo workspace, with independent core/model,

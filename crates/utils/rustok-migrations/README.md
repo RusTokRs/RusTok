@@ -25,6 +25,10 @@ ordering.
   `migrate status` without importing `apps/server`.
 - Domain modules export their own `MigrationSource` implementations; this crate
   aggregates them but does not own their tables or migration logic.
+- The wired persisted scaffold adds its owner to the same `composition` used
+  by the server and CLI. The migration plan remains independent of per-tenant
+  enablement. The scaffold matrix compares the exported executable inventories
+  to verify that the new step follows the existing history.
 
 The crate does not depend on `apps/server`. The HTTP host owns request runtime
 only; operational schema changes are invoked through the platform CLI or the

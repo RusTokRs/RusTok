@@ -24,7 +24,7 @@ The tool provides one stable entry point for repository maintenance tasks that a
 Run commands from the repository root:
 
 ```powershell
-cargo xtask module new <slug> [--title <title>] [--description <desc>] [--category <cat>] [--with-db --entity <name>] [--ui <dual|admin|storefront|none>]
+cargo xtask module new <slug> [--title <title>] [--description <desc>] [--category <cat>] [--with-db --entity <name> [--local-records]] [--ui <dual|admin|storefront|none>]
 cargo xtask module lint <slug>
 cargo xtask validate-manifest
 cargo xtask module validate
@@ -80,6 +80,7 @@ The command:
   - `modules.toml` (`[modules.<slug>]`);
   - `apps/server/Cargo.toml` (`mod-<slug>` feature and dependency wiring);
   - `crates/modules/rustok-distribution/Cargo.toml` & `src/lib.rs` (`build_registry()` wiring);
+  - `crates/utils/rustok-migrations/Cargo.toml` & `src/lib.rs` for a wired persisted owner. The new migration follows the latest dated migration in the workspace and enters the canonical CLI and server plan.
   - Central docs: `docs/modules/registry.md`, `docs/modules/_index.md`, and `docs/modules/UI_PACKAGES_INDEX.md`.
   - Owner plans: `docs/modules/implementation-plans-registry.md`; generated plans
     include FFA/FBA and release/data readiness, with `data boundary: none` and
@@ -109,13 +110,13 @@ even with `--skip-validate`. A live run holds one workspace lock from recovery
 and planning through validation and commit. It saves original registration bytes
 and complete payloads before publishing any workspace changes. Recovery can
 resume after process termination and preserves changed targets and foreign files.
-`--skip-server-wire` leaves the server and distribution manifests and registry
+`--skip-server-wire` leaves the server, distribution and composed migration registration
 unchanged, while the workspace, module manifest and docs are still registered.
 `--skip-validate` explicitly leaves the module registered but unverified.
 Passing lint and metadata validation still does not prove compilation, behavior,
-FBA runtime readiness or functional FFA/Next.js parity. The generated UI crates
-remain *draft, unmounted* and their adapters fail explicitly until owner
-operations are implemented. Golden plan-tree and renderer snapshots run in
+FBA runtime readiness or functional FFA/Next.js parity. Identity-only UI crates
+are unmounted drafts. Persisted UI packages mount the selected routes and use
+the owner operations. Golden plan-tree and renderer snapshots run in
 `cargo test -p xtask`. The dedicated
 `scripts/ci/verify-scaffold-matrix.sh` workflow generates headless, admin,
 storefront and dual modules, runs the scaffold's lint/metadata validation,
@@ -128,6 +129,67 @@ the generic native-module lint, while functional cross-client parity needs
 separate evidence.
 
 ### Generate a localized record owner
+
+For a compact, headless owner, use the embedded localized record profile:
+
+```powershell
+cargo xtask scaffold warehouse_notes --with-db --entity note --local-records
+cargo test -p rustok-warehouse-notes --lib --test record
+```
+
+It generates the schema, a service with typed permissions, localized create,
+read and title edits, and a migrated test fixture. The owner uses revision
+checks and the platform locale fallback. The profile omits publication,
+Outbox, public Search and Index, Cache, GraphQL and UI packages. Connect a
+capability when the owner has a consumer for it.
+
+Add `--fba-resource Posts` to generate the separate-process record capability.
+The selected resource grants the configured service actor read, create and
+update operations in the explicitly configured tenants. The ports package
+offers a contract-only and a `grpc-client` build. An embedding consumer binds
+`RecordDeployment::Embedded` or `RecordDeployment::Grpc` at startup.
+
+```sh
+cargo xtask scaffold warehouse_notes --with-db --entity note --local-records --fba-resource Posts
+cargo xtask module lint warehouse_notes --fba
+cargo run -p rustok-warehouse-notes --bin rustok-warehouse-notes-service --features service
+```
+
+Before starting the service, apply the migration plan to its PostgreSQL
+database. Set `WAREHOUSE_NOTES_DATABASE_URL`, `WAREHOUSE_NOTES_GRPC_BIND`,
+`WAREHOUSE_NOTES_GRPC_ACTOR` (non-nil UUID), `WAREHOUSE_NOTES_GRPC_TENANTS`
+(allowed UUIDs separated by commas), and `WAREHOUSE_NOTES_GRPC_TOKEN`
+(dedicated high-entropy bearer). Configure `WAREHOUSE_NOTES_TLS_CERT` and
+`WAREHOUSE_NOTES_TLS_KEY`. Local fixtures can set
+`WAREHOUSE_NOTES_ALLOW_INSECURE_LOOPBACK=true` with a loopback address.
+The module uses durable operation receipts for port writes.
+
+Omit `--local-records` to generate a standalone publication owner:
+
+```sh
+cargo xtask scaffold knowledge_base --with-db --entity article --fba-resource Posts
+```
+
+The service adds publish and withdrawal commands, published detail, and exact
+publication checks for batches of up to 128 record/locale/revision keys.
+Publication and edits to published records commit the Search and Index events
+in the owner database. Run the platform Outbox relay on that database.
+
+For a split deployment, enable the module in the host build. Set
+`KNOWLEDGE_BASE_INDEX_TOKEN` on both the owner and the host to a dedicated
+high-entropy credential distinct from `KNOWLEDGE_BASE_GRPC_TOKEN`.
+On the host set `KNOWLEDGE_BASE_INDEX_PROVIDER=grpc`,
+`KNOWLEDGE_BASE_INDEX_ENDPOINT` to the owner's HTTPS origin, and
+`KNOWLEDGE_BASE_GRPC_ACTOR` to the owner's configured actor UUID.
+The owner limits replay to `KNOWLEDGE_BASE_GRPC_TENANTS`. A local fixture
+can enable `KNOWLEDGE_BASE_INDEX_ALLOW_INSECURE_LOOPBACK=true` on the host
+alongside the owner's loopback setting. The host uses the remote reader for
+live Index refresh and replay. An unset provider selects embedded replay.
+
+This profile provides internal Index ingestion and recovery. Public Index
+queries deny its rows until a remote serving adapter can check publication
+freshness. The embedded UI profile supplies admin, storefront and their
+projection query bindings.
 
 ```powershell
 cargo xtask scaffold knowledge_base --with-db --entity article --no-ui

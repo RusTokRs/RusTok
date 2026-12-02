@@ -1,16 +1,21 @@
 use __OWNER__::{__MODULE__, Save__ENTITY__Title};
 use rustok_core::MigrationSource;
+// @publication
 use rustok_outbox_storage::SysEventsMigration;
+use sea_orm_migration::MigrationTrait;
+// @end-publication
 use sea_orm::{
     ConnectionTrait, DatabaseConnection,
     sea_query::{Alias, Expr, Query},
 };
-use sea_orm_migration::{MigrationTrait, SchemaManager};
+use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
 pub(super) async fn seed(db: &DatabaseConnection) -> (Uuid, Uuid) {
     let manager = SchemaManager::new(db);
+    // @publication
     SysEventsMigration.up(&manager).await.unwrap();
+    // @end-publication
     for migration in rustok_migrations::identity::migrations()
         .into_iter()
         .chain(__MODULE__.migrations())

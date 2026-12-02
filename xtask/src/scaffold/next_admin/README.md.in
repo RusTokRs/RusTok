@@ -9,7 +9,9 @@ authenticated request context and localized application messages.
 - src/model.ts narrows route state and models localized records.
 - src/operations.ts is generated from the same documents as the Leptos package.
 - src/transport.ts binds the host GraphQL client to those operations.
-- src/pages/ loads the package surfaces using host-provided credentials.
+- src/pages/ reads through the host's same-origin GraphQL BFF using the
+  current tenant and session identity. Access and refresh credentials remain
+  in HttpOnly cookies.
 - src/components/ uses the standard table, form controls and settings editor.
 
 For `--ui admin`, the generator installs the package routes at
@@ -18,7 +20,7 @@ that module root. The host's module guard and navigation availability policy
 use the owner slug. Enabling the module for the current tenant exposes the
 Records, Settings and Record settings entries in the left sidebar. The platform
 settings operation checks the current actor's `modules:manage` permission.
-For `--ui dual`, the package is a preview while the storefront is in development.
+`--ui dual` registers the same workspace together with the storefront.
 
 The generated source includes commented extensions beside the sidebar
 registration, table columns and revisioned settings save. Start from the

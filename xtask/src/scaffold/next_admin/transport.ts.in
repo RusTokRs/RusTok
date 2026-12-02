@@ -30,6 +30,7 @@ async function request<T>(
     typeof variables,
     Record<string, T>
   >(operation, variables, opts.token, opts.tenantSlug, {
+    expectedSessionId: opts.expectedSessionId,
     tenantId: opts.tenantId,
     locale: opts.locale,
     graphqlUrl: opts.graphqlUrl

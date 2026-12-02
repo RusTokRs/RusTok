@@ -9,6 +9,32 @@ use serde_json::Value;
 
 pub use crate::model::{CreateOAuthAppInput, UpdateOAuthAppInput};
 
+#[cfg(feature = "ssr")]
+pub(crate) const SIGN_IN_FORM: &str = "/api/fn/auth/sign-in-form";
+
+#[cfg(feature = "ssr")]
+#[leptos::prelude::server(prefix = "/api/fn", endpoint = "auth/sign-in-form")]
+async fn sign_in_form(
+    tenant: String,
+    email: String,
+    password: String,
+) -> Result<(), leptos::prelude::ServerFnError> {
+    use leptos::prelude::{ServerFnError, use_context};
+    use rustok_auth_ui::ui::leptos::ssr::require_same_origin_form;
+
+    if use_context::<UiTransportPath>() != Some(UiTransportPath::Graphql) {
+        return Err(ServerFnError::new("Standalone sign-in form is unavailable"));
+    }
+    require_same_origin_form().await?;
+    let request = crate::core::prepare_login_request(tenant, email, password)
+        .map_err(|_| ServerFnError::new("Enter your tenant, email and password"))?;
+    rustok_auth_ui::transport::sign_in(request.email, request.password, request.tenant)
+        .await
+        .map_err(|error| ServerFnError::new(error.to_string()))?;
+    leptos_axum::redirect("/dashboard");
+    Ok(())
+}
+
 fn selected_transport_path() -> UiTransportPath {
     if cfg!(all(target_arch = "wasm32", not(feature = "hydrate"))) {
         UiTransportPath::Graphql

@@ -1,7 +1,10 @@
 mod consumer;
 mod source;
 
-use rustok_api::{is_valid_module_slug, localized_index::LocalizedIndexSources};
+use rustok_api::{
+    is_valid_module_slug,
+    localized_index::{LocalizedIndexBinding, LocalizedIndexSources},
+};
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_index::{
     DomainError, EntityName, FieldCardinality, FieldName, IndexField, IndexSchema, IndexValueType,
@@ -21,16 +24,26 @@ pub(super) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core:
         let schema = schema(source.module_slug, source.entity_type).map_err(invalid)?;
         let reference = schema.reference.clone();
         let name = format!("{}-localized-records", source.module_slug);
-        let tenants = rustok_modules::postgres_discovery_tenants(
-            source.module_slug,
-            source.public_discovery_key,
-        )
-        .map_err(invalid)?;
-        let admission = PostgresQueryEntityAdmission::new(format!(
-            "({}) AND {{{{entity}}}}.tenant_id IN ({tenants})",
-            source.postgres_publication_freshness
-        ))
-        .map_err(invalid)?;
+        let predicate = match &source.binding {
+            LocalizedIndexBinding::Embedded {
+                publication: Some(publication),
+                ..
+            } => {
+                let tenants = rustok_modules::postgres_discovery_tenants(
+                    source.module_slug,
+                    publication.discovery_key,
+                )
+                .map_err(invalid)?;
+                format!(
+                    "({}) AND {{{{entity}}}}.tenant_id IN ({tenants})",
+                    publication.postgres_freshness
+                )
+            }
+            // Replay alone does not authorize serving. The alias is required
+            // by the SQL admission contract.
+            _ => "FALSE AND {{entity}}.tenant_id IS NOT NULL".to_owned(),
+        };
+        let admission = PostgresQueryEntityAdmission::new(predicate).map_err(invalid)?;
         register_index_schema_source(extensions, source.module_slug, schema).map_err(invalid)?;
         register_postgres_index_query_admission(
             extensions,

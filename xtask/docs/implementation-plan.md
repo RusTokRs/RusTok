@@ -654,11 +654,122 @@ status and the typed query changes for search and pagination.
 
 The standalone Leptos SSR shell uses progressive enhancement under the
 [standalone admin delivery ADR](../../DECISIONS/2026-11-13-standalone-admin-editor-delivery.md).
-The generated workspace still needs a browser action binding for that
-profile. The CSR and hydrate profiles already provide the Leptos event
-bindings, with GraphQL and native transports respectively. A standalone
-SSR render verifies the initial document. Readiness for standalone SSR also
-requires exercising its actions in the browser.
+The standalone host selects the owner GraphQL transport for module availability
+and generated record and settings reads. Generated routes provide ordinary
+links, GET filters and POST forms for standalone navigation and mutations.
+They require a verified cookie session and same-origin browser metadata for
+mutations. The owner still checks permissions and current revisions. CSR and
+hydrate keep the GraphQL and embedded native paths respectively. The mounted
+browser scenario remains the acceptance gate for standalone SSR. A fresh
+generated Leptos admin package passed 16 SSR tests, including rendered form
+values, actions, publication controls and revision fields without hydration.
+Chromium sign-in against a backend configured for slug routing exposed an Auth
+header mismatch and a nested-route render panic. The Auth transport now sends
+the slug header for sign-in and refresh. The standalone host uses Tokio's local
+runtime and waits for the module policy before rendering the shell.
+
+`--with-public-cache` enables the bounded host Cache service for detail reads
+on both storefronts. The common reader checks live tenant discovery, Channel
+and record revision before cache lookup. The generated GraphQL and direct
+reader scenario verified a shared cache hit and denied a foreign channel.
+The generated owner scenario passed against PostgreSQL 18 as well as SQLite.
+
+The Next Admin workspace uses the host's GraphQL BFF for list, detail, settings
+and edits after the Auth.js session stops exposing an access token. Reads and
+writes bind tenant and session lineage, and the route guard consumes the same
+effective module policy as the sidebar. The focused host policy tests and
+Next Storefront type check passed. The full Next Admin type check still finds
+existing callers outside the generated module using the removed browser token
+or the removed auth API module.
+In a disposable PostgreSQL-backed browser run, the Next Admin owner signed in,
+saw the module's sidebar entries, saved settings, created a draft and published
+it. Both storefronts displayed the record in the Index listing and in ranked
+Search and opened its detail. The Index inbox settled as applied with the
+owner's current revision. That run applied the owner migrations directly. A
+separate fresh scaffold added exactly
+one owner migration after all 711 entries in the exported base inventory.
+The composed `rustok-migrate up` applied the resulting plan to an empty
+PostgreSQL 18 database and created the record and translation tables.
+A separate Chromium run with JavaScript disabled exercised standalone Leptos
+sign-in with slug resolution, expanded the module in the sidebar, saved its
+settings, filtered the record table and withdrew the published record. Both
+storefronts then hid it from Index browsing, Search results and the detail
+route.
+
+The `--local-records` profile generates a headless persisted owner. It reuses
+the localized record schema templates, tenant and permission checks, revision
+update and locale resolution. The generator selects publication code and
+dependencies before writing the files. The local profile contributes the owner
+migration and embedded create/read/edit service and has no publication
+columns, transport/UI package, settings declaration or projection adapter.
+A fresh compact owner passed architecture lint, publish validation and its
+generated SQLite tests. The same owner scenario ran on a disposable PostgreSQL
+18 database and verified that the schema contains both owner tables without a
+publication field. The full profile's generated SQLite tests and PostgreSQL
+publication and Search scenario passed after the shared template changes.
+
+The optional `--fba-resource <Resource>` profile adds a contract-only ports
+package and the owner's feature-gated service. Its consumer binds the same
+`RecordPort` to `RecordDeployment::Embedded` or `RecordDeployment::Grpc`.
+The remote profile never resolves the local database callback on failure.
+The owner checks the configured actor and tenant, enforces a deadline and
+completes its operation receipt in the same transaction as create or edit.
+The standalone process checks schema prerequisites before listening.
+
+The generated fixture exercises both providers against separate empty
+PostgreSQL databases. Set `RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL` and
+`RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL` to dedicated disposable databases
+before running the ignored test:
+
+```sh
+cargo test -p rustok-scaffold-fba-checked --features service,grpc-client --test fba -- \
+  --ignored --exact separate_process_and_embedded_share_the_record_contract
+```
+
+The generated `scaffold_fba_checked` passed strict FBA lint, the standalone-only
+build, the embedded SQLite contract and the separate-process PostgreSQL 18.6
+contract. PostgreSQL evidence covers nonmatching credentials and tenants,
+revision and request-key conflicts, forced row-lock timeout, explicit outage
+and replay of the original write after a process restart. The resolved ports
+graphs for contracts-only and gRPC client exclude the owner, host, SeaORM and
+SQLx. Freshly generated publication regression tests passed on SQLite and
+PostgreSQL after extracting the shared transactional write methods.
+
+With `--fba-resource` and no `--local-records`, the headless publication owner
+adds publish, withdrawal, published detail and exact batch admission. The
+standalone owner depends on the event and receipt storage libraries. Search,
+Index and Cache runtimes are composed on the host's side. The generated
+`scaffold_publication_checked` passed strict FBA lint, SQLite and the same
+two-database PostgreSQL 18.6 fixture. The fixture verifies that publish,
+published edit and withdrawal commit Search and Index refresh events and
+that duplicate commands do not append a second pair. The real Outbox relay
+drained six envelopes from the owner database into a recording transport.
+Batch admission rejects a draft, a stale revision, a missing locale and a
+withdrawn record, before projection refresh. Published detail is denied
+after withdrawal.
+
+The standalone publication owner now also exposes exact Index replay for
+live refresh and recovery. Distribution selects its gRPC reader through
+the owner runtime registration. The generated `scaffold_index_replay`
+passed SQLite and the two-database PostgreSQL fixture for credential
+separation, tenant scoping, locale cursors, exact batch reads, current
+revisions and withdrawal tombstones.
+
+A scoped Distribution run used separate PostgreSQL databases for the owner
+and Index. The real Outbox relay retained the event while the owner process
+was unavailable. On its scheduled retry, the Index consumer persisted
+both exact locale copies. Replay returned two cursor pages. Subsequent
+edit and withdrawal events advanced both copies, and public Index queries
+returned an empty page and count with discovery explicitly enabled.
+The embedded PostgreSQL scenario also passed with the same replay reader,
+including a partial delivery recovered through the Outbox retry schedule.
+
+Mounted administration and public queries still use embedded owners. The
+host needs delegated admin authority, remote Search and Cache composition,
+and a public Index adapter. Public admission for the remote replay binding
+denies its rows. A remote serving adapter must preserve admission and
+continuation over raw candidates before advertising public browsing from
+separate databases.
 
 - [ ] Retain live Blog reference execution before certifying it for propagation.
   The current source-layout, admin and storefront boundaries, Next GraphQL client

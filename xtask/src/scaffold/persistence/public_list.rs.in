@@ -28,6 +28,8 @@ use crate::RecordError;
 
 const MODULE: &str = "__SLUG__";
 const USE_HOST_CACHE: bool = __PUBLIC_CACHE_ENABLED__;
+const CACHE_TTL: Duration = Duration::from_secs(300);
+const MAX_CACHE_BYTES: u64 = 8 * 1024 * 1024;
 
 pub struct PublicRecordReader {
     runtime: HostRuntimeContext,
@@ -135,10 +137,7 @@ impl PublicRecordReader {
         if id.is_nil() || !self.available(tenant, request).await? {
             return Ok(None);
         }
-        let cache = match &self.cache_runtime {
-            Some(runtime) => PublicRecordCache::from_runtime(runtime).await,
-            None => None,
-        };
+        let cache = self.cache().await;
         match read_published(
             self.runtime.db(),
             cache.as_ref(),
@@ -155,6 +154,20 @@ impl PublicRecordReader {
             })),
             Err(RecordError::NotFound) => Ok(None),
             Err(error) => Err(operation_error(error)),
+        }
+    }
+
+    async fn cache(&self) -> Option<PublicRecordCache> {
+        let runtime = self.cache_runtime.as_ref()?;
+        let backend = runtime.service
+            .backend_weighted("__SLUG__-public-record", CACHE_TTL, MAX_CACHE_BYTES)
+            .await;
+        match PublicRecordCache::new(runtime.service.clone(), backend, &runtime.environment) {
+            Ok(cache) => Some(cache),
+            Err(error) => {
+                tracing::warn!(%error, "Skipping invalid public record cache namespace");
+                None
+            }
         }
     }
 

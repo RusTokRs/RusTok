@@ -1,0 +1,30 @@
+use std::sync::Arc;
+
+use __OWNER___ports::{RecordPort, grpc::GrpcRecords};
+use rustok_api::PortError;
+use sea_orm::DatabaseConnection;
+use uuid::Uuid;
+
+use super::EmbeddedRecords;
+
+/// Resolve the topology once at composition and inject the resulting owner port.
+pub enum RecordDeployment {
+    Embedded,
+    Grpc(GrpcRecords),
+}
+
+impl RecordDeployment {
+    /// The remote profile never constructs the embedded runtime.
+    pub fn bind(
+        self,
+        embedded: impl FnOnce() -> Result<(DatabaseConnection, Uuid, Vec<Uuid>), PortError>,
+    ) -> Result<Arc<dyn RecordPort>, PortError> {
+        match self {
+            Self::Embedded => {
+                let (db, actor, tenants) = embedded()?;
+                Ok(Arc::new(EmbeddedRecords::new(db, actor, tenants)?))
+            }
+            Self::Grpc(provider) => Ok(Arc::new(provider)),
+        }
+    }
+}

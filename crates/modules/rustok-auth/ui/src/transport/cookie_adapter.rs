@@ -8,6 +8,7 @@
 //! deployment); cross-origin API bases cannot persist the cookie and
 //! should use the SSR (native) transport instead.
 
+use rustok_graphql::TENANT_HEADER;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -149,7 +150,7 @@ async fn request_session<T: serde::de::DeserializeOwned>(
     let mut request = http_client()?
         .post(endpoint.clone())
         .timeout(std::time::Duration::from_secs(10))
-        .header("X-Tenant-ID", tenant);
+        .header(TENANT_HEADER, tenant);
     if session_request {
         request = request.header("x-rustok-session-request", "1");
     }
@@ -183,7 +184,7 @@ async fn request_session<T: serde::de::DeserializeOwned>(
     let window = web_sys::window().ok_or(AuthError::Network)?;
     let headers = web_sys::Headers::new().map_err(|_| AuthError::Network)?;
     headers
-        .set("X-Tenant-ID", tenant)
+        .set(TENANT_HEADER, tenant)
         .map_err(|_| AuthError::Network)?;
     if session_request {
         headers
@@ -413,7 +414,7 @@ mod tests {
         assert_eq!(sign_out_cookie_at(&url, "shop".into(), None).await, Ok(()));
         let request = request.await.unwrap().to_ascii_lowercase();
         assert!(request.starts_with("post /api/auth/session/logout http/1.1\r\n"));
-        assert!(request.contains("\r\nx-tenant-id: shop\r\n"));
+        assert!(request.contains("\r\nx-tenant-slug: shop\r\n"));
         assert!(request.contains("\r\nx-rustok-session-request: 1\r\n"));
 
         for (status, body) in [

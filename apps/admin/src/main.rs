@@ -9,7 +9,9 @@
  */
 
 #[cfg(all(feature = "ssr", not(any(feature = "csr", feature = "hydrate"))))]
-#[tokio::main]
+// Leptos can schedule local tasks while rendering nested admin routes. The
+// standalone host runs those tasks on the same runtime as its Axum requests.
+#[tokio::main(flavor = "local")]
 async fn main() {
     use axum::{
         Extension, Json, Router,

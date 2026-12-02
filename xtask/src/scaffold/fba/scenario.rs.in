@@ -1,0 +1,322 @@
+#[path = "record/fixtures.rs"]
+mod fixtures;
+
+use std::{
+    env, net::TcpListener, process::{Child, Command}, sync::Arc, time::Duration,
+};
+
+use __OWNER__::RecordDeployment;
+use __OWNER___ports::{RecordOperation, RecordPort, grpc::GrpcRecords};
+use rustok_api::{PortActor, PortContext, PortErrorKind};
+use rustok_outbox_storage::SysEventsMigration;
+use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait};
+use sea_orm_migration::{MigrationTrait, SchemaManager};
+// @publication
+use sea_orm::EntityTrait;
+// @end-publication
+use uuid::Uuid;
+
+const TOKEN: &str = "record-fba-local-fixture-credential-0123456789";
+// @publication
+const INDEX_TOKEN: &str = "index-fba-local-fixture-credential-0123456789";
+// @end-publication
+
+struct Service(Child);
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        if self.0.try_wait().ok().flatten().is_none() {
+            self.0.kill().expect("stop fixture process");
+        }
+        self.0.wait().expect("reap fixture process");
+    }
+}
+
+fn start(url: &str, address: &str, actor: Uuid, tenant: Uuid) -> Service {
+    let mut command = Command::new(env!("CARGO_BIN_EXE___PACKAGE__-service"));
+    command
+        .env("__ENV___DATABASE_URL", url)
+        .env("__ENV___GRPC_BIND", address)
+        .env("__ENV___GRPC_ACTOR", actor.to_string())
+        .env("__ENV___GRPC_TENANTS", tenant.to_string())
+        .env("__ENV___GRPC_TOKEN", TOKEN)
+        .env("__ENV___ALLOW_INSECURE_LOOPBACK", "true")
+        .env_remove("__ENV___TLS_CERT").env_remove("__ENV___TLS_KEY");
+    // @publication
+    command.env("__ENV___INDEX_TOKEN", INDEX_TOKEN);
+    // @end-publication
+    Service(command.spawn().expect("start the generated service"))
+}
+
+fn remote(address: &str, actor: Uuid, token: &str) -> Arc<dyn RecordPort> {
+    let grpc = GrpcRecords::connect_lazy(format!("http://{address}"), token, actor, None, true).unwrap();
+    RecordDeployment::Grpc(grpc).bind(|| panic!("remote mode must not construct a local provider")).unwrap()
+}
+
+fn context(actor: Uuid, tenant: Uuid, key: Uuid) -> PortContext {
+    PortContext::new(tenant.to_string(), PortActor::service(actor.to_string()), "fr", "scaffold-fba")
+        .with_deadline(Duration::from_secs(3))
+        .with_idempotency_key(key.to_string())
+}
+
+fn read(id: Uuid) -> RecordOperation {
+    RecordOperation::Get { id, fallback_locale: Some("en".into()) }
+}
+
+async fn prepare(db: &DatabaseConnection) -> Uuid {
+    let (tenant, _) = fixtures::seed(db).await;
+    let manager = SchemaManager::new(db);
+    if !manager.has_table("sys_events").await.unwrap() {
+        SysEventsMigration.up(&manager).await.unwrap();
+    }
+    tenant
+}
+
+async fn scenario(provider: &dyn RecordPort, actor: Uuid, tenant: Uuid) -> (Uuid, PortContext) {
+    let creation = RecordOperation::Create(fixtures::title("en", "Original"));
+    let create = context(actor, tenant, Uuid::new_v4());
+    let record = provider.execute(create.clone(), creation.clone()).await.unwrap();
+    assert_eq!(record.revision, 1);
+    assert_eq!(provider.execute(create.clone(), creation.clone()).await.unwrap(), record);
+    assert_eq!(
+        provider.execute(create.clone(), RecordOperation::Create(fixtures::title("en", "Different")))
+            .await.unwrap_err().kind,
+        PortErrorKind::Conflict,
+    );
+    let query = context(actor, tenant, Uuid::new_v4());
+    let fallback = provider.execute(query.clone(), read(record.id)).await.unwrap();
+    assert_eq!((fallback.requested_locale.as_str(), fallback.effective_locale.as_str()), ("fr", "en"));
+
+    let update = RecordOperation::SaveTitle {
+        id: record.id, revision: 1, input: fixtures::title("fr", "Modifié"),
+    };
+    let edit = context(actor, tenant, Uuid::new_v4());
+    let revised = provider.execute(edit.clone(), update.clone()).await.unwrap();
+    assert_eq!(revised.available_locales, ["en", "fr"]);
+    assert_eq!(provider.execute(edit, update.clone()).await.unwrap(), revised);
+    assert_eq!(provider.execute(context(actor, tenant, Uuid::new_v4()), update).await.unwrap_err().kind, PortErrorKind::Conflict);
+    assert_eq!(provider.execute(context(actor, Uuid::new_v4(), Uuid::new_v4()), read(record.id))
+        .await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert_eq!(provider.execute(context(Uuid::new_v4(), tenant, Uuid::new_v4()), read(record.id))
+        .await.unwrap_err().kind, PortErrorKind::Forbidden);
+    assert_eq!(provider.execute(query.with_deadline(Duration::ZERO), read(record.id))
+        .await.unwrap_err().kind, PortErrorKind::Timeout);
+    (record.id, create)
+}
+
+async fn wait_ready(provider: &dyn RecordPort, actor: Uuid, tenant: Uuid) {
+    for _ in 0..40 {
+        let result = provider.execute(
+            context(actor, tenant, Uuid::new_v4()).with_deadline(Duration::from_millis(100)),
+            read(Uuid::new_v4()),
+        ).await;
+        if result.is_err_and(|error| error.kind == PortErrorKind::NotFound) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(125)).await;
+    }
+    panic!("generated provider did not become ready");
+}
+
+// @publication
+async fn publication(
+    provider: &dyn RecordPort,
+    replay: &dyn RecordPort,
+    db: &DatabaseConnection,
+    actor: Uuid,
+    tenant: Uuid,
+    id: Uuid,
+) {
+    use __OWNER___ports::{IndexReplay, PublishedKey};
+    use rustok_api::localized_index::LocalizedIndexKey;
+    use rustok_core::search_projection::SOURCE_REINDEX_TARGET_PREFIX;
+    use rustok_events::{ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope, LOCALIZED_INDEX_REFRESH_EVENT_TYPE};
+    use rustok_outbox_storage::SysEvents;
+
+    let lookup = context(actor, tenant, Uuid::new_v4());
+    let key = |locale: &str, revision| PublishedKey { id, locale: locale.into(), revision };
+    assert_index_record(replay, &lookup, id, 2, [None, None]).await;
+    assert!(provider.filter_published(lookup.clone(), vec![key("fr", 2)]).await.unwrap().is_empty());
+    assert_eq!(provider.execute(lookup.clone(), RecordOperation::ReadPublished { id })
+        .await.unwrap_err().kind, PortErrorKind::NotFound);
+    let publish = RecordOperation::SetPublication {
+        id, revision: 2, published: true, locale: "fr".into(),
+    };
+    let intent = context(actor, tenant, Uuid::new_v4());
+    let published = provider.execute(intent.clone(), publish.clone()).await.unwrap();
+    assert!(published.published);
+    assert_eq!(published.revision, 3);
+    assert_index_record(replay, &lookup, id, 3, [Some("Original"), Some("Modifié")]).await;
+    let first = replay.replay_index(lookup.clone(), IndexReplay::Scan { locale: None, after: None, limit: 1 }).await.unwrap();
+    assert_eq!(first.rows[0].key, LocalizedIndexKey { id, locale: "en".into() });
+    assert_eq!(first.next.as_ref(), Some(&first.rows[0].key));
+    let second = replay.replay_index(lookup.clone(), IndexReplay::Scan { locale: None, after: first.next, limit: 1 }).await.unwrap();
+    assert_eq!(second.rows[0].key, LocalizedIndexKey { id, locale: "fr".into() });
+    assert!(second.next.is_none());
+    let exact = replay.replay_index(lookup.clone(), IndexReplay::Load(vec![
+        second.rows[0].key.clone(), LocalizedIndexKey { id, locale: "de".into() },
+    ])).await.unwrap();
+    assert_eq!(exact.rows.len(), 1);
+    assert_eq!(exact.rows[0].published_title.as_deref(), Some("Modifié"));
+    assert_eq!(replay.replay_index(lookup.clone(), IndexReplay::Scan { locale: None, after: None, limit: 0 })
+        .await.err().unwrap().kind, PortErrorKind::Validation);
+    let foreign = context(actor, Uuid::new_v4(), Uuid::new_v4());
+    assert_eq!(replay.replay_index(foreign, IndexReplay::Record(id))
+        .await.err().unwrap().kind, PortErrorKind::Forbidden);
+    assert_eq!(provider.execute(intent, publish).await.unwrap(), published);
+    let candidates = vec![key("fr", 2), key("fr", 3), key("en", 3), key("de", 3), key("fr", 3)];
+    assert_eq!(provider.filter_published(lookup.clone(), candidates).await.unwrap(), [key("fr", 3), key("en", 3)]);
+    assert_eq!(provider.execute(lookup.clone(), RecordOperation::ReadPublished { id }).await.unwrap(), published);
+    assert_eq!(provider.filter_published(lookup.clone(), vec![key("fr", 0)]).await.unwrap_err().kind, PortErrorKind::Validation);
+    assert_eq!(provider.filter_published(context(actor, Uuid::new_v4(), Uuid::new_v4()), vec![key("fr", 3)])
+        .await.unwrap_err().kind, PortErrorKind::Forbidden);
+
+    let updated = provider.execute(
+        context(actor, tenant, Uuid::new_v4()),
+        RecordOperation::SaveTitle { id, revision: 3, input: fixtures::title("fr", "Public edit") },
+    ).await.unwrap();
+    assert_eq!(updated.revision, 4);
+    assert_index_record(replay, &lookup, id, 4, [Some("Original"), Some("Public edit")]).await;
+    assert_eq!(provider.filter_published(lookup.clone(), vec![key("fr", 3), key("fr", 4)]).await.unwrap(), [key("fr", 4)]);
+    let changed = provider.execute(
+        context(actor, tenant, Uuid::new_v4()),
+        RecordOperation::SetPublication { id, revision: 4, published: false, locale: "fr".into() },
+    ).await.unwrap();
+    assert!(!changed.published);
+    assert_eq!(changed.revision, 5);
+    assert_index_record(replay, &lookup, id, 5, [None, None]).await;
+    assert!(provider.filter_published(lookup.clone(), vec![key("fr", 4), key("fr", 5)]).await.unwrap().is_empty());
+    assert_eq!(provider.execute(lookup, RecordOperation::ReadPublished { id })
+        .await.unwrap_err().kind, PortErrorKind::NotFound);
+    let rows = SysEvents::find().all(db).await.unwrap();
+    assert_eq!(rows.len(), 6);
+    let mut versions = Vec::new();
+    for row in rows {
+        assert_eq!(row.tenant_id, Some(tenant));
+        if row.event_type == LOCALIZED_INDEX_REFRESH_EVENT_TYPE {
+            let envelope: ContractEventEnvelope = serde_json::from_value(row.payload).unwrap();
+            let ContractEventPayload::LocalizedIndexRefresh(event) = envelope.payload().unwrap() else {
+                panic!("expected a localized Index refresh event");
+            };
+            assert_eq!(event.record_id, id);
+            assert_eq!(event.module_slug, "__SLUG__");
+            assert_eq!(event.entity_type, "__ENTITY_SLUG__");
+            versions.push(event.source_version);
+        } else {
+            let envelope: EventEnvelope = serde_json::from_value(row.payload).unwrap();
+            assert_eq!(envelope.actor_id, Some(actor));
+            assert!(matches!(envelope.event, DomainEvent::ReindexRequested { target_type, target_id }
+                if target_type == format!("{SOURCE_REINDEX_TARGET_PREFIX}__SLUG__") && target_id == Some(id)));
+        }
+    }
+    versions.sort_unstable();
+    assert_eq!(versions, [3, 4, 5]);
+}
+
+async fn assert_index_record(
+    replay: &dyn RecordPort, lookup: &PortContext, record: Uuid,
+    revision: u64, titles: [Option<&str>; 2],
+) {
+    use __OWNER___ports::IndexReplay;
+
+    let page = replay.replay_index(lookup.clone(), IndexReplay::Record(record)).await.unwrap();
+    assert!(page.next.is_none());
+    assert_eq!(page.rows.len(), 2);
+    for ((row, locale), title) in page.rows.iter().zip(["en", "fr"]).zip(titles) {
+        assert_eq!(row.tenant_id.to_string(), lookup.tenant_id);
+        assert_eq!(row.key.id, record);
+        assert_eq!(row.key.locale, locale);
+        assert_eq!(row.revision.get(), revision);
+        assert_eq!(row.published_title.as_deref(), title);
+    }
+}
+// @end-publication
+
+#[tokio::test]
+async fn embedded_receipts_share_the_record_contract_on_sqlite() {
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    let tenant = prepare(&db).await;
+    let actor = Uuid::new_v4();
+    let provider = RecordDeployment::Embedded.bind(|| Ok((db.clone(), actor, vec![tenant]))).unwrap();
+    let record = scenario(provider.as_ref(), actor, tenant).await;
+    // @publication
+    publication(provider.as_ref(), provider.as_ref(), &db, actor, tenant, record.0).await;
+    // @end-publication
+    assert!(!record.0.is_nil());
+}
+
+#[tokio::test]
+#[ignore = "requires two empty disposable PostgreSQL databases"]
+async fn separate_process_and_embedded_share_the_record_contract() {
+    let embedded_url = env::var("RUSTOK_SCAFFOLD_FBA_EMBEDDED_POSTGRES_URL").unwrap();
+    let remote_url = env::var("RUSTOK_SCAFFOLD_FBA_REMOTE_POSTGRES_URL").unwrap();
+    assert!(embedded_url.starts_with("postgres") && remote_url.starts_with("postgres"));
+    assert_ne!(embedded_url, remote_url);
+    let embedded_db = Database::connect(&embedded_url).await.unwrap();
+    let remote_db = Database::connect(&remote_url).await.unwrap();
+    let embedded_tenant = prepare(&embedded_db).await;
+    let remote_tenant = prepare(&remote_db).await;
+    let actor = Uuid::new_v4();
+    let embedded = RecordDeployment::Embedded.bind(|| Ok((embedded_db.clone(), actor, vec![embedded_tenant]))).unwrap();
+    let (local_record, _) = scenario(embedded.as_ref(), actor, embedded_tenant).await;
+    let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let service = start(&remote_url, &address, actor, remote_tenant);
+    let selected = remote(&address, actor, TOKEN);
+    wait_ready(selected.as_ref(), actor, remote_tenant).await;
+    let (record, creation) = scenario(selected.as_ref(), actor, remote_tenant).await;
+    let lookup = context(actor, remote_tenant, Uuid::new_v4());
+    assert_eq!(selected.execute(lookup.clone(), read(local_record)).await.unwrap_err().kind, PortErrorKind::NotFound);
+    assert_eq!(remote(&address, actor, &"x".repeat(32))
+        .execute(lookup.clone(), read(record)).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    let lock = remote_db.begin().await.unwrap();
+    lock.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id FROM __SLUG___records WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        [remote_tenant.into(), record.into()],
+    )).await.unwrap();
+    let timed = context(actor, remote_tenant, Uuid::new_v4()).with_deadline(Duration::from_millis(350));
+    let update = RecordOperation::SaveTitle {
+        id: record, revision: 2, input: fixtures::title("fr", "Late write"),
+    };
+    assert_eq!(selected.execute(timed, update).await.unwrap_err().kind, PortErrorKind::Timeout);
+    lock.rollback().await.unwrap();
+    assert_eq!(selected.execute(lookup.clone(), read(record)).await.unwrap().revision, 2);
+    drop(service);
+    // @publication
+    {
+        use rustok_api::localized_index::LocalizedIndexReader;
+        let replay = GrpcRecords::connect_lazy(format!("http://{address}"), INDEX_TOKEN, actor, None, true).unwrap();
+        let failure = replay.load_record(remote_tenant, record).await.err().unwrap();
+        assert!(matches!(failure.kind, PortErrorKind::Unavailable | PortErrorKind::Timeout));
+    }
+    // @end-publication
+    let failure = remote(&address, actor, TOKEN).execute(lookup.clone(), read(record)).await.unwrap_err();
+    assert!(matches!(failure.kind, PortErrorKind::Unavailable | PortErrorKind::Timeout));
+    let _service = start(&remote_url, &address, actor, remote_tenant);
+    let selected = remote(&address, actor, TOKEN);
+    wait_ready(selected.as_ref(), actor, remote_tenant).await;
+    assert_eq!(selected.execute(lookup.clone(), read(record)).await.unwrap().title, "Modifié");
+    let original = selected.execute(creation, RecordOperation::Create(fixtures::title("en", "Original"))).await.unwrap();
+    assert_eq!((original.id, original.revision), (record, 1));
+    // @publication
+    let replay = remote(&address, actor, INDEX_TOKEN);
+    assert_eq!(selected.replay_index(lookup.clone(), __OWNER___ports::IndexReplay::Record(record))
+        .await.err().unwrap().kind, PortErrorKind::Forbidden);
+    let write = RecordOperation::Create(fixtures::title("en", "Denied"));
+    assert_eq!(replay.execute(lookup, write).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    publication(embedded.as_ref(), embedded.as_ref(), &embedded_db, actor, embedded_tenant, local_record).await;
+    publication(selected.as_ref(), replay.as_ref(), &remote_db, actor, remote_tenant, record).await;
+
+    // The normal relay drains from the separate owner database. The sink
+    // records its real envelopes without presenting broker or projection evidence.
+    let sink = Arc::new(rustok_test_utils::MockEventTransport::new());
+    let relay = rustok_outbox::OutboxRelay::new(remote_db.clone(), sink.clone());
+    assert_eq!(relay.process_pending_once(None).await.unwrap(), 6);
+    assert_eq!(relay.process_pending_once(None).await.unwrap(), 0);
+    assert_eq!(sink.event_count(), 6);
+    assert_eq!(sink.recorded_contract_events().len(), 3);
+    assert!(sink.recorded_contract_events().iter().all(|event| event.tenant_id() == remote_tenant));
+    assert!(rustok_outbox::SysEvents::find().all(&remote_db).await.unwrap()
+        .iter().all(|row| row.status == rustok_outbox::entity::SysEventStatus::Dispatched));
+    // @end-publication
+}

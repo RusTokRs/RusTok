@@ -4,7 +4,10 @@ use rustok_ui_transport::UiTransportPath;
 use uuid::Uuid;
 
 use super::AdminClient;
-use crate::core::{editor::{Editor, Operation, editor_title, failure_copy}, settings::{Settings, SettingsFields, message}};
+use crate::core::{
+    editor::{Editor, Operation, editor_title, failure_copy},
+    settings::{Settings, SettingsFields, message},
+};
 use crate::model::{Rejection, RequestFailure};
 
 pub(crate) const RECORD_ACTION: &str = "/api/fn/__SLUG__/admin/record-form";
@@ -16,7 +19,11 @@ async fn form_client() -> Result<AdminClient, ServerFnError> {
         return Err(ServerFnError::new("Standalone admin form is unavailable"));
     }
     let session = same_origin_form_session().await?;
-    Ok(AdminClient::with_path(Some(session.token), Some(session.tenant), UiTransportPath::Graphql))
+    Ok(AdminClient::with_path(
+        Some(session.token),
+        Some(session.tenant),
+        UiTransportPath::Graphql,
+    ))
 }
 
 #[server(name = Submit__MODULE_STEM__RecordForm, prefix = "/api/fn", endpoint = "__SLUG__/admin/record-form")]
@@ -32,7 +39,10 @@ async fn submit_record_form(
     let invalid = || error(RequestFailure::Rejected(Rejection::InvalidInput));
     let mut editor = Editor::new(record_id);
     if let Some(id) = record_id {
-        let load = Operation::Load { id, locale: Some(locale.clone()) };
+        let load = Operation::Load {
+            id,
+            locale: Some(locale.clone()),
+        };
         let record = client.execute(load.clone()).await.map_err(error)?;
         if Some(record.revision.as_str()) != revision.as_deref() {
             return Err(error(RequestFailure::Rejected(Rejection::Conflict)));
@@ -42,7 +52,9 @@ async fn submit_record_form(
         }
     }
     let op = match command.as_str() {
-        "save" => editor.save(&locale, &title, Some(&locale)).map_err(|issue| ServerFnError::new(issue.message))?,
+        "save" => editor
+            .save(&locale, &title, Some(&locale))
+            .map_err(|issue| ServerFnError::new(issue.message))?,
         "publication" => {
             let record = editor.record.as_ref().ok_or_else(invalid)?;
             editor.publication(editor_title(record) != title)
@@ -52,9 +64,14 @@ async fn submit_record_form(
     .ok_or_else(invalid)?;
     let record = client.execute(op.clone()).await.map_err(error)?;
     if !editor.apply(&op, record.clone()) {
-        return Err(ServerFnError::new("The record write could not be confirmed"));
+        return Err(ServerFnError::new(
+            "The record write could not be confirmed",
+        ));
     }
-    leptos_axum::redirect(&format!("{RECORDS}?record_id={}&record_locale={}", record.id, record.requested_locale));
+    leptos_axum::redirect(&format!(
+        "{RECORDS}?record_id={}&record_locale={}",
+        record.id, record.requested_locale
+    ));
     Ok(())
 }
 
@@ -69,17 +86,30 @@ async fn submit_settings_form(
     let error = |failure| ServerFnError::new(message(&failure, None, true));
     let saved = Settings::from_view(client.settings().await.map_err(error)?)
         .ok_or_else(|| ServerFnError::new("Settings are unavailable"))?;
-    let command = saved.save(&SettingsFields {
-        page_size: admin_page_size,
-        public_discovery: public_discovery_enabled.as_deref() == Some("on"),
-    }, idempotency_key, None).map_err(|issue| ServerFnError::new(issue.message))?;
+    let public_discovery = match public_discovery_enabled.as_deref() {
+        None => false,
+        Some("on") => true,
+        _ => return Err(error(RequestFailure::Rejected(Rejection::InvalidInput))),
+    };
+    let command = saved
+        .save(
+            &SettingsFields {
+                page_size: admin_page_size,
+                public_discovery,
+            },
+            idempotency_key,
+            None,
+        )
+        .map_err(|issue| ServerFnError::new(issue.message))?;
     if command.expected_revision != revision {
         return Err(error(RequestFailure::Rejected(Rejection::Conflict)));
     }
     let result = client.save_settings(command.clone()).await.map_err(error)?;
     if saved.applied(&command, result).is_none() {
-        return Err(ServerFnError::new("The settings write could not be confirmed"));
+        return Err(ServerFnError::new(
+            "The settings write could not be confirmed",
+        ));
     }
-    leptos_axum::redirect("/modules/__ROUTE__/settings/records?saved=1");
+    leptos_axum::redirect("/modules/__ROUTE__/settings/records");
     Ok(())
 }

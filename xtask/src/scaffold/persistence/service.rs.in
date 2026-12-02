@@ -1,31 +1,47 @@
+// @embedded-projections
 // __ADMIN_ADAPTER__
 // __PUBLIC_ADAPTER__
+// @end-embedded-projections
 mod commands;
+// __RECORD_PORT_MODULE__
+// @embedded-projections
 mod list;
+// @end-embedded-projections
+// @publication
 mod publication;
+// @end-publication
 mod queries;
 mod repository;
+// @embedded-projections
 mod settings;
 
 pub(crate) use settings::resolve_public_discovery;
 
 use std::sync::Arc;
 
-use rustok_api::{Action, Resource, SharedStaticModuleSettingsReader};
+use rustok_api::SharedStaticModuleSettingsReader;
 use rustok_cache::{CacheKeyError, CacheService};
-use rustok_core::{CacheBackend, PermissionScope, SecurityContext};
+use rustok_core::CacheBackend;
+// @end-embedded-projections
+
+use rustok_api::{Action, Resource};
+use rustok_core::{PermissionScope, SecurityContext};
 use sea_orm::DatabaseConnection;
 
 use crate::RecordError;
+// @embedded-projections
 use crate::integrations::cache::PublicRecordCache;
+// @end-embedded-projections
 
 /// Embedded owner API. A published adapter supplies authenticated tenant and
 /// actor context. The owner evaluates the selected permission resource.
 pub struct __ENTITY__Service {
     db: DatabaseConnection,
     resource: Resource,
+    // @embedded-projections
     public_cache: Option<PublicRecordCache>,
     settings: Option<SharedStaticModuleSettingsReader>,
+    // @end-embedded-projections
 }
 
 impl __ENTITY__Service {
@@ -33,11 +49,14 @@ impl __ENTITY__Service {
         Self {
             db,
             resource,
+            // @embedded-projections
             public_cache: None,
             settings: None,
+            // @end-embedded-projections
         }
     }
 
+    // @embedded-projections
     /// Attach the host's tenant module settings reader for list and public policy.
     pub fn with_settings_reader(mut self, settings: SharedStaticModuleSettingsReader) -> Self {
         self.settings = Some(settings);
@@ -55,6 +74,7 @@ impl __ENTITY__Service {
         Ok(self)
     }
 
+    // @end-embedded-projections
     fn authorize(&self, security: &SecurityContext, action: Action) -> Result<(), RecordError> {
         // The baseline owner is tenant-wide and stores no per-actor ownership.
         if security.is_public_read()

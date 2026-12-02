@@ -10,6 +10,7 @@ pub enum RecordError {
     InvalidLocale,
     #[error("title is empty or exceeds its length bound")]
     InvalidTitle,
+    // @embedded-projections
     #[error("page and page size must be within the supported range")]
     InvalidPage,
     #[error("search text exceeds the supported length or contains a null character")]
@@ -20,6 +21,7 @@ pub enum RecordError {
     InvalidPublicDiscovery,
     #[error("module settings are unavailable")]
     SettingsUnavailable(#[source] rustok_api::PortError),
+    // @end-embedded-projections
     #[error("owner permission is required")]
     Forbidden,
     #[error("record was not found")]
@@ -30,6 +32,8 @@ pub enum RecordError {
     MissingCopy,
     #[error("record storage error")]
     Database(#[from] sea_orm::DbErr),
+    // @publication
     #[error("cannot persist the record's durable effect")]
     Outbox(#[source] rustok_core::Error),
+    // @end-publication
 }

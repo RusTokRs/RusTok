@@ -77,7 +77,7 @@ impl EnabledModulesContext {
 }
 
 #[component]
-pub fn EnabledModulesProvider(children: Children) -> impl IntoView {
+pub fn EnabledModulesProvider(children: ChildrenFn) -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
     let auth = use_auth();
@@ -130,7 +130,23 @@ pub fn EnabledModulesProvider(children: Children) -> impl IntoView {
         auth,
     ));
 
-    children()
+    #[cfg(feature = "ssr")]
+    if path == Some(rustok_ui_transport::UiTransportPath::Graphql) {
+        // Subscribe to the resource directly before rendering the standalone
+        // shell. A memo first read outside Suspense cannot register the pending
+        // resource on behalf of a later nested reader.
+        return view! {
+            <Suspense fallback=|| ()>
+                {move || {
+                    let _policy = resource.get();
+                    children()
+                }}
+            </Suspense>
+        }
+        .into_any();
+    }
+
+    children().into_any()
 }
 
 #[derive(Clone)]

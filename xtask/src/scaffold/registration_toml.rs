@@ -8,6 +8,7 @@ pub(super) const SERVER: &str = "apps/server/Cargo.toml";
 pub(super) const ADMIN_HOST: &str = "apps/admin/Cargo.toml";
 pub(super) const STOREFRONT_HOST: &str = "apps/storefront/Cargo.toml";
 pub(super) const DISTRIBUTION: &str = "crates/modules/rustok-distribution/Cargo.toml";
+pub(super) const MIGRATIONS: &str = "crates/utils/rustok-migrations/Cargo.toml";
 pub(super) const UDEPS_NORMAL: &[&str] =
     &["package", "metadata", "cargo-udeps", "ignore", "normal"];
 
@@ -73,7 +74,12 @@ pub(super) fn register(root: &Path, workspace_root: &Path, opts: &ScaffoldOption
         };
         let mut missing = Vec::new();
         for path in requested_members(opts) {
-            if !workspace_has_member(workspace_root, &members, &excludes, &path)? {
+            let covered = workspace_has_member(workspace_root, &members, &excludes, &path)?;
+            if !covered
+                || (opts.fba_resource.is_some()
+                    && path.ends_with("/ports")
+                    && !members.contains(&path.as_str()))
+            {
                 missing.push(path);
             }
         }
@@ -138,6 +144,9 @@ pub(super) fn register(root: &Path, workspace_root: &Path, opts: &ScaffoldOption
                     if opts.has_record_graphql() {
                         edges.push(format!("{name}/graphql"));
                     }
+                    if opts.has_publication() && opts.fba_resource.is_some() {
+                        edges.push(format!("{name}/grpc-client"));
+                    }
                     if editor.get(UDEPS_NORMAL).is_some() {
                         let ignore = editor.strings(UDEPS_NORMAL)?;
                         let count = ignore.iter().filter(|dep| **dep == name).count();
@@ -157,6 +166,19 @@ pub(super) fn register(root: &Path, workspace_root: &Path, opts: &ScaffoldOption
                         ("optional", Value::from(true)),
                     ]),
                 )
+            })?;
+        }
+        if opts.entity.is_some() {
+            edit(root, MIGRATIONS, |editor| {
+                editor.insert(
+                    &["dependencies"],
+                    &name,
+                    &inline_table([
+                        ("workspace", Value::from(true)),
+                        ("optional", Value::from(true)),
+                    ]),
+                )?;
+                editor.append(&["features", "composition"], &[format!("dep:{name}")])
             })?;
         }
     }
@@ -184,7 +206,11 @@ pub(super) fn requested_members(opts: &ScaffoldOptions) -> impl Iterator<Item = 
         .ui
         .has_storefront()
         .then(|| format!("{root}/storefront"));
-    std::iter::once(root).chain(admin).chain(storefront)
+    let ports = opts.fba_resource.is_some().then(|| format!("{root}/ports"));
+    std::iter::once(root)
+        .chain(admin)
+        .chain(storefront)
+        .chain(ports)
 }
 
 pub(super) fn workspace_has_member(

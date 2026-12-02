@@ -1,8 +1,8 @@
 use super::options::ScaffoldOptions;
 use super::registration_docs::{self, INDEX, PLANS, REGISTRY, UI_INDEX};
-use super::registration_rust::{self, DISTRIBUTION_SOURCE};
+use super::registration_rust::{self, DISTRIBUTION_SOURCE, MIGRATION_SOURCE};
 use super::registration_toml::{
-    self, ADMIN_HOST, DISTRIBUTION, SERVER, STOREFRONT_HOST, UDEPS_NORMAL,
+    self, ADMIN_HOST, DISTRIBUTION, MIGRATIONS, SERVER, STOREFRONT_HOST, UDEPS_NORMAL,
 };
 use anyhow::{Context, Result};
 use std::fs;
@@ -29,8 +29,9 @@ const REGISTRATION_TARGETS: &[&str] = &[
 ];
 
 pub(super) fn is_registration_target(path: &Path) -> bool {
-    REGISTRATION_TARGETS
+    [MIGRATIONS, MIGRATION_SOURCE]
         .iter()
+        .chain(REGISTRATION_TARGETS)
         .any(|allowed| path == Path::new(allowed))
 }
 
@@ -48,6 +49,9 @@ pub(crate) fn registration_target_paths(root: &Path, opts: &ScaffoldOptions) -> 
                 .iter()
                 .map(|relative| root.join(relative)),
         );
+        if opts.entity.is_some() {
+            paths.extend([MIGRATIONS, MIGRATION_SOURCE].map(|relative| root.join(relative)));
+        }
     }
     if opts.mounts_record_admin() {
         paths.push(root.join(ADMIN_HOST));
@@ -140,6 +144,9 @@ pub(crate) fn plan_module_registration(
     registration_docs::register(&temporary.root, opts)?;
     if !opts.skip_server_wire {
         registration_rust::register(&temporary.root, opts, pascal)?;
+        if opts.entity.is_some() {
+            registration_rust::register_migration(&temporary.root, opts, pascal)?;
+        }
     }
     validate_registration(&temporary.root, root, opts, pascal)?;
 
@@ -325,8 +332,11 @@ fn validate_registration(
             let direct = format!("dep:{name}");
             let distribution = format!("rustok-distribution/{feature}");
             let graphql = format!("{name}/graphql");
+            let grpc_client = format!("{name}/grpc-client");
             let expected = if relative == SERVER && opts.has_record_graphql() {
                 &[direct.as_str(), distribution.as_str(), graphql.as_str()][..]
+            } else if relative == SERVER && opts.has_publication() && opts.fba_resource.is_some() {
+                &[direct.as_str(), distribution.as_str(), grpc_client.as_str()][..]
             } else if relative == SERVER {
                 &[direct.as_str(), distribution.as_str()][..]
             } else {
@@ -358,6 +368,26 @@ fn validate_registration(
             }
         }
         registration_rust::validate(root, opts, pascal)?;
+        if opts.entity.is_some() {
+            let manifest = read_toml(root, MIGRATIONS)?;
+            let dependency = &manifest["dependencies"][&name];
+            let edge = format!("dep:{name}");
+            require(
+                dependency.get("workspace").and_then(toml::Value::as_bool) == Some(true)
+                    && dependency.get("optional").and_then(toml::Value::as_bool) == Some(true)
+                    && manifest["features"]["composition"]
+                        .as_array()
+                        .is_some_and(|edges| {
+                            edges
+                                .iter()
+                                .filter(|value| value.as_str() == Some(&edge))
+                                .count()
+                                == 1
+                        }),
+                "composed migration dependency",
+            )?;
+            registration_rust::validate_migration(root, opts, pascal)?;
+        }
     }
     registration_docs::validate(root, opts)
 }
@@ -393,6 +423,8 @@ mod scaffold_registration_tests {
             category: "collaboration".into(),
             with_db: false,
             entity: None,
+            local_records: false,
+            fba_resource: None,
             admin_resource: None,
             with_public_cache: false,
             ui: ScaffoldUi::None,

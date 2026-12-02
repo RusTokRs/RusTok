@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import ts from 'typescript';
+import { transform } from 'esbuild';
 import * as jsx from 'react/jsx-runtime';
 
-async function providers(session, fetchEnabledModules) {
-  const policyError = () => null;
+async function loadModuleGuard(enabledModules) {
   const notFound = () => {
     throw new Error('NOT_FOUND');
   };
   const mocks = {
-    '@/auth': { auth: async () => session },
-    '@/shared/api/modules': { fetchEnabledModules },
-    './module-policy-error': { ModulePolicyError: policyError },
+    '@/shared/lib/enabled-modules-context': {
+      useEnabledModulesContext: () => ({ enabledModules })
+    },
     'next/navigation': { notFound },
     'react/jsx-runtime': jsx
   };
@@ -21,12 +20,11 @@ async function providers(session, fetchEnabledModules) {
       new URL(`./${name}.tsx`, import.meta.url),
       'utf8'
     );
-    const code = ts.transpileModule(source, {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        jsx: ts.JsxEmit.ReactJSX
-      }
-    }).outputText;
+    const { code } = await transform(source, {
+      loader: 'tsx',
+      format: 'cjs',
+      jsx: 'automatic'
+    });
     const loaded = { exports: {} };
     new Function('module', 'exports', 'require', 'console', code)(
       loaded,
@@ -42,51 +40,22 @@ async function providers(session, fetchEnabledModules) {
     );
     return loaded.exports;
   }
-  return {
-    ...(await load('module-guard')),
-    policyError
-  };
+  return (await load('module-guard')).ModuleGuard;
 }
 
-test('missing session scope produces unavailability instead of an empty policy or 404', async () => {
-  for (const session of [
-    null,
-    { user: { rustokToken: '', tenantSlug: 'tenant' } },
-    { user: { rustokToken: 'token', tenantSlug: null } }
-  ]) {
-    let calls = 0;
-    const { ModuleGuard, policyError } =
-      await providers(session, async () => {
-        calls++;
-        return [];
-      });
-    assert.equal(
-      (await ModuleGuard({ slug: 'forum', children: 'private' })).type,
-      policyError
-    );
-    assert.equal(calls, 0);
-  }
-});
-
-test('failed policy read stays unavailable; only a successful policy decides access', async () => {
-  const session = { user: { rustokToken: 'token', tenantSlug: 'tenant' } };
-  const failed = await providers(session, async () => {
-    throw new Error('offline');
-  });
+test('direct routes use the same owner policy snapshot as the sidebar', async () => {
+  const allowed = await loadModuleGuard(['forum']);
   assert.equal(
-    (await failed.ModuleGuard({ slug: 'forum', children: 'private' })).type,
-    failed.policyError
-  );
-
-  const allowed = await providers(session, async () => ['forum']);
-  assert.equal(
-    (await allowed.ModuleGuard({ slug: 'forum', children: 'private' })).props
-      .children,
+    allowed({ slug: 'forum', children: 'private' }).props.children,
     'private'
   );
-  const denied = await providers(session, async () => []);
-  await assert.rejects(
-    denied.ModuleGuard({ slug: 'forum', children: 'private' }),
+  const denied = await loadModuleGuard([]);
+  assert.equal(
+    denied({ slug: 'forum', children: 'private', fallback: 'unavailable' }).props.children,
+    'unavailable'
+  );
+  assert.throws(
+    () => denied({ slug: 'forum', children: 'private' }),
     /NOT_FOUND/
   );
 });
@@ -99,6 +68,7 @@ test('dashboard module policy is loaded through cookie BFF and cannot reuse a pr
   assert.match(wrapper, /observationKey=\{crypto.randomUUID\(\)\}/);
   assert.match(source, /expectedSessionId: request.scope.sessionId/);
   assert.match(source, /observation\?\.request !== request/);
+  assert.match(source, /if \(!request\) return <ModulePolicyError/);
   assert.match(source, /if \(observation.failed\) return <ModulePolicyError/);
   assert.doesNotMatch(source, /initialModules=\{\[\]\}/);
 });

@@ -1,0 +1,159 @@
+use std::sync::Arc;
+
+use rustok_api::{PortActor, PortContext, PortError};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use tonic::{Request, Response, Status};
+use uuid::Uuid;
+
+use crate::{RecordOperation, RecordPort, SaveTitle};
+use super::{
+    AUTHORIZATION, LIMIT, RESPONSE_LIMIT, authorization, id, to_status,
+    proto::{Record, RecordRequest, record_request::Operation, records_server::{Records, RecordsServer}},
+};
+
+// @publication
+use super::{proto::{IndexPage, IndexRequest, PublicationRequest, PublicationResponse}, replay};
+use crate::MAX_PUBLICATION_KEYS;
+// @end-publication
+
+pub struct RecordsGrpcService {
+    owner: Arc<dyn RecordPort>,
+    digest: [u8; 32],
+    // @publication
+    replay_digest: Option<[u8; 32]>,
+    // @end-publication
+    actor: Uuid,
+}
+
+impl RecordsGrpcService {
+    pub fn new(owner: Arc<dyn RecordPort>, secret: &str, actor: Uuid) -> Result<Self, PortError> {
+        if actor.is_nil() {
+            return Err(PortError::validation("record.actor_invalid", "Expected a non-nil service actor"));
+        }
+        let digest = Sha256::digest(authorization(secret)?.as_encoded_bytes()).into();
+        Ok(Self {
+            owner, digest, actor,
+            // @publication
+            replay_digest: None,
+            // @end-publication
+        })
+    }
+
+    // @publication
+    pub fn with_index_token(mut self, secret: &str) -> Result<Self, PortError> {
+        let digest: [u8; 32] = Sha256::digest(authorization(secret)?.as_encoded_bytes()).into();
+        if bool::from(self.digest.ct_eq(&digest)) {
+            return Err(PortError::validation("record.index_credential_reused", "Index requires a distinct credential"));
+        }
+        self.replay_digest = Some(digest);
+        Ok(self)
+    }
+    // @end-publication
+
+    pub fn into_server(self) -> RecordsServer<Self> {
+        RecordsServer::new(self)
+            .max_encoding_message_size(RESPONSE_LIMIT)
+            .max_decoding_message_size(LIMIT)
+    }
+
+    fn authenticate(metadata: &tonic::metadata::MetadataMap, digest: &[u8; 32]) -> Result<(), Status> {
+        let all = metadata.get_all(AUTHORIZATION);
+        let mut credentials = all.iter();
+        let first = credentials.next().filter(|value| value.as_encoded_bytes().len() <= 263);
+        let authenticated = first.is_some_and(|value| {
+            let supplied: [u8; 32] = Sha256::digest(value.as_encoded_bytes()).into();
+            bool::from(digest.ct_eq(&supplied))
+        });
+        if !authenticated || credentials.next().is_some() {
+            return Err(Status::unauthenticated("Record service authentication failed"));
+        }
+
+        Ok(())
+    }
+}
+
+#[tonic::async_trait]
+impl Records for RecordsGrpcService {
+    async fn execute(&self, request: Request<RecordRequest>) -> Result<Response<Record>, Status> {
+        Self::authenticate(request.metadata(), &self.digest)?;
+        let request = request.into_inner();
+        let mut context = PortContext::new(
+            request.tenant_id,
+            PortActor::service(self.actor.to_string()),
+            request.locale,
+            request.correlation_id,
+        );
+        context.idempotency_key = request.idempotency_key;
+        context.traceparent = request.traceparent;
+        context.deadline_ms = Some(request.deadline_ms);
+        let operation = match request.operation {
+            Some(Operation::Read(read)) => RecordOperation::Get {
+                id: id(&read.id).map_err(to_status)?, fallback_locale: read.fallback_locale,
+            },
+            Some(Operation::Create(input)) => RecordOperation::Create(SaveTitle {
+                locale: input.locale, title: input.title,
+            }),
+            Some(Operation::Edit(edit)) => {
+                let input = edit.copy.ok_or_else(|| Status::invalid_argument("A locale and title are required"))?;
+                RecordOperation::SaveTitle {
+                    id: id(&edit.id).map_err(to_status)?, revision: edit.revision,
+                    input: SaveTitle { locale: input.locale, title: input.title },
+                }
+            }
+            // @publication
+            Some(Operation::ReadPublishedId(value)) => RecordOperation::ReadPublished {
+                id: id(&value).map_err(to_status)?,
+            },
+            Some(Operation::Publication(input)) => RecordOperation::SetPublication {
+                id: id(&input.id).map_err(to_status)?,
+                revision: input.revision, published: input.published, locale: input.locale,
+            },
+            // @end-publication
+            None => return Err(Status::invalid_argument("A record operation is required")),
+        };
+        let record = self.owner.execute(context, operation).await.map_err(to_status)?;
+        Ok(Response::new(Record {
+            id: record.id.to_string(), revision: record.revision, title: record.title,
+            // @publication
+            published: record.published,
+            // @end-publication
+            requested_locale: record.requested_locale, effective_locale: record.effective_locale,
+            available_locales: record.available_locales,
+        }))
+    }
+
+    // @publication
+    async fn filter_published(&self, request: Request<PublicationRequest>) -> Result<Response<PublicationResponse>, Status> {
+        Self::authenticate(request.metadata(), &self.digest)?;
+        let request = request.into_inner();
+        if request.candidates.len() > MAX_PUBLICATION_KEYS {
+            return Err(Status::invalid_argument("Too many publication candidates"));
+        }
+        let mut context = PortContext::new(
+            request.tenant_id, PortActor::service(self.actor.to_string()), request.locale, request.correlation_id,
+        );
+        context.traceparent = request.traceparent;
+        context.deadline_ms = Some(request.deadline_ms);
+        let candidates = request.candidates.into_iter().map(TryInto::try_into)
+            .collect::<Result<Vec<_>, _>>().map_err(to_status)?;
+        let matches = self.owner.filter_published(context, candidates).await.map_err(to_status)?;
+        Ok(Response::new(PublicationResponse { matches: matches.into_iter().map(Into::into).collect() }))
+    }
+
+    async fn replay_index(&self, request: Request<IndexRequest>) -> Result<Response<IndexPage>, Status> {
+        let digest = self.replay_digest.as_ref()
+            .ok_or_else(|| Status::unauthenticated("Record service authentication failed"))?;
+        Self::authenticate(request.metadata(), digest)?;
+        let request = request.into_inner();
+        let mut context = PortContext::new(
+            request.tenant_id, PortActor::service(self.actor.to_string()), "und", request.correlation_id,
+        );
+        context.traceparent = request.traceparent;
+        context.deadline_ms = Some(request.deadline_ms);
+        let operation = replay::operation(request.operation).map_err(to_status)?;
+        let page = self.owner.replay_index(context, operation).await.map_err(to_status)?;
+        Ok(Response::new(page.into()))
+    }
+    // @end-publication
+}

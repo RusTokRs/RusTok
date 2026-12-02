@@ -41,7 +41,6 @@ pub mod field_schema;
 #[cfg(feature = "server")]
 pub mod graphql;
 pub mod locale;
-#[cfg(feature = "runtime")]
 pub mod localized_index;
 pub mod manifest_hash;
 pub mod module_composition;

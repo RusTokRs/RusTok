@@ -1,7 +1,5 @@
 'use client';
 
-import type { MessageKey, MessageArgs } from '../messages';
-
 import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
 import { useTranslations } from '@rustok/next-fluent/client';
 import Link from 'next/link';
@@ -27,7 +25,7 @@ export function RecordTable({
   page: RecordPage;
   search: Record<string, string>;
 }) {
-  const t = useTranslations<MessageKey, MessageArgs>('__ROUTE__');
+  const t = useTranslations('__ROUTE__');
   const [{ order }, setOrder] = useQueryStates(
     {
       order: parseAsStringLiteral(['NEWEST_FIRST', 'OLDEST_FIRST']).withDefault(

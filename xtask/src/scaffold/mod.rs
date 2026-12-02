@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 mod backend;
 pub(crate) mod cli;
+mod fba;
 pub(crate) mod matrix;
 mod next_admin;
 mod next_storefront;
@@ -143,7 +144,11 @@ fn build_scaffold_plan(
     options: &ScaffoldOptions,
     pascal_name: &str,
 ) -> Result<Vec<PlannedFile>> {
-    if let Some(resource) = &options.admin_resource {
+    if let Some(resource) = options
+        .admin_resource
+        .as_ref()
+        .or(options.fba_resource.as_ref())
+    {
         let permissions = crate::permission_policy::load_core_permission_contract(
             &root.join("crates/libs/rustok-core"),
         )?;
@@ -154,10 +159,17 @@ fn build_scaffold_plan(
     }
     transaction::require_vacant_directory(module_dir)?;
 
+    let migration_prefix = options
+        .entity
+        .as_ref()
+        .map(|_| persistence::migration_prefix(root))
+        .transpose()?;
     let mut plan = Vec::new();
-    for (relative, content) in backend::render_backend(options, pascal_name)
-        .into_iter()
-        .chain(ui::render_ui_templates(options, pascal_name))
+    for (relative, content) in
+        backend::render_backend(options, pascal_name, migration_prefix.as_deref())
+            .into_iter()
+            .chain(ui::render_ui_templates(options, pascal_name))
+            .chain(fba::render(options, pascal_name))
     {
         plan.push(PlannedFile {
             path: module_dir.join(relative),
@@ -277,6 +289,18 @@ fn scaffold_in_workspace(
         !options.with_public_cache || options.mounts_record_storefront(),
         "--with-public-cache requires a mounted storefront and --with-db --entity <name>"
     );
+    options::validate_local_records(
+        options.local_records,
+        options.with_db && options.entity.is_some(),
+        options.ui,
+        options.admin_resource.is_some(),
+    )?;
+    options::validate_fba(
+        options.with_db && options.entity.is_some(),
+        options.ui,
+        options.admin_resource.is_some(),
+        options.fba_resource.as_deref(),
+    )?;
     // Cargo package generation is independent of host registration.
     if options.ui != ScaffoldUi::None {
         if options.has_record_admin() {
@@ -337,7 +361,12 @@ fn scaffold_in_workspace(
     print_scaffold_plan(root, &plan);
     println!("  Registration plan applied across workspace manifests and docs.");
 
-    let validation = match validate(slug, options.skip_validate) {
+    let validation = match validate(slug, options.skip_validate).and_then(|state| {
+        if options.fba_resource.is_some() && state == ScaffoldValidation::Verified {
+            crate::fba_layout::lint(root, slug)?;
+        }
+        Ok(state)
+    }) {
         Ok(state) => state,
         Err(error) => {
             return match transaction.rollback() {
@@ -420,6 +449,8 @@ mod tests {
             category: "collaboration".into(),
             with_db: false,
             entity: None,
+            local_records: false,
+            fba_resource: None,
             admin_resource: None,
             with_public_cache: false,
             ui: ScaffoldUi::None,
@@ -441,6 +472,8 @@ mod tests {
             "apps/server/Cargo.toml",
             "crates/modules/rustok-distribution/Cargo.toml",
             "crates/modules/rustok-distribution/src/lib.rs",
+            "crates/utils/rustok-migrations/Cargo.toml",
+            "crates/utils/rustok-migrations/src/lib.rs",
         ] {
             let source = workspace.join(relative);
             let destination = root.join(relative);
@@ -714,6 +747,46 @@ mod tests {
         transaction.rollback().unwrap();
         assert_eq!(fs::read_to_string(&manifest).unwrap(), "before\n");
         assert!(!module_dir.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn persisted_registration_appends_the_owner_migration_only_for_wired_modules() {
+        let root = temp_root();
+        copy_scaffold_inputs(&root);
+        let latest = root.join("crates/modules/owner/src/migrations/m20990101_000006_existing.rs");
+        fs::create_dir_all(latest.parent().unwrap()).unwrap();
+        fs::write(latest, "").unwrap();
+        let owner = root.join("crates/modules/rustok-example");
+        let mut opts = options();
+        opts.with_db = true;
+        opts.entity = Some("article".into());
+        let source = root.join(super::registration_rust::MIGRATION_SOURCE);
+        let manifest = root.join(super::registration_toml::MIGRATIONS);
+
+        let plan = build_scaffold_plan(&root, &owner, &opts, "Example").unwrap();
+        assert!(plan.iter().any(|file| {
+            file.path
+                .ends_with("m20990101_000007_create_example_records.rs")
+        }));
+        assert!(plan.iter().any(|file| {
+            file.path == source
+                && file
+                    .content
+                    .contains("ModuleMigrationSource::new(&rustok_example::ExampleModule)")
+        }));
+        assert!(
+            plan.iter().any(
+                |file| file.path == manifest && file.content.contains("\"dep:rustok-example\"")
+            )
+        );
+
+        opts.skip_server_wire = true;
+        let plan = build_scaffold_plan(&root, &owner, &opts, "Example").unwrap();
+        assert!(
+            plan.iter()
+                .all(|file| file.path != source && file.path != manifest)
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

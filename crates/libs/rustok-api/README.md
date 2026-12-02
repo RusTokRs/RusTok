@@ -30,7 +30,8 @@
   Native record owners contribute a visibility port and a factory that receives
   the platform's static settings reader. Search composes the binding as a gated
   audience policy.
-- Provide the `localized_index` owner replay port under the `runtime` feature.
+- Provide the portable `localized_index` read port for exact owner projections.
+  Host registration and embedded database factories require the `runtime` feature.
   The host supplies the tenant. The owner returns exact locale keys, positive
   revisions and published titles or tombstones through bounded reads.
 - Provide neutral port context/error primitives, policy helpers (`PortCallPolicy`) and typed error constructors for module-owned ports; `rustok-region` and migrated tenant, channel, product, customer, media, workflow, RBAC, tax, fulfillment, payment, pricing, cart, inventory, comments, search, order, index, email delivery, outbox relay, and page-builder publish paths use these shared primitives for FBA read/write boundaries.

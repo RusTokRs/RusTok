@@ -193,6 +193,11 @@ fn projections(opts: &ScaffoldOptions) -> Vec<(&'static str, Vec<Entry>)> {
     } else {
         "not_started"
     };
+    let fba_status = if opts.fba_resource.is_some() {
+        "in_progress"
+    } else {
+        "not_started"
+    };
     let release = if opts.entity.is_some() {
         format!(
             "| `{slug}` | `StatefulSchema` | `{slug}_records`, `{slug}_record_translations` | none | `DeniedMaintenanceOnly` | Owner schema generated. Release execution remains unverified. [Owner plan]({plan}) |"
@@ -215,7 +220,7 @@ fn projections(opts: &ScaffoldOptions) -> Vec<(&'static str, Vec<Entry>)> {
             ],
             slug,
             format!(
-                "| `{slug}` | {surfaces} | `{ffa_status}` | `not_started` | {shape} | [Implementation plan]({plan}); {desc} |"
+                "| `{slug}` | {surfaces} | `{ffa_status}` | `{fba_status}` | {shape} | [Implementation plan]({plan}); {desc} |"
             ),
         ),
         Entry {

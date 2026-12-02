@@ -6,6 +6,7 @@ description.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono.workspace = true
 diff.workspace = true
 flate2 = "1.1.9"
 glob.workspace = true

@@ -109,6 +109,7 @@ mod tests {
             assert!(html.contains("Применить фильтры"));
             assert!(html.contains("type=\"search\""));
             assert!(html.contains("name=\"q\""));
+            assert!(html.contains("value=\"Русский\""));
             assert!(html.contains("value=\"PUBLISHED\" selected"));
         });
     }

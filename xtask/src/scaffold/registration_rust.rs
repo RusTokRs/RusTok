@@ -2,11 +2,134 @@ use super::options::ScaffoldOptions;
 use anyhow::{Context, Result};
 use std::{fs, path::Path};
 use syn::{
-    punctuated::Punctuated, spanned::Spanned, visit::Visit, Expr, Item, ItemFn, Lit, Meta, Pat,
-    Stmt, Token,
+    Expr, Item, ItemFn, Lit, Meta, Pat, Stmt, Token, punctuated::Punctuated, spanned::Spanned,
+    visit::Visit,
 };
 
 pub(super) const DISTRIBUTION_SOURCE: &str = "crates/modules/rustok-distribution/src/lib.rs";
+pub(super) const MIGRATION_SOURCE: &str = "crates/utils/rustok-migrations/src/lib.rs";
+
+pub(super) fn register_migration(root: &Path, opts: &ScaffoldOptions, pascal: &str) -> Result<()> {
+    let path = root.join(MIGRATION_SOURCE);
+    let mut source = fs::read_to_string(&path)?;
+    let file = syn::parse_file(&source)?;
+    let (list, entries) = migration_entries(&file)?;
+    let owner = opts.crate_name().replace('-', "_");
+    let call = format!("super::ModuleMigrationSource::new(&{owner}::{pascal}Module)");
+    anyhow::ensure!(
+        !entries
+            .iter()
+            .any(|entry| migration_owner(entry).is_some_and(|(name, _)| name == owner.as_str())),
+        "Migration source for '{}' is already registered",
+        opts.slug,
+    );
+    let close = match &list.delimiter {
+        syn::MacroDelimiter::Bracket(bracket) => bracket.span.close().byte_range().start,
+        _ => anyhow::bail!("Migration source list must use vec![...]"),
+    };
+    let prefix_bytes = usize::from(source.starts_with('\u{feff}')) * '\u{feff}'.len_utf8()
+        + file.shebang.as_deref().map_or(0, str::len);
+    let close = close + prefix_bytes;
+    let before = source
+        .get(..close)
+        .context("Invalid migration source position")?;
+    let line_start = before
+        .rfind('\n')
+        .context("Expected a multiline migration source list")?
+        + 1;
+    let indent = &before[line_start..];
+    anyhow::ensure!(
+        indent.bytes().all(|byte| matches!(byte, b' ' | b'\t')) && entries.trailing_punct(),
+        "Expected the migration source list to end with an indented closing bracket and a trailing comma"
+    );
+    let eol = if before[..line_start].ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let addition = format!("{indent}    {call},{eol}");
+    source.insert_str(line_start, &addition);
+    fs::write(path, source)?;
+    Ok(())
+}
+
+pub(super) fn validate_migration(root: &Path, opts: &ScaffoldOptions, pascal: &str) -> Result<()> {
+    let file = syn::parse_file(&fs::read_to_string(root.join(MIGRATION_SOURCE))?)?;
+    let (_, entries) = migration_entries(&file)?;
+    let owner = opts.crate_name().replace('-', "_");
+    let expected = format!("{pascal}Module");
+    let matching = entries
+        .iter()
+        .filter_map(migration_owner)
+        .filter(|(name, _)| *name == owner.as_str());
+    anyhow::ensure!(
+        matching
+            .map(|(_, module)| module.to_string())
+            .eq([expected]),
+        "Incomplete migration source registration for '{}'",
+        opts.slug
+    );
+    Ok(())
+}
+
+fn migration_entries(file: &syn::File) -> Result<(&syn::Macro, Punctuated<Expr, Token![,]>)> {
+    let mut lists = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Mod(module) if module.ident == "composition" => module.content.as_ref(),
+            _ => None,
+        })
+        .flat_map(|(_, items)| items)
+        .filter_map(|item| match item {
+            Item::Fn(function) if function.sig.ident == "module_migration_sources" => {
+                Some(function)
+            }
+            _ => None,
+        });
+    let function = lists
+        .next()
+        .context("Missing composed module migration source list")?;
+    anyhow::ensure!(
+        lists.next().is_none(),
+        "Ambiguous module migration source list"
+    );
+    let Some(Stmt::Expr(Expr::Macro(list), None)) = function.block.stmts.last() else {
+        anyhow::bail!("Expected a composed module migration vector");
+    };
+    anyhow::ensure!(
+        list.mac.path.is_ident("vec"),
+        "Expected a composed module migration vector"
+    );
+    Ok((
+        &list.mac,
+        list.mac
+            .parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)?,
+    ))
+}
+
+fn migration_owner(entry: &Expr) -> Option<(&syn::Ident, &syn::Ident)> {
+    let Expr::Call(call) = entry else {
+        return None;
+    };
+    if !call.attrs.is_empty()
+        || !is_path(&call.func, &["super", "ModuleMigrationSource", "new"])
+        || call.args.len() != 1
+    {
+        return None;
+    }
+    let Expr::Reference(reference) = &call.args[0] else {
+        return None;
+    };
+    let Expr::Path(path) = reference.expr.as_ref() else {
+        return None;
+    };
+    if path.qself.is_some() || path.path.leading_colon.is_some() || path.path.segments.len() != 2 {
+        return None;
+    }
+    let mut parts = path.path.segments.iter();
+    Some((&parts.next()?.ident, &parts.next()?.ident))
+}
 
 pub(super) fn register(root: &Path, opts: &ScaffoldOptions, pascal: &str) -> Result<()> {
     let path = root.join(DISTRIBUTION_SOURCE);

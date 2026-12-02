@@ -1,4 +1,3 @@
-import { auth } from '@/auth';
 import { RecordsPage } from '@rustok/__ROUTE__-admin';
 
 export default async function Page({
@@ -6,17 +5,5 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const session = await auth();
-  const user = session?.user;
-  return (
-    <RecordsPage
-      searchParams={await searchParams}
-      auth={{
-        actor: user?.id ?? null,
-        token: user?.rustokToken ?? null,
-        tenantSlug: user?.tenantSlug ?? null,
-        tenantId: user?.tenantId ?? null
-      }}
-    />
-  );
+  return <RecordsPage searchParams={await searchParams} />;
 }

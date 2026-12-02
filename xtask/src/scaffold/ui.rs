@@ -407,6 +407,8 @@ mod tests {
             category: "collaboration".to_string(),
             with_db: false,
             entity: None,
+            local_records: false,
+            fba_resource: None,
             admin_resource: None,
             with_public_cache: false,
             ui,

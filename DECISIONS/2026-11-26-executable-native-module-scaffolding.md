@@ -28,6 +28,28 @@ The complete localized publication example includes owner writes, selected
 read-side projections, and selectable API, UI and CLI adapters. Attach a
 capability only when its implementation, wiring and behavior tests exist.
 
+`--local-records` selects the headless persisted example. It shares the
+localized record, typed permission and revision contract with the publication
+example. It produces the owner schema, embedded create/read/edit service and
+its tests. Publication fields, public transports, capability bindings and UI
+are added only by a profile that implements those contracts.
+
+`--local-records --fba-resource <Resource>` adds an embedded and standalone
+service-to-service profile for the three record operations. The composition
+binds one dedicated service actor and an explicit tenant allowlist. The host
+selects the provider at startup and keeps an unavailable remote provider
+authoritative. The same owner transaction commits record writes with canonical
+operation receipts so a retry can return the original committed result.
+
+The localized publication profile can select the same authenticated
+service-to-service deployment for owner commands. Publish, withdraw and edits
+to published content commit the operation receipt and both canonical
+projection events with the owner data. The same port reads published detail
+and can admit a bounded batch by exact record ID, locale and owner revision.
+Those operations verify owner state. The host owns Channel and discovery
+policy and pagination. The standalone owner profile is headless until the
+host's remote projection and request bindings cover public serving and admin.
+
 ## Sources of truth and ownership
 
 - `xtask/src/scaffold` owns the renderer and its build-time inputs.
@@ -55,6 +77,9 @@ a module slug. Independent FBA services remain a selectable deployment step.
 Generate a module-owned migration and private mappings for each declared
 storage contract. An owner mutation commits its base row, locale rows and
 any declared durable event together. External work runs after durable delivery.
+The wired persisted profile registers its source in the canonical composed
+migrator for the server and migration CLI. The generated migration date and
+sequence place the new step after the existing inventory.
 
 The administration table uses the Search-owned embedded table predicate on
 the owner's current localized titles. PostgreSQL shares the Search engine's
@@ -106,6 +131,11 @@ event. Index queries use the owner's published revision and exact translation
 predicate and the module control plane's explicit discovery decision in the
 same PostgreSQL snapshot as filtering, pagination and counting. Public request
 adapters also require trusted tenant, locale and Channel availability.
+For a standalone owner, Distribution can select a gRPC replay reader for
+the same ingestion and recovery path. The remote reader uses a dedicated
+read-only credential. Host-local SQL cannot prove admission for an owner
+with a separate database, so this binding excludes its rows from public
+Index queries until the serving path supports remote admission.
 The persisted profile with an explicit admin resource contributes a public
 records GraphQL query beside its existing admin operations. The field derives
 tenant, channel ID and exact locale from the resolved request and accepts

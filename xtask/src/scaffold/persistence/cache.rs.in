@@ -1,15 +1,13 @@
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc};
 
 use rustok_api::TenantLocale;
-use rustok_cache::{CacheEnvelope, CacheKeyBuilder, CacheKeyError, CacheLoadPolicy, CacheRuntime, CacheService};
+use rustok_cache::{CacheEnvelope, CacheKeyBuilder, CacheKeyError, CacheLoadPolicy, CacheService};
 use rustok_core::{CacheBackend, Error};
 use uuid::Uuid;
 
 use crate::{__ENTITY__View, RecordError};
 
 const VERSION: u32 = 1;
-const TTL: Duration = Duration::from_secs(300);
-const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 pub(crate) struct PublicRecordCache {
     service: CacheService,
@@ -18,19 +16,6 @@ pub(crate) struct PublicRecordCache {
 }
 
 impl PublicRecordCache {
-    pub(crate) async fn from_runtime(runtime: &CacheRuntime) -> Option<Self> {
-        if let Err(error) = key_prefix(&runtime.environment, Uuid::nil()) {
-            tracing::warn!(%error, "Skipping invalid public record cache namespace");
-            return None;
-        }
-        let backend = runtime.service.backend_weighted("__SLUG__-public-record", TTL, MAX_BYTES).await;
-        Some(Self {
-            service: runtime.service.clone(),
-            backend,
-            environment: runtime.environment.clone(),
-        })
-    }
-
     pub(crate) fn new(
         service: CacheService,
         backend: Arc<dyn CacheBackend>,

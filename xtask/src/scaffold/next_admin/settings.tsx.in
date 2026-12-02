@@ -1,42 +1,68 @@
-import type { MessageKey, MessageArgs } from '../messages';
+'use client';
 
-import { getLocale, getTranslations } from '@rustok/next-fluent/server';
+import { useLocale, useTranslations } from '@rustok/next-fluent/client';
 import Link from 'next/link';
-import type { GqlOpts } from '@/shared/api/graphql';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  useDashboardSessionScope,
+  type DashboardSessionScope
+} from '@/shared/hooks/use-dashboard-session-scope';
 import { Alert, AlertDescription } from '@/shared/ui/shadcn/alert';
 import { parseSettingsObject } from '@/features/modules/components/module-settings-json';
 import { SettingsForm } from '../components/settings-form';
 import { readSettings, errorCode } from '../transport';
-import { recordSettingsFields } from '../model';
+import { recordSettingsFields, type ModuleSettings } from '../model';
 
-export async function SettingsPage({
-  auth,
-  showRecords
-}: {
-  auth: GqlOpts & { actor: string | null };
-  showRecords: boolean;
-}) {
-  const locale = await getLocale();
-  const t = await getTranslations<MessageKey, MessageArgs>('__ROUTE__');
-  try {
-    const snapshot = await readSettings({ ...auth, locale });
-    if (
-      snapshot.moduleSlug !== '__SLUG__' ||
-      !Number.isSafeInteger(snapshot.revision) ||
-      snapshot.revision < 0
-    ) {
-      throw new Error('Invalid module settings snapshot');
-    }
-    recordSettingsFields(parseSettingsObject(snapshot.settings));
+export function SettingsPage({ showRecords }: { showRecords: boolean }) {
+  const { scope } = useDashboardSessionScope();
+  if (!scope) return null;
+  return <SettingsWorkspace key={scope.key} scope={scope} showRecords={showRecords} />;
+}
+
+function SettingsWorkspace({ showRecords, scope }: { showRecords: boolean; scope: DashboardSessionScope }) {
+  const locale = useLocale();
+  const t = useTranslations('__ROUTE__');
+  const request = useMemo(() => ({
+    tenantSlug: scope.tenantSlug,
+    tenantId: scope.tenantId,
+    expectedSessionId: scope.sessionId,
+    locale
+  }), [scope, locale]);
+  const [observation, setObservation] = useState<{
+    request: typeof request;
+    result: { snapshot: ModuleSettings } | { error: string | undefined };
+  }>();
+
+  useEffect(() => {
+    let active = true;
+    readSettings(request).then(snapshot => {
+      if (
+        snapshot.moduleSlug !== '__SLUG__' ||
+        !Number.isSafeInteger(snapshot.revision) ||
+        snapshot.revision < 0
+      ) {
+        throw new Error('Invalid module settings snapshot');
+      }
+      recordSettingsFields(parseSettingsObject(snapshot.settings));
+      if (active) setObservation({ request, result: { snapshot } });
+    }).catch(error => {
+      if (active) setObservation({ request, result: { error: errorCode(error) } });
+    });
+    return () => { active = false; };
+  }, [request]);
+
+  if (observation?.request !== request) return <p role='status'>{t('settings-loading')}</p>;
+  const { result } = observation;
+  if ('snapshot' in result) {
+    const { snapshot } = result;
     return (
       <section className='space-y-4'>
         <h1 className='text-xl font-semibold'>{t('settings-heading')}</h1>
         {showRecords ? (
           <SettingsForm
-            key={auth.actor + ':' + auth.tenantId + ':' + snapshot.revision}
+            key={snapshot.revision}
             initial={snapshot}
-            actor={auth.actor}
-            tenantId={auth.tenantId ?? null}
+            scopeKey={scope.key}
           />
         ) : (
           <Link
@@ -48,8 +74,8 @@ export async function SettingsPage({
         )}
       </section>
     );
-  } catch (error) {
-    const code = errorCode(error);
+  } else {
+    const code = result.error;
     return (
       <Alert variant='destructive'>
         <AlertDescription>

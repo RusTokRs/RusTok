@@ -1216,7 +1216,7 @@ this promotes the module or checkout to production-ready. Draft KV driver, reten
           declares `ssr=SsrMode::Async`, so every page inside it — including every `/modules/<slug>`
           surface — is rendered to completion with no stream left to fill a `Suspense`. A
           `LocalResource` on any of those pages is therefore `pending()` in the response and its
-          `Suspense` fallback is what a reader gets. Module admin surfaces still on `LocalResource`: 5. The product
+          `Suspense` fallback is what a reader gets. Module admin surfaces still on `LocalResource`: 6. The product
           module leads — attributes page, product grid, categories page, catalog filter controls and
           schema editor — and the forum split/merge/rename/fork panels, the auth invites and security
           pages, the blog moderation queue, the forms inbox, the brand directory, the cache diagnostics card,
@@ -1235,9 +1235,10 @@ this promotes the module or checkout to production-ready. Draft KV driver, reten
           component and the `apps/admin` `Input` now take `set_value: SignalSetter<String>`, which is
           the type Leptos has for the write face of a value that is not an owned cell, and
           `From<WriteSignal>` keeps every existing caller working.
-          The five that remain all read the browser write journal. The journal serialises — that was
-          never the obstacle — but the record is per-tab state in `session_storage`, keyed by document
-          marker, and the server has no tab: rendering it would serve another tab's recovery record.
+          The six remaining resources are in Product admin. Variant axes, variant updates, variant
+          creation and attribute lifecycle recovery read the per-tab write journal in
+          `session_storage`. The attribute lifecycle directory and workspace depend on that recovery
+          state. The server cannot resolve a tab's document marker.
           The move also has a property the gate now holds for every surface: a `Resource` payload is
           serialised into the response and read back on the client, so it has to be
           `Serialize + DeserializeOwned`. The payload type is declared in the module's model rather

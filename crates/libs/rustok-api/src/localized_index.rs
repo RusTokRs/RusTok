@@ -1,8 +1,11 @@
 //! Native owner projection contract for exact localized records.
 
-use std::{num::NonZeroU64, sync::Arc};
+use std::num::NonZeroU64;
+#[cfg(feature = "runtime")]
+use std::sync::Arc;
 
 use async_trait::async_trait;
+#[cfg(feature = "runtime")]
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -44,6 +47,7 @@ pub trait LocalizedIndexReader: Send + Sync {
         id: Uuid,
     ) -> Result<Vec<LocalizedIndexRow>, PortError>;
 
+    /// Scan exact copies in the owner's record and locale order using an exclusive cursor.
     async fn scan(
         &self,
         tenant_id: Uuid,
@@ -52,6 +56,7 @@ pub trait LocalizedIndexReader: Send + Sync {
         limit: usize,
     ) -> Result<LocalizedIndexPage, PortError>;
 
+    /// Load only the requested exact keys. Absent locale copies are omitted.
     async fn load(
         &self,
         tenant_id: Uuid,
@@ -59,20 +64,39 @@ pub trait LocalizedIndexReader: Send + Sync {
     ) -> Result<Vec<LocalizedIndexRow>, PortError>;
 }
 
-#[derive(Clone, Copy)]
+#[cfg(feature = "runtime")]
+#[derive(Clone)]
 pub struct LocalizedIndexSource {
     pub module_slug: &'static str,
     pub entity_type: &'static str,
-    pub build: fn(DatabaseConnection) -> Arc<dyn LocalizedIndexReader>,
-    pub public_discovery_key: &'static str,
-    /// Trusted owner SQL that proves the exact locale is published at the Index
-    /// row's revision. The Index compiler supplies the `{{entity}}` alias.
-    pub postgres_publication_freshness: &'static str,
+    pub binding: LocalizedIndexBinding,
 }
 
+#[cfg(feature = "runtime")]
+#[derive(Clone)]
+pub enum LocalizedIndexBinding {
+    Embedded {
+        build: fn(DatabaseConnection) -> Arc<dyn LocalizedIndexReader>,
+        /// Admission in the same database snapshot as the public query.
+        publication: Option<LocalizedIndexPublication>,
+    },
+    /// The owner supplies replay data through its port. Public admission is separate.
+    Remote(Arc<dyn LocalizedIndexReader>),
+}
+
+#[cfg(feature = "runtime")]
+#[derive(Clone, Copy)]
+pub struct LocalizedIndexPublication {
+    pub discovery_key: &'static str,
+    /// Owner SQL verifying the exact locale and revision at this snapshot.
+    pub postgres_freshness: &'static str,
+}
+
+#[cfg(feature = "runtime")]
 #[derive(Default)]
 pub struct LocalizedIndexSources(Vec<LocalizedIndexSource>);
 
+#[cfg(feature = "runtime")]
 impl LocalizedIndexSources {
     pub fn register(&mut self, source: LocalizedIndexSource) {
         self.0.push(source);

@@ -1,0 +1,198 @@
+use std::{collections::HashSet, time::Duration};
+
+use __OWNER___ports::{RecordOperation, RecordPort, RecordView};
+use rustok_api::{Action, Permission, PortContext, PortError, Resource};
+use rustok_core::{SecurityContext, UserRole};
+use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope};
+use sea_orm::{DatabaseConnection, TransactionTrait};
+use uuid::Uuid;
+
+use super::__ENTITY__Service;
+// @publication
+use __OWNER___ports::{IndexReplay, PublishedKey, validate_context};
+use rustok_api::PortCallPolicy;
+use rustok_api::localized_index::{LocalizedIndexPage, LocalizedIndexReader};
+use super::{index::reader::RecordIndexReader, visibility};
+// @end-publication
+use crate::RecordError;
+
+pub struct EmbeddedRecords {
+    service: __ENTITY__Service,
+    actor: Uuid,
+    tenants: HashSet<Uuid>,
+    security: SecurityContext,
+}
+
+impl EmbeddedRecords {
+    /// Composition binds a dedicated consumer to an explicit subset of tenants.
+    pub fn new(db: DatabaseConnection, actor: Uuid, tenants: Vec<Uuid>) -> Result<Self, PortError> {
+        let allowlist: HashSet<_> = tenants.iter().copied().collect();
+        if actor.is_nil() || allowlist.is_empty() || allowlist.contains(&Uuid::nil())
+            || allowlist.len() != tenants.len() || allowlist.len() > 128
+        {
+            return Err(PortError::validation("record.service_scope_invalid", "Invalid service actor or tenant allowlist"));
+        }
+        let resource = Resource::__RESOURCE__;
+        let permissions = [
+            Action::Read, Action::Create, Action::Update,
+            // @publication
+            Action::Publish,
+            // @end-publication
+        ]
+            .map(|action| Permission::new(resource, action));
+        Ok(Self {
+            service: __ENTITY__Service::new(db, resource),
+            actor,
+            tenants: allowlist,
+            security: SecurityContext::service(UserRole::Admin, permissions),
+        })
+    }
+
+    fn tenant(&self, context: &PortContext) -> Result<Uuid, PortError> {
+        __OWNER___ports::validate_service_actor(context, self.actor)?;
+        let tenant = Uuid::parse_str(&context.tenant_id)
+            .map_err(|_| record_error(RecordError::InvalidTenant))?;
+        if !self.tenants.contains(&tenant) {
+            return Err(PortError::forbidden("record.tenant_denied", "Record service tenant denied"));
+        }
+        Ok(tenant)
+    }
+
+    async fn execute_scoped(
+        &self, tenant: Uuid, context: PortContext, operation: RecordOperation,
+    ) -> Result<RecordView, PortError> {
+        if let RecordOperation::Get { id, fallback_locale } = operation {
+            return self.service.get(tenant, &self.security, id, &context.locale, fallback_locale.as_deref())
+                .await.map_err(record_error);
+        }
+        // @publication
+        if let RecordOperation::ReadPublished { id } = operation {
+            self.service.authorize(&self.security, Action::Read).map_err(record_error)?;
+            super::repository::validate_scope(tenant, id).map_err(record_error)?;
+            let locale = crate::domain::locale(&context.locale).map_err(record_error)?;
+            return super::repository::load(
+                &self.service.db, tenant, id, locale.as_str(), None, true,
+            ).await.map_err(record_error);
+        }
+        // @end-publication
+        let (action, name, subject) = match &operation {
+            RecordOperation::Create(_) => (Action::Create, "create", None),
+            RecordOperation::SaveTitle { id, .. } => (Action::Update, "save_title", Some(*id)),
+            // @publication
+            RecordOperation::SetPublication { id, .. } => (Action::Publish, "set_publication", Some(*id)),
+            // @end-publication
+            // @publication
+            RecordOperation::ReadPublished { .. } =>
+                return Err(PortError::invariant_violation("record.write_route_invalid", "Invalid record write dispatch")),
+            // @end-publication
+            RecordOperation::Get { .. } => return Err(PortError::invariant_violation("record.write_route_invalid", "Invalid record write dispatch")),
+        };
+        self.service.authorize(&self.security, action).map_err(record_error)?;
+        let key = idempotency::scoped_caller_idempotency_key(
+            "__SLUG__", tenant, self.actor, name, subject,
+            context.idempotency_key.as_deref().unwrap_or_default(),
+        );
+        let lease = match idempotency::admit(
+            &self.service.db, OwnerOperationScope::Tenant(tenant), "__SLUG__", &key, name, &operation,
+        ).await? {
+            Admission::Replay(value) => return serde_json::from_value(value).map_err(|_| {
+                PortError::invariant_violation("record.receipt_invalid", "Record result could not be replayed")
+            }),
+            Admission::ReplayError(error) => return Err(error),
+            Admission::Run(lease) => lease,
+        };
+
+        let tx = self.service.db.begin().await.map_err(storage_error)?;
+        idempotency::lock_current(&tx, lease).await?;
+        let result = match operation {
+            RecordOperation::Create(input) => self.service.create_on(&tx, tenant, input).await,
+            RecordOperation::SaveTitle { id, revision, input } => {
+                self.service.save_title_on(
+                    &tx, tenant, id, revision, input,
+                    // @publication
+                    Some(self.actor),
+                    // @end-publication
+                ).await
+            }
+            // @publication
+            RecordOperation::SetPublication { id, revision, published, locale } => {
+                self.service.set_publication_on(
+                    &tx, tenant, Some(self.actor), id, revision, published, &locale,
+                ).await
+            }
+            // @end-publication
+            // @publication
+            RecordOperation::ReadPublished { .. } =>
+                return Err(PortError::invariant_violation("record.write_route_invalid", "Invalid record write dispatch")),
+            // @end-publication
+            RecordOperation::Get { .. } => return Err(PortError::invariant_violation("record.write_route_invalid", "Invalid record write dispatch")),
+        };
+        match result {
+            Ok(record) => {
+                idempotency::complete(&tx, lease, &record).await?;
+                tx.commit().await.map_err(storage_error)?;
+                Ok(record)
+            }
+            Err(error) => {
+                tx.rollback().await.map_err(storage_error)?;
+                let error = record_error(error);
+                if !error.retryable {
+                    idempotency::fail(&self.service.db, lease, &error).await?;
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl RecordPort for EmbeddedRecords {
+    async fn execute(&self, context: PortContext, operation: RecordOperation) -> Result<RecordView, PortError> {
+        let deadline = operation.validate_context(&context)?;
+        let tenant = self.tenant(&context)?;
+        tokio::time::timeout(Duration::from_millis(deadline), self.execute_scoped(tenant, context, operation))
+            .await.map_err(|_| PortError::timeout("record.deadline", "Record service deadline expired"))?
+    }
+
+    // @publication
+    async fn filter_published(
+        &self, context: PortContext, candidates: Vec<PublishedKey>,
+    ) -> Result<Vec<PublishedKey>, PortError> {
+        let deadline = validate_context(&context, PortCallPolicy::read())?;
+        let tenant = self.tenant(&context)?;
+        self.service.authorize(&self.security, Action::Read).map_err(record_error)?;
+        tokio::time::timeout(Duration::from_millis(deadline), visibility::filter(&self.service.db, tenant, candidates))
+            .await.map_err(|_| PortError::timeout("record.deadline", "Record service deadline expired"))?
+    }
+
+    async fn replay_index(&self, context: PortContext, operation: IndexReplay) -> Result<LocalizedIndexPage, PortError> {
+        let deadline = validate_context(&context, PortCallPolicy::read())?;
+        let tenant = self.tenant(&context)?;
+        self.service.authorize(&self.security, Action::Read).map_err(record_error)?;
+        let reader = RecordIndexReader::new(self.service.db.clone());
+        tokio::time::timeout(Duration::from_millis(deadline), async {
+            let rows = match operation {
+                IndexReplay::Record(record) => reader.load_record(tenant, record).await?,
+                IndexReplay::Scan { locale, after, limit } => return reader.scan(tenant, locale, after, limit).await,
+                IndexReplay::Load(keys) => reader.load(tenant, keys).await?,
+            };
+            Ok(LocalizedIndexPage { rows, next: None })
+        }).await.map_err(|_| PortError::timeout("record.deadline", "Record service deadline expired"))?
+    }
+    // @end-publication
+}
+
+pub(super) fn storage_error(_: sea_orm::DbErr) -> PortError {
+    PortError::unavailable("record.storage_unavailable", "Record storage unavailable")
+}
+
+fn record_error(error: RecordError) -> PortError {
+    match error {
+        RecordError::Forbidden => PortError::forbidden("record.permission_denied", error.to_string()),
+        RecordError::NotFound => PortError::not_found("record.not_found", error.to_string()),
+        RecordError::Conflict => PortError::conflict("record.revision_conflict", error.to_string()),
+        RecordError::Database(error) => storage_error(error),
+        RecordError::MissingCopy => PortError::invariant_violation("record.copy_missing", "Record translation is missing"),
+        _ => PortError::validation("record.input_invalid", error.to_string()),
+    }
+}

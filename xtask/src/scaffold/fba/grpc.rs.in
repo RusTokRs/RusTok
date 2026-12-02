@@ -1,0 +1,89 @@
+use rustok_api::PortError;
+#[cfg(feature = "grpc-server")]
+use rustok_api::PortErrorKind;
+use tonic::{Code, Status, metadata::{Ascii, MetadataValue}};
+use uuid::Uuid;
+
+#[cfg(feature = "grpc-client")]
+mod client;
+#[cfg(feature = "grpc-server")]
+mod server;
+#[cfg(feature = "grpc-client")]
+pub use client::GrpcRecords;
+#[cfg(feature = "grpc-server")]
+pub use server::RecordsGrpcService;
+
+mod proto {
+    tonic::include_proto!("rustok.__SLUG__.v1");
+}
+
+const LIMIT: usize = 32 * 1024;
+// @publication
+mod replay;
+// A replay page can contain 1,000 exact copies with up to 200 Unicode characters per title.
+const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
+// @end-publication
+// @compact
+const RESPONSE_LIMIT: usize = LIMIT;
+// @end-compact
+const AUTHORIZATION: &str = "authorization";
+
+fn authorization(secret: &str) -> Result<MetadataValue<Ascii>, PortError> {
+    let invalid = || PortError::validation("record.credential_invalid", "Invalid record service credential");
+    if !(32..=256).contains(&secret.len()) || !secret.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(invalid());
+    }
+    let mut header: MetadataValue<Ascii> = format!("Bearer {secret}").parse().map_err(|_| invalid())?;
+    header.set_sensitive(true);
+    Ok(header)
+}
+
+fn id(value: &str) -> Result<Uuid, PortError> {
+    Uuid::parse_str(value).ok().filter(|id| !id.is_nil())
+        .ok_or_else(|| PortError::validation("record.identity_invalid", "Expected a non-nil UUID"))
+}
+
+#[cfg(feature = "grpc-server")]
+fn to_status(error: PortError) -> Status {
+    let code = match error.kind {
+        PortErrorKind::Validation => Code::InvalidArgument,
+        PortErrorKind::NotFound => Code::NotFound,
+        PortErrorKind::Conflict => Code::Aborted,
+        PortErrorKind::Forbidden => Code::PermissionDenied,
+        PortErrorKind::Unavailable => Code::Unavailable,
+        PortErrorKind::Timeout => Code::DeadlineExceeded,
+        PortErrorKind::InvariantViolation => Code::Internal,
+    };
+    match serde_json::to_vec(&error) {
+        Ok(details) => Status::with_details(code, error.message, details.into()),
+        Err(_) => Status::new(code, error.message),
+    }
+}
+
+#[cfg(feature = "grpc-client")]
+fn from_status(status: Status) -> PortError {
+    if let Ok(error) = serde_json::from_slice::<PortError>(status.details()) {
+        return error;
+    }
+    match status.code() {
+        Code::DeadlineExceeded | Code::Cancelled => PortError::timeout("record.deadline", "Record service deadline expired"),
+        Code::Unauthenticated | Code::PermissionDenied => PortError::forbidden("record.access_denied", "Record service access denied"),
+        Code::Unavailable => PortError::unavailable("record.service_unavailable", "Record service unavailable"),
+        _ => PortError::invariant_violation("record.remote_failed", "Unexpected record transport response"),
+    }
+}
+
+// @publication
+impl TryFrom<proto::PublishedKey> for crate::PublishedKey {
+    type Error = PortError;
+    fn try_from(input: proto::PublishedKey) -> Result<Self, Self::Error> {
+        Ok(Self { id: id(&input.id)?, locale: input.locale, revision: input.revision })
+    }
+}
+
+impl From<crate::PublishedKey> for proto::PublishedKey {
+    fn from(input: crate::PublishedKey) -> Self {
+        Self { id: input.id.to_string(), locale: input.locale, revision: input.revision }
+    }
+}
+// @end-publication

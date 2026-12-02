@@ -1,0 +1,50 @@
+use __OWNER___ports::{MAX_PUBLICATION_KEYS, PublishedKey};
+use rustok_api::{PortError, TenantLocale};
+use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter};
+use uuid::Uuid;
+
+use crate::entities::{record, translation};
+
+use super::port::storage_error;
+
+pub(super) async fn filter(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    candidates: Vec<PublishedKey>,
+) -> Result<Vec<PublishedKey>, PortError> {
+    let invalid = || PortError::validation("record.publication_batch_invalid", "Invalid publication candidates");
+    if candidates.len() > MAX_PUBLICATION_KEYS {
+        return Err(invalid());
+    }
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut matches = Condition::any();
+    for key in &candidates {
+        let locale = TenantLocale::new(&key.locale).map_err(|_| invalid())?;
+        if locale.as_str() != key.locale || key.id.is_nil() || key.revision <= 0 {
+            return Err(invalid());
+        }
+        matches = matches.add(
+            Condition::all()
+                .add(translation::Column::RecordId.eq(key.id))
+                .add(translation::Column::Locale.eq(locale.into_inner()))
+                .add(record::Column::Revision.eq(key.revision)),
+        );
+    }
+    let values = translation::Entity::find()
+        .find_also_related(record::Entity)
+        .filter(translation::Column::TenantId.eq(tenant))
+        .filter(record::Column::PublishedAt.is_not_null())
+        .filter(matches)
+        .all(db).await.map_err(storage_error)?;
+    let exact: std::collections::HashSet<_> = values.into_iter()
+        .filter_map(|(copy, row)| row.map(|row| PublishedKey {
+            id: copy.record_id, locale: copy.locale, revision: row.revision,
+        }))
+        .collect();
+    // Preserve the caller's candidate order and let the query emit one match
+    // for each exact owner key.
+    let mut seen = std::collections::HashSet::new();
+    Ok(candidates.into_iter().filter(|key| exact.contains(key) && seen.insert(key.clone())).collect())
+}

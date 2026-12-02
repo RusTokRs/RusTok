@@ -1,7 +1,7 @@
 use super::registration::TempWorkspace;
 use crate::manifest_io::workspace_root;
 use crate::migrations::{copied_source_digest, copy_working_source};
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
@@ -113,6 +113,8 @@ impl Matrix {
             }
             self.xtask(&args)?;
         }
+        let migrations_before =
+            self.migration_inventory(&scratch.join("migrations-before.json"))?;
         self.xtask(&[
             "scaffold",
             "scaffold_matrix_localized",
@@ -125,8 +127,77 @@ impl Matrix {
             "Posts",
             "--ui",
             "dual",
+            "--with-public-cache",
         ])?;
+        // Do this before the CLI and UI builds, so a missing native schema
+        // fails independently of the slower checks.
+        let migrations_after = self.migration_inventory(&scratch.join("migrations-after.json"))?;
+        let (before, after) = (
+            &migrations_before["migrations"],
+            &migrations_after["migrations"],
+        );
+        let before = before
+            .as_array()
+            .context("Invalid baseline migration inventory")?;
+        let after = after
+            .as_array()
+            .context("Invalid candidate migration inventory")?;
+        ensure!(
+            after.len() == before.len() + 1 && after.starts_with(before)
+                && after.last().and_then(serde_json::Value::as_str)
+                    .is_some_and(|name| name.ends_with("_create_scaffold_matrix_localized_records")),
+            "The generated owner migration must append to the composed inventory"
+        );
+        let owner = serde_json::json!({"kind": "module", "slug": "scaffold_matrix_localized"});
+        ensure!(
+            migrations_after["entries"]
+                .as_array()
+                .is_some_and(|entries| entries.iter().any(|entry| {
+                    Some(&entry["migration"]) == after.last() && entry["owner"] == owner
+                })),
+            "The composed migration must retain its generated module owner"
+        );
 
+        self.xtask(&[
+            "scaffold",
+            "scaffold_matrix_local_records",
+            "--with-db",
+            "--entity",
+            "record",
+            "--local-records",
+        ])?;
+        self.xtask(&[
+            "scaffold",
+            "scaffold_matrix_fba",
+            "--with-db",
+            "--entity",
+            "record",
+            "--local-records",
+            "--fba-resource",
+            "Posts",
+        ])?;
+        self.xtask(&[
+            "scaffold",
+            "scaffold_matrix_publication_service",
+            "--with-db",
+            "--entity",
+            "record",
+            "--fba-resource",
+            "Posts",
+        ])?;
+        self.cargo(
+            "test",
+            &[
+                "-p",
+                "rustok-scaffold-matrix-fba",
+                "-p",
+                "rustok-scaffold-matrix-publication-service",
+                "--features",
+                "service,grpc-client",
+                "--test",
+                "fba",
+            ],
+        )?;
         self.attach_cli(scratch)?;
         self.unchanged(
             &["scaffold", "scaffold_matrix_headless", "--no-db", "--no-ui"],
@@ -141,6 +212,7 @@ impl Matrix {
             "rustok-scaffold-matrix-dual",
             "rustok-scaffold-matrix-localized",
             "rustok-scaffold-matrix-localized-cli",
+            "rustok-scaffold-matrix-local-records",
         ];
         let ui_packages = [
             "rustok-scaffold-matrix-admin-admin",
@@ -182,7 +254,9 @@ impl Matrix {
             self.cargo("test", &args)?;
         }
         for feature in ["csr", "hydrate"] {
-            println!("Building the generated admin and storefront with the {feature} profile on WASM");
+            println!(
+                "Building the generated admin and storefront with the {feature} profile on WASM"
+            );
             self.cargo(
                 "build",
                 &[
@@ -246,6 +320,24 @@ impl Matrix {
             "Generated CLI registry check exited with {status}"
         );
         Ok(())
+    }
+
+    fn migration_inventory(&self, output: &Path) -> Result<serde_json::Value> {
+        self.cargo(
+            "run",
+            &[
+                "-p",
+                "rustok-migrations",
+                "--bin",
+                "export-migration-plan",
+                "--",
+                "--output",
+                output
+                    .to_str()
+                    .context("Migration inventory path must be UTF-8")?,
+            ],
+        )?;
+        serde_json::from_slice(&fs::read(output)?).context("Invalid exported migration inventory")
     }
 
     fn check_distribution(&self) -> Result<()> {

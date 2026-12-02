@@ -188,6 +188,7 @@ pub fn FormInput(
             type=t
             name=name_attr
             placeholder=placeholder
+            value=move || (t == "search").then(|| value.get())
             prop:value=move || value.get()
             on:input=on_input_handler
             on:change=on_change_handler
