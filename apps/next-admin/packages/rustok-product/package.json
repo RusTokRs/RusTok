@@ -8,7 +8,7 @@
   "dependencies": {
     "react": "^19.2.0",
     "decimal.js-light": "^2.5.1",
-    "@rustok/next-fluent": "github:RusTokRs/next-fluent#ba8ca60cbbd134e193fbdfd98f12ab2b05d0ee20"
+    "@rustok/next-fluent": "github:RusTokRs/next-fluent#a7aeb87f2274d93ae73957a1fcedd3b687c47b41"
   },
   "license": "BUSL-1.1",
   "scripts": {

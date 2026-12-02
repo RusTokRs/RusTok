@@ -407,3 +407,13 @@ exact extension-bearing configured identities for compatibility; Dart also
 supports additional equivalent regional spellings and common-script branches.
 Exact cross-runtime parity still depends on ICU/CLDR versions and these policy
 differences. Runtime and generated distribution verification remain open.
+
+### TypeScript formatting hardening
+
+The separate next-fluent adapter preserves large integer arguments in its
+CURRENCY/PERCENT helpers, including the existing option-error fallback text.
+Its dateTime facade now inherits the configured time zone for undefined per-call
+zones, diagnoses refused options without requiring an explicit time zone, and
+ignores inherited named-format properties. This is a targeted adapter fix, not
+complete parity of NUMBER/DATETIME, decimal scale, or time-zone policies.
+Runtime and generated distribution verification remain open.
