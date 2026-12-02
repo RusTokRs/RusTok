@@ -331,3 +331,12 @@ selects that package. Regression cases cover fraction scale, grouping, padding,
 ordinal mode, nested rounding, signed zero and preservation of source order
 and plural-category behavior. Runtime verification remains open. The patch can
 be retired when the upstream compatible release passes the same tests.
+
+### Select variant identity validation
+
+Resource admission and standalone schema extraction reject repeated identifier
+keys and numerically equivalent keys within a select expression (including
+signed zero). The diagnostic is `BundleBuildError::DuplicateVariantKey`.
+Distinct exact numeric and category keys retain Fluent source-order semantics.
+Regression sources cover strict and lenient builders, attributes, and independent
+select expressions. Runtime verification and cross-adapter parity remain open.

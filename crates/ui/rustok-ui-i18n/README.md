@@ -255,7 +255,11 @@ and are **not** implemented by the current runtime:
 The workspace uses a minimal, release-pinned [fluent-bundle 0.16.0 patch](../../utils/fluent-bundle-vendored/README.md).
 Exact numeric variant keys compare numeric value independently of presentation
 options such as grouping, padding, scale or ordinal mode. Ordinary plural
-categories still see the visible fraction scale. Variant source order and the
+categories still see the visible fraction scale. Within a single select expression,
+repeated identifier keys and numerically equivalent keys (including signed zero)
+are rejected at resource admission and standalone schema extraction with
+`BundleBuildError::DuplicateVariantKey`. Distinct exact and plural-category keys
+remain valid. Variant source order and the
 existing NUMBER rounding contract remain unchanged. This is not a replacement
 of Fluent's plural-rule data or resolver. Raw upstream consumers outside this
 workspace must use the patched dependency to obtain this behavior.

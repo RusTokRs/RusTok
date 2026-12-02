@@ -126,6 +126,8 @@ pub enum BundleBuildError {
     InvalidTermArguments { locale: String, message: String },
     /// A term can read an argument after a nested term cleared its local scope.
     UnsafeTermScope { locale: String, term: String },
+    /// A select expression contains multiple variants with the same key.
+    DuplicateVariantKey { locale: String, message: String },
     /// A pattern contains an unsafe number literal or unsupported NUMBER options.
     InvalidNumber { locale: String, message: String },
     /// A pattern contains an invalid DATETIME literal or unsupported options.
@@ -250,6 +252,10 @@ impl fmt::Display for BundleBuildError {
             Self::UnsafeTermScope { locale, term } => write!(
                 f,
                 "Fluent term '{term}' in locale '{locale}' can read variables after a nested term clears its local arguments"
+            ),
+            Self::DuplicateVariantKey { locale, message } => write!(
+                f,
+                "Fluent pattern '{message}' in locale '{locale}' contains a duplicate select variant key"
             ),
             Self::InvalidNumber { locale, message } => write!(
                 f, "Fluent pattern '{message}' in locale '{locale}' contains an unsafe number or unsupported NUMBER options"

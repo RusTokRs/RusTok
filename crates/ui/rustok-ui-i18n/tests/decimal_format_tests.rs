@@ -394,3 +394,52 @@ order = { $n ->
         }
     }
 }
+
+#[test]
+fn duplicate_select_keys_fail_all_catalog_admission_paths() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    for source in [
+        "value = { $n ->\n    [1] first\n    [1.00] shadowed\n   *[other] other\n}\n",
+        "value = { $n ->\n    [-0] first\n    [0.0] shadowed\n   *[other] other\n}\n",
+        "value = { $n ->\n    [one] first\n    [one] shadowed\n   *[other] other\n}\n",
+        "value = { $n ->\n    [one] first\n   *[one] shadowed\n}\n",
+        "value = ok\n    .label = { $n ->\n        [2] first\n        [2.0] shadowed\n       *[other] other\n    }\n",
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::DuplicateVariantKey { .. })
+        ), "{source}");
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::DuplicateVariantKey { .. })
+        ), "{source}");
+        let report = rustok_ui_i18n::build_fluent_catalog_report(&[("en", source)]);
+        assert!(report.catalog().is_empty());
+        assert!(matches!(
+            report.diagnostics(),
+            [BundleBuildError::DuplicateVariantKey { .. }]
+        ), "{source}");
+    }
+}
+
+#[test]
+fn distinct_select_keys_and_independent_select_expressions_remain_valid() {
+    const SOURCE: &str = r#"
+value = { $n ->
+    [1.00] exact
+    [one] category
+   *[other] other
+}
+second = { $n ->
+    [1] exact again
+    [-1] negative
+   *[other] other
+}
+"#;
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let prepared = messages.prepare().expect("distinct keys");
+    let args = fluent_args!(n = 1);
+    assert_eq!(prepared.try_format(Some("en"), "value", Some(&args)).unwrap(), "exact");
+    assert_eq!(prepared.try_format(Some("en"), "second", Some(&args)).unwrap(), "exact again");
+}
