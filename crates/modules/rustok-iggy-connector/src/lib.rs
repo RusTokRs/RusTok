@@ -1073,6 +1073,11 @@ impl ExternalConnector {
             .to_owned()
             .try_into()
             .map_err(|error: IggyError| ConnectorError::Topology(error.to_string()))?;
+        if policy.message_expiry_micros == Some(0) || policy.max_topic_size_bytes == Some(0) {
+            return Err(ConnectorError::Topology(
+                "Iggy topic expiry and size must use None for unbounded values; zero is reserved by the broker".into(),
+            ));
+        }
         let expected_message_expiry = IggyExpiry::from(policy.message_expiry_micros());
         let expected_max_topic_size = MaxTopicSize::from(policy.max_topic_size_bytes());
         let expected_durability: Durability = policy.durability.into();
@@ -1086,11 +1091,11 @@ impl ExternalConnector {
         {
             let create_options = TopicCreateOptions {
                 partitions_count: Some(partitions),
-                message_expiry: Some(expected_message_expiry),
-                max_topic_size: Some(expected_max_topic_size),
+                message_expiry: Some(expected_message_expiry.clone()),
+                max_topic_size: Some(expected_max_topic_size.clone()),
                 replication_factor: Some(u32::from(replication_factor)),
-                durability: expected_durability,
-                consumer_offset_durability: expected_offset_durability,
+                durability: expected_durability.clone(),
+                consumer_offset_durability: expected_offset_durability.clone(),
                 ..TopicCreateOptions::default()
             };
             if let Err(create_error) = client
@@ -1137,8 +1142,8 @@ impl ExternalConnector {
             || resolved.max_topic_size != expected_max_topic_size
         {
             let update_options = TopicUpdateOptions {
-                message_expiry: Some(expected_message_expiry),
-                max_topic_size: Some(expected_max_topic_size),
+                message_expiry: Some(expected_message_expiry.clone()),
+                max_topic_size: Some(expected_max_topic_size.clone()),
                 ..TopicUpdateOptions::default()
             };
             client
