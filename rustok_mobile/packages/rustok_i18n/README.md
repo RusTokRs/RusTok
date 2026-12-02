@@ -340,7 +340,7 @@ print(input.isRtl);                    // true
 
 The function expects canonical input under the existing `LocaleTag` contract. It does not add full CLDR alias rewriting, locale minimization, language-distance matching or parentLocales inheritance. Maximization is a probabilistic inference, not evidence of a person's language or script. Supported language-only catalogs remain generic in negotiation, as do scriptless language-only requests. Regional script compatibility uses the complete likely-subtags table; explicitly configured fallback remains a separate policy.
 
-**Integration and compatibility:** the former hand-maintained regional table is removed. Every known scriptless regional locale can gain script-specific fallback candidates, e.g. `en-GB → en-Latn-GB → en-Latn → en`. Exact catalog identities remain first and registrations are not renamed. Language-only catalog chains do not acquire an inferred region. `LazyCatalog` preparation can therefore request additional locale resources; loaders should return `null` for absent resources. `LocaleTag.direction` and the standalone direction helper use inferred scripts; all **37** RTL scripts are generated from CLDR script metadata. An explicit script wins; unrecognized scripts/languages default to LTR.
+**Integration and compatibility:** the former hand-maintained regional table is removed. Every known scriptless regional locale can gain script-specific fallback candidates, e.g. `en-GB → en-Latn-GB → en-001 → en-Latn → en`. Exact catalog identities remain first and registrations are not renamed. Language-only catalog chains do not acquire an inferred region. `LazyCatalog` preparation can therefore request additional locale resources; loaders should return `null` for absent resources. `LocaleTag.direction` and the standalone direction helper use inferred scripts; all **37** RTL scripts are generated from CLDR script metadata. An explicit script wins; unrecognized scripts/languages default to LTR.
 
 Data is bundled in Dart with no network access or additional runtime dependency. Generated data and the source test fixture are covered by the Unicode-3.0 notice in LICENSE. Regenerate from the pinned npm archive:
 
@@ -380,17 +380,17 @@ or Python unit tests, compilation, analyzer or runtime conformance were executed
 #### Symmetric regional catalog fallback
 
 Regional script equivalence now works in both directions. For example,
-`en-Latn-GB → en-GB → en-Latn → en`, so adding an explicit default script no
+`en-Latn-GB → en-GB → en-001 → en-Latn → en`, so adding an explicit default script no
 longer causes British translations/date formats to be skipped in favor of
-plain English. Exact catalog spelling remains first. At each variant level,
-the CLDR-equivalent regional spelling is tried before discarding that variant:
+plain English. Exact catalog spelling remains first. At each variant-set level,
+the CLDR-equivalent regional spelling is tried before discarding the complete set:
 `de-Latn-DE-1996 → de-DE-1996 → de-Latn-DE → de-DE → de-Latn → de`.
 The reverse scriptless chain also retains variants in inferred candidates.
 
 Script omission is allowed only when CLDR's language-region inference agrees
 with the explicit script. `az-Latn-IR` therefore does not try `az-IR` (Arab),
 and an unknown regional language cannot justify dropping an explicit script.
-This is catalog fallback policy, not full CLDR parentLocales inheritance.
+This is catalog fallback policy: the same-language regional parent projection below extends it, not the full CLDR data inheritance algorithm.
 
 The shared chain drives direct/bound translation, provenance, negotiation and
 lazy preparation. Additional equivalent resources may be loaded; exact
@@ -406,3 +406,26 @@ candidate snapshots. Tests were not run.
 DEL or control characters other than horizontal tab before trimming or parsing
 parameters. This matches the Rust owner boundary while retaining valid ranges
 and their original ordering. Direct POSIX locale parsing remains a separate API.
+
+### CLDR aliases and regional inheritance
+
+The locale parser now consumes generated CLDR 48.2 tables: 371 simple language
+aliases (excluding macrolanguage substitutions), 317 unambiguous territory
+aliases and 1 script alias. Language aliases fill missing script/region
+components but preserve explicit ones; the canonical 64-byte limit is checked
+after expansion. Existing grandfathered/POSIX support remains. Compound language
+aliases, ambiguous territory replacements, variant aliases and extension-key
+canonicalization are not covered by this projection.
+
+The fallback chain uses 145 same-language regional parent edges from
+CLDR parentLocales, after exact and equivalent regional candidates and before
+generic parents. It follows chained parents (en-AT → en-150 → en-001), never
+crosses language identity, and refuses conflicting scripts. Eager, prepared,
+lazy and HTTP negotiation paths consume the same chain. Dart retains its
+existing symmetric regional-equivalence policy, which still differs from the
+Rust owner's compact likely-script branch.
+
+Source fixtures are pinned to unicode-org/cldr-json commit
+`bb334e8d6250c9363e957e131bf7e6d08ec72f91` (48.2.0). Regenerate or compare
+the tables using `python3 rustok_mobile/tooling/scripts/gen_locale_aliases.py`
+(add `--check` for a comparison). Regression sources were authored, not run.

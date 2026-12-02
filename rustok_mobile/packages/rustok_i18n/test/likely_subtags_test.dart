@@ -13,7 +13,7 @@ void main() {
     expect(mappings.length, 7788);
     for (final entry in mappings.entries) {
       final actual = maximizeLocale(LocaleTag.parse(entry.key));
-      // LocaleTag canonicalizes legacy aliases (iw/in/ji) on input and output.
+      // LocaleTag canonicalizes the unambiguous CLDR aliases on input and output.
       expect(actual?.toLanguageTag(), LocaleTag.parse(entry.value as String).toLanguageTag(),
           reason: entry.key);
       expect(maximizeLocale(actual!), actual, reason: entry.key);

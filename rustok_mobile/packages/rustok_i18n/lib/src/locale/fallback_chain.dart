@@ -1,6 +1,8 @@
 import 'locale_tag.dart';
 import 'likely_subtags.dart';
 
+part 'parent_locales_data.dart';
+
 /// Generates a deduplicated, ordered list of candidate locale tags for resolution.
 ///
 /// Order of precedence:
@@ -79,6 +81,12 @@ List<String> localeFallbackChain(String locale) {
     }
   }
 
+  // CLDR same-language regional inheritance follows exact/equivalent
+  // spellings but precedes generic structural parents.
+  if (region != null) {
+    _pushRegionalParents(candidates, tag.language, script, region);
+  }
+
   // Strip region after all regional variants/equivalents. A language-only
   // request stays generic; no likely country is added to its candidate chain.
   final parentScript = script ?? regionalScript;
@@ -90,6 +98,43 @@ List<String> localeFallbackChain(String locale) {
   _pushUnique(candidates, LocaleTag(language: tag.language).toCatalogTag());
 
   return List.unmodifiable(candidates);
+}
+
+void _pushRegionalParents(
+  List<String> candidates,
+  String language,
+  String? script,
+  String region,
+) {
+  final seen = <String>{};
+  var currentRegion = region;
+  var currentScript = script;
+  while (true) {
+    final bare = LocaleTag(language: language, region: currentRegion);
+    final likely = maximizeLocale(bare)?.script;
+    final effective = currentScript ?? likely;
+    final full = LocaleTag(
+      language: language, script: effective, region: currentRegion,
+    ).toCatalogTag();
+    if (!seen.add(full)) return;
+
+    // Script-specific CLDR entries (zh-Hant-MO) win. A scriptless entry
+    // may only be used for a region's ordinary script, never a conflicting
+    // explicit script (e.g. en-Cyrl-GB must not select en-001).
+    final parent = _regionalParents[full] ??
+        (currentScript == null || currentScript == likely
+            ? _regionalParents[bare.toCatalogTag()]
+            : null);
+    if (parent == null) return;
+    final parsed = LocaleTag.tryParse(parent);
+    if (parsed == null || parsed.language != language ||
+        parsed.region == null || parsed.region == currentRegion) return;
+    final parentScript = parsed.script ?? maximizeLocale(parsed)?.script;
+    if (effective != null && parentScript != effective) return;
+    _pushUnique(candidates, parsed.toCatalogTag());
+    currentRegion = parsed.region!;
+    currentScript = parsed.script;
+  }
 }
 
 void _pushUnique(List<String> list, String value) {

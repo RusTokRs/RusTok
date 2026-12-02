@@ -5,9 +5,52 @@ void main() {
   group('Symmetric CLDR regional catalog fallback', () {
     test('explicit default script retains regional catalog before generic parents', () {
       expect(localeFallbackChain('en-Latn-GB'),
-          ['en-Latn-GB', 'en-GB', 'en-Latn', 'en']);
+          ['en-Latn-GB', 'en-GB', 'en-001', 'en-Latn', 'en']);
       expect(localeFallbackChain('zh-Hant-TW'),
           ['zh-Hant-TW', 'zh-TW', 'zh-Hant', 'zh']);
+    });
+
+    test('CLDR regional parents precede structural parents and never cross languages', () {
+      for (final entry in {
+        'es-MX': 'es-419',
+        'en-GB': 'en-001',
+        'pt-AO': 'pt-PT',
+        'zh-Hant-MO': 'zh-Hant-HK',
+        'zh-MO': 'zh-Hant-HK',
+      }.entries) {
+        final chain = localeFallbackChain(entry.key);
+        expect(chain.first, entry.key);
+        expect(chain.indexOf(entry.value), greaterThan(0), reason: entry.key);
+        expect(chain.indexOf(entry.value),
+            lessThan(chain.indexOf(entry.key.split('-').first)));
+      }
+      final europe = localeFallbackChain('en-AT');
+      expect(europe, containsAllInOrder(['en-AT', 'en-150', 'en-001', 'en']));
+      expect(localeFallbackChain('en-Cyrl-GB'), isNot(contains('en-001')));
+      expect(localeFallbackChain('hi-Latn-IN'), isNot(contains('en-IN')));
+      expect(localeFallbackChain('ht-HT'), isNot(contains('fr-HT')));
+      expect(localeFallbackChain('und-TW').every((tag) => tag.startsWith('und')), isTrue);
+    });
+
+    test('regional inheritance drives eager, bound, lazy and negotiation lookup', () async {
+      final eager = StaticCatalog({
+        'es': {'title': 'generic'},
+        'es-419': {'title': 'regional'},
+      });
+      final messages = UiMessages(catalog: eager);
+      final resolved = messages.resolve('title', locale: 'es-MX');
+      expect(resolved.value, 'regional');
+      expect(resolved.resolvedLocale, 'es-419');
+      expect(resolved.provenance, ResolutionProvenance.parentLanguage);
+      expect(messages.forLocale('es-MX').t('title'), 'regional');
+      final lazy = LazyCatalog(loader: (locale) =>
+          locale == 'es-419' ? 'title = regional' : null);
+      await lazy.loadForLocale('es-MX');
+      expect(UiMessages(catalog: lazy).t('title', locale: 'es-MX'), 'regional');
+      expect(negotiateLocale(acceptLanguageHeader: 'es-MX',
+          supportedLocales: ['es', 'es-419']), 'es-419');
+      expect(negotiateLocale(acceptLanguageHeader: 'es-MX, es-419;q=0',
+          supportedLocales: ['es', 'es-419']), 'es');
     });
 
     test('equivalent spellings preserve variants in both directions', () {
@@ -57,10 +100,10 @@ void main() {
         return locale == 'en-GB' ? 'greet = British' : null;
       });
       await catalog.loadForLocale('en-Latn-GB');
-      expect(requested, ['en-Latn-GB', 'en-GB', 'en-Latn', 'en']);
+      expect(requested, ['en-Latn-GB', 'en-GB', 'en-001', 'en-Latn', 'en']);
       expect(UiMessages(catalog: catalog).t('greet', locale: 'en-Latn-GB'), 'British');
       await catalog.loadForLocale('en-GB');
-      expect(requested, hasLength(4));
+      expect(requested, hasLength(5));
     });
 
     test('regional bundle also controls date formatting after lookup', () {
@@ -75,7 +118,7 @@ void main() {
 
     test('candidate snapshots stay unique and immutable after expansion', () {
       final candidates = localeCandidates(locale: 'en-Latn-GB', defaultLocale: 'en-GB');
-      expect(candidates, ['en-Latn-GB', 'en-GB', 'en-Latn', 'en']);
+      expect(candidates, ['en-Latn-GB', 'en-GB', 'en-001', 'en-Latn', 'en']);
       expect(() => candidates.add('fr'), throwsUnsupportedError);
     });
   });
@@ -159,7 +202,7 @@ void main() {
     });
     test('regional catalog lookup retains exact then inferred then generic order', () {
       expect(localeFallbackChain('pa-PK'), ['pa-PK', 'pa-Arab-PK', 'pa-Arab', 'pa']);
-      expect(localeFallbackChain('en-GB'), ['en-GB', 'en-Latn-GB', 'en-Latn', 'en']);
+      expect(localeFallbackChain('en-GB'), ['en-GB', 'en-Latn-GB', 'en-001', 'en-Latn', 'en']);
       expect(localeFallbackChain('en'), ['en']);
       expect(localeFallbackChain('qaa-AQ'), ['qaa-AQ', 'qaa']);
     });
@@ -781,6 +824,31 @@ void main() {
       expect(LocaleTag.parse('iw_IL').toCatalogTag(), 'he-IL');
       expect(LocaleTag.parse('in_ID').toCatalogTag(), 'id-ID');
       expect(LocaleTag.parse('ji').toCatalogTag(), 'yi');
+    });
+
+    test('CLDR aliases preserve explicit components and canonical bounds', () {
+      for (final entry in {
+        'sh': 'sr-Latn',
+        'sh-Cyrl-RS': 'sr-Cyrl-RS',
+        'cnr-RS': 'sr-RS',
+        'cnr': 'sr-ME',
+        'mo-MD': 'ro-MD',
+        'eng-UK': 'en-GB',
+        'my-BU': 'my-MM',
+        'en-Qaai': 'en-Zinh',
+        'en-840': 'en-US',
+        'sh-u-ca-gregory': 'sr-Latn-u-ca-gregory',
+      }.entries) {
+        final parsed = LocaleTag.parse(entry.key);
+        expect(parsed.toLanguageTag(), entry.value, reason: entry.key);
+        expect(LocaleTag.parse(parsed.toLanguageTag()), parsed);
+      }
+      const oversized = 'sh-abcde-fghij-klmno-pqrst-uvwxy-zabcd-efghi-jklmn-opqrs-tuvwx';
+      expect(LocaleTag.tryParse(oversized), isNull);
+      expect(acceptLanguageCatalogLocales('sh, sr-Latn;q=0.8, en-UK'),
+          ['sr-Latn', 'en-GB']);
+      final catalog = StaticCatalog({'sh': {'title': 'Latin'}});
+      expect(UiMessages(catalog: catalog).t('title', locale: 'sr-Latn'), 'Latin');
     });
 
     test('canonicalizes grandfathered BCP-47 tags', () {

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'text_direction.dart';
 import 'likely_subtags.dart';
 
+part 'locale_aliases_data.dart';
+
 /// Maximum raw locale tag length in UTF-8 bytes, before trimming/normalization.
 const int maxLocaleTagLength = 64;
 
@@ -110,13 +112,6 @@ class LocaleTag {
     }
 
     var lang = segments.first.toLowerCase();
-    // Normalize legacy Android/Java ISO 639-1 codes to canonical BCP-47
-    const legacyAliases = {
-      'in': 'id', // Indonesian
-      'iw': 'he', // Hebrew
-      'ji': 'yi', // Yiddish
-    };
-    lang = legacyAliases[lang] ?? lang;
 
     // Valid BCP-47 primary language subtag is 2-8 letters (typically 2-3)
     if (!RegExp(r'^[a-z]{2,8}$').hasMatch(lang)) return null;
@@ -173,6 +168,24 @@ class LocaleTag {
       variants.add(lower);
       index++;
     }
+
+    // Apply only unambiguous CLDR aliases after parsing the complete input.
+    // Language replacements may supply a default script or region, but must
+    // never overwrite an explicit request component.
+    final replacement = _languageAliases[lang];
+    if (replacement != null) {
+      final parts = replacement.split('-');
+      lang = parts.first;
+      for (final part in parts.skip(1)) {
+        if (part.length == 4) {
+          script ??= part;
+        } else {
+          region ??= part;
+        }
+      }
+    }
+    if (script != null) script = _scriptAliases[script] ?? script;
+    if (region != null) region = _regionAliases[region] ?? region;
 
     // Unicode locale identifiers treat variants as a sorted set, as do
     // ICU4X and unic-langid on the Rust owner side.
