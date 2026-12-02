@@ -63,3 +63,7 @@ selector separately from the localized display value. Currency rounding and time
 host/domain responsibilities. Fluent numeric interpolation and the supported subset of `NUMBER`
 use cached ICU4X formatters bound to the source catalog locale. Request Unicode extensions are only
 honored by the explicit exact formatter; catalog declarations remain extension-free.
+
+Explicit NUMBER rounding normalizes its numeric selector before plural selection. The bounded subset
+supports fraction or significant digit precision, not mixed precision priorities. High-level lookup
+reports NUMBER callback failures even when upstream Fluent records no resolver diagnostic.

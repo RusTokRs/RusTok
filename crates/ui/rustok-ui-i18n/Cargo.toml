@@ -13,6 +13,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+fixed_decimal.workspace = true
 fluent-bundle.workspace = true
 fluent-syntax.workspace = true
 icu_decimal.workspace = true

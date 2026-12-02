@@ -137,7 +137,12 @@ fn unsupported_or_unsafe_number_options_fail_at_ingestion() {
     for source in [
         "value = { NUMBER($n, minimumFractionDigits: 999999999) }\n",
         "value = { NUMBER($n, style: \"currency\") }\n",
-        "value = { NUMBER($n, maximumFractionDigits: 2) }\n",
+        "value = { NUMBER($n, maximumFractionDigits: 20) }\n",
+        "value = { NUMBER($n, minimumFractionDigits: 3, maximumFractionDigits: 2) }\n",
+        "value = { NUMBER($n, minimumSignificantDigits: 3, maximumSignificantDigits: 2) }\n",
+        "value = { NUMBER($n, minimumSignificantDigits: 0) }\n",
+        "value = { NUMBER($n, maximumSignificantDigits: 22) }\n",
+        "value = { NUMBER($n, minimumFractionDigits: 2, maximumSignificantDigits: 3) }\n",
         "value = { NUMBER($n, minimumIntegerDigits: 0) }\n",
         "value = { 0.0000000000000000000000001 }\n",
         "value = ok\n    .label = { NUMBER($n, useGrouping: \"invalid\") }\n",
@@ -146,4 +151,110 @@ fn unsupported_or_unsafe_number_options_fail_at_ingestion() {
         assert!(matches!(build_fluent_bundle("en", source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
         assert!(matches!(extract_locale_entry_schemas("en", source), Err(BundleBuildError::InvalidNumber { .. })), "{source}");
     }
+}
+
+#[test]
+fn number_rounding_updates_display_and_plural_operands_together() {
+    const SOURCE: &str = r#"
+rounded = { NUMBER($n, maximumFractionDigits: 0) }
+amount = { NUMBER($n, minimumFractionDigits: 2, maximumFractionDigits: 2) }
+literal = { NUMBER(1.235, maximumFractionDigits: 2) }
+items = { NUMBER($n, maximumFractionDigits: 0) ->
+    [one] one
+   *[other] other
+}
+scaled = { NUMBER($n, minimumFractionDigits: 2, maximumFractionDigits: 2) ->
+    [one] one
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE), ("de", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("catalog");
+
+    for (n, key, expected) in [
+        (2.5, "rounded", "3"),
+        (-2.5, "rounded", "-3"),
+        (1.005, "amount", "1.01"),
+        (1.2, "amount", "1.20"),
+        (0.6, "items", "one"),
+        (1.5, "items", "other"),
+        (1.0, "scaled", "other"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en"), key, Some(&args)),
+            lazy.try_format(Some("en"), key, Some(&args)),
+            prepared.try_format(Some("en"), key, Some(&args)),
+        ] {
+            assert_eq!(
+                result.expect("rounded message").replace(['\u{2068}', '\u{2069}'], ""),
+                expected,
+            );
+        }
+    }
+    assert_eq!(eager.try_format(Some("en"), "literal", None).unwrap(), "1.24");
+    let args = fluent_args!(n = 1234.567);
+    assert_eq!(eager.try_format(Some("de"), "amount", Some(&args)).unwrap(), "1.234,57");
+}
+
+#[test]
+fn significant_digits_handle_carry_zero_and_small_decimals() {
+    const SOURCE: &str = r#"
+max = { NUMBER($n, maximumSignificantDigits: 2) }
+min = { NUMBER($n, minimumSignificantDigits: 3, maximumSignificantDigits: 3) }
+category = { NUMBER($n, maximumSignificantDigits: 1) ->
+    [one] one
+   *[other] other
+}
+"#;
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    for (key, n, expected) in [
+        ("max", 1234.0, "1,200"),
+        ("max", 9.99, "10"),
+        ("max", 0.01234, "0.012"),
+        ("min", 0.0, "0.00"),
+        ("min", 9.999, "10.0"),
+        ("min", 0.004, "0.00400"),
+        ("category", 1.4, "one"),
+    ] {
+        let args = fluent_args!(n = n);
+        assert_eq!(
+            messages.try_format(Some("en"), key, Some(&args)).expect("number")
+                .replace(['\u{2068}', '\u{2069}'], ""),
+            expected,
+        );
+    }
+}
+
+#[test]
+fn number_callback_failures_are_not_successful_partial_translations() {
+    const SOURCE: &str = r#"
+value = { NUMBER($n) }
+selector = { NUMBER($n) ->
+    [one] one
+   *[other] other
+}
+overflow = { NUMBER($n, minimumSignificantDigits: 21) }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("catalog");
+    let wrong_type = fluent_args!(n = "not a number");
+    let too_precise = fluent_args!(n = 0.0000000000000000001);
+    for (key, args) in [("value", &wrong_type), ("selector", &wrong_type), ("overflow", &too_precise)] {
+        for result in [
+            eager.try_format(Some("en"), key, Some(args)),
+            lazy.try_format(Some("en"), key, Some(args)),
+            prepared.try_format(Some("en"), key, Some(args)),
+        ] {
+            assert!(matches!(result, Err(I18nError::NumericFormattingFailed { .. })));
+        }
+        assert_eq!(eager.format(Some("en"), key, Some(args), "fallback"), "fallback");
+    }
+    // The scope must not poison a subsequent successful call.
+    let valid = fluent_args!(n = 2);
+    assert_eq!(eager.try_format(Some("en"), "value", Some(&valid)).unwrap(), "2");
 }

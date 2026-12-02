@@ -19,7 +19,7 @@ use crate::bundle::{
     FluentCatalog, FluentCatalogBuildReport, NUMBER_FUNCTION, build_fluent_catalog_report,
     try_build_fluent_catalog,
 };
-use crate::decimal::{is_safe_fluent_number, pattern_has_invalid_number};
+use crate::decimal::{is_safe_fluent_number, pattern_has_invalid_number, with_number_failure};
 use crate::error::{BundleBuildError, I18nError, MessageKeyError};
 use crate::locale::{locale_candidates, parse_language_identifier};
 
@@ -1411,12 +1411,19 @@ fn lookup_fluent_candidates_with<'bundle, 'args>(
                 });
             }
             let mut errors = vec![];
-            let formatted = bundle.format_pattern(pattern, args, &mut errors);
+            let (formatted, numeric_failed) =
+                with_number_failure(|| bundle.format_pattern(pattern, args, &mut errors));
             if !errors.is_empty() {
                 return LookupResult::Failed(I18nError::FormattingFailed {
                     locale: candidate.clone(),
                     key: part.diagnostic_key(key),
                     errors,
+                });
+            }
+            if numeric_failed {
+                return LookupResult::Failed(I18nError::NumericFormattingFailed {
+                    locale: candidate.clone(),
+                    key: part.diagnostic_key(key),
                 });
             }
             return LookupResult::Found {

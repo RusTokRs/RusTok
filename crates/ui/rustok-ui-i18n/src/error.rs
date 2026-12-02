@@ -269,6 +269,8 @@ pub enum I18nError {
     },
     /// A numeric argument exceeds Fluent's supported decimal/plural operand contract.
     InvalidNumericArgument { locale: String, key: String },
+    /// A registered NUMBER function or numeric formatter could not produce a value.
+    NumericFormattingFailed { locale: String, key: String },
     /// Message key is invalid.
     InvalidMessageKey {
         key: String,
@@ -310,6 +312,9 @@ impl fmt::Display for I18nError {
             }
             Self::InvalidNumericArgument { locale, key } => write!(
                 f, "Invalid numeric argument for message '{key}' in locale '{locale}'"
+            ),
+            Self::NumericFormattingFailed { locale, key } => write!(
+                f, "Numeric formatting failed for message '{key}' in locale '{locale}'"
             ),
             Self::InvalidMessageKey { key, reason } => {
                 if key.is_empty() {

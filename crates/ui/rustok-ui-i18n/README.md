@@ -171,11 +171,15 @@ and are **not** implemented by the current runtime:
 
 - **Fluent numeric/date formatting has a bounded subset.** Numeric interpolation and
   `NUMBER` use ICU4X decimal formatting in the source catalog locale, with grouping,
-  `minimumIntegerDigits` (1–21), `minimumFractionDigits` (0–19), and cardinal/ordinal
-  selection. Unsafe numeric arguments and literals are rejected before Fluent can
-  construct its unchecked plural operands. Rounding options, significant digits,
-  percent, currency, and `DATETIME` are not implemented; unsupported `NUMBER` options
-  are rejected rather than silently ignored. Use `UiDecimalFormatter` for exact
+  `minimumIntegerDigits` (1–21), minimum/maximum fraction digits (0–19),
+  minimum/maximum significant digits (1–21), and cardinal/ordinal selection.
+  Explicit rounding uses half-expand and updates the selector value and visible
+  fraction scale before plural selection. Fraction and significant digit options
+  cannot be mixed in the same call. Rounded values must remain representable by
+  Fluent's bounded f64/u64 plural contract; strict lookup reports callback failures
+  instead of accepting partial output or a default branch. Direct caller-supplied
+  FluentNumber options must not contain unprocessed rounding options. Percent,
+  currency, and `DATETIME` are not implemented; unsupported options are rejected. Use `UiDecimalFormatter` for exact
   decimal display, large numbers, and full Unicode numbering-system preferences,
   separately from the numeric plural selector. Strict schema validation rejects
   unregistered functions before startup.

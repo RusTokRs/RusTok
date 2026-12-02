@@ -18890,6 +18890,7 @@ name = "rustok-ui-i18n"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "fixed_decimal",
  "fluent-bundle",
  "fluent-syntax",
  "icu_decimal",

@@ -240,8 +240,11 @@ including grouping and supported Unicode numbering-system preferences. Its bound
 preserve scale without a binary-float round trip; callers pass display text separately from numeric
 plural selectors. Fluent numeric interpolation and the supported subset of `NUMBER` now use cached ICU4X
 decimal formatters in the source catalog locale. Numeric arguments, literals and NUMBER options are
-bounded before unchecked upstream plural operand conversion. Rounding, significant digits, percent,
-currency and date/time formatting remain pending; strict validation rejects unregistered functions
+bounded before unchecked upstream plural operand conversion. Explicit fraction and significant
+digit rounding uses ICU4X half-expand semantics, normalizes the numeric selector and scale, and
+reports unrepresentable results through scoped callback failure handling. Mixed fraction/significant
+options are rejected; this is not the full ECMA-402 option model. Percent, currency and date/time
+formatting remain pending; strict validation rejects unregistered functions
 including `DATETIME`. Keep currency
 precision and time-zone policy with their respective owners and framework/transport concerns outside
 this crate.
