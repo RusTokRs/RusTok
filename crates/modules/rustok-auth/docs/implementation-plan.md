@@ -138,6 +138,12 @@ See [owner contract](README.md#operational-observability).
    error mapping, and host-resolved locale propagation; only then consider a
    `parity_verified` promotion.
 
+   **Source correction (2026-12-02):** GraphQL WebSocket connection initialization now
+   carries a sanitized header map containing only the client IP resolved through the
+   same trusted request policy as the WebSocket operation budget. Raw handshake headers
+   and credentials are not copied into operation context. A focused regression is
+   authored; Rust execution remains pending.
+
 3. **Preserve boundary parity as auth flows evolve.** Add or change token,
    credential, OAuth, or user-management behavior only through the typed module
    ports and published REST/GraphQL contracts.

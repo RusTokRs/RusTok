@@ -13,7 +13,7 @@ use axum::{
         rejection::JsonRejection,
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -34,7 +34,8 @@ use crate::graphql::AppSchema;
 use crate::graphql::persisted::is_cataloged_admin_hash;
 use crate::middleware::auth_context::AdmittedHttpRbacScope;
 use crate::middleware::rate_limit::{
-    RateLimitCheckError, RateLimiter, SharedApiRateLimiter, rate_limit_ip_key,
+    RateLimitCheckError, RateLimiter, SharedApiRateLimiter, TRUSTED_CLIENT_IP_HEADER,
+    rate_limit_ip_key,
 };
 use crate::middleware::tenant;
 use crate::services::rbac_request_scope::{
@@ -1020,6 +1021,31 @@ async fn require_ws_channel_generation(
     Ok(())
 }
 
+/// Build the minimal request-header context consumed by GraphQL security extensions.
+///
+/// HTTP GraphQL requests carry the ingress header map. WebSocket operations do not,
+/// so preserve only the client IP resolved by the same trusted-proxy policy used by
+/// the WebSocket operation budget. Never copy raw handshake headers (credentials,
+/// cookies or retry proofs) into every operation's GraphQL context.
+fn auth_graphql_rate_limit_headers(rate_limit_key: &str) -> HeaderMap {
+    let Some(raw_ip) = rate_limit_key.strip_prefix("ip:") else {
+        return HeaderMap::new();
+    };
+    if raw_ip == "unknown" {
+        return HeaderMap::new();
+    }
+    let Ok(ip) = raw_ip.parse::<IpAddr>() else {
+        return HeaderMap::new();
+    };
+    let Ok(value) = HeaderValue::try_from(ip.to_string()) else {
+        return HeaderMap::new();
+    };
+
+    let mut headers = HeaderMap::new();
+    headers.insert(HeaderName::from_static(TRUSTED_CLIENT_IP_HEADER), value);
+    headers
+}
+
 async fn build_ws_connection_data(
     runtime_ctx: ServerRuntimeContext,
     auth_runtime: ServerAuthRuntime,
@@ -1116,6 +1142,12 @@ async fn build_ws_connection_data(
         correlation_id: uuid::Uuid::new_v4().to_string(),
     };
     let mut data = Data::default();
+    let auth_rate_limit_key = rate_limit_ip_key(
+        &headers,
+        peer_ip,
+        &runtime_ctx.settings().runtime.request_trust,
+    );
+    data.insert(auth_graphql_rate_limit_headers(&auth_rate_limit_key));
     data.insert(runtime_ctx.db_clone());
     data.insert(runtime_ctx);
     data.insert(registry);
@@ -1243,16 +1275,45 @@ mod tests {
         graphql_permissions, graphql_playground, nonce_graphql_playground_html,
     };
     use crate::{
-        common::settings::RustokSettings, middleware::tenant,
+        common::settings::{RequestTrustSettings, RustokSettings}, middleware::tenant,
         services::server_runtime_context::ServerRuntimeContext,
     };
     use async_graphql::http::WebSocketProtocols;
-    use axum::http::{HeaderMap, StatusCode, header};
+    use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+    use std::net::IpAddr;
     use rustok_api::{Permission, Resource};
     use rustok_cache::CacheService;
     use rustok_migrations::SqliteTestMigrator as Migrator;
     use sea_orm::{ActiveModelTrait, Set};
     use serial_test::serial;
+
+    #[test]
+    fn websocket_auth_rate_limit_context_uses_only_the_resolved_client_ip() {
+        let mut handshake_headers = HeaderMap::new();
+        // A caller-supplied copy of the internal header must not become authority.
+        handshake_headers.insert(
+            super::TRUSTED_CLIENT_IP_HEADER,
+            HeaderValue::from_static("198.51.100.66"),
+        );
+        let rate_limit_key = super::rate_limit_ip_key(
+            &handshake_headers,
+            Some(IpAddr::from([203, 0, 113, 7])),
+            &RequestTrustSettings::default(),
+        );
+
+        let auth_headers = super::auth_graphql_rate_limit_headers(&rate_limit_key);
+        assert_eq!(auth_headers.len(), 1);
+        assert_eq!(
+            auth_headers
+                .get(super::TRUSTED_CLIENT_IP_HEADER)
+                .and_then(|value| value.to_str().ok()),
+            Some("203.0.113.7")
+        );
+        assert!(
+            super::auth_graphql_rate_limit_headers("ip:unknown").is_empty(),
+            "an unresolved client identity must retain the explicit unknown bucket"
+        );
+    }
 
     #[test]
     fn graphql_http_admission_rejects_missing_or_partial_authority() {
