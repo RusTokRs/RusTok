@@ -20,8 +20,10 @@ const requireMarkers = (relative, markers) => {
 
 const ownerHelpers = requireMarkers('crates/modules/rustok-product/src/services/catalog/helpers.rs', [
   'pub fn product_channel_visibility_condition(',
+  'rustok_product_channel_visibility_valid(products.metadata)',
   'None => Condition::all().add(Expr::cust(',
-  "COALESCE(metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb",
+  'CASE WHEN ({valid}) THEN ({membership}) ELSE FALSE END',
+  "COALESCE(products.metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb",
 ]);
 
 requireMarkers('crates/modules/rustok-channel/src/index_identity.rs', [

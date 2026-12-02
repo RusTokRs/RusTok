@@ -1922,7 +1922,12 @@ async fn assert_schema_contract(db: &DatabaseConnection) -> Result<(), Box<dyn s
     ] {
         assert_index_exists(db, index).await?;
     }
-    assert_trigger_exists(db, "trg_products_normalize_channel_visibility").await?;
+    if migration_is_applied(db, "m20261202_000050_enforce_product_channel_visibility").await? {
+        assert_trigger_exists(db, "trg_products_enforce_channel_visibility").await?;
+        assert_trigger_does_not_exist(db, "trg_products_normalize_channel_visibility").await?;
+    } else {
+        assert_trigger_exists(db, "trg_products_normalize_channel_visibility").await?;
+    }
 
     if migration_is_applied(
         db,

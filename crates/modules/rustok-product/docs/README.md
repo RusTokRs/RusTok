@@ -67,18 +67,20 @@
   selecting a candidate. A tags-only edit with no submitted translations chooses the
   lexicographically first stored Product locale; supplied translation order retains
   precedence. This avoids unspecified database row order on both backends.
-- Storefront visibility rejects malformed persisted channel-visibility containers before
-  returning a detail, SEO identity, list item, or facet count. Only an absent visibility key
-  or an explicit empty allowlist means unrestricted visibility; malformed nested shapes
-  cannot collapse into the unrestricted default. Product's native predicate now uses
-  the same strict decoder as Index; the PostgreSQL and SQLite query predicates enforce
-  the same array shape, count, element type, UTF-8 byte limit, ASCII case, Unicode edge
-  whitespace, and uniqueness requirements before matching a channel. Product create,
-  update, and attached-value metadata writes normalize valid slugs and refuse malformed
-  arrays before persistence rather than silently dropping their entries. The historical
-  PostgreSQL normalization trigger still needs a separately verified storage migration;
-  direct SQL writers are not certified and already-lost legacy intent cannot be inferred.
-  Rust and SQLite regression sources were extended but not executed.
+- Product create, update, and attached-value metadata writes normalize authored channel slugs
+  using Unicode edge trimming, ASCII lowercasing, and deduplication. Invalid entries, slugs
+  longer than 100 UTF-8 bytes, and arrays exceeding 1024 entries are rejected. Only an absent
+  visibility key or an explicit empty allowlist is unrestricted. The strict decoder is shared
+  by native storefront and Index. PostgreSQL list, facet, and SEO queries share the validity
+  predicate used by the metadata write trigger. SQLite's query predicate implements the same
+  persisted-value contract.
+- Apply Product migration `m20261202_000050_enforce_product_channel_visibility` in a
+  maintenance window before deploying code that calls the PostgreSQL validator. The migration
+  replaces the lossy normalization trigger with validation on inserts and metadata updates.
+  It leaves existing rows intact. Historical invalid metadata fails public admission and can
+  be repaired by an explicit Product metadata write. Other column updates can proceed.
+  Earlier normalization may already have removed restrictions, so an empty allowlist alone
+  cannot establish the original intent. Use authoritative business records for recovery.
 - Product owner metadata (`tags`, `shipping_profile`, `shipping_profile_slug`,
   `channel_visibility`) is excluded from effective Flex custom-field definitions in
   embedded, projected, and port-selected schema reads. An attached-field command
