@@ -51,15 +51,17 @@ must remain stable across retries. Explicit direct-mode publication awaits
 the broker reply rather than accepting background enqueue as delivery.
 No-SDK external connections and publications fail closed. The dedicated
 poison-DLQ path retains its existing identity and partition mapping.
-The strength of the broker response still depends on topic/server durability
-and the reviewed broker deduplication policy. Successful direct send is not
-a physical persistence proof or consumer cursor acknowledgement. An empty
+The connector now provisions and verifies topic retention, replication
+factor, message durability and consumer-offset durability. Both durability
+settings default to persisted; the broker's successful produce acknowledgement
+therefore waits for its configured stable-storage barrier. This still depends
+on broker/storage health and does not prove consumer completion. An empty
 confirmation list can be legitimate (including a duplicate response); no
-broker offsets or persistence guarantees are inferred. Older publications
-without the header identity cannot be retroactively deduplicated. Changing
-topology, partition count or broker destination requires coordinated drain
-and recovery. Do not treat SDK producer idempotence as cross-process Outbox
-exactly-once delivery.
+consumer cursor acknowledgement is inferred. Older publications without the
+header identity cannot be retroactively deduplicated. Changing topology,
+partition count, retention or durability changes the canonical route identity
+and requires coordinated reconciliation. Do not treat SDK producer
+idempotence as cross-process Outbox exactly-once delivery.
 
 The relay sends invalid stored envelopes directly to its DLQ before invoking
 the target. Every target error, including validation/serialization after a
@@ -104,6 +106,26 @@ last check, routing-algorithm changes and SDK reconnect races remain outside
 this guarantee. The dedicated deterministic DLQ publisher has its separate
 existing routing contract and is not covered by the new send checks. Source
 regressions authored; compile and live Iggy tests pending.
+
+## Iggy topic retention and durability policy
+
+The topology policy is applied to the broker rather than merely logged:
+
+- `domain`: 30-day message expiry and a 10 GiB topic-size cap by default.
+- `system`: 7-day message expiry by default.
+- `dlq`: 365-day message expiry by default.
+- `module_build`: no message expiry and no size cap by default.
+- A zero age means never expire; a zero size means unlimited.
+- All topics use the configured replication factor (default 1), persisted
+  message durability and persisted consumer-offset durability by default.
+
+Existing topic expiry and size settings are reconciled through Iggy's topic
+update API. Replication factor and durability are create-only settings: an
+existing topic with different values fails startup closed and must be
+migrated/recreated deliberately. A retention change can make old segments
+eligible for deletion; review it as an operational data-retention change.
+Because the topic policy is part of the Outbox route fingerprint, reconcile
+persisted route bindings before deploying a changed policy.
 
 ## Stable partition routing authority (source only)
 

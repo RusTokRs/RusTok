@@ -1,5 +1,6 @@
 use rustok_iggy_connector::{
     BundledConnectorConfig, ConnectorConfig, ConnectorMode, ExternalConnectorConfig,
+    TopicDurability, TopicTopologyOptions,
 };
 use serde::{Deserialize, Serialize};
 
@@ -179,6 +180,13 @@ pub struct TopologyConfig {
     pub domain_partitions: u32,
     #[serde(default = "default_replication_factor")]
     pub replication_factor: u8,
+    /// Message durability for all application topics. Persisted is required
+    /// before an Outbox primary checkpoint can represent a stable broker ACK.
+    #[serde(default)]
+    pub durability: TopicDurability,
+    /// Durability of persistent consumer-group offsets.
+    #[serde(default)]
+    pub consumer_offset_durability: TopicDurability,
 }
 
 impl Default for TopologyConfig {
@@ -187,6 +195,8 @@ impl Default for TopologyConfig {
             stream_name: "rustok".to_string(),
             domain_partitions: 8,
             replication_factor: 1,
+            durability: TopicDurability::Persisted,
+            consumer_offset_durability: TopicDurability::Persisted,
         }
     }
 }
@@ -204,6 +214,7 @@ fn default_replication_factor() -> u8 {
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(default)]
 pub struct RetentionConfig {
     pub domain_max_age_days: u32,
     pub domain_max_size_gb: u32,
@@ -223,6 +234,74 @@ impl Default for RetentionConfig {
 }
 
 impl IggyConfig {
+    const MICROS_PER_DAY: u64 = 86_400_000_000;
+    const BYTES_PER_GB: u64 = 1_073_741_824;
+
+    /// Reject settings that cannot be represented or would create an invalid
+    /// broker topology before opening a connection or mutating the broker.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.topology.stream_name.trim().is_empty() {
+            return Err("Iggy stream name must not be empty".into());
+        }
+        if self.topology.domain_partitions == 0 {
+            return Err("Iggy domain_partitions must be greater than zero".into());
+        }
+        if self.topology.replication_factor == 0 {
+            return Err("Iggy replication_factor must be greater than zero".into());
+        }
+        for (name, days) in [
+            ("domain_max_age_days", self.retention.domain_max_age_days),
+            ("system_max_age_days", self.retention.system_max_age_days),
+            ("dlq_max_age_days", self.retention.dlq_max_age_days),
+        ] {
+            if u64::from(days).checked_mul(Self::MICROS_PER_DAY).is_none() {
+                return Err(format!("Iggy retention setting {name} exceeds the broker duration range"));
+            }
+        }
+        if u64::from(self.retention.domain_max_size_gb)
+            .checked_mul(Self::BYTES_PER_GB)
+            .is_none()
+        {
+            return Err("Iggy domain_max_size_gb exceeds the broker size range".into());
+        }
+        Ok(())
+    }
+
+    /// Materialize the configured policy for every application topic.
+    /// A zero age means never expire; a zero size means unlimited.
+    pub fn topic_options(&self) -> std::collections::BTreeMap<String, TopicTopologyOptions> {
+        let expiry = |days: u32| {
+            (days > 0).then(|| u64::from(days).saturating_mul(Self::MICROS_PER_DAY))
+        };
+        let size = (self.retention.domain_max_size_gb > 0)
+            .then(|| u64::from(self.retention.domain_max_size_gb).saturating_mul(Self::BYTES_PER_GB));
+        let policy = |days: u32, max_topic_size_bytes: Option<u64>| TopicTopologyOptions {
+            message_expiry_micros: expiry(days),
+            max_topic_size_bytes,
+            durability: self.topology.durability,
+            consumer_offset_durability: self.topology.consumer_offset_durability,
+        };
+
+        let mut options = std::collections::BTreeMap::new();
+        options.insert(
+            "domain".to_string(),
+            policy(self.retention.domain_max_age_days, size),
+        );
+        options.insert(
+            "system".to_string(),
+            policy(self.retention.system_max_age_days, None),
+        );
+        options.insert(
+            "module-build".to_string(),
+            policy(0, None),
+        );
+        options.insert(
+            "dlq".to_string(),
+            policy(self.retention.dlq_max_age_days, None),
+        );
+        options
+    }
+
     /// Configured routing identity, not proof of broker cluster identity.
     /// Do not include passwords, URL userinfo/query, or process arguments.
     pub fn outbox_route_fingerprint(&self) -> String {
@@ -246,6 +325,8 @@ impl IggyConfig {
             "serialization": self.serialization,
             "stream": self.topology.stream_name,
             "partitions": self.topology.domain_partitions,
+            "replication_factor": self.topology.replication_factor,
+            "topic_options": self.topic_options(),
             "endpoint": endpoint,
         });
         sha256_hex(route.to_string().as_bytes())
@@ -300,6 +381,7 @@ impl From<&IggyConfig> for ConnectorConfig {
             topic_name: "domain".to_string(),
             partitions: config.topology.domain_partitions,
             replication_factor: config.topology.replication_factor,
+            topic_options: config.topic_options(),
         }
     }
 }
@@ -321,6 +403,58 @@ mod tests {
         assert_eq!(before, config.outbox_route_fingerprint());
         config.topology.stream_name = "other-stream".into();
         assert_ne!(before, config.outbox_route_fingerprint());
+    }
+
+    #[test]
+    fn route_fingerprint_tracks_replication_and_retention_policy() {
+        let mut config = IggyConfig::default();
+        let original = config.outbox_route_fingerprint();
+        config.topology.replication_factor = 2;
+        assert_ne!(original, config.outbox_route_fingerprint());
+
+        config.topology.replication_factor = 1;
+        config.retention.domain_max_age_days += 1;
+        assert_ne!(original, config.outbox_route_fingerprint());
+
+        config.retention.domain_max_age_days -= 1;
+        config.topology.durability = TopicDurability::Replicated;
+        assert_ne!(original, config.outbox_route_fingerprint());
+    }
+
+    #[test]
+    fn zero_retention_means_unbounded() {
+        let mut config = IggyConfig::default();
+        config.retention.domain_max_age_days = 0;
+        config.retention.domain_max_size_gb = 0;
+        config.retention.system_max_age_days = 0;
+        config.retention.dlq_max_age_days = 0;
+
+        let options = config.topic_options();
+        assert_eq!(options["domain"].message_expiry_micros, None);
+        assert_eq!(options["domain"].max_topic_size_bytes, None);
+        assert_eq!(options["system"].message_expiry_micros, None);
+        assert_eq!(options["dlq"].message_expiry_micros, None);
+    }
+
+    #[test]
+    fn partial_retention_config_uses_documented_defaults() {
+        let parsed: RetentionConfig =
+            serde_json::from_str(r#"{"domain_max_age_days":12}"#).unwrap();
+        assert_eq!(parsed.domain_max_age_days, 12);
+        assert_eq!(parsed.domain_max_size_gb, 10);
+        assert_eq!(parsed.system_max_age_days, 7);
+        assert_eq!(parsed.dlq_max_age_days, 365);
+    }
+
+    #[test]
+    fn validate_rejects_invalid_topology() {
+        let mut config = IggyConfig::default();
+        config.topology.domain_partitions = 0;
+        assert!(config.validate().is_err());
+
+        config.topology.domain_partitions = 8;
+        config.topology.replication_factor = 0;
+        assert!(config.validate().is_err());
     }
 
     #[test]
@@ -409,6 +543,23 @@ mod tests {
         assert_eq!(connector_config.mode, ConnectorMode::Bundled);
         assert_eq!(connector_config.stream_name, "rustok");
         assert_eq!(connector_config.partitions, 8);
+        let domain = connector_config.topic_options.get("domain").unwrap();
+        assert_eq!(domain.message_expiry_micros, Some(30 * IggyConfig::MICROS_PER_DAY));
+        assert_eq!(domain.max_topic_size_bytes, Some(10 * IggyConfig::BYTES_PER_GB));
+        assert_eq!(domain.durability, TopicDurability::Persisted);
+        assert_eq!(domain.consumer_offset_durability, TopicDurability::Persisted);
+        assert_eq!(
+            connector_config.topic_options["system"].message_expiry_micros,
+            Some(7 * IggyConfig::MICROS_PER_DAY)
+        );
+        assert_eq!(
+            connector_config.topic_options["dlq"].message_expiry_micros,
+            Some(365 * IggyConfig::MICROS_PER_DAY)
+        );
+        assert_eq!(
+            connector_config.topic_options["module-build"].message_expiry_micros,
+            None
+        );
     }
 
     #[test]
@@ -444,6 +595,8 @@ mod tests {
                 stream_name: "custom-stream".to_string(),
                 domain_partitions: 16,
                 replication_factor: 3,
+                durability: TopicDurability::Persisted,
+                consumer_offset_durability: TopicDurability::Persisted,
             },
             ..Default::default()
         };

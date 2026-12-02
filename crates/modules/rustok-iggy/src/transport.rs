@@ -29,6 +29,7 @@ pub struct IggyTransport {
 
 impl IggyTransport {
     pub async fn new(config: IggyConfig) -> Result<Self> {
+        config.validate().map_err(rustok_core::Error::External)?;
         let connector: Arc<dyn IggyConnector> = match config.mode {
             IggyMode::External => Arc::new(ExternalConnector::new()),
             IggyMode::Bundled => Arc::new(BundledConnector::new()),

@@ -278,3 +278,21 @@ numeric UUID modulo mapping (one-based connector number), with explicit
 zero-count rejection and fixed vectors. It is not changed to tenant routing.
 Source tests added; compilation, live Iggy tests and old/new deployment
 equivalence verification remain pending.
+
+
+## Enforced broker topic policy (source only)
+
+The connector now receives exact per-topic retention and durability settings
+through `ConnectorConfig.topic_options`. Startup explicitly creates the stream
+and topics, applies mutable message-expiry/size settings, and verifies the
+configured replication factor plus message and consumer-offset durability.
+The default is persisted durability for both messages and offsets. Existing
+topics with incompatible create-only replication/durability values fail
+closed; mutable retention changes are applied and re-read before admission.
+The observed topic incarnation includes a stable policy fingerprint, so
+broker policy drift invalidates the admitted Outbox route.
+
+A missing policy entry means no expiry, unlimited size, and persisted
+durability. Zero is rejected as an ambiguous broker sentinel; callers use
+absent values for unbounded settings. Compilation, source guards, and live
+broker verification remain pending.
