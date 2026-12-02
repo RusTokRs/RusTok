@@ -356,24 +356,24 @@ bridge = { -inner(name: "Inner") }
 -message-outer = { bridge } { $name }
 local-bridge = { $name }
 -bridge-outer = { -inner(name: "Inner") } { local-bridge }
--choice = { $kind ->
+-local-choice = { $kind ->
     [named] { -inner(name: "Inner") }
    *[other] Other
 } { $name }
 -middle = { -inner(name: "Inner") } { $name }
 -top = { -middle(name: "Middle") } { $name }
--optional = { $kind ->
+-local-optional = { $kind ->
     [named] Wrong
    *[other] Default
 }
--optional-outer = { -optional } { $kind }
+-local-optional-outer = { -local-optional } { $kind }
 value = { -outer(name: "Local") }
 message = { -message-outer(name: "Local") }
 indirect = { -bridge-outer(name: "Local") }
-choice = { -choice(kind: "named", name: "Local") }
-other = { -choice(kind: "other", name: "Local") }
+choice = { -local-choice(kind: "named", name: "Local") }
+other = { -local-choice(kind: "other", name: "Local") }
 deep = { -top(name: "Outer") }
-optional = { -optional-outer(kind: "named") }
+optional = { -local-optional-outer(kind: "named") }
 ordinary = { -outer(name: "Local") } { $name }
 field = Label
     .label = { -outer(name: "Local") }
@@ -461,12 +461,12 @@ fn strict_schema_keeps_safe_nested_terms_and_mutually_exclusive_branches() {
     const SOURCE: &str = r#"
 -inner = Inner
 -before = { $name } { -inner }
--choice = { $kind ->
+-local-choice = { $kind ->
     [formal] { -inner }
    *[other] { $name }
 }
 value = { -before(name: "Local") }
-choice = { -choice(kind: "other", name: "Local") }
+choice = { -local-choice(kind: "other", name: "Local") }
 ordinary = { -inner } { $name }
 "#;
     let messages = UiMessages::new("en", &[("en", SOURCE)]);
