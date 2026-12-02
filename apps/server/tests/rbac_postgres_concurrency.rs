@@ -517,7 +517,7 @@ async fn role_mutation_write_mode_rejects_late_table_upgrade() {
             .one(&db_a).await?.ok_or("missing continuity role")?;
         let generation = rustok_rbac::read_permission_invalidation_generation(&db_a).await?;
 
-        // SHARE allows SELECT FOR UPDATE's ROW SHARE relation mode, but
+        // SHARE permits the row-locking SELECT's ROW SHARE relation mode, but
         // conflicts with the later UPDATE's ROW EXCLUSIVE mode.
         let holder = db_a.begin().await?;
         holder.execute_unprepared("LOCK TABLE roles IN SHARE MODE").await?;
