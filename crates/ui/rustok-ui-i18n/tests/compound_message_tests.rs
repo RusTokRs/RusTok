@@ -582,7 +582,21 @@ field = Label
     .label = { { p6 } }
 safe = { p3 }
 "#;
-    const EN: &str = "nested = English\nnumeric = English\ntextual = English\n";
+    const EN: &str = r#"
+seed = English
+p1 = English
+p2 = English
+p3 = English
+p4 = English
+p5 = English
+p6 = English
+nested = English
+numeric = English
+textual = English
+field = English
+    .label = English
+safe = English
+"#;
     const BUNDLES: &[(&str, &str)] = &[("en", EN), ("fr", SOURCE)];
     let eager = UiMessages::new("en", BUNDLES);
     let lazy = LazyUiMessages::new("en", BUNDLES);
