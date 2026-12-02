@@ -271,10 +271,10 @@ impl IggyConfig {
     /// A zero age means never expire; a zero size means unlimited.
     pub fn topic_options(&self) -> std::collections::BTreeMap<String, TopicTopologyOptions> {
         let expiry = |days: u32| {
-            (days > 0).then(|| u64::from(days) * Self::MICROS_PER_DAY)
+            (days > 0).then(|| u64::from(days).saturating_mul(Self::MICROS_PER_DAY))
         };
         let size = (self.retention.domain_max_size_gb > 0)
-            .then(|| u64::from(self.retention.domain_max_size_gb) * Self::BYTES_PER_GB);
+            .then(|| u64::from(self.retention.domain_max_size_gb).saturating_mul(Self::BYTES_PER_GB));
         let policy = |days: u32, max_topic_size_bytes: Option<u64>| TopicTopologyOptions {
             message_expiry_micros: expiry(days),
             max_topic_size_bytes,
