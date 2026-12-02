@@ -264,10 +264,10 @@ All resource admission and strict schema extraction reject unsupported function 
 options and discarded positional term arguments. String literals/options use the same Unicode
 unescaping as runtime Fluent resolution. `try_fluent_args!` checks original Rust integer values
 before conversion; compatibility macros and raw Fluent arguments remain available, and migration
-of numeric consumers requires workspace inventory evidence. All bundle admission paths reject
-term-local reads following nested term scope loss in Fluent 0.16 (including message indirection
-and possible branch paths), while preserving safe nesting. Schema extraction uses the same graph
-validator and rejects conflicts in Fluent's shared identifier namespace. High-level lookup
+of numeric consumers requires workspace inventory evidence. The patched Fluent 0.16 resolver
+restores the caller's local arguments after nested term calls, including message indirection and
+select branches. The previous scope-loss rejection and its separate static analysis are removed.
+Schema extraction uses the same graph validator and rejects conflicts in Fluent's shared identifier namespace. High-level lookup
 rejects explicit Fluent error sentinels.
 Keep currency precision and
 time-zone selection policy with their respective owners and framework/transport concerns outside
@@ -437,4 +437,14 @@ against one 100-placeable budget, records exhaustion once, and emits a bounded
 non-recursive placeholder for nested/literal expressions on its error path.
 Regression sources cover expansion through acyclic references, literal selectors,
 attributes, eager/lazy/prepared lookup, caller fallback and the exact boundary.
+Runtime verification remains open.
+
+### Nested term argument frames
+
+Term calls now restore their previous local argument frame rather than clear it.
+The redundant scope-effect analysis is removed from schema extraction; transitive
+message variables, isolated term parameters, unresolved references and cycle
+validation remain unchanged. Regression sources cover nested scopes, selectors,
+message indirection, attributes, missing parameters and external argument
+isolation. The former public diagnostic variant remains for compatibility.
 Runtime verification remains open.

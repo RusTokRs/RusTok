@@ -168,10 +168,10 @@ Schema extraction validates and normalizes its locale argument through the same
 64-byte-bounded locale parser used by catalog construction. Rich entry schemas keep
 message values and attributes separate, resolve message/term references transitively,
 respect term-local argument scope, and reject missing/cyclic references with an explicit worklist.
-Every resource admission path and standalone schema extraction reject reads after a nested term
-clears the caller's local arguments in Fluent 0.16, including transitive message references and
-branch-dependent paths. Valid nested terms with no later variable reads and mutually exclusive
-branches remain supported. Missing term-local interpolation values produce resolver errors
+The patched Fluent 0.16 resolver saves and restores the enclosing term's local arguments
+across nested calls, including transitive message references and select branches. Each nested
+term still receives only its own call arguments; subsequent reads use the restored outer scope.
+Missing term-local interpolation values produce resolver errors
 through the workspace-patched Fluent dependency; strict lookup fails and lenient lookup
 uses the literal fallback. Omitted term-local selectors may still select their default
 branch, and external arguments never supply term-local values.

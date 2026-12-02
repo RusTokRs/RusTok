@@ -159,10 +159,11 @@ If the answer reveals an implementation detail rather than a consumer contract, 
 The `t!` macro accepts unbound facades with an explicit locale and locale-bound
 translators without a locale argument. Both forms support identifier and string
 argument names. Message schema variables include transitive message references
-but do not leak term-local parameters into the external argument contract. All resource admission
-and schema extraction paths reject unsafe reads after nested term calls clear the local argument
-scope in Fluent 0.16; the typed error is `BundleBuildError::UnsafeTermScope`. Missing and cyclic
-references also fail admission. During rendering, a missing term-local interpolation
+but do not leak term-local parameters into the external argument contract. The patched Fluent
+0.16 resolver restores the enclosing term's arguments after nested calls, so subsequent local
+reads are supported across all admission and rendering paths. `BundleBuildError::UnsafeTermScope`
+is retained for API compatibility but no longer emitted by admission. Missing and cyclic
+references still fail admission. During rendering, a missing term-local interpolation
 produces `I18nError::FormattingFailed` via the patched Fluent resolver rather than a
 successful placeholder. Lenient lookup returns the literal fallback. Optional missing
 term-local selectors retain their default-variant behavior; external arguments cannot

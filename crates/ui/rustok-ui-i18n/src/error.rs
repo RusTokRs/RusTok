@@ -124,7 +124,9 @@ pub enum BundleBuildError {
     },
     /// A term invocation supplies positional arguments that Fluent cannot bind.
     InvalidTermArguments { locale: String, message: String },
-    /// A term can read an argument after a nested term cleared its local scope.
+    /// Legacy diagnostic for the unpatched Fluent 0.16 term-scope bug.
+    /// Retained for public API compatibility; the current resolver restores scope
+    /// and resource admission no longer emits this variant.
     UnsafeTermScope { locale: String, term: String },
     /// A select expression contains multiple variants with the same key.
     DuplicateVariantKey { locale: String, message: String },

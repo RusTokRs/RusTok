@@ -15,6 +15,10 @@ The local functional corrections are:
   variable records a resolver error instead of returning an unreported
   placeholder. Missing term-local selector variables still choose the default
   variant; external arguments do not populate term-local parameters.
+- `src/resolver/inline_expression.rs`: term calls save and restore the caller's
+  local argument frame, including on failed nested references. Nested terms
+  never inherit arguments implicitly, and returning from a term cannot expose
+  external message arguments in place of the enclosing term's parameters.
 - `src/resolver/{inline_expression,scope,pattern}.rs`: nested inline placeables
   consume the same 100-placeable budget as pattern placeables. Budget exhaustion
   reports `TooManyPlaceables` once; nested and literal error placeholders are

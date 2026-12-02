@@ -346,28 +346,113 @@ fn invalid_function_selectors_and_positional_term_arguments_fail_all_admission_p
 }
 
 #[test]
-fn strict_schema_detects_scope_loss_after_nested_terms_in_values_and_references() {
-    for source in [
-        "-inner = Inner\n-outer = { -inner } { $name }\nvalue = { -outer(name: \"local\") }\n",
-        "-inner = Inner\nbridge = { -inner }\n-outer = { bridge } { $name }\nvalue = { -outer(name: \"local\") }\n",
-        "-inner = Inner\nbridge = { $name }\n-outer = { -inner } { bridge }\nvalue = { -outer(name: \"local\") }\n",
-        "-inner = Inner\n-outer = Outer\n    .label = { -inner } { $name }\nvalue = Safe\n",
-        "-inner = Inner\n-outer = { $kind ->\n    [formal] { -inner }\n   *[other] Other\n} { $name }\nvalue = Safe\n",
-    ] {
-        assert!(matches!(
-            extract_locale_entry_schemas("en", source),
-            Err(BundleBuildError::UnsafeTermScope { .. })
-        ), "{source}");
+fn nested_terms_restore_local_scope_across_values_references_and_selects() {
+    use rustok_ui_i18n::{LazyUiMessages, build_fluent_bundle, try_build_fluent_catalog};
+
+    const SOURCE: &str = r#"
+-inner = { $name }
+-outer = { -inner(name: "Inner") } { $name }
+bridge = { -inner(name: "Inner") }
+-message-outer = { bridge } { $name }
+local-bridge = { $name }
+-bridge-outer = { -inner(name: "Inner") } { local-bridge }
+-choice = { $kind ->
+    [named] { -inner(name: "Inner") }
+   *[other] Other
+} { $name }
+-middle = { -inner(name: "Inner") } { $name }
+-top = { -middle(name: "Middle") } { $name }
+-optional = { $kind ->
+    [named] Wrong
+   *[other] Default
+}
+-optional-outer = { -optional } { $kind }
+value = { -outer(name: "Local") }
+message = { -message-outer(name: "Local") }
+indirect = { -bridge-outer(name: "Local") }
+choice = { -choice(kind: "named", name: "Local") }
+other = { -choice(kind: "other", name: "Local") }
+deep = { -top(name: "Outer") }
+optional = { -optional-outer(kind: "named") }
+ordinary = { -outer(name: "Local") } { $name }
+field = Label
+    .label = { -outer(name: "Local") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let schemas = extract_locale_entry_schemas("en", SOURCE).unwrap();
+    for key in ["value", "message", "indirect", "choice", "other", "deep", "optional"] {
+        assert!(schemas[key].value.as_ref().unwrap().variables.is_empty(), "{key}");
     }
-    const BAD: &str = "-inner = Inner\n-outer = { -inner } { $name }\nvalue = { -outer(name: \"local\") }\n";
-    const BUNDLES: &[(&str, &str)] = &[("en", BAD)];
-    let messages = UiMessages::new("en", BUNDLES);
-    for error in [
-        messages.validate().unwrap_err(),
-        messages.prepare().unwrap_err(),
-        rustok_ui_i18n::LazyUiMessages::new("en", BUNDLES).prepare().unwrap_err(),
+    assert!(schemas["field"].attributes["label"].variables.is_empty());
+    assert_eq!(
+        schemas["ordinary"].value.as_ref().unwrap().variables.iter().map(String::as_str).collect::<Vec<_>>(),
+        vec!["name"]
+    );
+    let raw = build_fluent_bundle("en", SOURCE).unwrap();
+    assert!(try_build_fluent_catalog(BUNDLES).is_ok());
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    assert!(lazy.prepare().is_ok());
+    let args = fluent_args!(name = "External", kind = "named");
+    for (key, expected) in [
+        ("value", "Inner Local"),
+        ("message", "Inner Local"),
+        ("indirect", "Inner Local"),
+        ("choice", "Inner Local"),
+        ("other", "Other Local"),
+        ("deep", "Inner Middle Outer"),
+        ("optional", "Default named"),
+        ("ordinary", "Inner Local External"),
     ] {
-        assert!(matches!(error, BundleBuildError::UnsafeTermScope { .. }));
+        let message = raw.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        let output = raw.format_pattern(message.value().unwrap(), Some(&args), &mut errors);
+        assert!(errors.is_empty(), "{key}: {errors:?}");
+        assert_eq!(strip_bidi_isolates(&output), expected, "{key}");
+        for result in [
+            eager.try_format(Some("en"), key, Some(&args)),
+            lazy.try_format(Some("en"), key, Some(&args)),
+            prepared.try_format(Some("en"), key, Some(&args)),
+        ] {
+            assert_eq!(strip_bidi_isolates(&result.unwrap()), expected, "{key}");
+        }
+    }
+    for result in [
+        eager.try_format_attribute(Some("en"), "field", "label", Some(&args)),
+        lazy.try_format_attribute(Some("en"), "field", "label", Some(&args)),
+        prepared.try_format_attribute(Some("en"), "field", "label", Some(&args)),
+    ] {
+        assert_eq!(strip_bidi_isolates(&result.unwrap()), "Inner Local");
+    }
+}
+
+#[test]
+fn missing_nested_term_parameter_never_inherits_the_callers_local_or_external_value() {
+    use rustok_ui_i18n::{LazyUiMessages, build_fluent_bundle};
+
+    const SOURCE: &str = r#"
+-inner = { $name }
+-outer = { -inner } { $name }
+value = { -outer(name: "Local") }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let args = fluent_args!(name = "External");
+    let raw = build_fluent_bundle("en", SOURCE).unwrap();
+    let message = raw.get_message("value").unwrap();
+    let mut errors = Vec::new();
+    let output = raw.format_pattern(message.value().unwrap(), Some(&args), &mut errors);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(strip_bidi_isolates(&output), "{$name} Local");
+    for result in [
+        eager.try_format(Some("en"), "value", Some(&args)),
+        lazy.try_format(Some("en"), "value", Some(&args)),
+        prepared.try_format(Some("en"), "value", Some(&args)),
+    ] {
+        assert!(matches!(result, Err(I18nError::FormattingFailed { errors, .. }) if errors.len() == 1));
     }
 }
 
@@ -408,10 +493,9 @@ fn every_bundle_admission_path_rejects_invalid_reference_graphs() {
         try_build_fluent_catalog,
     };
 
-    const BAD_SCOPE: &str = "-inner = Inner\n-outer = { -inner } { $name }\nvalue = { -outer(name: \"local\") }\n";
     const MISSING: &str = "value = { absent }\n";
     const CYCLE: &str = "value = { second }\nsecond = { value }\n";
-    for (source, expected) in [(BAD_SCOPE, 0), (MISSING, 1), (CYCLE, 2)] {
+    for (source, expected) in [(MISSING, 1), (CYCLE, 2)] {
         let entries = [("en", source)];
         let error = build_fluent_bundle("en", source).err().unwrap();
         let strict_error = try_build_fluent_catalog(&entries).err().unwrap();
@@ -420,14 +504,13 @@ fn every_bundle_admission_path_rejects_invalid_reference_graphs() {
         assert_eq!(report.diagnostics().len(), 1);
         for error in [&error, &strict_error, &report.diagnostics()[0]] {
             match expected {
-                0 => assert!(matches!(error, BundleBuildError::UnsafeTermScope { .. })),
                 1 => assert!(matches!(error, BundleBuildError::UnresolvedReference { .. })),
                 _ => assert!(matches!(error, BundleBuildError::CyclicReference { .. })),
             }
         }
     }
 
-    const BUNDLES: &[(&str, &str)] = &[("en", "value = Safe\n"), ("ru", BAD_SCOPE)];
+    const BUNDLES: &[(&str, &str)] = &[("en", "value = Safe\n"), ("ru", MISSING)];
     let eager = UiMessages::new("en", BUNDLES);
     let lazy = LazyUiMessages::new("en", BUNDLES);
     assert_eq!(eager.t(Some("ru"), "value", "fallback"), "Safe");
@@ -436,11 +519,11 @@ fn every_bundle_admission_path_rejects_invalid_reference_graphs() {
     assert_eq!(lazy.loaded_locales().collect::<Vec<_>>(), vec!["en"]);
     assert!(matches!(
         eager.initialization_diagnostics(),
-        [BundleBuildError::UnsafeTermScope { .. }]
+        [BundleBuildError::UnresolvedReference { .. }]
     ));
     assert!(matches!(
         lazy.loaded_bundle_diagnostics().next(),
-        Some(BundleBuildError::UnsafeTermScope { .. })
+        Some(BundleBuildError::UnresolvedReference { .. })
     ));
 }
 
