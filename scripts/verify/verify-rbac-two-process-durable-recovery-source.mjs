@@ -99,7 +99,8 @@ for (const marker of [
 for (const marker of [
   "pub async fn replace_user_role_committed",
   "flush_rbac_static_relation_generation(&tx)",
-  "tx.commit().await?",
+  "let settlement = tx.commit().await.map_err(",
+  "fence_unconfirmed_user_rbac_commit(settlement, tenant_id, user_id, true)",
   "publish_user_rbac_invalidation(cache_service, tenant_id, user_id, durable_generation)",
 ]) requireNormalizedText(sources.mutation, marker, `${files.mutation}: committed mutation path`);
 
@@ -107,13 +108,25 @@ const committedMutation = normalizeWhitespace(sources.mutation);
 const generationFlush = committedMutation.indexOf(
   normalizeWhitespace("flush_rbac_static_relation_generation(&tx)"),
 );
-const commitBoundary = committedMutation.indexOf(normalizeWhitespace("tx.commit().await?"));
+const commitBoundary = committedMutation.indexOf(
+  normalizeWhitespace("let settlement = tx.commit().await.map_err("),
+);
+const settlementFence = committedMutation.indexOf(
+  normalizeWhitespace("fence_unconfirmed_user_rbac_commit(settlement, tenant_id, user_id, true)"),
+);
 const publication = committedMutation.indexOf(
   normalizeWhitespace("publish_user_rbac_invalidation(cache_service, tenant_id, user_id, durable_generation)"),
 );
-if (!(generationFlush >= 0 && generationFlush < commitBoundary && commitBoundary < publication)) {
+if (
+  !(
+    generationFlush >= 0 &&
+    generationFlush < commitBoundary &&
+    commitBoundary < settlementFence &&
+    settlementFence < publication
+  )
+) {
   failures.push(
-    `${files.mutation}: generation flush must be transactional and publication must follow commit`,
+    `${files.mutation}: generation flush must be transactional, commit settlement must be fenced, and publication must follow confirmation`,
   );
 }
 
