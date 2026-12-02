@@ -263,29 +263,6 @@ fn acknowledge_locale_recovery(
     }
 }
 
-async fn recover_local_listener_until_ready(
-    listener: &TenantLocaleGenerationListener,
-    recovery_reason: &'static str,
-) {
-    loop {
-        match listener.recover_if_advanced().await {
-            Ok(_) => return,
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    recovery_reason,
-                    "Tenant locale generation local recovery failed; retrying"
-                );
-                rustok_telemetry::metrics::record_event_error(
-                    "tenant.locale.generation",
-                    recovery_reason,
-                );
-                tokio::time::sleep(TENANT_LOCALE_LISTENER_RESTART_DELAY).await;
-            }
-        }
-    }
-}
-
 struct AbortOnDropTenantLocaleTask {
     task: std::sync::Mutex<Option<JoinHandle<()>>>,
 }
