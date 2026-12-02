@@ -908,6 +908,9 @@ struct TopicIncarnation {
     created_at: u64,
     partitions: Vec<(u32, u64)>,
     /// Stable fingerprint of replication, retention and durability policy.
+    /// Default keeps pre-policy persisted route identities readable so they
+    /// fail comparison closed instead of failing JSON deserialization.
+    #[serde(default)]
     policy_fingerprint: String,
 }
 
