@@ -987,15 +987,14 @@ async fn resolve_current_user_from_access_token_with_policy(
                     )
                     .await
                     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?;
-                let effective_role =
-                    rustok_rbac::resolve_role_hierarchy_with_permissions_on(
-                        db,
-                        tenant_id,
-                        user.id,
-                        &effective_permissions,
-                    )
-                    .await
-                    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?;
+                let effective_role = rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+                    db,
+                    tenant_id,
+                    user.id,
+                    &effective_permissions,
+                )
+                .await
+                .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?;
                 if claims.role != persisted_role {
                     RbacService::record_claim_role_mismatch();
                     warn!(

@@ -779,7 +779,10 @@ pub async fn resolve_role_hierarchy_with_permissions_on<C: sea_orm::ConnectionTr
     validate_identity("tenant_id", tenant_id)?;
     validate_identity("target_user_id", user_id)?;
     let memberships = load_tenant_role_memberships_on(db, tenant_id, user_id).await?;
-    Ok(most_privileged_persisted_role(&memberships, effective_permissions))
+    Ok(most_privileged_persisted_role(
+        &memberships,
+        effective_permissions,
+    ))
 }
 
 /// Resolve the user's primary persisted role slug in `tenant_id`.
@@ -2272,7 +2275,6 @@ mod tests {
         tx.rollback().await.unwrap();
     }
 }
-
 
 #[cfg(test)]
 mod effective_role_hierarchy_tests {
