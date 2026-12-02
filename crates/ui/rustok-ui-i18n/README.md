@@ -249,3 +249,13 @@ and are **not** implemented by the current runtime:
 - [Implementation plan](./docs/implementation-plan.md)
 - [Platform docs index](../../../docs/index.md)
 - [Module UI package implementation guide](../../../docs/UI/module-package-implementation.md)
+
+### Exact numeric select variants
+
+The workspace uses a minimal, release-pinned [fluent-bundle 0.16.0 patch](../../utils/fluent-bundle-vendored/README.md).
+Exact numeric variant keys compare numeric value independently of presentation
+options such as grouping, padding, scale or ordinal mode. Ordinary plural
+categories still see the visible fraction scale. Variant source order and the
+existing NUMBER rounding contract remain unchanged. This is not a replacement
+of Fluent's plural-rule data or resolver. Raw upstream consumers outside this
+workspace must use the patched dependency to obtain this behavior.

@@ -321,3 +321,13 @@ original numeric payload. High-level strict resolution keeps the existing
 numeric/non-numeric error categories; lenient resolution retains its literal
 fallback. Direct upstream `FluentArgs` and preconverted values remain outside
 original-integer precision guarantees. Regression sources are authored, not run.
+
+### Numeric selector dependency correction
+
+The release-pinned Fluent 0.16.0 source used by the workspace has one functional
+patch: exact numeric variant matching compares values only. Retained source and
+licenses are in `crates/utils/fluent-bundle-vendored`; the workspace lockfile
+selects that package. Regression cases cover fraction scale, grouping, padding,
+ordinal mode, nested rounding, signed zero and preservation of source order
+and plural-category behavior. Runtime verification remains open. The patch can
+be retired when the upstream compatible release passes the same tests.

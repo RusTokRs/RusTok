@@ -1,0 +1,83 @@
+# fluent-bundle (vendored)
+
+A minimal local patch of the crates.io release **0.16.0**, pinned to upstream
+[f22da4ea48328b4c617b7666c482634c49fbe0a7](https://github.com/projectfluent/fluent-rs/commit/f22da4ea48328b4c617b7666c482634c49fbe0a7)
+(the release's .cargo_vcs_info.json). The source is distributed under its original
+MIT OR Apache-2.0 licenses, retained alongside this file.
+
+The only functional change is in `src/types/mod.rs`: exact numeric select
+variant matching compares the numerical values, not formatting options. The
+public `PartialEq` contract, selector evaluation order and plural category
+selection are unchanged. This fixes e.g. a numeric selector with
+`minimumFractionDigits: 2` failing to match `[1]`.
+
+The workspace patch selects this source for all consumers of fluent-bundle
+0.16.0; it is excluded from workspace membership like other third-party
+vendored dependencies. Regressions live in rustok-ui-i18n's decimal formatting
+integration tests. No new runtime dependencies. Remove the patch once a
+compatible upstream release includes the correction and passes the regressions.
+
+## Upstream README
+
+# Fluent Bundle
+
+[![crates.io](https://img.shields.io/crates/v/fluent-bundle.svg)](https://crates.io/crates/fluent-bundle)
+[![docs.rs](https://img.shields.io/docsrs/fluent-bundle)](https://docs.rs/fluent-bundle)
+[![Build](https://github.com/projectfluent/fluent-rs/actions/workflows/test.yaml/badge.svg)](https://github.com/projectfluent/fluent-rs/actions/workflows/test.yaml)
+[![Coverage Status](https://coveralls.io/repos/github/projectfluent/fluent-rs/badge.svg?branch=main)](https://coveralls.io/github/projectfluent/fluent-rs?branch=main)
+
+The `fluent-rs` workspace is a collection of Rust crates implementing [Project Fluent][],
+a localization system designed to unleash the entire expressive power of natural language translations.
+
+This crate is a low-level implementation of a collection of localization messages for a single locale.
+
+[Project Fluent]: https://projectfluent.org
+
+Usage
+-----
+
+```rust
+use fluent_bundle::{FluentBundle, FluentResource};
+use unic_langid::langid;
+
+fn main() {
+    let ftl_string = "hello-world = Hello, world!".to_owned();
+    let res = FluentResource::try_new(ftl_string)
+        .expect("Could not parse an FTL string.");
+
+    let langid_en = langid!("en");
+    let mut bundle = FluentBundle::new(vec![langid_en]);
+
+    bundle.add_resource(&res)
+        .expect("Failed to add FTL resources to the bundle.");
+
+    let msg = bundle.get_message("hello-world")
+        .expect("Failed to retrieve a message.");
+    let val = msg.value.expect("Message has no value.");
+
+    let mut errors = vec![];
+    let value = bundle.format_pattern(val, None, &mut errors);
+
+    assert_eq!(&value, "Hello, world!");
+}
+```
+
+Get Involved
+------------
+
+`fluent-rs` is open-source, licensed under both the Apache 2.0 and MIT licenses.  We
+encourage everyone to take a look at our code and we'll listen to your
+feedback.
+
+
+Discuss
+-------
+
+We'd love to hear your thoughts on Project Fluent! Whether you're a localizer
+looking for a better way to express yourself in your language, or a developer
+trying to make your app localizable and multilingual, or a hacker looking for
+a project to contribute to, please do get in touch on the mailing list and the
+IRC channel.
+
+ - Discourse: https://discourse.mozilla.org/c/fluent
+ - Matrix channel: <a href="https://chat.mozilla.org/#/room/#fluent:mozilla.org">#fluent:mozilla.org</a>

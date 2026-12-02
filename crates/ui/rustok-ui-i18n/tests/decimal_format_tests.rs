@@ -321,3 +321,76 @@ plural = { NUMBER(1.00, maximumFractionDigits: 3) ->
         }
     }
 }
+
+#[test]
+fn exact_numeric_variants_match_value_independently_of_formatting_options() {
+    const SOURCE: &str = r#"
+scaled = { NUMBER($n, minimumFractionDigits: 2) ->
+    [1] exact
+    [one] category
+   *[other] other
+}
+literal-scale = { $n ->
+    [1.00] exact
+   *[other] other
+}
+grouping = { NUMBER($n, useGrouping: "false", minimumIntegerDigits: 4) ->
+    [1] exact
+   *[other] other
+}
+ordinal = { NUMBER($n, type: "ordinal") ->
+    [1] exact
+    [two] second
+   *[other] other
+}
+nested = { NUMBER(NUMBER($n, minimumFractionDigits: 2), maximumFractionDigits: 0) ->
+    [1] exact
+   *[other] other
+}
+negative = { NUMBER($n, minimumFractionDigits: 2) ->
+    [-1] exact
+   *[other] other
+}
+zero = { NUMBER($n, minimumFractionDigits: 2) ->
+    [0] exact
+   *[other] other
+}
+category = { NUMBER($n, minimumFractionDigits: 2) ->
+    [one] one
+   *[other] other
+}
+order = { $n ->
+    [one] category
+    [1] exact
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("valid catalog");
+    for (key, n, expected) in [
+        ("scaled", 1.0, "exact"),
+        ("scaled", 2.0, "other"),
+        ("literal-scale", 1.0, "exact"),
+        ("grouping", 1.0, "exact"),
+        ("ordinal", 1.0, "exact"),
+        ("ordinal", 2.0, "second"),
+        ("nested", 1.4, "exact"),
+        ("negative", -1.0, "exact"),
+        ("zero", -0.0, "exact"),
+        ("category", 1.0, "other"),
+        ("order", 1.0, "category"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en"), key, Some(&args)),
+            lazy.try_format(Some("en"), key, Some(&args)),
+            prepared.try_format(Some("en"), key, Some(&args)),
+            prepared.for_locale(Some("en")).try_format(key, Some(&args)),
+            lazy.for_locale(Some("en")).try_format(key, Some(&args)),
+        ] {
+            assert_eq!(result.expect("numeric selector"), expected, "{key} with {n}");
+        }
+    }
+}

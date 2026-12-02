@@ -3737,3 +3737,9 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
   reused durable generation; verify the actual subject's cache and old epoch
   are fenced before the checkpoint advances. Source regression authored, unrun.
 - **Evidence:** [RBAC listener](../../apps/server/src/services/rbac_cache_invalidation.rs).
+
+### P-I18N-NUMERIC-SELECTOR-IDENTITY — Separate value identity from presentation
+
+- **Evidence:** Fluent 0.16.0 numeric variant comparison included the entire formatting options object, so a valid exact value could fail to match an authored numeric key after padding or scale changes.
+- **Remediation:** Compare numeric value in the selector matcher only; keep public equality, plural operands, and source-order evaluation unchanged. A release-pinned local dependency patch isolates the correction.
+- **Detection:** Inspect `FluentValue::matches` in [vendored Fluent](../../crates/utils/fluent-bundle-vendored/src/types/mod.rs) and the [regression](../../crates/ui/rustok-ui-i18n/tests/decimal_format_tests.rs). Regression authored, unrun.

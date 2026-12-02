@@ -211,3 +211,9 @@ language ranges are ignored without discarding valid ranges.
 Checked numeric arguments and FTL literals reject integral f64 values whose shortest
 decimal representation differs from the exact represented integer. Use exact decimal
 strings and the explicit display formatters for larger amounts.
+
+Exact numeric variants use value equality in the workspace-patched Fluent
+resolver. For example, `NUMBER($n, minimumFractionDigits: 2)` with a value of
+1 can select `[1]` or `[1.00]`, irrespective of display options. The first
+matching authored variant still wins; category variants retain Fluent plural
+operand behavior. The patch does not change public FluentValue equality.
