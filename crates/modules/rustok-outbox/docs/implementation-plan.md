@@ -1303,9 +1303,21 @@ durable owner/poison receipt; this is used by startup sweeps before retention an
 post-commit cursor retries. The startup sweep covers applied Index inbox and terminal
 DLQ receipts. A pre-registration Iggy backlog with a pruned source and no terminal
 owner receipt still fails closed and needs reviewed reconciliation. This is one owner
-integration, not proof that every remote consumer is registered. Other remote
-consumer owners, the unprocessed pre-registration backlog, and raw-deserialization
-reconciliation remain open. No Rust compilation,
+integration, not proof that every remote consumer is registered.
+
+The Forum Search remote consumer has also been reviewed. Its
+`ForumSearchContractIngress` persists and verifies the `search_projection_inbox`
+row before returning `DurablyAccepted`; the consumer acknowledges the exact
+Iggy group delivery only after that result. The Iggy domain topic uses persisted
+message and consumer-offset durability. Iggy's segment cleaner stops at the
+minimum committed consumer/group offset, so age/size retention does not delete
+unread sealed segments while this durable group cursor is behind. Forum Search
+therefore does not need a duplicate generic Outbox receipt: Iggy is its durable
+delivery authority. Deleting/resetting the group or changing its identity still
+requires an explicit replay/recovery procedure.
+
+Other remote consumer owners, the unprocessed pre-registration backlog, and
+raw-deserialization reconciliation remain open. No Rust compilation,
 SQLite/PostgreSQL integration run, or live Iggy restart evidence is claimed.
 
 
