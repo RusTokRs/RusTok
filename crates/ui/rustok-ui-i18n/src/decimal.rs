@@ -11,7 +11,7 @@
 use std::fmt;
 
 use fixed_decimal::{SignedRoundingMode, UnsignedRoundingMode};
-use fluent_bundle::types::number::{FluentNumber, FluentNumberStyle};
+use fluent_bundle::types::{FluentNumber, FluentNumberStyle};
 use fluent_bundle::{FluentArgs, FluentValue};
 use fluent_syntax::ast;
 use icu_decimal::DecimalFormatter;
