@@ -1,34 +1,111 @@
+mod documents;
+mod graphql_adapter;
 mod native_server_adapter;
 
-use std::fmt::{Display, Formatter};
+use rustok_auth_ui::model::AuthUser;
+use rustok_ui_transport::{
+    UiTransportPath, UiTransportResult, UiTransportRetrySafety, execute_transport_policy,
+};
 
-use serde::{Deserialize, Serialize};
+use crate::model::{RbacAdminBootstrap, RbacRoleInfo};
 
-pub use native_server_adapter::fetch_bootstrap_native;
+pub use native_server_adapter::{
+    create_role_native, delete_role_native, fetch_bootstrap_native, update_role_native,
+};
 
-use crate::model::RbacAdminBootstrap;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum RbacAdminTransportError {
-    NativeServer(String),
-}
-
-impl Display for RbacAdminTransportError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NativeServer(error) => write!(f, "{error}"),
-        }
+fn selected_transport_path() -> UiTransportPath {
+    #[cfg(all(target_arch = "wasm32", not(feature = "hydrate")))]
+    {
+        UiTransportPath::Graphql
+    }
+    #[cfg(not(all(target_arch = "wasm32", not(feature = "hydrate"))))]
+    {
+        UiTransportPath::NativeServer
     }
 }
 
-impl std::error::Error for RbacAdminTransportError {}
-
-impl From<leptos::prelude::ServerFnError> for RbacAdminTransportError {
-    fn from(value: leptos::prelude::ServerFnError) -> Self {
-        Self::NativeServer(value.to_string())
-    }
+/// Read-only bootstrap is safe to retry through the other transport.
+pub async fn fetch_bootstrap(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    user: Option<AuthUser>,
+) -> UiTransportResult<RbacAdminBootstrap> {
+    execute_transport_policy(
+        "rbac.bootstrap",
+        selected_transport_path(),
+        UiTransportRetrySafety::SafeToRetry,
+        true,
+        || fetch_bootstrap_native(),
+        || graphql_adapter::fetch_bootstrap(token, tenant_slug, locale, user),
+    )
+    .await
 }
 
-pub async fn fetch_bootstrap() -> Result<RbacAdminBootstrap, RbacAdminTransportError> {
-    fetch_bootstrap_native().await.map_err(Into::into)
+/// Mutations are at-most-once. Never retry through another transport after an
+/// uncertain response because the owner may already have committed the transaction.
+pub async fn create_role(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    name: String,
+    slug: String,
+    description: Option<String>,
+    permissions: Vec<String>,
+) -> UiTransportResult<RbacRoleInfo> {
+    let native_name = name.clone();
+    let native_slug = slug.clone();
+    let native_description = description.clone();
+    let native_permissions = permissions.clone();
+    execute_transport_policy(
+        "rbac.create_role",
+        selected_transport_path(),
+        UiTransportRetrySafety::AtMostOnce,
+        false,
+        || create_role_native(native_name, native_slug, native_description, native_permissions),
+        || graphql_adapter::create_role(token, tenant_slug, locale, name, slug, description, permissions),
+    )
+    .await
+}
+
+pub async fn update_role(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    slug: String,
+    name: String,
+    description: Option<String>,
+    permissions: Option<Vec<String>>,
+) -> UiTransportResult<RbacRoleInfo> {
+    let native_slug = slug.clone();
+    let native_name = name.clone();
+    let native_description = description.clone();
+    let native_permissions = permissions.clone();
+    execute_transport_policy(
+        "rbac.update_role",
+        selected_transport_path(),
+        UiTransportRetrySafety::AtMostOnce,
+        false,
+        || update_role_native(native_slug, native_name, native_description, native_permissions),
+        || graphql_adapter::update_role(token, tenant_slug, locale, slug, name, description, permissions),
+    )
+    .await
+}
+
+pub async fn delete_role(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    slug: String,
+) -> UiTransportResult<()> {
+    let native_slug = slug.clone();
+    execute_transport_policy(
+        "rbac.delete_role",
+        selected_transport_path(),
+        UiTransportRetrySafety::AtMostOnce,
+        false,
+        || delete_role_native(native_slug),
+        || graphql_adapter::delete_role(token, tenant_slug, locale, slug),
+    )
+    .await
 }

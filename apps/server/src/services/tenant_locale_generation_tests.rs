@@ -123,6 +123,52 @@ async fn host_shutdown_aborts_and_joins_tenant_locale_listener_tasks() {
 }
 
 #[tokio::test]
+#[serial_test::serial]
+async fn local_listener_restart_reconciles_before_readiness_recovers() {
+    let db = sea_orm::Database::connect("sqlite::memory:")
+        .await
+        .expect("in-memory database");
+    let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
+    let listener_cache = CacheService::from_url(None);
+    let health = Arc::new(TenantLocaleGenerationHealth::default());
+    let listener = TenantLocaleGenerationListener::new(
+        ctx,
+        listener_cache,
+        Arc::clone(&health),
+    );
+    listener
+        .recover_if_advanced()
+        .await
+        .expect("initial local generation should reconcile");
+    assert!(health.is_ready());
+
+    let closed_cache = CacheService::from_url(None);
+    let initial = closed_cache
+        .invalidations()
+        .subscribe_local_channel(TENANT_CACHE_GENERATION_CHANNEL);
+    drop(closed_cache);
+
+    let task = tokio::spawn(supervise_local_listener(listener, initial, true));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while health.is_ready() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("closed initial subscription should mark readiness failed");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !health.is_ready() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("restarted listener should reconcile before becoming ready");
+
+    task.abort();
+    let _ = task.await;
+}
+
+#[tokio::test]
 async fn configured_redis_without_client_does_not_mark_started_locale_tasks_stopped() {
     let local = tokio::spawn(std::future::pending::<()>());
     let reconcile = tokio::spawn(std::future::pending::<()>());

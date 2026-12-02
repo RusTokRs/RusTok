@@ -9,24 +9,26 @@ Leptos admin UI adapter package for the `rustok-rbac` module.
 
 ## Responsibilities
 
-- Exposes the RBAC runtime overview and tenant-persisted role catalog used by `apps/admin`.
+- Exposes the RBAC runtime overview, tenant-persisted role catalog, and role create/update/delete controls used by `apps/admin`.
 - Keeps RBAC-specific visibility inside the module package.
 - Participates in the manifest-driven admin UI composition path through `rustok-module.toml`.
-- Keeps the admin surface in FFA shape: Leptos-free `core.rs`, module-owned `transport/` facade, and explicit `ui/leptos.rs` render adapter.
-- Uses native Leptos `#[server]` functions for the bootstrap surface; this Rust overview is a documented native-only single-adapter state; Next.js uses the existing GraphQL operator contract. Read projection parity is shared by the owner; native mutation parity remains pending.
+- Keeps the admin surface in FFA shape: Leptos-free `core.rs`, module-owned dual-path `transport/` facade, and explicit `ui/leptos.rs` render adapter.
+- Uses native server functions for SSR/hydrate and the shared `rustok-graphql` client for CSR. Both mutation adapters execute the same `rustok-rbac::graphql::RbacMutation` owner resolvers; native calls use the trusted host request context.
 
 ## Entry Points
 
 - `RbacAdmin` - re-exported root admin page component for the module.
 - `src/core.rs` - framework-agnostic view-model and error formatting helpers.
-- `src/transport/` - native server-function bootstrap facade.
-- `src/ui/leptos.rs` - Leptos render/bind adapter.
+- `src/transport/` - build-profile selected native/GraphQL facade, shared operation documents, and both adapters.
+- `src/ui/leptos.rs` - Leptos render/bind adapter with role create/update/delete.
 
 ## Interactions
 
 - Consumed by `apps/admin` via manifest-driven `build.rs` code generation.
 - Mounted by the Leptos admin host under `/modules/rbac`; role catalog ownership remains in this package.
-- Shows the admitted permission snapshot, canonical owner permission catalog and persisted role grants, including explicitly marked inactive grants. Read admission matches GraphQL (`settings:read` or `users:read`); an unavailable composed policy reader fails closed.
+- Shows the admitted permission snapshot, canonical owner permission catalog and persisted role grants, including explicitly marked inactive grants.
+- Role mutations are authorized, validated, persisted, and invalidated only by the RBAC owner. Native server functions call the same owner resolvers as GraphQL; mutation failures never trigger cross-transport retries.
+- Read admission matches GraphQL (`settings:read` or `users:read`); an unavailable composed policy reader fails closed.
 
 ## Documentation
 

@@ -4,7 +4,7 @@ use crate::error::{Error, Result};
 use crate::services::commerce_provider_runtime::attach_commerce_provider_registries;
 use crate::services::event_bus::{event_bus_from_context, transactional_event_bus_from_context};
 use crate::services::field_definition_cache::{
-    field_definition_cache_from_context, SharedFieldDefinitionCache,
+    SharedFieldDefinitionCache, field_definition_cache_from_context,
 };
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use rustok_api::HostRuntimeContext;
@@ -78,7 +78,28 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     let host = HostRuntimeContext::new(ctx.db_clone())
         .with_shared_value(transactional_event_bus_from_context(ctx))
         .with_shared_value(registry);
-    let host = extensions.apply_to_host_runtime(host).with_shared_value(extensions.clone());
+    let host = extensions
+        .apply_to_host_runtime(host)
+        .with_shared_value(extensions.clone());
+    // Native FFA admin adapters reuse the same RBAC role writer and module
+    // availability provider as GraphQL; no parallel mutation authority is created.
+    let host = if extensions
+        .get::<rustok_auth::UserAdminMutationRuntime>()
+        .is_some()
+    {
+        host.with_shared_value(
+            crate::graphql::rbac_runtime::rbac_graphql_role_writer_from_context(ctx),
+        )
+    } else {
+        host
+    };
+    let host = if let Some(availability) =
+        crate::services::rbac_module_availability::rbac_module_availability_handle(ctx)
+    {
+        host.with_shared_value(availability)
+    } else {
+        host
+    };
     let host = attach_commerce_provider_registries(host, ctx)?;
     let host = host.with_shared_value(marketplace_catalog);
     let host = attach_storage_runtime(host, ctx);
@@ -112,9 +133,9 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     };
 
     #[cfg(feature = "mod-profiles")]
-    let host = host.with_shared_value(Arc::new(
-        rustok_profiles::ProfilePresentationService::new(ctx.db_clone()),
-    ) as Arc<dyn rustok_profiles::ProfileSummaryReader>);
+    let host = host.with_shared_value(Arc::new(rustok_profiles::ProfilePresentationService::new(
+        ctx.db_clone(),
+    )) as Arc<dyn rustok_profiles::ProfileSummaryReader>);
 
     if stop.is_stopping() {
         return Err(Error::Message(
@@ -189,7 +210,10 @@ fn attach_storage_runtime(
     }
 }
 
-fn attach_cache_runtime(host: HostRuntimeContext, ctx: &ServerRuntimeContext) -> HostRuntimeContext {
+fn attach_cache_runtime(
+    host: HostRuntimeContext,
+    ctx: &ServerRuntimeContext,
+) -> HostRuntimeContext {
     if !ctx.settings().runtime.serves_http() {
         return host;
     }
@@ -348,7 +372,10 @@ mod tests {
         let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
         let storage = StorageRuntime::local(&LocalStorageConfig {
             base_dir: std::env::temp_dir()
-                .join(format!("rustok-host-media-provider-{}", uuid::Uuid::new_v4()))
+                .join(format!(
+                    "rustok-host-media-provider-{}",
+                    uuid::Uuid::new_v4()
+                ))
                 .display()
                 .to_string(),
             base_url: String::new(),

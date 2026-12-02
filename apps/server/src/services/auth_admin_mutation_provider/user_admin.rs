@@ -622,6 +622,7 @@ impl ServerAuthAdminMutationProvider {
             UserRole,
             Vec<Permission>,
             Option<DateTime<Utc>>,
+            Option<rustok_rbac::PermissionAvailability>,
         ),
         AuthAdminMutationError,
     > {
@@ -712,8 +713,8 @@ impl ServerAuthAdminMutationProvider {
         )
         .await
         .map_err(super::internal_admin_error)?;
-        if let Some(availability) = availability {
-            permissions = availability.active_permissions(&permissions);
+        if let Some(snapshot) = availability.as_ref() {
+            permissions = snapshot.active_permissions(&permissions);
         }
         let permissions = scope_live_admin_permissions(context, permissions)?;
         if !required.iter().any(|permission| {
@@ -756,13 +757,17 @@ impl ServerAuthAdminMutationProvider {
                 .map_err(super::super_admin_guard::persistence_error)?;
             }
         }
-        let role =
-            RbacService::get_user_role_authoritative(tx, &context.tenant_id, &context.actor_id)
-                .await
-                .map_err(super::internal_admin_error)?;
+        let role = rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+            tx,
+            context.tenant_id,
+            context.actor_id,
+            &permissions,
+        )
+        .await
+        .map_err(super::super_admin_guard::persistence_error)?;
         self.ensure_admin_settlement(tx, context, credential_deadline)
             .await?;
-        Ok((target, role, permissions, credential_deadline))
+        Ok((target, role, permissions, credential_deadline, availability))
     }
 
     async fn user_role<C>(
@@ -770,13 +775,26 @@ impl ServerAuthAdminMutationProvider {
         db: &C,
         tenant_id: Uuid,
         user_id: Uuid,
+        availability: Option<&rustok_rbac::PermissionAvailability>,
     ) -> Result<UserRole, AuthAdminMutationError>
     where
         C: ConnectionTrait,
     {
-        rustok_rbac::resolve_role_hierarchy_on(db, tenant_id, user_id)
-            .await
-            .map_err(super::super_admin_guard::persistence_error)
+        let mut permissions =
+            RbacService::get_user_permissions_authoritative(db, &tenant_id, &user_id)
+                .await
+                .map_err(super::internal_admin_error)?;
+        if let Some(availability) = availability {
+            permissions = availability.active_permissions(&permissions);
+        }
+        rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+            db,
+            tenant_id,
+            user_id,
+            &permissions,
+        )
+        .await
+        .map_err(super::super_admin_guard::persistence_error)
     }
 
     async fn user_role_slug<C>(
@@ -968,7 +986,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             }
             let tx = self.prepare_admin_transaction(true).await?;
             let target_slug = custom_slug.clone().unwrap_or_else(|| role.to_string());
-            let (_, current_role, current_permissions, credential_deadline) = self
+            let (_, current_role, current_permissions, credential_deadline, _availability) = self
                 .lock_user_admin_authority(
                     &tx,
                     context,
@@ -1224,8 +1242,8 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             let request_role = self.actor_role(context).await?;
             let request_permissions = self.request_permissions(context)?;
             let tx = self.prepare_admin_transaction(true).await?;
-            let (locked_user, live_actor_role, live_permissions, credential_deadline) = self
-                .lock_user_admin_authority(
+            let (locked_user, live_actor_role, live_permissions, credential_deadline, availability) =
+                self.lock_user_admin_authority(
                     &tx,
                     context,
                     Some(command.id),
@@ -1239,7 +1257,12 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             let email_changed =
                 email_identity_changed(&locked_user.email, normalized_email.as_deref());
             let current_role = self
-                .user_role(&tx, context.tenant_id, locked_user.id)
+                .user_role(
+                    &tx,
+                    context.tenant_id,
+                    locked_user.id,
+                    availability.as_ref(),
+                )
                 .await?;
             // Both the original request ceiling and the live hierarchy must
             // authorize the exact target, including profile-only updates.
@@ -1669,7 +1692,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             let request_role = self.actor_role(context).await?;
             let event_bus = &self.event_bus;
             let tx = self.prepare_admin_transaction(true).await?;
-            let (user, live_actor_role, _, credential_deadline) = self
+            let (user, live_actor_role, _, credential_deadline, availability) = self
                 .lock_user_admin_authority(
                     &tx,
                     context,
@@ -1680,7 +1703,14 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 )
                 .await?;
             let user = user.ok_or_else(|| AuthAdminMutationError::NotFound("user".to_string()))?;
-            let current_role = self.user_role(&tx, context.tenant_id, user.id).await?;
+            let current_role = self
+                .user_role(
+                    &tx,
+                    context.tenant_id,
+                    user.id,
+                    availability.as_ref(),
+                )
+                .await?;
             for actor_role in [&request_role, &live_actor_role] {
                 rustok_rbac::require_user_management(
                     context.actor_id,
@@ -1874,13 +1904,15 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             }
             let persisted_permissions =
                 scope_live_admin_permissions(context, persisted_permissions)?;
-            let persisted_role = RbacService::get_user_role_authoritative(
-                &tx,
-                &context.tenant_id,
-                &context.actor_id,
-            )
-            .await
-            .map_err(super::internal_admin_error)?;
+            let persisted_role =
+                rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+                    &tx,
+                    context.tenant_id,
+                    context.actor_id,
+                    &persisted_permissions,
+                )
+                .await
+                .map_err(super::super_admin_guard::persistence_error)?;
             if !issuer_may_issue_invite(&persisted_permissions, &role, custom_slug.is_some()) {
                 return Err(AuthAdminMutationError::Forbidden(
                     "current invitation permission is required".to_string(),

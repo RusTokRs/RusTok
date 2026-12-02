@@ -767,6 +767,24 @@ pub async fn resolve_role_hierarchy_on<C: sea_orm::ConnectionTrait>(
     Ok(most_privileged_persisted_role(&memberships, &permissions))
 }
 
+/// Resolve hierarchy from an already admitted effective permission snapshot.
+/// Built-in membership rank remains explicit; custom-role inference must never
+/// consume dormant module grants or permissions outside the caller's scope.
+pub async fn resolve_role_hierarchy_with_permissions_on<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    user_id: Uuid,
+    effective_permissions: &[rustok_api::Permission],
+) -> Result<UserRole, RbacRolePersistenceError> {
+    validate_identity("tenant_id", tenant_id)?;
+    validate_identity("target_user_id", user_id)?;
+    let memberships = load_tenant_role_memberships_on(db, tenant_id, user_id).await?;
+    Ok(most_privileged_persisted_role(
+        &memberships,
+        effective_permissions,
+    ))
+}
+
 /// Resolve the user's primary persisted role slug in `tenant_id`.
 /// Returns the exact slug (including custom role slugs) when the user has a
 /// single canonical membership, the highest-ranked built-in slug (or
@@ -2255,5 +2273,39 @@ mod tests {
             )
         ));
         tx.rollback().await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod effective_role_hierarchy_tests {
+    use super::most_privileged_persisted_role;
+    use crate::PermissionAvailability;
+    use rustok_api::Permission;
+    use rustok_core::UserRole;
+    use std::collections::{BTreeMap, BTreeSet};
+    use uuid::Uuid;
+
+    #[test]
+    fn dormant_module_grants_do_not_raise_custom_role_hierarchy() {
+        let memberships = vec![(Uuid::new_v4(), "custom_operator".to_string())];
+        let persisted = vec![
+            Permission::USERS_UPDATE,
+            Permission::PRODUCTS_READ,
+            Permission::ORDERS_READ,
+        ];
+        let availability = PermissionAvailability::new(
+            BTreeMap::from([("orders:read".to_string(), "commerce".to_string())]),
+            BTreeSet::new(),
+        );
+        let effective = availability.active_permissions(&persisted);
+
+        assert_eq!(
+            most_privileged_persisted_role(&memberships, &persisted),
+            UserRole::Manager,
+        );
+        assert_eq!(
+            most_privileged_persisted_role(&memberships, &effective),
+            UserRole::Customer,
+        );
     }
 }

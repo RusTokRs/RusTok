@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use rustok_grid::{ColumnAlign, GridColumnDef};
 
 use crate::i18n::t;
@@ -33,8 +35,11 @@ pub struct RbacAdminOverviewViewModel {
     pub module_permissions: Vec<RbacModulePermissionGroup>,
 }
 
-pub fn rbac_role_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
-    vec![
+pub fn rbac_role_grid_columns(
+    locale: Option<&str>,
+    include_actions: bool,
+) -> Vec<GridColumnDef> {
+    let mut columns = vec![
         GridColumnDef::new("name", t(locale, "rbac.roles.name", "Role"))
             .width(200)
             .align(ColumnAlign::Left),
@@ -57,7 +62,29 @@ pub fn rbac_role_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
         .width(400)
         .align(ColumnAlign::Left)
         .not_sortable(),
-    ]
+    ];
+    if include_actions {
+        columns.push(
+            GridColumnDef::new("actions", t(locale, "rbac.roles.actions", "Actions"))
+                .width(170)
+                .align(ColumnAlign::Center)
+                .not_sortable(),
+        );
+    }
+    columns
+}
+
+/// Parse multiline/comma/semicolon separated editor input without duplicates.
+/// The RBAC owner still validates each permission against live actor authority.
+pub fn parse_role_permission_text(value: &str) -> Vec<String> {
+    value
+        .split(|character| matches!(character, '\n' | ',' | ';'))
+        .map(str::trim)
+        .filter(|permission| !permission.is_empty())
+        .map(ToOwned::to_owned)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 pub fn rbac_permission_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
@@ -211,6 +238,18 @@ mod tests {
 
     fn without_bidi_isolates(value: &str) -> String {
         value.replace(['\u{2068}', '\u{2069}'], "")
+    }
+
+    #[test]
+    fn role_permission_text_parser_trims_splits_and_deduplicates() {
+        assert_eq!(
+            parse_role_permission_text(" users:read,\nproducts:update ; users:read \n\norders:read "),
+            vec![
+                "orders:read".to_string(),
+                "products:update".to_string(),
+                "users:read".to_string(),
+            ]
+        );
     }
 
     #[test]

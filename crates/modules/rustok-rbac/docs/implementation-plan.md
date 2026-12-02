@@ -544,9 +544,9 @@ incident trace still requires owner execution evidence.
 
 ### P1 — operator parity and lifecycle
 
-- [ ] Decide whether remote/headless role management is required.
-- [ ] Define custom-role and arbitrary permission mutation ownership.
-- [ ] Route native operator management through owner policy without parallel writes.
+- [x] Keep remote/headless role management as the public GraphQL contract.
+- [x] Keep custom-role and arbitrary permission mutation ownership in the RBAC GraphQL owner resolvers.
+- [x] Route native operator management through the same owner resolvers and host authority handles without parallel writes.
 - [ ] Identify idempotent, non-authoritative event consumers.
 - [ ] Complete incident and live negative transport evidence.
 
@@ -556,11 +556,14 @@ incident trace still requires owner execution evidence.
   grants, definitions/translations, and parent rows.
 - [ ] Exercise provider, consumer, and degraded paths in a composed host.
 - [ ] Prove the RBAC evaluator remains the only decision engine.
-- [ ] Complete native operator parity before FFA promotion.
+- [ ] Complete full native operator parity before FFA promotion (role CRUD is now shared with the owner; remaining parity work stays tracked here).
 
 ## Verification
 
 - Contract tests cover every public use case.
+- Native and GraphQL role mutations share the owner operation documents and resolver implementation.
+- At-most-once mutation transports must never fall back after a possibly committed response loss.
+- Run `cargo check -p rustok-rbac-admin --features ssr`, `cargo check -p rustok-rbac-admin --features hydrate`, and `cargo test -p rustok-rbac-admin`.
 
 ## Verification commands
 

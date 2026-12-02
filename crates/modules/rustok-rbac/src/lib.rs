@@ -101,7 +101,8 @@ pub use role_mutation::{
     plan_user_role_mutation, replace_persisted_user_role_by_slug_on,
     replace_persisted_user_role_on, require_request_role_grant, require_role_assignment,
     require_user_management, resolve_persisted_role_slug_on, resolve_role_hierarchy_on,
-    validate_custom_role_grant_on, validate_persisted_role_grant_on,
+    resolve_role_hierarchy_with_permissions_on, validate_custom_role_grant_on,
+    validate_persisted_role_grant_on,
 };
 pub use services::authz_mode::AuthzEngine;
 pub use services::module_availability::{ModulePermissionStatus, PermissionAvailability};
