@@ -977,20 +977,32 @@ async fn resolve_current_user_from_access_token_with_policy(
                 } else {
                     granted_permissions
                 };
-                // Authoritative role resolution must not silently degrade to a
-                // permission-derived heuristic on database failure.
-                let effective_role =
+                // The JWT role is only a persisted-state hint. Compare it with
+                // the raw persisted label for diagnostics, but admit the request
+                // using the same module- and scope-filtered permissions that will
+                // be placed in the request snapshot.
+                let persisted_role =
                     crate::services::auth_lifecycle::AuthLifecycleService::resolve_effective_role(
                         db, tenant_id, user.id,
                     )
                     .await
                     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?;
-                if claims.role != effective_role {
+                let effective_role =
+                    rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+                        db,
+                        tenant_id,
+                        user.id,
+                        &effective_permissions,
+                    )
+                    .await
+                    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Database error"))?;
+                if claims.role != persisted_role {
                     RbacService::record_claim_role_mismatch();
                     warn!(
                         user_id = %user.id,
                         tenant_id = %tenant_id,
                         claimed_role = %claims.role,
+                        persisted_role = %persisted_role,
                         effective_role = %effective_role,
                         "rbac_claim_role_mismatch"
                     );
