@@ -560,6 +560,19 @@ pub fn normalize_update_product_metadata(
     }
 }
 
+// These values belong to Product, not to an independently authored Flex schema.
+const PRODUCT_OWNER_METADATA_KEYS: &[&str] =
+    &["tags", "shipping_profile", "shipping_profile_slug", "channel_visibility"];
+
+pub(crate) fn product_custom_fields_schema(definitions: Vec<FieldDefinition>) -> CustomFieldsSchema {
+    CustomFieldsSchema::new(
+        definitions
+            .into_iter()
+            .filter(|field| !PRODUCT_OWNER_METADATA_KEYS.contains(&field.field_key.as_str()))
+            .collect(),
+    )
+}
+
 pub async fn load_product_custom_fields_schema<C>(
     db: &C,
     tenant_id: Uuid,
@@ -580,7 +593,7 @@ where
         .map(product_field_definition_from_row)
         .collect::<Result<Vec<_>, _>>()?;
 
-    Ok(CustomFieldsSchema::new(definitions))
+    Ok(product_custom_fields_schema(definitions))
 }
 
 rustok_api::impl_field_definition_source!(product_field_definitions_storage::Model);
@@ -705,13 +718,31 @@ pub(super) async fn resolve_product_attached_payload<C>(
 where
     C: ConnectionTrait,
 {
-    let localized = if schema.active_definitions().is_empty() {
+    // Public callers may supply a schema directly. Apply the same owner boundary
+    // as the embedded and remote schema loaders before resolving any locale data.
+    let schema = product_custom_fields_schema(
+        schema.active_definitions().into_iter().cloned().collect(),
+    );
+    let localized_keys: HashSet<String> = schema
+        .active_definitions()
+        .into_iter()
+        .filter(|field| field.is_localized)
+        .map(|field| field.field_key.clone())
+        .collect();
+    let localized = if localized_keys.is_empty() {
         Default::default()
     } else {
-        attached_localized_storage::load_by_locale(conn, tenant_id, product_id).await?
+        let mut rows = attached_localized_storage::load_by_locale(conn, tenant_id, product_id).await?;
+        // Stale rows from removed or changed Flex definitions must never shadow
+        // shared Product metadata. Empty rows must not suppress locale fallback.
+        rows.retain(|_, values| {
+            values.retain(|key, _| localized_keys.contains(key));
+            !values.is_empty()
+        });
+        rows
     };
     field_values::resolve_attached_payload_from_values(
-        schema,
+        &schema,
         metadata,
         &localized,
         locale,
@@ -1105,12 +1136,51 @@ mod product_metadata_tests {
 
         let tenant_id = Uuid::new_v4();
         let product_id = Uuid::new_v4();
-        let schema = CustomFieldsSchema::new(vec![definition("fit"), definition("material")]);
+        let mut headline = definition("headline");
+        headline.is_localized = true;
+        let mut collision = definition("channel_visibility");
+        collision.is_localized = true;
+        let definitions = vec![
+            definition("fit"),
+            definition("material"),
+            headline,
+            collision,
+            definition("tags"),
+            definition("shipping_profile"),
+            definition("shipping_profile_slug"),
+        ];
+        let filtered = super::product_custom_fields_schema(definitions.clone());
+        assert_eq!(filtered.active_definitions().len(), 3);
+        // Pass an unfiltered schema to exercise the public resolver's own guard.
+        let schema = CustomFieldsSchema::new(definitions);
+        let visibility = json!({"allowed_channel_slugs": ["wholesale"]});
+        for (key, locale, value) in [
+            ("channel_visibility", "en", json!({"allowed_channel_slugs": []})),
+            ("shipping_profile", "en", json!("wrong")),
+            ("source", "en", json!("wrong")),
+            ("material", "en", json!("wrong")),
+            ("headline", "fr", json!("French headline")),
+        ] {
+            db.execute_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Sqlite,
+                "INSERT INTO product_attached_localized_values
+                 (id, tenant_id, product_id, field_key, locale, value)
+                 VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    Uuid::new_v4().into(), tenant_id.into(), product_id.into(),
+                    key.into(), locale.into(), value.into(),
+                ],
+            ))
+            .await
+            .expect("insert localized fixture");
+        }
 
         let metadata = json!({
             "source": "erp",
             "fit": "oversized",
             "material": "cotton",
+            "channel_visibility": visibility,
+            "shipping_profile": {"slug": "standard"},
         });
 
         let resolved = resolve_product_metadata_with_schema(
@@ -1122,6 +1192,9 @@ mod product_metadata_tests {
         assert_eq!(resolved.get("source"), Some(&json!("erp")));
         assert_eq!(resolved.get("fit"), Some(&json!("oversized")));
         assert_eq!(resolved.get("material"), Some(&json!("cotton")));
+        assert_eq!(resolved.get("channel_visibility"), metadata.get("channel_visibility"));
+        assert_eq!(resolved.get("shipping_profile"), metadata.get("shipping_profile"));
+        assert_eq!(resolved.get("headline"), Some(&json!("French headline")));
     }
 }
 

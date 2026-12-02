@@ -74,6 +74,14 @@
   SQLite query predicates enforce the same shape requirement. Existing write normalization
   and Index's stricter element validation remain separate boundaries. The SQLite regression
   source was added but not executed.
+- Product owner metadata (`tags`, `shipping_profile`, `shipping_profile_slug`,
+  `channel_visibility`) is excluded from effective Flex custom-field definitions in
+  embedded, projected, and port-selected schema reads. An attached-field command
+  cannot alter or delete these keys even when a conflicting definition exists.
+  Catalog metadata projections accept localized values only for currently active
+  localized custom fields; stale locale rows cannot override owner metadata or
+  suppress a valid fallback locale. Conflicting definitions and historical values
+  are not physically deleted by a read. Source regression coverage is unexecuted.
 - Product editorial revision refusal classification requires the complete owner
   message, not a matching substring in arbitrary validation text. The shared public
   error and command-port classifiers retain their existing codes for genuine conflicts.
