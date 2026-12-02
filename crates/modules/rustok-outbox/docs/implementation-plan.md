@@ -1307,3 +1307,22 @@ integration, not proof that every remote consumer is registered. Other remote
 consumer owners, the unprocessed pre-registration backlog, and raw-deserialization
 reconciliation remain open. No Rust compilation,
 SQLite/PostgreSQL integration run, or live Iggy restart evidence is claimed.
+
+
+## Iggy broker policy is now part of Outbox route admission (source only)
+
+The Iggy adapter no longer treats configured retention and replication values
+as log-only metadata. Topology setup applies domain/system/DLQ message expiry,
+the domain size cap, the configured replication factor, and persisted message
+and consumer-offset durability by default. Existing topics are re-read after
+mutable retention updates; create-only replication/durability mismatches fail
+closed. The observed topic incarnation and Outbox route fingerprint include
+the effective policy, preventing a broker policy change from silently reusing
+an old primary checkpoint.
+
+This closes the configuration-to-broker enforcement gap, not the separate
+question of remote consumer replay after broker-side expiry. A primary
+checkpoint still records broker acceptance, not proof that every remote
+consumer completed. Remote consumer owners must keep their durable inbox,
+cursor and replay contracts explicit. Compilation and live-broker tests
+remain pending.

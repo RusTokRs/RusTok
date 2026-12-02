@@ -61,7 +61,11 @@ pub const fn bundled_runtime_supported() -> bool {
 #[cfg(feature = "iggy")]
 use futures_util::StreamExt;
 #[cfg(feature = "iggy")]
-use iggy::prelude::{Client, IggyClient, IggyConsumer, IggyError};
+use iggy::prelude::{
+    Client, Durability, IggyClient, IggyConsumer, IggyError, IggyExpiry, Identifier,
+    MaxTopicSize, StreamClient, StreamCreateOptions, TopicClient, TopicCreateOptions,
+    TopicUpdateOptions,
+};
 
 /// Connection mode for Iggy connector
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -260,6 +264,72 @@ impl std::fmt::Debug for ExternalConnectorConfig {
     }
 }
 
+/// Durability requested for Iggy topic messages and explicit consumer offsets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TopicDurability {
+    /// Quorum commit without an additional stable-storage barrier.
+    Replicated,
+    /// Quorum commit backed by recoverable stable-storage copies.
+    Persisted,
+}
+
+impl Default for TopicDurability {
+    fn default() -> Self {
+        // An Outbox primary checkpoint is only safe when the broker's
+        // successful produce acknowledgement has a stable-storage barrier.
+        Self::Persisted
+    }
+}
+
+/// Effective retention and durability policy for one Iggy topic.
+///
+/// Missing expiry means never expire; missing size means unlimited. Durability
+/// defaults to persisted because Outbox publication and consumer offsets must
+/// survive broker restarts before they are treated as confirmed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicTopologyOptions {
+    #[serde(default)]
+    pub message_expiry_micros: Option<u64>,
+    #[serde(default)]
+    pub max_topic_size_bytes: Option<u64>,
+    #[serde(default)]
+    pub durability: TopicDurability,
+    #[serde(default)]
+    pub consumer_offset_durability: TopicDurability,
+}
+
+impl Default for TopicTopologyOptions {
+    fn default() -> Self {
+        Self {
+            message_expiry_micros: None,
+            max_topic_size_bytes: None,
+            durability: TopicDurability::default(),
+            consumer_offset_durability: TopicDurability::default(),
+        }
+    }
+}
+
+impl TopicTopologyOptions {
+    fn message_expiry_micros(&self) -> u64 {
+        self.message_expiry_micros.unwrap_or(u64::MAX)
+    }
+
+    fn max_topic_size_bytes(&self) -> u64 {
+        self.max_topic_size_bytes.unwrap_or(u64::MAX)
+    }
+}
+
+#[cfg(feature = "iggy")]
+impl From<TopicDurability> for Durability {
+    fn from(value: TopicDurability) -> Self {
+        match value {
+            TopicDurability::Replicated => Self::Replicated,
+            TopicDurability::Persisted => Self::Persisted,
+        }
+    }
+}
+
 /// Main connector configuration combining bundled and external modes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectorConfig {
@@ -277,6 +347,10 @@ pub struct ConnectorConfig {
     pub partitions: u32,
     /// Replication factor for newly created topics.
     pub replication_factor: u8,
+    /// Per-topic retention and durability policy. Missing entries use the
+    /// safe defaults in TopicTopologyOptions.
+    #[serde(default)]
+    pub topic_options: BTreeMap<String, TopicTopologyOptions>,
 }
 
 impl Default for ConnectorConfig {
@@ -289,6 +363,7 @@ impl Default for ConnectorConfig {
             topic_name: "domain".to_string(),
             partitions: 8,
             replication_factor: 1,
+            topic_options: BTreeMap::new(),
         }
     }
 }
@@ -832,6 +907,11 @@ struct TopicIncarnation {
     id: u32,
     created_at: u64,
     partitions: Vec<(u32, u64)>,
+    /// Stable fingerprint of replication, retention and durability policy.
+    /// Default keeps pre-policy persisted route identities readable so they
+    /// fail comparison closed instead of failing JSON deserialization.
+    #[serde(default)]
+    policy_fingerprint: String,
 }
 
 impl TopicIncarnation {
@@ -854,6 +934,7 @@ impl TopicIncarnation {
             id,
             created_at,
             partitions,
+            policy_fingerprint: String::new(),
         })
     }
 }
@@ -868,6 +949,7 @@ pub struct ExternalConnector {
     topic_name: Arc<RwLock<String>>,
     partitions: Arc<RwLock<u32>>,
     replication_factor: Arc<RwLock<u8>>,
+    topic_options: Arc<RwLock<BTreeMap<String, TopicTopologyOptions>>>,
     admitted_topics: Arc<RwLock<BTreeMap<(String, String), TopicIncarnation>>>,
     connected: Arc<RwLock<bool>>,
 }
@@ -889,6 +971,7 @@ impl ExternalConnector {
             topic_name: Arc::new(RwLock::new("domain".to_string())),
             partitions: Arc::new(RwLock::new(8)),
             replication_factor: Arc::new(RwLock::new(1)),
+            topic_options: Arc::new(RwLock::new(BTreeMap::new())),
             admitted_topics: Arc::new(RwLock::new(BTreeMap::new())),
             connected: Arc::new(RwLock::new(false)),
         }
@@ -920,7 +1003,17 @@ impl ExternalConnector {
                 "Iggy observed partition count differs from configured topology".into(),
             ));
         }
-        TopicIncarnation::new(
+        let parsed = TopicCreateOptions::from_resource_options(&observed.options);
+        let resolved = observed.resolved_options();
+        let policy_fingerprint = serde_json::to_string(&serde_json::json!({
+            "replication_factor": parsed.replication_factor,
+            "message_expiry": resolved.message_expiry,
+            "max_topic_size": resolved.max_topic_size,
+            "durability": resolved.runtime.durability,
+            "consumer_offset_durability": resolved.runtime.consumer_offset_durability,
+        }))
+        .map_err(|error| ConnectorError::Topology(error.to_string()))?;
+        let mut incarnation = TopicIncarnation::new(
             observed.id,
             observed.created_at.into(),
             observed
@@ -929,7 +1022,158 @@ impl ExternalConnector {
                 .map(|partition| (partition.id, partition.created_at.into()))
                 .collect(),
             partitions,
-        )
+        )?;
+        incarnation.policy_fingerprint = policy_fingerprint;
+        Ok(incarnation)
+    }
+
+    #[cfg(feature = "iggy")]
+    async fn ensure_stream(
+        client: &IggyClient,
+        stream: &str,
+    ) -> Result<Identifier, ConnectorError> {
+        let stream_id: Identifier = stream
+            .to_owned()
+            .try_into()
+            .map_err(|error: IggyError| ConnectorError::Topology(error.to_string()))?;
+        if client
+            .get_stream(&stream_id)
+            .await
+            .map_err(|error| ConnectorError::Topology(error.to_string()))?
+            .is_none()
+        {
+            if let Err(create_error) = client
+                .create_stream(stream, &StreamCreateOptions::default())
+                .await
+            {
+                // Another application replica may have created the stream
+                // after our read. Treat that race as success only when the
+                // resource can now be observed.
+                if client
+                    .get_stream(&stream_id)
+                    .await
+                    .map_err(|error| ConnectorError::Topology(error.to_string()))?
+                    .is_none()
+                {
+                    return Err(ConnectorError::Topology(create_error.to_string()));
+                }
+            }
+        }
+        Ok(stream_id)
+    }
+
+    #[cfg(feature = "iggy")]
+    async fn ensure_topic(
+        client: &IggyClient,
+        stream_id: &Identifier,
+        stream: &str,
+        topic: &str,
+        partitions: u32,
+        replication_factor: u8,
+        policy: &TopicTopologyOptions,
+    ) -> Result<(), ConnectorError> {
+        let topic_id: Identifier = topic
+            .to_owned()
+            .try_into()
+            .map_err(|error: IggyError| ConnectorError::Topology(error.to_string()))?;
+        if policy.message_expiry_micros == Some(0) || policy.max_topic_size_bytes == Some(0) {
+            return Err(ConnectorError::Topology(
+                "Iggy topic expiry and size must use None for unbounded values; zero is reserved by the broker".into(),
+            ));
+        }
+        let expected_message_expiry = IggyExpiry::from(policy.message_expiry_micros());
+        let expected_max_topic_size = MaxTopicSize::from(policy.max_topic_size_bytes());
+        let expected_durability: Durability = policy.durability.into();
+        let expected_offset_durability: Durability = policy.consumer_offset_durability.into();
+
+        if client
+            .get_topic(stream_id, &topic_id)
+            .await
+            .map_err(|error| ConnectorError::Topology(error.to_string()))?
+            .is_none()
+        {
+            let create_options = TopicCreateOptions {
+                partitions_count: Some(partitions),
+                message_expiry: Some(expected_message_expiry.clone()),
+                max_topic_size: Some(expected_max_topic_size.clone()),
+                replication_factor: Some(u32::from(replication_factor)),
+                durability: expected_durability.clone(),
+                consumer_offset_durability: expected_offset_durability.clone(),
+                ..TopicCreateOptions::default()
+            };
+            if let Err(create_error) = client
+                .create_topic(stream_id, topic, &create_options)
+                .await
+            {
+                // A concurrent replica may have won topic creation. Re-read
+                // below and verify every immutable and mutable policy field.
+                if client
+                    .get_topic(stream_id, &topic_id)
+                    .await
+                    .map_err(|error| ConnectorError::Topology(error.to_string()))?
+                    .is_none()
+                {
+                    return Err(ConnectorError::Topology(create_error.to_string()));
+                }
+            }
+        }
+
+        let existing = client
+            .get_topic(stream_id, &topic_id)
+            .await
+            .map_err(|error| ConnectorError::Topology(error.to_string()))?
+            .ok_or_else(|| ConnectorError::Topology("created Iggy topic is missing".into()))?;
+        if existing.partitions_count != partitions {
+            return Err(ConnectorError::Topology(format!(
+                "Iggy topic {stream}/{topic} has {} partitions; configured topology requires {partitions}",
+                existing.partitions_count
+            )));
+        }
+
+        let parsed = TopicCreateOptions::from_resource_options(&existing.options);
+        let resolved = existing.resolved_options();
+        if parsed.replication_factor != Some(u32::from(replication_factor))
+            || resolved.runtime.durability != expected_durability
+            || resolved.runtime.consumer_offset_durability != expected_offset_durability
+        {
+            return Err(ConnectorError::Topology(format!(
+                "Iggy topic {stream}/{topic} has create-only replication/durability settings that differ from configuration; recreate or explicitly migrate the topic before startup"
+            )));
+        }
+
+        if resolved.message_expiry != expected_message_expiry
+            || resolved.max_topic_size != expected_max_topic_size
+        {
+            let update_options = TopicUpdateOptions {
+                message_expiry: Some(expected_message_expiry.clone()),
+                max_topic_size: Some(expected_max_topic_size.clone()),
+                ..TopicUpdateOptions::default()
+            };
+            client
+                .update_topic(stream_id, &topic_id, &update_options)
+                .await
+                .map_err(|error| ConnectorError::Topology(error.to_string()))?;
+        }
+
+        let verified = client
+            .get_topic(stream_id, &topic_id)
+            .await
+            .map_err(|error| ConnectorError::Topology(error.to_string()))?
+            .ok_or_else(|| ConnectorError::Topology("configured Iggy topic disappeared".into()))?;
+        let parsed = TopicCreateOptions::from_resource_options(&verified.options);
+        let resolved = verified.resolved_options();
+        if verified.partitions_count != partitions
+            || parsed.replication_factor != Some(u32::from(replication_factor))
+            || resolved.message_expiry != expected_message_expiry
+            || resolved.max_topic_size != expected_max_topic_size
+            || resolved.runtime.durability != expected_durability
+            || resolved.runtime.consumer_offset_durability != expected_offset_durability
+        {
+            return Err(ConnectorError::Topology(format!(
+                "Iggy topic {stream}/{topic} did not admit the requested retention and durability policy"
+            )));
+        }
+        Ok(())
     }
 
     #[cfg(feature = "iggy")]
@@ -1038,6 +1282,11 @@ impl IggyConnector for ExternalConnector {
         }
         #[cfg(feature = "iggy")]
         {
+            if *self.connected.read().await {
+                return Err(ConnectorError::Config(
+                    "Iggy connector is already connected; shut it down before reconnecting".into(),
+                ));
+            }
             if config.partitions == 0 {
                 return Err(ConnectorError::Config(
                     "Iggy topic partitions must be greater than zero".to_string(),
@@ -1055,6 +1304,8 @@ impl IggyConnector for ExternalConnector {
             *self.topic_name.write().await = config.topic_name.clone();
             *self.partitions.write().await = config.partitions;
             *self.replication_factor.write().await = config.replication_factor;
+            *self.topic_options.write().await = config.topic_options.clone();
+            self.admitted_topics.write().await.clear();
 
             let client = Self::create_and_connect(&remote_config).await?;
             *self.client.write().await = Some(client);
@@ -1253,12 +1504,18 @@ impl IggyConnector for ExternalConnector {
         {
             let client_guard = self.client.read().await;
             let client: &IggyClient = client_guard.as_ref().ok_or(ConnectorError::NotConnected)?;
-            let _ = replication_factor;
             if partitions != *self.partitions.read().await {
                 return Err(ConnectorError::Topology(
                     "Iggy topology partition count differs from connector configuration".into(),
                 ));
             }
+            if replication_factor != *self.replication_factor.read().await {
+                return Err(ConnectorError::Topology(
+                    "Iggy topology replication factor differs from connector configuration".into(),
+                ));
+            }
+            let stream_id = Self::ensure_stream(client, stream).await?;
+            let topic_options = self.topic_options.read().await.clone();
             let mut admitted = self.admitted_topics.write().await;
             let mut observed = BTreeMap::new();
             for topic in topics {
@@ -1267,23 +1524,25 @@ impl IggyConnector for ExternalConnector {
                     let actual = Self::observe_topic(client, stream, topic, partitions).await?;
                     if &actual != expected {
                         return Err(ConnectorError::Topology(
-                            "Iggy topic incarnation changed; restart requires reconciliation"
+                            "Iggy topic incarnation or durability policy changed; restart requires reconciliation"
                                 .into(),
                         ));
                     }
                     observed.insert(key, actual);
                     continue;
                 }
-                let producer = client
-                    .producer(stream, topic)
-                    .map_err(|error: IggyError| ConnectorError::Topology(error.to_string()))?
-                    .create_stream_if_not_exists()
-                    .create_topic_if_not_exists(partitions, Default::default(), Default::default())
-                    .build();
-                producer
-                    .init()
-                    .await
-                    .map_err(|error: IggyError| ConnectorError::Topology(error.to_string()))?;
+
+                let policy = topic_options.get(*topic).cloned().unwrap_or_default();
+                Self::ensure_topic(
+                    client,
+                    &stream_id,
+                    stream,
+                    topic,
+                    partitions,
+                    replication_factor,
+                    &policy,
+                )
+                .await?;
                 observed.insert(
                     key,
                     Self::observe_topic(client, stream, topic, partitions).await?,
@@ -1960,6 +2219,9 @@ mod tests {
         );
         assert!(TopicIncarnation::new(1, 100, vec![(0, 100)], 2).is_err());
         assert!(TopicIncarnation::new(1, 100, vec![(0, 100), (0, 101)], 2).is_err());
+        let mut changed_policy = original.clone();
+        changed_policy.policy_fingerprint = "different-policy".to_string();
+        assert_ne!(original, changed_policy);
     }
 
     #[test]
