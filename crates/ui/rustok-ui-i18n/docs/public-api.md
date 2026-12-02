@@ -78,7 +78,8 @@ The following APIs are intentionally available for callers that need catalog con
 
 Schema extraction applies the bounded locale-input policy and reports canonical locale
 identities. Catalog schema validation uses the same normalized locale identity for the
-configured default, rejects duplicate normalized locale entries, and compares variable
+configured default, rejects duplicate normalized locale entries and repeated authored base variants
+before canonicalization, and compares variable
 sets across non-default messages.
 
 The `Accept-Language` APIs own only bounded field syntax, exact q-value ordering, and locale

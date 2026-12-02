@@ -47,7 +47,10 @@ it to the extension-free language identifier required by Fluent 0.16 catalog loo
 Catalog declarations and the configured default remain extension-free: invalid defaults are diagnosed
 and ignored during fail-soft lookup rather than projected into a usable catalog identity. Formatting preferences must not
 create duplicate message catalogs. They are canonicalized through the same alias data, so legacy and
-modern spellings cannot silently become separate identities. Region-only requests whose region changes
+modern spellings cannot silently become separate identities. Both request and declaration parsing
+reject repeated base variant subtags (case-insensitively) before parser deduplication; malformed
+declarations cannot reserve a valid catalog identity. Variant-shaped extension payloads remain
+subject to extension grammar, not base-variant uniqueness. Region-only requests whose region changes
 the language's likely writing system receive a CLDR-backed script branch, for example
 `zh-TW-u-ca-chinese -> zh-TW -> zh-Hant-TW -> zh-Hant -> zh`.
 Same-language regional parents from compiled CLDR data precede generic parents

@@ -363,3 +363,14 @@ without weakening positive precision or negative-value checks. Regression
 sources cover eager, lazy and prepared catalogs, rounding carry, zero,
 negative amounts, exact strings, literals and nested numeric calls.
 Runtime verification and cross-adapter parity remain open.
+
+### Shared locale syntax and variant uniqueness
+
+Request and extension-free declaration canonicalization now share the ICU path.
+Repeated base variant subtags are rejected before parser deduplication, including
+case and underscore aliases; malformed declarations cannot shadow valid catalog
+identities or become usable defaults. Extension payload subtags are not subject to
+base-variant uniqueness. Existing length bounds, extension-free declarations and
+full request projection remain intact. Regression sources cover eager/lazy
+catalog admission, strict preparation, schema extraction, fallback chains and
+Accept-Language projections. Runtime verification remains open.
