@@ -1120,10 +1120,10 @@ impl ExternalConnector {
             .await
             .map_err(|error| ConnectorError::Topology(error.to_string()))?
             .ok_or_else(|| ConnectorError::Topology("created Iggy topic is missing".into()))?;
-        if existing.partitions.len() as u32 != partitions {
+        if existing.partitions_count != partitions {
             return Err(ConnectorError::Topology(format!(
                 "Iggy topic {stream}/{topic} has {} partitions; configured topology requires {partitions}",
-                existing.partitions.len()
+                existing.partitions_count
             )));
         }
 
@@ -1157,8 +1157,10 @@ impl ExternalConnector {
             .await
             .map_err(|error| ConnectorError::Topology(error.to_string()))?
             .ok_or_else(|| ConnectorError::Topology("configured Iggy topic disappeared".into()))?;
+        let parsed = TopicCreateOptions::from_resource_options(&verified.options);
         let resolved = verified.resolved_options();
-        if verified.partitions.len() as u32 != partitions
+        if verified.partitions_count != partitions
+            || parsed.replication_factor != Some(u32::from(replication_factor))
             || resolved.message_expiry != expected_message_expiry
             || resolved.max_topic_size != expected_max_topic_size
             || resolved.runtime.durability != expected_durability
