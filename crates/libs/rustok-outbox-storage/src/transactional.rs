@@ -45,8 +45,7 @@ impl TransactionalEventBus {
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         event: DomainEvent,
-    ) -> Result<()>
-    {
+    ) -> Result<()> {
         Self::publish_root_in_tx_with_envelope_id(txn, tenant_id, actor_id, event)
             .await
             .map(|_| ())
@@ -54,8 +53,10 @@ impl TransactionalEventBus {
 
     /// Persists an already-created root envelope without changing its identity.
     /// The owner can return or reference the same envelope after the transaction commits.
-    pub async fn publish_root_envelope_in_tx(txn: &DatabaseTransaction, envelope: EventEnvelope) -> Result<Uuid>
-    {
+    pub async fn publish_root_envelope_in_tx(
+        txn: &DatabaseTransaction,
+        envelope: EventEnvelope,
+    ) -> Result<Uuid> {
         validate_event(&envelope.event)?;
         envelope
             .validate_registered_schema()
@@ -72,8 +73,7 @@ impl TransactionalEventBus {
         tenant_id: Uuid,
         actor_id: Option<Uuid>,
         event: DomainEvent,
-    ) -> Result<Uuid>
-    {
+    ) -> Result<Uuid> {
         if tenant_id.is_nil() {
             return Err(rustok_core::Error::Validation(
                 "tenant_id must not be nil".to_string(),

@@ -1574,7 +1574,9 @@ impl OutboxRelay {
         local_required: bool,
         checkpoint_enabled: bool,
     ) -> Result<bool> {
-        validate_checkpoint_delivery_route(&self.delivery_route)?;
+        if checkpoint_enabled {
+            validate_checkpoint_delivery_route(&self.delivery_route)?;
+        }
         if self.broker_only_recovery.is_some() && (local_required || !checkpoint_enabled) {
             return Err(Error::Validation(
                 "outbox broker-only delivery requires checkpointing and no local obligation".into(),
