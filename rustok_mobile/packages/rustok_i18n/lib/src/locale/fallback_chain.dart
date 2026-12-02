@@ -37,8 +37,8 @@ List<String> localeCandidates({
 /// Exact catalog identities stay first; language-only locales do not gain an
 /// invented region. Unknown locales retain structural fallback only. Explicit
 /// `Zzzz`/`ZZ` catalog keys are tried first, then treated as absent for fallback.
-/// A CLDR-equivalent regional spelling is tried at each variant level before
-/// dropping variants: `en-Latn-GB` can find `en-GB`, but `az-Latn-IR` cannot
+/// A CLDR-equivalent regional spelling is tried with the complete variant set
+/// and again after removing all variants together: `en-Latn-GB` can find `en-GB`, but `az-Latn-IR` cannot
 /// find the Arabic-script `az-IR` catalog through this equivalence.
 List<String> localeFallbackChain(String locale) {
   final candidates = <String>[];
@@ -53,11 +53,13 @@ List<String> localeFallbackChain(String locale) {
     LocaleTag(language: tag.language, region: region),
   )?.script;
 
-  // Try equivalent regional spellings at each variant specificity before
-  // discarding a variant. An explicit script can be omitted only if CLDR
-  // confirms that the regional catalog uses that same script.
-  for (var count = tag.variants.length; count >= 0; count--) {
-    final variants = tag.variants.take(count).toList();
+  // Variants form one specificity layer. Never manufacture a partial-variant
+  // parent based on the arbitrary ordering of an unordered set.
+  // Keep the existing CLDR-equivalent regional spelling policy at both layers.
+  for (final variants in <List<String>>[
+    tag.variants,
+    if (tag.variants.isNotEmpty) const <String>[],
+  ]) {
     _pushUnique(candidates, LocaleTag(
       language: tag.language, script: tag.script, region: tag.region,
       variants: variants,
@@ -91,7 +93,7 @@ List<String> localeFallbackChain(String locale) {
 }
 
 void _pushUnique(List<String> list, String value) {
-  if (!list.contains(value)) {
+  if (value.length <= maxLocaleTagLength && !list.contains(value)) {
     list.add(value);
   }
 }

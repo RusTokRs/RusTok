@@ -732,9 +732,24 @@ void main() {
       expect(tag.extensions['x'], 'a-b');
     });
 
-    test('fallback preserves intermediate variant catalogs', () {
-      expect(localeFallbackChain('sl-rozaj-biske'),
-          ['sl-rozaj-biske', 'sl-rozaj', 'sl']);
+    test('variants share a canonical identity and one fallback layer', () {
+      final first = LocaleTag.parse('sl-rozaj-biske');
+      final second = LocaleTag.parse('sl-biske-rozaj');
+      expect(first, second);
+      expect(first.toCatalogTag(), 'sl-biske-rozaj');
+      expect(localeFallbackChain('sl-rozaj-biske'), ['sl-biske-rozaj', 'sl']);
+      expect(localeFallbackChain('sl-biske-rozaj'), ['sl-biske-rozaj', 'sl']);
+      expect(acceptLanguageCatalogLocales('sl-rozaj-biske, sl-biske-rozaj'),
+          ['sl-biske-rozaj']);
+
+      final catalog = StaticCatalog({
+        'sl': {'greet': 'generic'},
+        'sl-biske': {'greet': 'partial'},
+        'sl-rozaj-biske': {'exact': 'combined'},
+      });
+      final messages = UiMessages(catalog: catalog);
+      expect(messages.t('exact', locale: 'sl-biske-rozaj'), 'combined');
+      expect(messages.t('greet', locale: 'sl-rozaj-biske'), 'generic');
     });
 
     test('parses and normalizes standard tags', () {

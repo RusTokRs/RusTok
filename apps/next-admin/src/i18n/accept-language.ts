@@ -18,8 +18,10 @@
  * and `en;q=0` resolved to `en`.
  *
  * Host policy (header vs cookie vs effective-locale header precedence,
- * supported-locale allowlist, final default) stays in `request.ts`.
+ * supported-locale allowlist, final default) stays in `config.ts`.
  */
+
+import { canonicalizeLocale } from '@rustok/next-fluent/utils';
 
 export const MAX_ACCEPT_LANGUAGE_LEN = 4096;
 export const MAX_ACCEPT_LANGUAGE_RANGES = 64;
@@ -60,8 +62,14 @@ function parseRange(raw: string): AcceptLanguagePreference | null {
   const segments = raw.trim().split(';');
   const range = segments[0]?.trim();
   if (!range || range.length > 64) return null;
-  if (range !== '*' && !/^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$/.test(range)) {
-    return null;
+  let canonical: string | null = null;
+  if (range !== '*') {
+    // Reject cookie quoting and POSIX suffixes, then use the shared Unicode
+    // locale parser instead of accepting arbitrary well-shaped subtags.
+    if (!/^[A-Za-z0-9_-]+$/.test(range)) return null;
+    const normalized = canonicalizeLocale(range);
+    if (!normalized || normalized.length > 64) return null;
+    canonical = normalized;
   }
 
   let qualityThousandths = 1000;
@@ -84,7 +92,7 @@ function parseRange(raw: string): AcceptLanguagePreference | null {
     qualityThousandths = parsed;
   }
 
-  return { range: range === '*' ? null : range, qualityThousandths };
+  return { range: canonical, qualityThousandths };
 }
 
 /** Parses a bounded field value into quality-ordered preferences. */

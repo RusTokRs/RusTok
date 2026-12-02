@@ -27,3 +27,24 @@ test('oversized locale ranges are skipped independently', () => {
   assert.ok(locale.length > 64);
   assert.deepEqual(acceptedLanguageRanges(locale + ',ru;q=0.5'), ['ru']);
 });
+
+test('canonical complete ranges preserve extensions and deduplicate aliases', () => {
+  assert.deepEqual(
+    acceptedLanguageRanges('iw_IL-u-ca-hebrew;q=0.8, HE-il-u-ca-hebrew;q=0.9, ru-u;q=1, en--US, en;q=0.5'),
+    ['he-IL-u-ca-hebrew', 'en']
+  );
+});
+
+test('proxy and request config share quality-ranked host precedence', async () => {
+  const { resolveEffectiveLocale, matchSupportedLocale } = await import('./config.ts');
+  assert.equal(resolveEffectiveLocale({ acceptLanguage: 'en;q=0.1, ru;q=0.9' }), 'ru');
+  assert.equal(resolveEffectiveLocale({ acceptLanguage: 'en;q=0, ru;q=0.5' }), 'ru');
+  assert.equal(resolveEffectiveLocale({ query: 'en-u', cookie: 'ru_RU' }), 'ru');
+  assert.equal(resolveEffectiveLocale({ query: 'en', cookie: 'ru', acceptLanguage: 'ru' }), 'en');
+  assert.equal(resolveEffectiveLocale({ cookie: 'invalid!', effectiveHeader: 'ru', acceptLanguage: 'en' }), 'ru');
+  assert.equal(resolveEffectiveLocale({ effectiveHeader: 'ru-u', acceptLanguage: 'ru;q=0.8' }), 'ru');
+  assert.equal(resolveEffectiveLocale({ acceptLanguage: 'fr, *;q=0.5' }), 'en');
+  assert.equal(matchSupportedLocale('ru-u-ca-gregory'), 'ru');
+  assert.equal(matchSupportedLocale('ru-!'), undefined);
+  assert.equal(matchSupportedLocale('ru' + ' '.repeat(63)), undefined);
+});

@@ -174,13 +174,17 @@ class LocaleTag {
       index++;
     }
 
-    return LocaleTag(
+    // Unicode locale identifiers treat variants as a sorted set, as do
+    // ICU4X and unic-langid on the Rust owner side.
+    variants.sort();
+    final result = LocaleTag(
       language: lang,
       script: script,
       region: region,
       variants: List.unmodifiable(variants),
       extensions: Map.unmodifiable(extensions),
     );
+    return result.toLanguageTag().length <= maxLocaleTagLength ? result : null;
   }
 
   /// Parses a BCP-47 tag or throws [FormatException] on invalid input.

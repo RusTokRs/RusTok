@@ -3,26 +3,19 @@ import { auth } from '@/auth';
 import {
   EFFECTIVE_LOCALE_HEADER,
   LOCALE_COOKIE,
-  resolveLocale
+  resolveEffectiveLocale
 } from '@/i18n/config';
 import { NextResponse } from 'next/server';
-import type { NextRequest } from 'next/server';
-
-function resolveEffectiveLocale(req: NextRequest): string {
-  const requestedLocale =
-    req.nextUrl.searchParams.get('locale') ??
-    req.cookies.get(LOCALE_COOKIE)?.value ??
-    req.headers.get(EFFECTIVE_LOCALE_HEADER) ??
-    req.headers.get('accept-language')?.split(',')[0]?.split(';')[0]?.trim();
-
-  return resolveLocale(requestedLocale);
-}
-
 export default auth((req) => {
   const { nextUrl, auth: session } = req;
   const isAuthenticated = !!session;
   const requestHeaders = new Headers(req.headers);
-  const locale = resolveEffectiveLocale(req);
+  const locale = resolveEffectiveLocale({
+    query: req.nextUrl.searchParams.get('locale'),
+    cookie: req.cookies.get(LOCALE_COOKIE)?.value,
+    effectiveHeader: req.headers.get(EFFECTIVE_LOCALE_HEADER),
+    acceptLanguage: req.headers.get('accept-language')
+  });
   requestHeaders.set(EFFECTIVE_LOCALE_HEADER, locale);
   // Server and client packages use next-fluent without per-page header options.
   requestHeaders.set('x-next-locale', locale);
