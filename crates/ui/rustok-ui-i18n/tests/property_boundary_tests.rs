@@ -77,11 +77,9 @@ proptest! {
     ) {
         let candidates = locale_candidates(requested.as_deref(), &default_locale);
 
-        // One request can contribute at most five levels: exact,
-        // variants-cleared, two CLDR inferred-script levels, and the base
-        // language. Requested/default chains therefore contribute at most ten
-        // entries, plus the canonical platform fallback.
-        prop_assert!(candidates.len() <= 11);
+        // Compiled CLDR parents can add regional candidates to the structural
+        // chain. Keep a conservative regression ceiling for both chains.
+        prop_assert!(candidates.len() <= 32);
 
         let unique = candidates.iter().collect::<HashSet<_>>();
         prop_assert_eq!(unique.len(), candidates.len());

@@ -59,7 +59,11 @@ async fn attached_values_preserve_owner_metadata_and_commit_with_revision_and_ou
         id: Set(id),
         tenant_id: Set(tenant),
         status: Set(product::ProductStatus::Draft),
-        metadata: Set(json!({"source": "erp", "shipping_profile": "standard"})),
+        metadata: Set(json!({
+            "source": "erp",
+            "shipping_profile": "standard",
+            "channel_visibility": {"allowed_channel_slugs": ["wholesale"]},
+        })),
         revision: Set(1),
         created_at: Set(now.into()),
         updated_at: Set(now.into()),
@@ -72,6 +76,7 @@ async fn attached_values_preserve_owner_metadata_and_commit_with_revision_and_ou
         ("badge", false),
         ("tagline", true),
         ("shipping_profile", false),
+        ("channel_visibility", false),
     ] {
         field::ActiveModel {
             id: Set(Uuid::new_v4()),
@@ -167,6 +172,18 @@ async fn attached_values_preserve_owner_metadata_and_commit_with_revision_and_ou
     );
     assert_eq!(
         catalog
+            .update_attached_values(
+                write(tenant, "en", "reserved-channel-field"),
+                id,
+                Some(json!({"channel_visibility": "bypass"})),
+            )
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
+    assert_eq!(
+        catalog
             .delete_attached_values(write(Uuid::new_v4(), "en", "foreign-delete"), id)
             .await
             .unwrap_err()
@@ -181,7 +198,10 @@ async fn attached_values_preserve_owner_metadata_and_commit_with_revision_and_ou
     assert_eq!(row.revision, 3);
     assert_eq!(
         row.metadata,
-        json!({"source": "erp", "shipping_profile": "standard", "badge": "gold"})
+        json!({
+            "source": "erp", "shipping_profile": "standard", "badge": "gold",
+            "channel_visibility": {"allowed_channel_slugs": ["wholesale"]},
+        })
     );
     assert_eq!(SysEvents::find().count(&db).await.unwrap(), 2);
 
@@ -233,7 +253,10 @@ async fn attached_values_preserve_owner_metadata_and_commit_with_revision_and_ou
     assert_eq!(row.revision, 4);
     assert_eq!(
         row.metadata,
-        json!({"source": "erp", "shipping_profile": "standard"})
+        json!({
+            "source": "erp", "shipping_profile": "standard",
+            "channel_visibility": {"allowed_channel_slugs": ["wholesale"]},
+        })
     );
     assert_eq!(SysEvents::find().count(&db).await.unwrap(), 3);
 

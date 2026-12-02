@@ -137,8 +137,8 @@ welcome = { base }
             actual,
         } if locale == "ru"
             && message == "base"
-            && expected == vec!["brand".to_string(), "name".to_string()]
-            && actual == vec!["brand".to_string(), "user".to_string()]
+            && expected == vec!["name".to_string()]
+            && actual == vec!["user".to_string()]
     ));
 }
 
@@ -231,4 +231,90 @@ literal = { -case-brand(case: "for") }
         strip_bidi_isolates(&messages.t(Some("en"), "literal", "fallback")),
         "for RusTok"
     );
+}
+
+#[test]
+fn unbound_term_variables_do_not_become_external_message_arguments() {
+    const SOURCE: &str = r#"
+-choice = { $kind ->
+    [formal] Formal
+   *[other] Default
+}
+bridge = { -choice }
+outer = { bridge }
+    .label = { -choice(kind: "formal") }
+"#;
+    let schemas = extract_locale_entry_schemas("en", SOURCE).expect("schema should parse");
+    assert!(schemas["bridge"].value.as_ref().unwrap().variables.is_empty());
+    assert!(schemas["outer"].value.as_ref().unwrap().variables.is_empty());
+    assert!(schemas["outer"].attributes["label"].variables.is_empty());
+
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let args = fluent_args!(kind = "formal");
+    assert_eq!(
+        strip_bidi_isolates(&messages.format(Some("en"), "outer", Some(&args), "fallback")),
+        "Default"
+    );
+    assert_eq!(
+        strip_bidi_isolates(&messages.format_attribute(
+            Some("en"), "outer", "label", None, "fallback",
+        )),
+        "Formal"
+    );
+}
+
+#[test]
+fn fluent_number_supports_ordinals_across_catalog_modes() {
+    use rustok_ui_i18n::LazyUiMessages;
+
+    const SOURCE: &str = r#"
+rank = { NUMBER($count, type: "ordinal") ->
+    [one] { $count }st
+    [two] { $count }nd
+    [few] { $count }rd
+   *[other] { $count }th
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("NUMBER is a supported function");
+    for (count, expected) in [(1, "1st"), (2, "2nd"), (3, "3rd"), (11, "11th"), (22, "22nd")] {
+        let args = fluent_args!(count = count);
+        for result in [
+            eager.try_format(Some("en"), "rank", Some(&args)),
+            lazy.try_format(Some("en"), "rank", Some(&args)),
+            prepared.try_format(Some("en"), "rank", Some(&args)),
+        ] {
+            assert_eq!(
+                strip_bidi_isolates(&result.expect("ordinal must format")),
+                expected,
+            );
+        }
+    }
+}
+
+#[test]
+fn strict_catalog_rejects_unregistered_functions_even_in_attributes_and_terms() {
+    use rustok_ui_i18n::LazyUiMessages;
+
+    const SOURCE: &str = "field = Title\n    .label = { MISSING($date) }\n";
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    for error in [
+        eager.validate().expect_err("unsupported function must fail validation"),
+        lazy.prepare().expect_err("unsupported function must fail preparation"),
+    ] {
+        assert!(matches!(
+            error,
+            BundleBuildError::UnsupportedFunction { locale, message, function }
+                if locale == "en" && message == "field.label" && function == "MISSING"
+        ));
+    }
+    assert!(matches!(
+        extract_locale_entry_schemas("en", "-bad = { UNKNOWN() }\nfield = { -bad }\n"),
+        Err(BundleBuildError::UnsupportedFunction { message, function, .. })
+            if message == "-bad" && function == "UNKNOWN"
+    ));
 }

@@ -13,9 +13,11 @@ use std::sync::{Once, OnceLock};
 
 use fluent_bundle::FluentArgs;
 
-use crate::bundle::{build_fluent_bundle, parse_language_identifier};
+use unic_langid::LanguageIdentifier;
+
+use crate::bundle::build_fluent_bundle_from_parsed;
 use crate::error::{BundleBuildError, I18nError};
-use crate::locale::locale_candidates;
+use crate::locale::{locale_candidates, parse_language_identifier};
 use crate::messages::{
     ConcurrentFluentBundle, MessagePart, PreparedUiMessages, ResolvedMessage, UiMessages,
     effective_locale, normalize_default_locale, resolve_candidates_with_provider,
@@ -23,14 +25,16 @@ use crate::messages::{
 };
 
 struct LazyBundle {
+    langid: LanguageIdentifier,
     source: &'static str,
     bundle: OnceLock<Result<ConcurrentFluentBundle, BundleBuildError>>,
     diagnostic_logged: Once,
 }
 
 impl LazyBundle {
-    const fn new(source: &'static str) -> Self {
+    const fn new(langid: LanguageIdentifier, source: &'static str) -> Self {
         Self {
+            langid,
             source,
             bundle: OnceLock::new(),
             diagnostic_logged: Once::new(),
@@ -40,7 +44,9 @@ impl LazyBundle {
     fn load(&self, locale: &str) -> Option<&ConcurrentFluentBundle> {
         let result = self
             .bundle
-            .get_or_init(|| build_fluent_bundle(locale, self.source));
+            .get_or_init(|| {
+                build_fluent_bundle_from_parsed(self.langid.clone(), locale, self.source)
+            });
 
         if let Err(error) = result {
             self.diagnostic_logged.call_once(|| {
@@ -76,7 +82,7 @@ impl LazyCatalogIndex {
                     let normalized = langid.to_string();
                     match entries.entry(normalized) {
                         std::collections::btree_map::Entry::Vacant(entry) => {
-                            entry.insert(LazyBundle::new(source));
+                            entry.insert(LazyBundle::new(langid, source));
                         }
                         std::collections::btree_map::Entry::Occupied(entry) => {
                             diagnostics.push(BundleBuildError::DuplicateLocale {

@@ -132,3 +132,31 @@ fn mixed_malformed_batch_retains_bounded_diagnostics_in_input_order() {
         assert!(matches!(error, BundleBuildError::FluentParse { .. }));
     }
 }
+
+#[test]
+fn deep_reference_graph_validation_uses_an_explicit_worklist() {
+    use std::fmt::Write as _;
+
+    const DEPTH: usize = 10_000;
+    let mut source = String::new();
+    for index in 0..DEPTH {
+        writeln!(source, "node-{index:05} = {{ node-{:05} }}", index + 1)
+            .expect("writing to a String cannot fail");
+    }
+    writeln!(source, "node-{DEPTH:05} = {{ $name }}")
+        .expect("writing to a String cannot fail");
+
+    let schemas = rustok_ui_i18n::extract_locale_entry_schemas("en", &source)
+        .expect("deep acyclic graph must validate");
+    assert!(schemas["node-00000"].value.as_ref().unwrap().variables.contains("name"));
+    assert_eq!(schemas.len(), DEPTH + 1);
+
+    let cycle = source.replace(
+        &format!("node-{DEPTH:05} = {{ $name }}"),
+        &format!("node-{DEPTH:05} = {{ node-00000 }}"),
+    );
+    assert!(matches!(
+        rustok_ui_i18n::extract_locale_entry_schemas("en", &cycle),
+        Err(BundleBuildError::CyclicReference { .. })
+    ));
+}

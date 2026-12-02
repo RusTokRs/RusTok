@@ -12,10 +12,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fluent_bundle::FluentResource;
 use fluent_bundle::concurrent::FluentBundle;
+use fluent_syntax::ast;
 use unic_langid::LanguageIdentifier;
 
+use crate::datetime::DateTimeCache;
+use crate::decimal::{checked_number, format_fluent_value};
+use crate::formatting::invalid_pattern_formatting;
 use crate::error::BundleBuildError;
-use crate::locale::{MAX_LOCALE_TAG_LEN, canonicalize_language_identifier};
+use crate::locale::parse_language_identifier;
+
+/// Registered function identities shared with strict catalog schema validation.
+pub(crate) const NUMBER_FUNCTION: &str = "NUMBER";
+pub(crate) const DATETIME_FUNCTION: &str = "DATETIME";
 
 /// A thread-safe, sorted map of normalized locale tags to their concurrent `FluentBundle`.
 pub type FluentCatalog = BTreeMap<String, FluentBundle<FluentResource>>;
@@ -63,40 +71,34 @@ impl FluentCatalogBuildReport {
     }
 }
 
-pub(crate) fn parse_language_identifier(
-    locale: &str,
-) -> Result<LanguageIdentifier, BundleBuildError> {
-    if locale.len() > MAX_LOCALE_TAG_LEN {
-        return Err(BundleBuildError::LocaleTooLong {
-            length: locale.len(),
-            max_len: MAX_LOCALE_TAG_LEN,
-        });
-    }
-
-    let trimmed = locale.trim();
-    let normalized = trimmed.replace('_', "-");
-    normalized
-        .parse()
-        .map(canonicalize_language_identifier)
-        .map_err(|source| BundleBuildError::InvalidLocale {
-            locale: locale.to_string(),
-            source,
-        })
-}
-
-fn build_fluent_bundle_from_parsed(
+pub(crate) fn build_fluent_bundle_from_parsed(
     langid: LanguageIdentifier,
     normalized_locale: &str,
     ftl_source: &str,
 ) -> Result<FluentBundle<FluentResource>, BundleBuildError> {
     let mut bundle = FluentBundle::new_concurrent(vec![langid]);
     bundle.set_use_isolating(true);
+    bundle.set_formatter(Some(format_fluent_value));
+    bundle
+        .add_function(NUMBER_FUNCTION, checked_number)
+        .map_err(|error| BundleBuildError::AddResource {
+            locale: normalized_locale.to_string(),
+            errors: vec![error],
+        })?;
+    let datetime = DateTimeCache::new(normalized_locale);
+    bundle
+        .add_function(DATETIME_FUNCTION, move |positional, named| datetime.format(positional, named))
+        .map_err(|error| BundleBuildError::AddResource {
+            locale: normalized_locale.to_string(),
+            errors: vec![error],
+        })?;
     let resource = FluentResource::try_new(ftl_source.to_string()).map_err(|(_, errors)| {
         BundleBuildError::FluentParse {
             locale: normalized_locale.to_string(),
             errors: errors.into_iter().map(|e| format!("{e:?}")).collect(),
         }
     })?;
+    validate_resource_formatting(normalized_locale, &resource)?;
     bundle
         .add_resource(resource)
         .map_err(|errors| BundleBuildError::AddResource {
@@ -104,6 +106,36 @@ fn build_fluent_bundle_from_parsed(
             errors,
         })?;
     Ok(bundle)
+}
+
+fn validate_resource_formatting(locale: &str, resource: &FluentResource) -> Result<(), BundleBuildError> {
+    let check = |pattern: &ast::Pattern<&str>, message: String| {
+        if let Some(failure) = invalid_pattern_formatting(pattern) {
+            Err(failure.bundle_error(locale, message))
+        } else {
+            Ok(())
+        }
+    };
+    for entry in resource.entries() {
+        match entry {
+            ast::Entry::Message(message) => {
+                if let Some(value) = &message.value {
+                    check(value, message.id.name.to_string())?;
+                }
+                for attribute in &message.attributes {
+                    check(&attribute.value, format!("{}.{}", message.id.name, attribute.id.name))?;
+                }
+            }
+            ast::Entry::Term(term) => {
+                check(&term.value, format!("-{}", term.id.name))?;
+                for attribute in &term.attributes {
+                    check(&attribute.value, format!("-{}.{}", term.id.name, attribute.id.name))?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Builds a concurrent `FluentBundle` from raw FTL source string.

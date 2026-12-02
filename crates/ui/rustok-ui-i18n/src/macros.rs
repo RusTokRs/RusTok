@@ -45,10 +45,28 @@ macro_rules! fluent_args {
     }};
 }
 
-/// Global macro for resolving messages against a specified `UiMessages` reference.
+/// Resolves messages through an unbound catalog/translator or a locale-bound translator.
+/// Pass the locale explicitly for unbound facades; omit it for bound translators.
 #[macro_export]
 macro_rules! t {
-    ($messages:expr, $locale:expr, $key:expr, $fallback:expr) => {
+    ($messages:expr, $key:expr, $fallback:expr $(,)?) => {
+        $messages.t($key, $fallback)
+    };
+    ($messages:expr, $key:expr, $fallback:expr, $($arg_name:ident = $arg_val:expr),+ $(,)?) => {
+        $messages.format(
+            $key,
+            Some(&$crate::fluent_args!($($arg_name = $arg_val),+)),
+            $fallback,
+        )
+    };
+    ($messages:expr, $key:expr, $fallback:expr, $($arg_name:expr => $arg_val:expr),+ $(,)?) => {
+        $messages.format(
+            $key,
+            Some(&$crate::fluent_args!($($arg_name => $arg_val),+)),
+            $fallback,
+        )
+    };
+    ($messages:expr, $locale:expr, $key:expr, $fallback:expr $(,)?) => {
         $messages.t_for_locale($locale, $key, $fallback)
     };
     ($messages:expr, $locale:expr, $key:expr, $fallback:expr, $($arg_name:ident = $arg_val:expr),+ $(,)?) => {

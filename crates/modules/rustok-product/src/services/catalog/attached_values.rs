@@ -18,13 +18,10 @@ use super::commands::find_product_for_update_in_tx;
 use super::concurrency::next_revision;
 use super::helpers::resolve_product_attached_payload;
 use crate::catalog_command_port::execute_receipted_catalog_command;
-use crate::services::flex_schema_projection::ProductFlexSchemaSource;
 use crate::services::write_transaction::{
     ProductWriteTransaction, record_product_operation_result,
 };
 use crate::{CatalogService, CommerceError, CommerceResult, entities::product};
-
-const PRODUCT_OWNER_METADATA_KEYS: &[&str] = &["tags", "shipping_profile", "shipping_profile_slug"];
 
 #[async_trait]
 impl ProductAttachedValuesReadPort for CatalogService {
@@ -57,7 +54,7 @@ impl ProductAttachedValuesReadPort for CatalogService {
             .await
             .map_err(|error| attached_values_error(error.into()))?
             .ok_or_else(|| attached_values_error(CommerceError::ProductNotFound(product_id)))?;
-        let schema = load_attached_fields_schema(&snapshot, self.flex_schema_source, tenant_id)
+        let schema = self.flex_schema_source.load(&snapshot, tenant_id)
             .await
             .map_err(attached_values_error)?;
         let values = resolve_values(
@@ -163,7 +160,7 @@ impl CatalogService {
         let row = find_product_for_update_in_tx(&txn, tenant_id, product_id)
             .await
             .map_err(attached_values_error)?;
-        let schema = load_attached_fields_schema(&*txn, self.flex_schema_source, tenant_id)
+        let schema = self.flex_schema_source.load(&*txn, tenant_id)
             .await
             .map_err(attached_values_error)?;
         if let Some(values) = values.as_ref().and_then(Value::as_object) {
@@ -226,7 +223,7 @@ impl CatalogService {
         let row = find_product_for_update_in_tx(&txn, tenant_id, product_id)
             .await
             .map_err(attached_values_error)?;
-        let schema = load_attached_fields_schema(&*txn, self.flex_schema_source, tenant_id)
+        let schema = self.flex_schema_source.load(&*txn, tenant_id)
             .await
             .map_err(attached_values_error)?;
         let (reserved, _) = field_values::split_donor_metadata(&schema, &row.metadata);
@@ -287,21 +284,6 @@ fn validate_product_identity(tenant_id: Uuid, product_id: Uuid) -> Result<(), Po
     Ok(())
 }
 
-async fn load_attached_fields_schema(
-    db: &impl ConnectionTrait,
-    source: ProductFlexSchemaSource,
-    tenant_id: Uuid,
-) -> CommerceResult<CustomFieldsSchema> {
-    let schema = source.load(db, tenant_id).await?;
-    let definitions = schema
-        .active_definitions()
-        .into_iter()
-        .filter(|field| !PRODUCT_OWNER_METADATA_KEYS.contains(&field.field_key.as_str()))
-        .cloned()
-        .collect();
-    Ok(CustomFieldsSchema::new(definitions))
-}
-
 async fn resolve_values(
     db: &impl ConnectionTrait,
     tenant_id: Uuid,
@@ -332,8 +314,10 @@ async fn resolve_values(
 async fn save_product_metadata(
     db: &impl ConnectionTrait,
     row: product::Model,
-    metadata: Value,
+    mut metadata: Value,
 ) -> CommerceResult<()> {
+    crate::index_channel_visibility::normalize_product_visibility(&mut metadata)
+        .map_err(|error| CommerceError::Validation(error.to_string()))?;
     let revision = next_revision(row.revision)?;
     let mut active: product::ActiveModel = row.into();
     active.metadata = Set(metadata);

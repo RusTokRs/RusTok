@@ -37,7 +37,7 @@ fn locale_candidates_fallback_order_matches_specification() {
     assert_eq!(ru_by, vec!["ru-BY", "ru", "en"]);
 
     let es_mx = locale_candidates(Some("es-MX"), "en");
-    assert_eq!(es_mx, vec!["es-MX", "es", "en"]);
+    assert_eq!(es_mx, vec!["es-MX", "es-419", "es", "en"]);
 
     // 2. Base language locale
     let ru = locale_candidates(Some("ru"), "en");

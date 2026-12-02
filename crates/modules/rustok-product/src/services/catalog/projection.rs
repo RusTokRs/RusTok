@@ -36,7 +36,7 @@ async fn catalog_flex_schema(
         .map(rustok_core::field_schema::field_definition_from_source)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| CoreError::Internal("Flex attached schema is invalid".into()))?;
-    Ok(CustomFieldsSchema::new(definitions))
+    Ok(product_custom_fields_schema(definitions))
 }
 
 fn flex_schema_error(error: PortError) -> CommerceError {

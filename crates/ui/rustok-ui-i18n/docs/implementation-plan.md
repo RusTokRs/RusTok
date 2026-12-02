@@ -67,7 +67,7 @@ runtime filesystem discovery.
    `LanguageIdentifier` catalog identity only after validation and CLDR alias canonicalization.
    Fallback operates on structure rather than serialized suffix chopping: exact locale -> all variants
    removed as one layer -> a CLDR likely-script branch when region changes the language's default script
-   -> region removed -> script removed -> language. This prevents canonical variant sorting from
+   -> same-language CLDR regional parents -> region removed -> script removed -> language. This prevents canonical variant sorting from
    manufacturing arbitrary partial-variant parents and resolves region/script cases such as `zh-TW`.
 
 10. **Strict and lenient message resolution.**
@@ -128,8 +128,8 @@ runtime filesystem discovery.
 22. **Generated boundary validation with repository-standard tooling.**
     Bounded `proptest` coverage exercises arbitrary Unicode locale inputs across 256 generated cases per
     property. Successful normalization must remain parseable, canonical and idempotent; fallback chains
-    must remain deduplicated, canonical, include platform `en`, and stay within the structural eleven-entry
-    bound. Oversized raw inputs remain fail-closed. No crate-local `cargo-fuzz` island was introduced.
+    must remain deduplicated, canonical, include platform `en`, and stay within the conservative
+    32-entry regression ceiling accounting for regional parents. Oversized raw inputs remain fail-closed. No crate-local `cargo-fuzz` island was introduced.
 
 23. **Complete request locale with explicit catalog projection.**
     Runtime request identity is an ICU4X Unicode locale: Unicode (`-u-...`), transformed (`-t-...`), and
@@ -137,7 +137,8 @@ runtime filesystem discovery.
     Deprecated aliases are canonicalized using CLDR data. Fluent 0.16 still requires an extension-free
     `unic_langid::LanguageIdentifier`, so `normalize_locale_tag` explicitly returns that catalog
     projection. Catalog declarations/defaults reject extensions to prevent formatting preferences from
-    creating duplicate message identities.
+    creating duplicate message identities. Fail-soft lookup ignores invalid configured defaults but
+    still projects valid extension-bearing request locales.
 
 24. **Repository-owned public API consumer inventory.**
     `cargo xtask i18n-api-inventory` uses `cargo metadata --no-deps` to discover workspace packages that
@@ -159,9 +160,8 @@ runtime filesystem discovery.
 
 27. **Reference-aware startup schema validation.**
     Strict preparation separates message-value and attribute contracts, follows message/term references,
-    handles named term arguments, rejects unresolved/cyclic graphs, and validates attribute variable parity.
-    Lazy initialization retains a typed schema diagnostic for otherwise parseable catalogs without changing
-    fail-soft rendering semantics.
+    respects term-local argument scope, rejects unresolved/cyclic graphs using an explicit worklist, and validates attribute variable parity.
+    Schema parity is checked by strict validation/preparation, not the lenient initialization path.
 
 28. **Fluent identifier hardening.**
     Message keys now enforce Fluent's ASCII identifier grammar after allowing the documented dot-to-hyphen
@@ -235,14 +235,28 @@ on intuition alone.
 
 ### 4. Locale-aware domain formatting
 
-Currency/date/number formatting remains intentionally outside core lookup semantics. If introduced,
-expose it through Fluent functions and keep framework/transport concerns outside this crate.
+`UiDecimalFormatter` now provides reusable exact decimal display formatting through ICU4X 2.2,
+including grouping and supported Unicode numbering-system preferences. Its bounded decimal strings
+preserve scale without a binary-float round trip; callers pass display text separately from numeric
+plural selectors. Fluent numeric interpolation and the supported subset of `NUMBER` now use cached ICU4X
+decimal formatters in the source catalog locale. Numeric arguments, literals and NUMBER options are
+bounded before unchecked upstream plural operand conversion. Explicit fraction and significant
+digit rounding uses ICU4X half-expand semantics, normalizes the numeric selector and scale, and
+reports unrepresentable results through scoped callback failure handling. Mixed fraction/significant
+options are rejected; this is not the full ECMA-402 option model. Percent and currency formatting remain pending. ICU4X date/time display is available via
+`UiDateTimeFormatter` and `DATETIME` with bounded ISO and UTC millisecond inputs, a finite style
+cache, and typed callback failures. Named time zones, DST conversion, and full ECMA-402 options
+remain outside this subset. Strict validation rejects unsupported function names and options. Keep currency
+precision and time-zone policy with their respective owners and framework/transport concerns outside
+this crate.
 
 ## Verification matrix
 
 Rust foundation:
 - `cargo fmt -p rustok-ui-i18n -- --check`
 - `cargo test -p rustok-ui-i18n --all-features`
+- `cargo test -p rustok-ui-i18n --test decimal_format_tests --locked`
+- `cargo test -p rustok-ui-i18n --test datetime_format_tests --locked`
 - `cargo clippy -p rustok-ui-i18n --all-targets --all-features -- -D warnings`
 - `cargo check -p rustok-ui-i18n --all-features --target wasm32-unknown-unknown`
 - optional measured work: `cargo bench -p rustok-ui-i18n --bench lookup`

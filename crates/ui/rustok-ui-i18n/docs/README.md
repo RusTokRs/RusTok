@@ -14,10 +14,10 @@
 - compile embedded `.ftl` resources into concurrent Fluent bundles, either eagerly as one catalog or lazily per locale;
 - parse complete Unicode locales, canonicalize CLDR aliases, and project them to Fluent catalog identities;
 - parse bounded `Accept-Language` values with exact q-values and full/catalog projections;
-- expose CLDR directionality and likely-script-aware fallback without host-maintained language lists;
+- expose CLDR directionality, likely-script-aware fallback, and same-language regional inheritance without host-maintained language lists;
 - resolve requested, default, platform and literal fallback paths;
 - resolve compound-message values/attributes and report the catalog locale that supplied them;
-- validate value/attribute schemas and transitive Fluent references before strict startup;
+- validate value/attribute schemas, transitive Fluent references, and supported function names before strict startup;
 - expose lenient UI rendering and strict validation/resolution APIs with typed diagnostics;
 - provide module declaration and argument-construction macros without framework dependencies.
 
@@ -56,3 +56,18 @@ embedded binary bytes; external/downloadable resources remain an adapter concern
 - [Implementation Plan](./implementation-plan.md)
 - [Module UI Package Implementation Guide](../../../../docs/UI/module-package-implementation.md)
 - [Platform Documentation Map](../../../../docs/index.md)
+
+
+For exact numeric display use `UiDecimalFormatter`; reuse it for a render scope. Preserve the numeric
+selector separately from the localized display value. Currency rounding and time-zone choices remain
+host/domain responsibilities. Fluent numeric interpolation and the supported subset of `NUMBER`
+use cached ICU4X formatters bound to the source catalog locale. Request Unicode extensions are only
+honored by the explicit exact formatter; catalog declarations remain extension-free.
+
+Explicit NUMBER rounding normalizes its numeric selector before plural selection. The bounded subset
+supports fraction or significant digit precision, not mixed precision priorities. High-level lookup
+reports NUMBER callback failures even when upstream Fluent records no resolver diagnostic.
+
+Date/time display uses ICU4X `UiDateTimeFormatter` and Fluent `DATETIME`. The explicit formatter
+honors complete Unicode calendar/hour-cycle preferences. Fluent uses the source catalog locale
+and caches a finite set of date/time styles. Time-zone conversion stays with the host.

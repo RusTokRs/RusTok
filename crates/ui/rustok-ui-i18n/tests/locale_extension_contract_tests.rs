@@ -62,3 +62,34 @@ fn extension_bearing_catalog_locale_remains_a_typed_error() {
 
     assert!(matches!(error, BundleBuildError::InvalidLocale { .. }));
 }
+
+#[test]
+fn invalid_extension_bearing_default_is_not_used_as_a_catalog_candidate() {
+    use rustok_ui_i18n::{LazyUiMessages, UiMessages};
+
+    const DEFAULT: &str = "fr-CA-u-ca-gregory";
+    const BUNDLES: &[(&str, &str)] = &[
+        ("en", "title = English\n"),
+        ("fr-CA", "title = Français\n"),
+    ];
+    let eager = UiMessages::new(DEFAULT, BUNDLES);
+    let lazy = LazyUiMessages::new(DEFAULT, BUNDLES);
+
+    assert_eq!(locale_candidates(None, DEFAULT), vec!["en"]);
+    assert_eq!(eager.t(None, "title", "fallback"), "English");
+    assert_eq!(lazy.t(None, "title", "fallback"), "English");
+    assert_eq!(eager.for_locale(None).t("title", "fallback"), "English");
+    assert_eq!(lazy.for_locale(None).t("title", "fallback"), "English");
+
+    // A valid request with the same extension is still projected to fr-CA.
+    assert_eq!(eager.t(Some(DEFAULT), "title", "fallback"), "Français");
+    assert_eq!(lazy.t(Some(DEFAULT), "title", "fallback"), "Français");
+    assert!(matches!(
+        eager.prepare(),
+        Err(BundleBuildError::InvalidDefaultLocale { .. })
+    ));
+    assert!(matches!(
+        lazy.validate(),
+        Err(BundleBuildError::InvalidDefaultLocale { .. })
+    ));
+}

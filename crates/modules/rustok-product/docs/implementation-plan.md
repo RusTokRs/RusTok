@@ -1468,6 +1468,12 @@ Absent/clear/inherited fields require no provider lookup. No distributed active-
 or permanent-reference guarantee is claimed. Existing nullable Variant patch semantics
 are unchanged. See the updated write-boundary contract.
 
+The metadata-only Product promotion now rechecks its preflight candidate after acquiring
+the Product lock and checking the predecessor revision. If a concurrent typed-binding
+clear makes an unadmitted metadata slug eligible for promotion, the owner refuses the
+write with a retryable error instead of persisting it. Two focused regression tests and
+a source guard cover the admission fence; compilation and tests remain unexecuted.
+
 Composition is installed inside the selected embedded owner, preserves explicit providers
 and external Product owners, and supports neutral provider injection without mod-commerce.
 Commerce's embedded HTTP/GraphQL fallback runtimes also compose their native provider.

@@ -56,3 +56,23 @@ fn deprecated_compatibility_symbols_remain_callable_before_1_0() {
     let parsed: Result<LanguageIdentifier, _> = "en-US".parse();
     assert!(parsed.is_ok());
 }
+
+#[test]
+fn translation_macro_supports_unbound_and_locale_bound_facades_with_arguments() {
+    let prepared = MESSAGES.prepare().expect("fixture must validate");
+    let translator = prepared.translator();
+    let bound = translator.for_locale(Some("en"));
+    let lazy = LazyUiMessages::new("en", &[("en", EN_FTL)]);
+    let lazy_bound = lazy.for_locale(Some("en"));
+
+    assert_eq!(t!(translator, Some("en"), "hello", "fallback"), "Hello");
+    assert_eq!(t!(bound, "hello", "fallback"), "Hello");
+    assert_eq!(t!(lazy_bound, "hello", "fallback"), "Hello");
+
+    let expected = MESSAGES.format(
+        Some("en"), "welcome", Some(&fluent_args!(name = "Ada")), "fallback",
+    );
+    assert_eq!(t!(translator, Some("en"), "welcome", "fallback", name = "Ada"), expected);
+    assert_eq!(t!(bound, "welcome", "fallback", name = "Ada"), expected);
+    assert_eq!(t!(lazy_bound, "welcome", "fallback", "name" => "Ada"), expected);
+}

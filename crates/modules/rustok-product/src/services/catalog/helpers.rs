@@ -3,6 +3,10 @@ use crate::dto::{
     VariantResponse,
 };
 use crate::entities;
+use crate::index_channel_visibility::{
+    MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES, MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS,
+    ProductChannelVisibility, decode_product_visibility,
+};
 use crate::error::{CommerceError, CommerceResult};
 use crate::ports::{AsTaxonomyConnection, ProductTaxonomyPort};
 use crate::services::catalog_schema_service::effective_forms::load_taxonomy_category_parent_map;
@@ -80,25 +84,13 @@ pub fn is_metadata_visible_for_public_channel(
     metadata: &Value,
     public_channel_slug: Option<&str>,
 ) -> bool {
-    let allowed_channel_slugs = extract_allowed_channel_slugs(metadata);
-    let explicit_allowlist = metadata
-        .as_object()
-        .and_then(|object| object.get("channel_visibility"))
-        .and_then(Value::as_object)
-        .and_then(|object| object.get("allowed_channel_slugs"));
-    let malformed_nonempty_allowlist = match explicit_allowlist {
-        Some(Value::Array(values)) => !values.is_empty() && allowed_channel_slugs.is_empty(),
-        Some(_) => true,
-        None => false,
-    };
-
-    // A malformed non-empty allowlist must not collapse to the empty-list
-    // "visible everywhere" default.
-    if malformed_nonempty_allowlist {
-        return false;
+    match decode_product_visibility(metadata) {
+        Ok(ProductChannelVisibility::Unrestricted) => true,
+        Ok(ProductChannelVisibility::Restricted(slugs)) => {
+            is_allowlist_visible_for_public_channel(&slugs, public_channel_slug)
+        }
+        Err(_) => false,
     }
-
-    is_allowlist_visible_for_public_channel(&allowed_channel_slugs, public_channel_slug)
 }
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
@@ -556,6 +548,19 @@ pub fn normalize_update_product_metadata(
     }
 }
 
+// These values belong to Product, not to an independently authored Flex schema.
+const PRODUCT_OWNER_METADATA_KEYS: &[&str] =
+    &["tags", "shipping_profile", "shipping_profile_slug", "channel_visibility"];
+
+pub(crate) fn product_custom_fields_schema(definitions: Vec<FieldDefinition>) -> CustomFieldsSchema {
+    CustomFieldsSchema::new(
+        definitions
+            .into_iter()
+            .filter(|field| !PRODUCT_OWNER_METADATA_KEYS.contains(&field.field_key.as_str()))
+            .collect(),
+    )
+}
+
 pub async fn load_product_custom_fields_schema<C>(
     db: &C,
     tenant_id: Uuid,
@@ -576,7 +581,7 @@ where
         .map(product_field_definition_from_row)
         .collect::<Result<Vec<_>, _>>()?;
 
-    Ok(CustomFieldsSchema::new(definitions))
+    Ok(product_custom_fields_schema(definitions))
 }
 
 rustok_api::impl_field_definition_source!(product_field_definitions_storage::Model);
@@ -701,13 +706,31 @@ pub(super) async fn resolve_product_attached_payload<C>(
 where
     C: ConnectionTrait,
 {
-    let localized = if schema.active_definitions().is_empty() {
+    // Public callers may supply a schema directly. Apply the same owner boundary
+    // as the embedded and remote schema loaders before resolving any locale data.
+    let schema = product_custom_fields_schema(
+        schema.active_definitions().into_iter().cloned().collect(),
+    );
+    let localized_keys: HashSet<String> = schema
+        .active_definitions()
+        .into_iter()
+        .filter(|field| field.is_localized)
+        .map(|field| field.field_key.clone())
+        .collect();
+    let localized = if localized_keys.is_empty() {
         Default::default()
     } else {
-        attached_localized_storage::load_by_locale(conn, tenant_id, product_id).await?
+        let mut rows = attached_localized_storage::load_by_locale(conn, tenant_id, product_id).await?;
+        // Stale rows from removed or changed Flex definitions must never shadow
+        // shared Product metadata. Empty rows must not suppress locale fallback.
+        rows.retain(|_, values| {
+            values.retain(|key, _| localized_keys.contains(key));
+            !values.is_empty()
+        });
+        rows
     };
     field_values::resolve_attached_payload_from_values(
-        schema,
+        &schema,
         metadata,
         &localized,
         locale,
@@ -757,42 +780,88 @@ pub fn product_channel_visibility_condition(
     backend: DbBackend,
     public_channel_slug: Option<&str>,
 ) -> Condition {
+    // Match Rust's trim() (Unicode White_Space) and ASCII-only lowercasing.
+    // CASE protects array functions from malformed persisted metadata.
+    let shape = if backend == DbBackend::Sqlite {
+        Expr::cust(format!(
+            "CASE
+                WHEN NOT json_valid(metadata) THEN FALSE
+                WHEN json_type(metadata) <> 'object' THEN FALSE
+                WHEN json_type(metadata, '$.channel_visibility') IS NULL THEN TRUE
+                WHEN json_type(metadata, '$.channel_visibility') = 'object'
+                     AND json_type(metadata, '$.channel_visibility.allowed_channel_slugs') = 'array'
+                THEN json_array_length(metadata, '$.channel_visibility.allowed_channel_slugs') <= {MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS}
+                     AND NOT EXISTS (
+                         SELECT 1 FROM json_each(metadata, '$.channel_visibility.allowed_channel_slugs')
+                         WHERE type <> 'text'
+                            OR length(CAST(value AS BLOB)) NOT BETWEEN 1 AND {MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES}
+                            OR instr(value, char(0)) > 0
+                            OR value COLLATE BINARY <> trim(value, char(9,10,11,12,13,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288))
+                            OR value GLOB '*[A-Z]*'
+                     )
+                     AND (SELECT count(DISTINCT value COLLATE BINARY)
+                          FROM json_each(metadata, '$.channel_visibility.allowed_channel_slugs'))
+                         = json_array_length(metadata, '$.channel_visibility.allowed_channel_slugs')
+                ELSE FALSE
+             END"
+        ))
+    } else {
+        Expr::cust(format!(
+            r#"CASE
+                WHEN jsonb_typeof(metadata) <> 'object' THEN FALSE
+                WHEN metadata -> 'channel_visibility' IS NULL THEN TRUE
+                WHEN jsonb_typeof(metadata -> 'channel_visibility') = 'object'
+                     AND jsonb_typeof(metadata #> '{{channel_visibility,allowed_channel_slugs}}') = 'array'
+                THEN jsonb_array_length(metadata #> '{{channel_visibility,allowed_channel_slugs}}') <= {MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS}
+                     AND NOT EXISTS (
+                         SELECT 1
+                         FROM jsonb_array_elements(metadata #> '{{channel_visibility,allowed_channel_slugs}}') AS slugs(item)
+                         WHERE jsonb_typeof(item) <> 'string'
+                            OR octet_length(item #>> '{{}}') NOT BETWEEN 1 AND {MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES}
+                            OR (item #>> '{{}}') COLLATE "C" <> translate(
+                                btrim(item #>> '{{}}', U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000'),
+                                'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'
+                            ) COLLATE "C"
+                     )
+                     AND (SELECT count(DISTINCT item)
+                          FROM jsonb_array_elements(metadata #> '{{channel_visibility,allowed_channel_slugs}}') AS slugs(item))
+                         = jsonb_array_length(metadata #> '{{channel_visibility,allowed_channel_slugs}}')
+                ELSE FALSE
+             END"#
+        ))
+    };
+
+    let shape = Condition::all().add(shape);
     if backend == DbBackend::Sqlite {
-        return match normalize_public_channel_slug(public_channel_slug) {
+        return shape.add(match normalize_public_channel_slug(public_channel_slug) {
             None => Condition::all().add(Expr::cust(
-                "COALESCE(json_type(metadata, '$.channel_visibility.allowed_channel_slugs'), 'array') = 'array'
-                 AND COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'",
+                "COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'",
             )),
             Some(slug) => Condition::all().add(Expr::cust_with_values(
-                "COALESCE(json_type(metadata, '$.channel_visibility.allowed_channel_slugs'), 'array') = 'array'
-                 AND (
-                     COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'
-                     OR EXISTS (
-                         SELECT 1
-                         FROM json_each(COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]'))
-                         WHERE value = ?
-                     )
-                 )",
+                "(COALESCE(json_extract(metadata, '$.channel_visibility.allowed_channel_slugs'), '[]') = '[]'
+                 OR EXISTS (
+                     SELECT 1
+                     FROM json_each(metadata, '$.channel_visibility.allowed_channel_slugs')
+                     WHERE type = 'text' AND value COLLATE BINARY = ?
+                 ))",
                 vec![SqlValue::from(slug)],
             )),
-        };
+        });
     }
 
-    match normalize_public_channel_slug(public_channel_slug) {
+    shape.add(match normalize_public_channel_slug(public_channel_slug) {
         None => Condition::all().add(Expr::cust(
             "COALESCE(metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb",
         )),
-        Some(slug) => {
-            Condition::all().add(Expr::cust_with_values(
-                "COALESCE(metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb
-                 OR metadata @> jsonb_build_object(
-                     'channel_visibility',
-                     jsonb_build_object('allowed_channel_slugs', jsonb_build_array($1::text))
-                 )",
-                vec![SqlValue::from(slug)],
-            ))
-        }
-    }
+        Some(slug) => Condition::all().add(Expr::cust_with_values(
+            "(COALESCE(metadata #> '{channel_visibility,allowed_channel_slugs}', '[]'::jsonb) = '[]'::jsonb
+             OR metadata @> jsonb_build_object(
+                 'channel_visibility',
+                 jsonb_build_object('allowed_channel_slugs', jsonb_build_array($1::text))
+             ))",
+            vec![SqlValue::from(slug)],
+        )),
+    })
 }
 
 pub(super) fn resolve_variant_inventory_quantity(
@@ -1091,12 +1160,51 @@ mod product_metadata_tests {
 
         let tenant_id = Uuid::new_v4();
         let product_id = Uuid::new_v4();
-        let schema = CustomFieldsSchema::new(vec![definition("fit"), definition("material")]);
+        let mut headline = definition("headline");
+        headline.is_localized = true;
+        let mut collision = definition("channel_visibility");
+        collision.is_localized = true;
+        let definitions = vec![
+            definition("fit"),
+            definition("material"),
+            headline,
+            collision,
+            definition("tags"),
+            definition("shipping_profile"),
+            definition("shipping_profile_slug"),
+        ];
+        let filtered = super::product_custom_fields_schema(definitions.clone());
+        assert_eq!(filtered.active_definitions().len(), 3);
+        // Pass an unfiltered schema to exercise the public resolver's own guard.
+        let schema = CustomFieldsSchema::new(definitions);
+        let visibility = json!({"allowed_channel_slugs": ["wholesale"]});
+        for (key, locale, value) in [
+            ("channel_visibility", "en", json!({"allowed_channel_slugs": []})),
+            ("shipping_profile", "en", json!("wrong")),
+            ("source", "en", json!("wrong")),
+            ("material", "en", json!("wrong")),
+            ("headline", "fr", json!("French headline")),
+        ] {
+            db.execute_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Sqlite,
+                "INSERT INTO product_attached_localized_values
+                 (id, tenant_id, product_id, field_key, locale, value)
+                 VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    Uuid::new_v4().into(), tenant_id.into(), product_id.into(),
+                    key.into(), locale.into(), value.into(),
+                ],
+            ))
+            .await
+            .expect("insert localized fixture");
+        }
 
         let metadata = json!({
             "source": "erp",
             "fit": "oversized",
             "material": "cotton",
+            "channel_visibility": visibility,
+            "shipping_profile": {"slug": "standard"},
         });
 
         let resolved = resolve_product_metadata_with_schema(
@@ -1108,6 +1216,9 @@ mod product_metadata_tests {
         assert_eq!(resolved.get("source"), Some(&json!("erp")));
         assert_eq!(resolved.get("fit"), Some(&json!("oversized")));
         assert_eq!(resolved.get("material"), Some(&json!("cotton")));
+        assert_eq!(resolved.get("channel_visibility"), metadata.get("channel_visibility"));
+        assert_eq!(resolved.get("shipping_profile"), metadata.get("shipping_profile"));
+        assert_eq!(resolved.get("headline"), Some(&json!("French headline")));
     }
 }
 
@@ -1470,6 +1581,77 @@ mod product_handle_and_visibility_tests {
             product_translation_handle(Some("custom-handle"), "Chair"),
             "custom-handle"
         );
+    }
+
+    #[tokio::test]
+    async fn sqlite_channel_visibility_matches_owner_for_malformed_shapes() {
+        use sea_orm::{
+            ConnectionTrait, Database, DatabaseBackend, EntityTrait, QueryFilter, QuerySelect,
+            QueryTrait, Statement,
+        };
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "CREATE TABLE products (id TEXT PRIMARY KEY, metadata TEXT NOT NULL)",
+        ))
+        .await
+        .unwrap();
+
+        let cases = [
+            (json!({}), true, true),
+            (json!({"channel_visibility": {"allowed_channel_slugs": []}}), true, true),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web"]}}), false, true),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["mobile"]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", null]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", "web"]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", "WEB"]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", " x "]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", "\u{00a0}x"]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", "x".repeat(101)]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": vec!["web"; super::MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS + 1]}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": "web"}}), false, false),
+            (json!({"channel_visibility": {"allowed_channel_slugs": null}}), false, false),
+            (json!({"channel_visibility": {}}), false, false),
+            (json!({"channel_visibility": null}), false, false),
+            (json!({"channel_visibility": "web"}), false, false),
+            (json!({"channel_visibility": []}), false, false),
+            (json!(null), false, false),
+            (json!([]), false, false),
+        ];
+
+        for (metadata, without_channel, with_web) in cases {
+            db.execute_raw(Statement::from_string(DatabaseBackend::Sqlite, "DELETE FROM products"))
+                .await
+                .unwrap();
+            db.execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                "INSERT INTO products (id, metadata) VALUES ('fixture', ?)",
+                [metadata.to_string().into()],
+            ))
+            .await
+            .unwrap();
+            for (channel, expected) in [(None, without_channel), (Some("web"), with_web)] {
+                assert_eq!(
+                    is_metadata_visible_for_public_channel(&metadata, channel),
+                    expected,
+                    "{metadata}, {channel:?}"
+                );
+                let query = super::entities::product::Entity::find()
+                    .select_only()
+                    .column(super::entities::product::Column::Id)
+                    .filter(super::product_channel_visibility_condition(
+                        DatabaseBackend::Sqlite,
+                        channel,
+                    ))
+                    .build(DatabaseBackend::Sqlite);
+                assert_eq!(
+                    db.query_one_raw(query).await.unwrap().is_some(),
+                    expected,
+                    "{metadata}, {channel:?}"
+                );
+            }
+        }
     }
 
     #[test]

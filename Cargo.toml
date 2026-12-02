@@ -252,9 +252,14 @@ diff = "0.1.13"
 glob = "0.3.4"
 pulldown-cmark = { version = "0.13.5", default-features = false }
 unicode-normalization = "0.1"
+fixed_decimal = "0.7.2"
 fluent-bundle = "0.16.0"
 fluent-syntax = "0.12.0"
+icu_datetime = { version = "~2.2.0", default-features = false, features = ["compiled_data"] }
+icu_decimal = { version = "~2.2.0", features = ["compiled_data", "alloc"] }
 icu_locale = { version = "2.2", features = ["compiled_data"] }
+icu_provider = { version = "2.2", features = ["sync"] }
+intl-memoizer = "0.5.3"
 unic-langid = "0.9.6"
 
 # Leptos

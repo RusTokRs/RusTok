@@ -131,3 +131,25 @@ Before adding another `pub` item, answer all of the following:
 - Is request-controlled input bounded where this crate owns the parsing boundary?
 
 If the answer reveals an implementation detail rather than a consumer contract, prefer `pub(crate)` from the start.
+
+The `t!` macro accepts unbound facades with an explicit locale and locale-bound
+translators without a locale argument. Both forms support identifier and string
+argument names. Message schema variables include transitive message references
+but do not leak term-local parameters into the external argument contract.
+
+
+### Exact decimal display
+
+`UiDecimalFormatter::new(locale, use_grouping)` binds ICU4X formatting preferences to a reusable
+formatter; `format("1234.50")` returns localized display text without rounding through `f64`.
+`DecimalFormatError` reports bounded, payload-free failures. The input accepts ASCII decimal digits,
+an optional minus and fractional part, but not exponent notation. Keep a separate numeric argument
+for Fluent plural selection. The formatter does not select a host locale or own monetary precision.
+
+### Date/time display
+
+`UiDateTimeFormatter::new(locale, date_style, time_style)` accepts at least one `UiDateStyle`
+(short, medium, long, full) or `UiTimeStyle` (short, medium). `format` accepts bounded ISO dates
+and wall times; `format_unix_millis` displays UTC instants. `DateTimeFormatError` carries no raw
+input. Fluent `DATETIME($date, dateStyle: "long", timeStyle: "short")` uses the source catalog
+locale, with numeric values interpreted as UTC milliseconds. No machine time-zone inference.

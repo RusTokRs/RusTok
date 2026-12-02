@@ -12,16 +12,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Once, OnceLock};
 
 use fluent_bundle::concurrent::FluentBundle;
-use fluent_bundle::{FluentArgs, FluentResource};
+use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use fluent_syntax::ast;
-use unic_langid::LanguageIdentifier;
 
 use crate::bundle::{
-    FluentCatalog, FluentCatalogBuildReport, build_fluent_catalog_report,
-    parse_language_identifier, try_build_fluent_catalog,
+    DATETIME_FUNCTION, FluentCatalog, FluentCatalogBuildReport, NUMBER_FUNCTION, build_fluent_catalog_report,
+    try_build_fluent_catalog,
 };
+use crate::decimal::is_safe_fluent_number;
+use crate::formatting::{FormattingFailure, invalid_pattern_formatting, with_format_failure};
 use crate::error::{BundleBuildError, I18nError, MessageKeyError};
-use crate::locale::{MAX_LOCALE_TAG_LEN, canonicalize_language_identifier, locale_candidates};
+use crate::locale::{locale_candidates, parse_language_identifier};
 
 /// A successfully formatted Fluent value together with the catalog locale that supplied it.
 ///
@@ -174,6 +175,17 @@ impl<'a> UiTranslator<'a> {
             args,
         )
         .unwrap_or_else(|| fallback.to_string())
+    }
+
+    /// Formats a message through the same facade contract used by `t!`.
+    pub fn format<'args>(
+        &self,
+        locale: Option<&str>,
+        key: &str,
+        args: Option<&FluentArgs<'args>>,
+        fallback: &str,
+    ) -> String {
+        self.format_message(locale, key, args, fallback)
     }
 
     pub fn format_message<'args>(
@@ -485,12 +497,12 @@ impl SchemaNodeId {
 #[derive(Debug, Clone)]
 struct PatternReference {
     target: SchemaNodeId,
-    supplied_variables: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 struct PatternContract {
     direct_variables: BTreeSet<String>,
+    functions: BTreeSet<String>,
     references: Vec<PatternReference>,
 }
 
@@ -517,17 +529,14 @@ fn collect_expression_contract(expr: &ast::Expression<&str>, out: &mut PatternCo
 fn collect_call_arguments_contract(
     arguments: &ast::CallArguments<&str>,
     out: &mut PatternContract,
-) -> BTreeSet<String> {
+) {
     for positional in &arguments.positional {
         collect_inline_contract(positional, out);
     }
 
-    let mut supplied = BTreeSet::new();
     for named in &arguments.named {
-        supplied.insert(named.name.name.to_string());
         collect_inline_contract(&named.value, out);
     }
-    supplied
 }
 
 fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut PatternContract) {
@@ -538,7 +547,8 @@ fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut Patte
         ast::InlineExpression::Placeable { expression } => {
             collect_expression_contract(expression, out);
         }
-        ast::InlineExpression::FunctionReference { arguments, .. } => {
+        ast::InlineExpression::FunctionReference { id, arguments } => {
+            out.functions.insert(id.name.to_string());
             collect_call_arguments_contract(arguments, out);
         }
         ast::InlineExpression::MessageReference { id, attribute } => {
@@ -548,30 +558,23 @@ fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut Patte
                 }
                 None => SchemaNodeId::MessageValue(id.name.to_string()),
             };
-            out.references.push(PatternReference {
-                target,
-                supplied_variables: BTreeSet::new(),
-            });
+            out.references.push(PatternReference { target });
         }
         ast::InlineExpression::TermReference {
             id,
             attribute,
             arguments,
         } => {
-            let supplied_variables = arguments
-                .as_ref()
-                .map(|arguments| collect_call_arguments_contract(arguments, out))
-                .unwrap_or_default();
+            if let Some(arguments) = arguments {
+                collect_call_arguments_contract(arguments, out);
+            }
             let target = match attribute {
                 Some(attribute) => {
                     SchemaNodeId::TermAttribute(id.name.to_string(), attribute.name.to_string())
                 }
                 None => SchemaNodeId::TermValue(id.name.to_string()),
             };
-            out.references.push(PatternReference {
-                target,
-                supplied_variables,
-            });
+            out.references.push(PatternReference { target });
         }
         _ => {}
     }
@@ -583,8 +586,20 @@ fn insert_schema_node(
     id: SchemaNodeId,
     pattern: &ast::Pattern<&str>,
 ) -> Result<(), BundleBuildError> {
+    if let Some(failure) = invalid_pattern_formatting(pattern) {
+        return Err(failure.bundle_error(locale, id.display_name()));
+    }
     let mut contract = PatternContract::default();
     collect_pattern_contract(pattern, &mut contract);
+    for function in &contract.functions {
+        if function != NUMBER_FUNCTION && function != DATETIME_FUNCTION {
+            return Err(BundleBuildError::UnsupportedFunction {
+                locale: locale.to_string(),
+                message: id.display_name(),
+                function: function.clone(),
+            });
+        }
+    }
     if nodes.insert(id.clone(), contract).is_some() {
         return Err(BundleBuildError::DuplicateEntry {
             locale: locale.to_string(),
@@ -596,49 +611,80 @@ fn insert_schema_node(
 
 fn resolve_node_variables(
     locale: &str,
-    node: &SchemaNodeId,
+    root: &SchemaNodeId,
     nodes: &BTreeMap<SchemaNodeId, PatternContract>,
     memo: &mut BTreeMap<SchemaNodeId, BTreeSet<String>>,
-    visiting: &mut BTreeSet<SchemaNodeId>,
 ) -> Result<BTreeSet<String>, BundleBuildError> {
-    if let Some(variables) = memo.get(node) {
-        return Ok(variables.clone());
-    }
-    if !visiting.insert(node.clone()) {
-        return Err(BundleBuildError::CyclicReference {
-            locale: locale.to_string(),
-            reference: node.display_name(),
-        });
-    }
+    // Acyclic reference chains can be arbitrarily deep. Use explicit enter/exit
+    // frames so validation does not consume one native stack frame per node.
+    let mut work = vec![(root, false)];
+    let mut visiting = BTreeSet::new();
 
-    let Some(contract) = nodes.get(node) else {
-        return Err(BundleBuildError::UnresolvedReference {
-            locale: locale.to_string(),
-            message: node.display_name(),
-            reference: node.display_name(),
-        });
-    };
-    let mut variables = contract.direct_variables.clone();
-
-    for reference in &contract.references {
-        if !nodes.contains_key(&reference.target) {
+    while let Some((node, exiting)) = work.pop() {
+        if memo.contains_key(node) {
+            continue;
+        }
+        let Some(contract) = nodes.get(node) else {
             return Err(BundleBuildError::UnresolvedReference {
                 locale: locale.to_string(),
                 message: node.display_name(),
-                reference: reference.target.display_name(),
+                reference: node.display_name(),
+            });
+        };
+
+        if exiting {
+            let mut variables = contract.direct_variables.clone();
+            for reference in &contract.references {
+                // Fluent terms resolve variables against their own call arguments,
+                // not the caller's external arguments. Still traverse term edges
+                // to validate missing references and cycles.
+                if matches!(
+                    &reference.target,
+                    SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _)
+                ) {
+                    continue;
+                }
+                let Some(referenced) = memo.get(&reference.target) else {
+                    return Err(BundleBuildError::UnresolvedReference {
+                        locale: locale.to_string(),
+                        message: node.display_name(),
+                        reference: reference.target.display_name(),
+                    });
+                };
+                variables.extend(referenced.iter().cloned());
+            }
+            visiting.remove(node);
+            memo.insert(node.clone(), variables);
+            continue;
+        }
+
+        if !visiting.insert(node) {
+            return Err(BundleBuildError::CyclicReference {
+                locale: locale.to_string(),
+                reference: node.display_name(),
             });
         }
-        let referenced = resolve_node_variables(locale, &reference.target, nodes, memo, visiting)?;
-        variables.extend(
-            referenced
-                .into_iter()
-                .filter(|name| !reference.supplied_variables.contains(name)),
-        );
+
+        work.push((node, true));
+        for reference in contract.references.iter().rev() {
+            if !nodes.contains_key(&reference.target) {
+                return Err(BundleBuildError::UnresolvedReference {
+                    locale: locale.to_string(),
+                    message: node.display_name(),
+                    reference: reference.target.display_name(),
+                });
+            }
+            work.push((&reference.target, false));
+        }
     }
 
-    visiting.remove(node);
-    memo.insert(node.clone(), variables.clone());
-    Ok(variables)
+    memo.get(root)
+        .cloned()
+        .ok_or_else(|| BundleBuildError::UnresolvedReference {
+            locale: locale.to_string(),
+            message: root.display_name(),
+            reference: root.display_name(),
+        })
 }
 
 fn parse_locale_entry_schemas_for_normalized_locale(
@@ -716,7 +762,7 @@ fn parse_locale_entry_schemas_for_normalized_locale(
 
     let mut memo = BTreeMap::new();
     for node in nodes.keys() {
-        resolve_node_variables(locale, node, &nodes, &mut memo, &mut BTreeSet::new())?;
+        resolve_node_variables(locale, node, &nodes, &mut memo)?;
     }
 
     let mut result = BTreeMap::new();
@@ -728,7 +774,6 @@ fn parse_locale_entry_schemas_for_normalized_locale(
                     &SchemaNodeId::MessageValue(message.clone()),
                     &nodes,
                     &mut memo,
-                    &mut BTreeSet::new(),
                 )?,
             })
         } else {
@@ -741,7 +786,6 @@ fn parse_locale_entry_schemas_for_normalized_locale(
                 &SchemaNodeId::MessageAttribute(message.clone(), attribute.clone()),
                 &nodes,
                 &mut memo,
-                &mut BTreeSet::new(),
             )?;
             attribute_schemas.insert(attribute, MessageSchema { variables });
         }
@@ -931,7 +975,7 @@ impl UiMessages {
         let default_locale = normalize_default_locale(self.default_locale)?;
         let fluent_catalog = try_build_fluent_catalog(self.bundles)?;
         ensure_default_locale_present(&fluent_catalog, &default_locale)?;
-        validate_catalog_schemas(self.bundles, &default_locale)
+        validate_catalog_schemas(self.bundles, self.default_locale)
     }
 
     /// Builds a fail-closed catalog once and returns an owned prepared runtime.
@@ -944,7 +988,7 @@ impl UiMessages {
         let default_locale = normalize_default_locale(self.default_locale)?;
         let fluent_catalog = try_build_fluent_catalog(self.bundles)?;
         ensure_default_locale_present(&fluent_catalog, &default_locale)?;
-        validate_catalog_schemas(self.bundles, &default_locale)?;
+        validate_catalog_schemas(self.bundles, self.default_locale)?;
         Ok(PreparedUiMessages {
             default_locale,
             fluent_catalog,
@@ -1148,22 +1192,13 @@ impl UiMessages {
 }
 
 pub(crate) fn normalize_default_locale(default_locale: &str) -> Result<String, BundleBuildError> {
-    if default_locale.len() > MAX_LOCALE_TAG_LEN {
-        return Err(BundleBuildError::LocaleTooLong {
-            length: default_locale.len(),
-            max_len: MAX_LOCALE_TAG_LEN,
-        });
-    }
-
-    let trimmed = default_locale.trim();
-    let normalized = trimmed.replace('_', "-");
-    normalized
-        .parse::<LanguageIdentifier>()
-        .map(canonicalize_language_identifier)
+    parse_language_identifier(default_locale)
         .map(|langid| langid.to_string())
-        .map_err(|source| BundleBuildError::InvalidDefaultLocale {
-            locale: default_locale.to_string(),
-            source,
+        .map_err(|error| match error {
+            BundleBuildError::InvalidLocale { locale, source } => {
+                BundleBuildError::InvalidDefaultLocale { locale, source }
+            }
+            other => other,
         })
 }
 
@@ -1365,13 +1400,30 @@ fn lookup_fluent_candidates_with<'bundle, 'args>(
                 continue;
             };
 
+            if args.is_some_and(|args| args.iter().any(|(_, value)| {
+                matches!(value, FluentValue::Number(number) if !is_safe_fluent_number(number))
+            })) {
+                return LookupResult::Failed(I18nError::InvalidNumericArgument {
+                    locale: candidate.clone(),
+                    key: part.diagnostic_key(key),
+                });
+            }
             let mut errors = vec![];
-            let formatted = bundle.format_pattern(pattern, args, &mut errors);
+            let (formatted, formatting_failure) =
+                with_format_failure(|| bundle.format_pattern(pattern, args, &mut errors));
             if !errors.is_empty() {
                 return LookupResult::Failed(I18nError::FormattingFailed {
                     locale: candidate.clone(),
                     key: part.diagnostic_key(key),
                     errors,
+                });
+            }
+            if let Some(failure) = formatting_failure {
+                let locale = candidate.clone();
+                let key = part.diagnostic_key(key);
+                return LookupResult::Failed(match failure {
+                    FormattingFailure::Number => I18nError::NumericFormattingFailed { locale, key },
+                    FormattingFailure::DateTime => I18nError::DateTimeFormattingFailed { locale, key },
                 });
             }
             return LookupResult::Found {

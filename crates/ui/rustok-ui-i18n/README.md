@@ -44,11 +44,15 @@ canonicalizes deprecated aliases with CLDR data. `normalize_unicode_locale` pres
 identity for host date/number/calendar/collation services. `normalize_locale_tag` deliberately projects
 it to the extension-free language identifier required by Fluent 0.16 catalog lookup.
 
-Catalog declarations and the configured default remain extension-free: formatting preferences must not
+Catalog declarations and the configured default remain extension-free: invalid defaults are diagnosed
+and ignored during fail-soft lookup rather than projected into a usable catalog identity. Formatting preferences must not
 create duplicate message catalogs. They are canonicalized through the same alias data, so legacy and
 modern spellings cannot silently become separate identities. Region-only requests whose region changes
 the language's likely writing system receive a CLDR-backed script branch, for example
 `zh-TW-u-ca-chinese -> zh-TW -> zh-Hant-TW -> zh-Hant -> zh`.
+Same-language regional parents from compiled CLDR data precede generic parents
+(`es-MX -> es-419 -> es`, `en-GB -> en-001 -> en`). Cross-language ICU data
+inheritance is excluded from product message lookup; host defaults remain separate.
 
 The engine is not limited to English and Russian. The no-argument module macro remains a compatibility
 shortcut for the current two-file modules; new multilingual modules can declare any checked-in set with
@@ -142,7 +146,7 @@ an override policy for Rust catalogs.
 Schema extraction validates and normalizes its locale argument through the same
 64-byte-bounded locale parser used by catalog construction. Rich entry schemas keep
 message values and attributes separate, resolve message/term references transitively,
-account for named term arguments, and reject missing/cyclic references. Cross-locale
+respect term-local argument scope, and reject missing/cyclic references with an explicit worklist. Cross-locale
 validation rejects duplicate normalized locale identities and normalizes the configured
 default locale before comparing values and attributes with default-locale contracts.
 
@@ -165,26 +169,30 @@ default locale before comparing values and attributes with default-locale contra
 These are tracked in [`docs/implementation-plan.md`](./docs/implementation-plan.md)
 and are **not** implemented by the current runtime:
 
-- **CLDR `parentLocales` are not applied.** The fallback chain peels variants,
-  region and script, so `es-MX` reaches `es` and then the default locale — it
-  never reaches an `es-419` catalog. The same applies to `en-GB -> en-001` and
-  `zh-Hant-MO -> zh-Hant-HK`. Modules that ship a macro-regional catalog must
-  currently also ship the specific regional locales they advertise.
-- **No locale-aware number/date formatting.** `NUMBER` and `DATETIME` are not
-  registered on the bundles, so an FTL that calls them fails to format, and
-  `{ $count }` renders without locale digit grouping. CLDR *plural selection*
-  does work; only formatting functions are missing.
+- **Fluent numeric/date formatting has a bounded subset.** Numeric interpolation and
+  `NUMBER` use ICU4X decimal formatting in the source catalog locale, with grouping,
+  `minimumIntegerDigits` (1–21), minimum/maximum fraction digits (0–19),
+  minimum/maximum significant digits (1–21), and cardinal/ordinal selection.
+  Explicit rounding uses half-expand and updates the selector value and visible
+  fraction scale before plural selection. Fraction and significant digit options
+  cannot be mixed in the same call. Rounded values must remain representable by
+  Fluent's bounded f64/u64 plural contract; strict lookup reports callback failures
+  instead of accepting partial output or a default branch. Direct caller-supplied
+  FluentNumber options must not contain unprocessed rounding options. Percent,
+  currency are not implemented; unsupported options are rejected. Use `UiDecimalFormatter` for exact
+  decimal display, large numbers, and full Unicode numbering-system preferences,
+  separately from the numeric plural selector. Strict schema validation rejects
+  unregistered functions before startup.
+- **Date/time formatting is a bounded ICU4X subset.** `UiDateTimeFormatter` and
+  Fluent `DATETIME` support ISO dates, ISO wall times (optionally UTC Z), and UTC Unix
+  milliseconds, with date styles short/medium/long/full and time styles short/medium.
+  No options means medium date. The caller owns time-zone conversion; named zones,
+  offset input, time-zone names, fractional-second strings, individual ECMA-402
+  field options and time styles long/full are not supported. The explicit formatter
+  honors complete Unicode locale preferences, while Fluent uses the source catalog locale.
 - **`normalize_admin_locale` is host policy inside this crate.** It collapses
   every request to `ru` or `en` and exists only for packages that have not yet
   migrated to a Fluent catalog. Do not use it in new code.
-- **Term variables are over-reported by schema extraction.** Variables that a
-  Fluent term references but that are not bound by explicit term arguments are
-  propagated into the calling message's contract, even though `fluent-bundle`
-  resolves a term only against its own arguments. No workspace catalog defines
-  terms today, so this is latent.
-- **`t!` targets the `UiMessages`-shaped facades.** `UiLocaleTranslator` and
-  `LazyUiLocaleTranslator` bind a locale up front and therefore expose a
-  three-argument `format`, which the macro's argument arms do not match.
 
 ## Docs
 

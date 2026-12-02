@@ -10,7 +10,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::catalog::helpers::load_product_custom_fields_schema;
+use super::catalog::helpers::{load_product_custom_fields_schema, product_custom_fields_schema};
 use crate::CommerceResult;
 
 /// Product's durable copy of the latest authoritative Flex schema for each tenant.
@@ -163,7 +163,7 @@ fn decode_definitions(schema: &FlexAttachedSchema) -> Result<CustomFieldsSchema,
         .map(rustok_core::field_schema::field_definition_from_source)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| invalid_projection())?;
-    Ok(CustomFieldsSchema::new(definitions))
+    Ok(product_custom_fields_schema(definitions))
 }
 
 fn projection_unavailable() -> PortError {
