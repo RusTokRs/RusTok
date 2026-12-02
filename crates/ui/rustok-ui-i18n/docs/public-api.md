@@ -144,7 +144,11 @@ If the answer reveals an implementation detail rather than a consumer contract, 
 The `t!` macro accepts unbound facades with an explicit locale and locale-bound
 translators without a locale argument. Both forms support identifier and string
 argument names. Message schema variables include transitive message references
-but do not leak term-local parameters into the external argument contract.
+but do not leak term-local parameters into the external argument contract. Strict schema
+validation rejects unsafe reads after nested term calls clear the local argument scope in Fluent
+0.16; the typed error is `BundleBuildError::UnsafeTermScope`. It is a strict preparation
+check, not a guarantee of the lenient resource-only initialization path. Explicit raw
+`FluentValue::Error` arguments are rejected by high-level resolution as `I18nError::InvalidArgument`.
 
 
 ### Exact decimal display

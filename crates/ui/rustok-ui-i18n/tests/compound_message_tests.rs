@@ -344,3 +344,59 @@ fn invalid_function_selectors_and_positional_term_arguments_fail_all_admission_p
     assert!(matches!(eager.initialization_diagnostics(), [BundleBuildError::UnsupportedFunction { .. }]));
     assert!(matches!(lazy.loaded_bundle_diagnostics().next(), Some(BundleBuildError::UnsupportedFunction { .. })));
 }
+
+#[test]
+fn strict_schema_detects_scope_loss_after_nested_terms_in_values_and_references() {
+    for source in [
+        "-inner = Inner\n-outer = { -inner } { $name }\nvalue = { -outer(name: \"local\") }\n",
+        "-inner = Inner\nbridge = { -inner }\n-outer = { bridge } { $name }\nvalue = { -outer(name: \"local\") }\n",
+        "-inner = Inner\nbridge = { $name }\n-outer = { -inner } { bridge }\nvalue = { -outer(name: \"local\") }\n",
+        "-inner = Inner\n-outer = Outer\n    .label = { -inner } { $name }\nvalue = Safe\n",
+        "-inner = Inner\n-outer = { $kind ->\n    [formal] { -inner }\n   *[other] Other\n} { $name }\nvalue = Safe\n",
+    ] {
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::UnsafeTermScope { .. })
+        ), "{source}");
+    }
+    const BAD: &str = "-inner = Inner\n-outer = { -inner } { $name }\nvalue = { -outer(name: \"local\") }\n";
+    const BUNDLES: &[(&str, &str)] = &[("en", BAD)];
+    let messages = UiMessages::new("en", BUNDLES);
+    for error in [
+        messages.validate().unwrap_err(),
+        messages.prepare().unwrap_err(),
+        rustok_ui_i18n::LazyUiMessages::new("en", BUNDLES).prepare().unwrap_err(),
+    ] {
+        assert!(matches!(error, BundleBuildError::UnsafeTermScope { .. }));
+    }
+}
+
+#[test]
+fn strict_schema_keeps_safe_nested_terms_and_mutually_exclusive_branches() {
+    const SOURCE: &str = r#"
+-inner = Inner
+-before = { $name } { -inner }
+-choice = { $kind ->
+    [formal] { -inner }
+   *[other] { $name }
+}
+value = { -before(name: "Local") }
+choice = { -choice(kind: "other", name: "Local") }
+ordinary = { -inner } { $name }
+"#;
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let prepared = messages.prepare().expect("safe nesting and disjoint branches");
+    assert_eq!(
+        strip_bidi_isolates(&prepared.try_format(Some("en"), "value", None).unwrap()),
+        "Local Inner"
+    );
+    assert_eq!(
+        strip_bidi_isolates(&prepared.try_format(Some("en"), "choice", None).unwrap()),
+        "Local"
+    );
+    let args = fluent_args!(name = "External");
+    assert_eq!(
+        strip_bidi_isolates(&prepared.try_format(Some("en"), "ordinary", Some(&args)).unwrap()),
+        "Inner External"
+    );
+}

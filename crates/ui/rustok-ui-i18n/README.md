@@ -147,7 +147,12 @@ an override policy for Rust catalogs.
 Schema extraction validates and normalizes its locale argument through the same
 64-byte-bounded locale parser used by catalog construction. Rich entry schemas keep
 message values and attributes separate, resolve message/term references transitively,
-respect term-local argument scope, and reject missing/cyclic references with an explicit worklist. Cross-locale
+respect term-local argument scope, and reject missing/cyclic references with an explicit worklist.
+Strict schema validation also rejects reads after a nested term clears the caller's local arguments
+in Fluent 0.16, including transitive message references and branch-dependent paths. Valid nested
+terms with no later variable reads and mutually exclusive branches remain supported. This graph
+check runs in `validate()` / `prepare()`; the lenient initialization path does not perform it.
+High-level lookup rejects explicit `FluentValue::Error` arguments before selection. Cross-locale
 validation rejects duplicate normalized locale identities and normalizes the configured
 default locale before comparing values and attributes with default-locale contracts.
 

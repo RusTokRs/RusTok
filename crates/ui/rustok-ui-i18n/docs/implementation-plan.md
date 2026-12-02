@@ -262,7 +262,11 @@ All resource admission and strict schema extraction reject unsupported function 
 options and discarded positional term arguments. String literals/options use the same Unicode
 unescaping as runtime Fluent resolution. `try_fluent_args!` checks original Rust integer values
 before conversion; compatibility macros and raw Fluent arguments remain available, and migration
-of numeric consumers requires workspace inventory evidence. Keep currency precision and
+of numeric consumers requires workspace inventory evidence. Strict graph validation rejects
+term-local reads following nested term scope loss in Fluent 0.16 (including message indirection
+and possible branch paths), while preserving safe nesting. Lenient resource-only initialization
+does not run the graph check. High-level lookup rejects explicit Fluent error sentinels.
+Keep currency precision and
 time-zone selection policy with their respective owners and framework/transport concerns outside
 this crate.
 
@@ -288,7 +292,11 @@ Next.js Fluent parity surface:
 Future test work:
 - native fuzz targets only after shared project fuzz infrastructure exists;
 - retained benchmark evidence for any further hot-path optimization;
-- parity tests in the separately versioned Next adapter for CLDR aliases, likely-script branches, and exact `Accept-Language` q-value behavior.
+- parity tests in the separately versioned Next adapter for CLDR aliases, likely-script branches, and exact `Accept-Language` q-value behavior;
+- reconcile the separate Next adapter's `CURRENCY` / `PERCENT` functions (currently coerce exact
+  strings through JS Number, default missing currency to USD, and return successful fallback text
+  after Intl option errors) with the Rust exact-display and typed-failure contracts; verify built-in
+  NUMBER and DATETIME behavior and generated distribution artifacts there before claiming parity.
 
 ## Change rules
 

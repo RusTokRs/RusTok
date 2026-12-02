@@ -117,6 +117,8 @@ pub enum BundleBuildError {
     },
     /// A term invocation supplies positional arguments that Fluent cannot bind.
     InvalidTermArguments { locale: String, message: String },
+    /// A term can read an argument after a nested term cleared its local scope.
+    UnsafeTermScope { locale: String, term: String },
     /// A pattern contains an unsafe number literal or unsupported NUMBER options.
     InvalidNumber { locale: String, message: String },
     /// A pattern contains an invalid DATETIME literal or unsupported options.
@@ -228,6 +230,10 @@ impl fmt::Display for BundleBuildError {
                 f,
                 "Fluent pattern '{message}' in locale '{locale}' supplies unsupported positional term arguments"
             ),
+            Self::UnsafeTermScope { locale, term } => write!(
+                f,
+                "Fluent term '{term}' in locale '{locale}' can read variables after a nested term clears its local arguments"
+            ),
             Self::InvalidNumber { locale, message } => write!(
                 f, "Fluent pattern '{message}' in locale '{locale}' contains an unsafe number or unsupported NUMBER options"
             ),
@@ -278,6 +284,8 @@ pub enum I18nError {
         key: String,
         errors: Vec<fluent_bundle::FluentError>,
     },
+    /// A caller supplied Fluent's internal error sentinel as an argument.
+    InvalidArgument { locale: String, key: String },
     /// A numeric argument exceeds Fluent's supported decimal/plural operand contract.
     InvalidNumericArgument { locale: String, key: String },
     /// A registered NUMBER function or numeric formatter could not produce a value.
@@ -323,6 +331,9 @@ impl fmt::Display for I18nError {
                     "Formatting errors for message '{key}' in locale '{locale}': {errors:?}"
                 )
             }
+            Self::InvalidArgument { locale, key } => write!(
+                f, "Invalid argument for message '{key}' in locale '{locale}'"
+            ),
             Self::InvalidNumericArgument { locale, key } => write!(
                 f, "Invalid numeric argument for message '{key}' in locale '{locale}'"
             ),

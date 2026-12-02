@@ -116,3 +116,22 @@ fn checked_arguments_preserve_source_integer_precision_and_fail_atomically() {
     assert!(result.is_err());
     assert_eq!(calls, 2);
 }
+
+#[test]
+fn raw_error_sentinel_cannot_silently_choose_a_default_variant() {
+    const SOURCE: &str = "value = { $count ->\n    [one] one\n   *[other] other\n}\n";
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let mut args = FluentArgs::new();
+    args.set("count", FluentValue::Error);
+    for result in [
+        eager.try_format(Some("en"), "value", Some(&args)),
+        lazy.try_format(Some("en"), "value", Some(&args)),
+        prepared.try_format(Some("en"), "value", Some(&args)),
+    ] {
+        assert!(matches!(result, Err(I18nError::InvalidArgument { .. })));
+    }
+    assert_eq!(eager.format(Some("en"), "value", Some(&args), "fallback"), "fallback");
+}
