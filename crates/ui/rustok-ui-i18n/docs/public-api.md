@@ -161,5 +161,11 @@ rounding. `UiCurrencyFormatter::new(locale)?.format("1234.50", "EUR")` displays 
 amount with locale-default grouping and standard currency symbol, preserving its scale. The
 currency identifier must be three uppercase ASCII letters; syntactic acceptance is not business
 validation. Use the canonical money owner for validation, minor-unit conversion and precision.
-Both return display strings; pass them into Fluent as string arguments. Neither introduces a
-numeric selector or expands the `NUMBER` style contract.
+Both return display strings. Use them directly or use
+`NUMBER($amount, style: "currency", currency: "EUR")` and
+`NUMBER($ratio, style: "percent", maximumFractionDigits: 2)` in FTL.
+Currency requires an exact decimal string and rejects rounding options. Percent accepts
+an exact ratio string or a bounded Fluent numeric ratio; optional fraction precision
+applies after scaling. Both use the source catalog locale and locale-default grouping,
+return strings and must not be direct selectors. Use a separate numeric argument
+for plural selection. For a runtime-selected currency use the explicit Rust formatter.

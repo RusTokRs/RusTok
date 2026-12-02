@@ -17,6 +17,7 @@ use unic_langid::LanguageIdentifier;
 
 use crate::datetime::DateTimeCache;
 use crate::decimal::{checked_number, format_fluent_value};
+use crate::dimension::DimensionCache;
 use crate::formatting::invalid_pattern_formatting;
 use crate::error::BundleBuildError;
 use crate::locale::parse_language_identifier;
@@ -79,8 +80,11 @@ pub(crate) fn build_fluent_bundle_from_parsed(
     let mut bundle = FluentBundle::new_concurrent(vec![langid]);
     bundle.set_use_isolating(true);
     bundle.set_formatter(Some(format_fluent_value));
+    let dimensions = DimensionCache::new(normalized_locale);
     bundle
-        .add_function(NUMBER_FUNCTION, checked_number)
+        .add_function(NUMBER_FUNCTION, move |positional, named| {
+            checked_number(&dimensions, positional, named)
+        })
         .map_err(|error| BundleBuildError::AddResource {
             locale: normalized_locale.to_string(),
             errors: vec![error],

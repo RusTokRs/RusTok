@@ -245,9 +245,11 @@ digit rounding uses ICU4X half-expand semantics, normalizes the numeric selector
 reports unrepresentable results through scoped callback failure handling. Mixed fraction/significant
 options are rejected; this is not the full ECMA-402 option model. Exact percentage and currency
 presentation now use `UiPercentFormatter` and `UiCurrencyFormatter` behind a pinned ICU4X
-experimental adapter. These format already validated values without rounding; Fluent receives
-strings for interpolation. NUMBER percent/currency styles, accounting, and full ECMA-402 parity
-remain pending. ICU4X date/time display is available via
+experimental adapter. The public formatters display validated values without rounding.
+NUMBER percent/currency styles now reuse the same per-catalog cached formatters; currency
+requires an exact string and rejects precision overrides, percent scales a ratio before
+optional half-expand fraction rounding. Both return display strings, and direct use as
+a selector fails catalog admission. Accounting and full ECMA-402 parity remain pending. ICU4X date/time display is available via
 `UiDateTimeFormatter` and `DATETIME` with bounded ISO and UTC millisecond inputs, a finite style
 cache, and typed callback failures. Named time zones, DST conversion, and full ECMA-402 options
 remain outside this subset. Strict validation rejects unsupported function names and options. Keep currency

@@ -178,8 +178,8 @@ and are **not** implemented by the current runtime:
   cannot be mixed in the same call. Rounded values must remain representable by
   Fluent's bounded f64/u64 plural contract; strict lookup reports callback failures
   instead of accepting partial output or a default branch. Direct caller-supplied
-  FluentNumber options must not contain unprocessed rounding options. Percent and
-  currency NUMBER styles are not supported; unsupported options are rejected. Use `UiDecimalFormatter` for exact
+  FluentNumber options must not contain unprocessed rounding options. Unsupported
+  options are rejected. Use `UiDecimalFormatter` for exact
   decimal display, large numbers, and full Unicode numbering-system preferences,
   separately from the numeric plural selector. Strict schema validation rejects
   unregistered functions before startup.
@@ -188,10 +188,14 @@ and are **not** implemented by the current runtime:
   amount and an explicit uppercase three-letter currency code. Both use locale-default
   grouping and ICU patterns without rounding or f64 conversion. Monetary validation,
   minor-unit conversion, and currency scale stay with the money domain. These are
-  display strings for Fluent interpolation, not numeric selectors. ICU4X 2.2's
-  experimental currency/percent formatters are pinned behind private adapters;
-  full ECMA-402 currency styles, accounting patterns and complete NUMBER integration
-  remain pending.
+  display strings for Fluent interpolation, not numeric selectors. `NUMBER` also
+  supports display-only `style: "currency", currency: "USD"` (exact string only,
+  no rounding) and `style: "percent"` (exact ratio string or bounded numeric ratio;
+  optional minimum/maximum fraction digits 0–19 after scaling, half-expand).
+  Direct use of either style as a Fluent selector is rejected. Both use locale-default
+  grouping; currency display is the standard symbol only. ICU4X 2.2's experimental
+  formatters are pinned behind private adapters. Accounting patterns, currency name/code
+  options, significant-digit percent rounding and full ECMA-402 parity remain pending.
 - **Date/time formatting is a bounded ICU4X subset.** `UiDateTimeFormatter` and
   Fluent `DATETIME` support ISO dates, ISO wall times (optionally UTC Z), and UTC Unix
   milliseconds, with date styles short/medium/long/full and time styles short/medium.

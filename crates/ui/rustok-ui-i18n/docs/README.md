@@ -75,3 +75,8 @@ and caches a finite set of date/time styles. Time-zone conversion stays with the
 Exact percentage and currency display uses `UiPercentFormatter` and `UiCurrencyFormatter`,
 with the experimental ICU dependency pinned and private. Preserve the domain's supplied scale;
 never send monetary values through Fluent's f64 numeric argument path.
+
+Fluent NUMBER currency and percent styles use the same exact display adapters with a finite
+per-catalog cache. Currency accepts strings only, while percent accepts strings or bounded
+numeric ratios and optional fractional rounding after scaling. They produce display text;
+use a separate numeric selector. Direct dimension-style selectors fail catalog validation.
