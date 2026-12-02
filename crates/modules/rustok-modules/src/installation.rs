@@ -7529,6 +7529,103 @@ pub(crate) async fn acquire_artifact_activation_lock<C: ConnectionTrait>(
     }
 }
 
+/// Reserve the registry release continuity witness before any request or
+/// release row is locked. The platform slug advisory/activation fence must
+/// already be held by `acquire_artifact_activation_lock`.
+///
+/// PostgreSQL's release triggers verify that both this relation mode and the
+/// platform fence are already held; they never acquire an earlier-ranked lock
+/// after PostgreSQL has locked the release tuple.
+pub(crate) async fn acquire_registry_release_authority_fence<C: ConnectionTrait>(
+    connection: &C,
+    slug: &str,
+    version: &str,
+) -> Result<(), ModuleInstallationError> {
+    if slug.trim().is_empty() || version.trim().is_empty() {
+        return Err(ModuleInstallationError::Store(
+            "registry release authority fence requires a slug and version".into(),
+        ));
+    }
+    let backend = SupportedBackend::new(connection.get_database_backend())
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+
+    if backend == SupportedBackend::Postgres {
+        connection
+            .execute_unprepared(
+                "LOCK TABLE registry_release_authority_revisions IN ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let visibility = connection
+            .query_one_raw(Statement::from_string(
+                backend.db_backend(),
+                "SELECT row_security_active('registry_release_authority_revisions'::regclass) AS restricted",
+            ))
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+            .ok_or_else(|| {
+                ModuleInstallationError::Store(
+                    "registry release authority witness visibility unavailable".into(),
+                )
+            })?;
+        if visibility
+            .try_get::<bool>("", "restricted")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+        {
+            return Err(ModuleInstallationError::Store(
+                "registry release authority witness visibility incomplete".into(),
+            ));
+        }
+    }
+
+    let (sql, values) = match backend {
+        SupportedBackend::Postgres => (
+            "SELECT revision FROM registry_release_authority_revisions \
+             WHERE slug = $1 AND version = $2 FOR UPDATE NOWAIT",
+            vec![slug.to_owned().into(), version.to_owned().into()],
+        ),
+        SupportedBackend::Sqlite => (
+            "SELECT revision, typeof(revision) AS revision_storage \
+             FROM registry_release_authority_revisions WHERE slug = ?1 AND version = ?2",
+            vec![slug.to_owned().into(), version.to_owned().into()],
+        ),
+    };
+    let row = connection
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            sql,
+            values,
+        ))
+        .await
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    if let Some(row) = row {
+        if backend == SupportedBackend::Sqlite {
+            let storage: String = row
+                .try_get("", "revision_storage")
+                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            if storage != "integer" {
+                return Err(ModuleInstallationError::Store(
+                    "registry release authority witness revision storage is invalid".into(),
+                ));
+            }
+        }
+        let revision: i64 = row
+            .try_get("", "revision")
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        if revision <= 0 {
+            return Err(ModuleInstallationError::Store(
+                "registry release authority witness revision is invalid".into(),
+            ));
+        }
+        if revision == i64::MAX {
+            return Err(ModuleInstallationError::Store(
+                "registry release authority witness revision is exhausted".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A host-only continuity fence for effective selection. Installation and
 /// tenant lifecycle revisions still own their individual aggregates; this
 /// generation also detects a temporary shadow selection of another identity.

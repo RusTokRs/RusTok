@@ -53,6 +53,7 @@ Non-ADR plans and research documents do not belong in this registry.
 
 | ADR | Title | Decision status | Implementation status | Relations |
 | --- | --- | --- | --- | --- |
+| [2026-12-02](./2026-12-02-registry-trigger-durable-generation-authority.md) | Registry Trigger & Durable Generation Authority | Accepted | In progress | Extends [Execution-bound host capability authority](./2026-11-27-artifact-execution-capability-lease.md); coordinates with [Durable RBAC static role grant revision](./2026-11-27-rbac-role-grant-revision.md) |
 | [2026-12-01](./2026-12-01-runtime-bootstrap-single-generation.md) | Single-generation runtime bootstrap | Accepted | In progress | — |
 | [2026-12-01](./2026-12-01-rate-limit-counter-retention.md) | Rate-limit counter retention | Accepted | In progress | Extends [Request trust](./2026-04-03-request-trust-and-tenant-hardening.md) |
 | [2026-12-01](./2026-12-01-managed-http-transport.md) | Managed HTTP transport lifecycle | Accepted | In progress | — |
