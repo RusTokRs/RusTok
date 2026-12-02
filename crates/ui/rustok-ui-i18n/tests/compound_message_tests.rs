@@ -400,3 +400,82 @@ ordinary = { -inner } { $name }
         "Inner External"
     );
 }
+
+#[test]
+fn every_bundle_admission_path_rejects_invalid_reference_graphs() {
+    use rustok_ui_i18n::{
+        LazyUiMessages, build_fluent_bundle, build_fluent_catalog_report,
+        try_build_fluent_catalog,
+    };
+
+    const BAD_SCOPE: &str = "-inner = Inner\n-outer = { -inner } { $name }\nvalue = { -outer(name: \"local\") }\n";
+    const MISSING: &str = "value = { absent }\n";
+    const CYCLE: &str = "value = { second }\nsecond = { value }\n";
+    for (source, expected) in [(BAD_SCOPE, 0), (MISSING, 1), (CYCLE, 2)] {
+        let entries = [("en", source)];
+        let error = build_fluent_bundle("en", source).err().unwrap();
+        let strict_error = try_build_fluent_catalog(&entries).err().unwrap();
+        let report = build_fluent_catalog_report(&entries);
+        assert!(report.catalog().is_empty());
+        assert_eq!(report.diagnostics().len(), 1);
+        for error in [&error, &strict_error, &report.diagnostics()[0]] {
+            match expected {
+                0 => assert!(matches!(error, BundleBuildError::UnsafeTermScope { .. })),
+                1 => assert!(matches!(error, BundleBuildError::UnresolvedReference { .. })),
+                _ => assert!(matches!(error, BundleBuildError::CyclicReference { .. })),
+            }
+        }
+    }
+
+    const BUNDLES: &[(&str, &str)] = &[("en", "value = Safe\n"), ("ru", BAD_SCOPE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    assert_eq!(eager.t(Some("ru"), "value", "fallback"), "Safe");
+    assert_eq!(lazy.t(Some("ru"), "value", "fallback"), "Safe");
+    assert_eq!(eager.available_locales().collect::<Vec<_>>(), vec!["en"]);
+    assert_eq!(lazy.loaded_locales().collect::<Vec<_>>(), vec!["en"]);
+    assert!(matches!(
+        eager.initialization_diagnostics(),
+        [BundleBuildError::UnsafeTermScope { .. }]
+    ));
+    assert!(matches!(
+        lazy.loaded_bundle_diagnostics().next(),
+        Some(BundleBuildError::UnsafeTermScope { .. })
+    ));
+}
+
+#[test]
+fn schema_tooling_and_runtime_reject_shared_identifier_namespace_conflicts() {
+    use rustok_ui_i18n::build_fluent_bundle;
+    for source in [
+        "brand = Brand\n-brand = Term\n",
+        "NUMBER = Reserved\n",
+        "-DATETIME = Reserved\n",
+    ] {
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::DuplicateEntry { .. })
+        ));
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::AddResource { .. })
+        ));
+    }
+}
+
+#[test]
+fn runtime_admission_retains_full_parser_comment_diagnostics() {
+    use rustok_ui_i18n::build_fluent_bundle;
+    let bad = "#invalid comment\nvalue = Value\n";
+    assert!(matches!(
+        extract_locale_entry_schemas("en", bad),
+        Err(BundleBuildError::FluentParse { .. })
+    ));
+    assert!(matches!(
+        build_fluent_bundle("en", bad),
+        Err(BundleBuildError::FluentParse { .. })
+    ));
+    const GOOD: &str = "### Resource\n\n## Group\n\n# Message\nvalue = Value\n";
+    let messages = UiMessages::new("en", &[("en", GOOD)]);
+    assert_eq!(messages.prepare().unwrap().t(Some("en"), "value", "fallback"), "Value");
+}

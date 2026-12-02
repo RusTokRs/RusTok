@@ -98,10 +98,12 @@ Catalog construction has three explicit modes:
 errors and invalid/oversized/missing default-locale configuration from that same initialization; it does
 not rebuild the catalog solely to recover diagnostics.
 
-Cross-locale schema parity is deliberately **not** evaluated on that lenient path: it re-parses every FTL
-resource on top of the `FluentResource`s the report already built, which made the first lookup in a
-process pay for a second full parse of the catalog. The fail-closed contract lives in `validate()` /
-`prepare()`, and `declare_module_i18n!` generates the test that runs it for every declaring package.
+Every bundle admission path validates its own reference graph and formatting contracts using
+the runtime `FluentResource` AST. Invalid resources are skipped in fail-soft modes with typed
+diagnostics. Strict `validate()` / `prepare()` compare the already-extracted schemas across
+locales, without a second ordinary FTL parse; cross-locale parity remains separate from lenient
+resolution. Suspicious comment declarations additionally use the full Fluent syntax parser
+to preserve comment diagnostics, since the runtime parser strips comments.
 
 Within an individual Fluent resource, message/resource conflicts are handled by Project Fluent's
 `add_resource` validation and surface as `BundleBuildError::AddResource`; this crate does not silently invent
@@ -148,10 +150,10 @@ Schema extraction validates and normalizes its locale argument through the same
 64-byte-bounded locale parser used by catalog construction. Rich entry schemas keep
 message values and attributes separate, resolve message/term references transitively,
 respect term-local argument scope, and reject missing/cyclic references with an explicit worklist.
-Strict schema validation also rejects reads after a nested term clears the caller's local arguments
-in Fluent 0.16, including transitive message references and branch-dependent paths. Valid nested
-terms with no later variable reads and mutually exclusive branches remain supported. This graph
-check runs in `validate()` / `prepare()`; the lenient initialization path does not perform it.
+Every resource admission path and standalone schema extraction reject reads after a nested term
+clears the caller's local arguments in Fluent 0.16, including transitive message references and
+branch-dependent paths. Valid nested terms with no later variable reads and mutually exclusive
+branches remain supported.
 High-level lookup rejects explicit `FluentValue::Error` arguments before selection. Cross-locale
 validation rejects duplicate normalized locale identities and normalizes the configured
 default locale before comparing values and attributes with default-locale contracts.

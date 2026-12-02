@@ -17,7 +17,7 @@ use fluent_syntax::ast;
 
 use crate::bundle::{
     FluentCatalog, FluentCatalogBuildReport, build_fluent_catalog_report,
-    try_build_fluent_catalog,
+    try_build_fluent_catalog_with_schemas,
 };
 use crate::decimal::is_safe_fluent_number;
 use crate::formatting::{FormattingFailure, validate_pattern_formatting, with_format_failure};
@@ -809,10 +809,13 @@ fn resolve_node_variables(
         })
 }
 
+pub(crate) type LocaleSchema = BTreeMap<String, MessageEntrySchema>;
+pub(crate) type CatalogSchemas = BTreeMap<String, LocaleSchema>;
+
 fn parse_locale_entry_schemas_for_normalized_locale(
     locale: &str,
     ftl_source: &str,
-) -> Result<BTreeMap<String, MessageEntrySchema>, BundleBuildError> {
+) -> Result<LocaleSchema, BundleBuildError> {
     let resource = fluent_syntax::parser::parse(ftl_source).map_err(|(_, errors)| {
         BundleBuildError::FluentParse {
             locale: locale.to_string(),
@@ -820,15 +823,28 @@ fn parse_locale_entry_schemas_for_normalized_locale(
         }
     })?;
 
+    extract_entry_schemas(locale, &resource.body)
+}
+
+/// Validate the per-resource graph from the runtime AST or standalone parser.
+pub(crate) fn extract_entry_schemas<'a, 's: 'a>(
+    locale: &str,
+    entries: impl IntoIterator<Item = &'a ast::Entry<&'s str>>,
+) -> Result<LocaleSchema, BundleBuildError> {
     let mut nodes = BTreeMap::new();
     let mut messages = BTreeMap::<String, (bool, Vec<String>)>::new();
-    let mut seen_entries = BTreeSet::new();
+    // The Rust Fluent runtime shares the identifier namespace between
+    // messages, terms and registered functions.
+    let mut seen_entries = BTreeSet::from([
+        crate::bundle::NUMBER_FUNCTION.to_string(),
+        crate::bundle::DATETIME_FUNCTION.to_string(),
+    ]);
 
-    for entry in &resource.body {
+    for entry in entries {
         match entry {
             ast::Entry::Message(message) => {
                 let message_id = message.id.name.to_string();
-                if !seen_entries.insert(format!("message:{message_id}")) {
+                if !seen_entries.insert(message_id.clone()) {
                     return Err(BundleBuildError::DuplicateEntry {
                         locale: locale.to_string(),
                         entry: message_id,
@@ -857,7 +873,7 @@ fn parse_locale_entry_schemas_for_normalized_locale(
             }
             ast::Entry::Term(term) => {
                 let term_id = term.id.name.to_string();
-                if !seen_entries.insert(format!("term:{term_id}")) {
+                if !seen_entries.insert(term_id.clone()) {
                     return Err(BundleBuildError::DuplicateEntry {
                         locale: locale.to_string(),
                         entry: format!("-{term_id}"),
@@ -968,8 +984,7 @@ pub fn validate_catalog_schemas(
     default_locale: &str,
 ) -> Result<(), BundleBuildError> {
     let normalized_default = normalize_default_locale(default_locale)?;
-    let mut locale_schemas: BTreeMap<String, BTreeMap<String, MessageEntrySchema>> =
-        BTreeMap::new();
+    let mut locale_schemas = CatalogSchemas::new();
 
     for (locale_tag, ftl_source) in bundles {
         let langid = parse_language_identifier(locale_tag)?;
@@ -981,17 +996,24 @@ pub fn validate_catalog_schemas(
         locale_schemas.insert(normalized, schemas);
     }
 
-    let default_schemas = match locale_schemas.get(&normalized_default) {
+    validate_schema_parity(&locale_schemas, &normalized_default)
+}
+
+fn validate_schema_parity(
+    locale_schemas: &CatalogSchemas,
+    normalized_default: &str,
+) -> Result<(), BundleBuildError> {
+    let default_schemas = match locale_schemas.get(normalized_default) {
         Some(schemas) => schemas,
         None => {
             return Err(BundleBuildError::MissingDefaultLocale {
-                locale: normalized_default.clone(),
+                locale: normalized_default.to_string(),
             });
         }
     };
 
-    for (locale, schemas) in &locale_schemas {
-        if locale == &normalized_default {
+    for (locale, schemas) in locale_schemas {
+        if locale == normalized_default {
             continue;
         }
 
@@ -1095,9 +1117,9 @@ impl UiMessages {
     /// validate once and reuse the exact validated catalog should call [`Self::prepare`].
     pub fn validate(&self) -> Result<(), BundleBuildError> {
         let default_locale = normalize_default_locale(self.default_locale)?;
-        let fluent_catalog = try_build_fluent_catalog(self.bundles)?;
+        let (fluent_catalog, schemas) = try_build_fluent_catalog_with_schemas(self.bundles)?;
         ensure_default_locale_present(&fluent_catalog, &default_locale)?;
-        validate_catalog_schemas(self.bundles, self.default_locale)
+        validate_schema_parity(&schemas, &default_locale)
     }
 
     /// Builds a fail-closed catalog once and returns an owned prepared runtime.
@@ -1108,9 +1130,9 @@ impl UiMessages {
     /// must match across all locales.
     pub fn prepare(&self) -> Result<PreparedUiMessages, BundleBuildError> {
         let default_locale = normalize_default_locale(self.default_locale)?;
-        let fluent_catalog = try_build_fluent_catalog(self.bundles)?;
+        let (fluent_catalog, schemas) = try_build_fluent_catalog_with_schemas(self.bundles)?;
         ensure_default_locale_present(&fluent_catalog, &default_locale)?;
-        validate_catalog_schemas(self.bundles, self.default_locale)?;
+        validate_schema_parity(&schemas, &default_locale)?;
         Ok(PreparedUiMessages {
             default_locale,
             fluent_catalog,
@@ -1123,14 +1145,8 @@ impl UiMessages {
 
             match normalize_default_locale(self.default_locale) {
                 Ok(default_locale) => {
-                    // Cross-locale schema validation deliberately does NOT run here.
-                    // It re-parses every FTL resource with `fluent_syntax::parser`
-                    // on top of the `FluentResource`s this report already built and
-                    // then walks a reference graph, so the first lenient lookup in a
-                    // process paid for a second full parse of the whole catalog.
-                    // `declare_module_i18n!` now generates a fail-closed
-                    // `validate()` test for every declaring package, which is a
-                    // strictly stronger gate than a lazily cached diagnostic.
+                    // Per-resource graph validation has already run during bundle
+                    // admission. Cross-locale parity is a separate strict policy.
                     if let Err(error) =
                         ensure_default_locale_present(report.catalog(), &default_locale)
                     {
@@ -1191,8 +1207,8 @@ impl UiMessages {
     /// Returns typed diagnostics retained by the lazy lenient initialization.
     ///
     /// Diagnostics include skipped catalog entries and invalid/missing default
-    /// locale configuration. Cross-locale schema parity is intentionally not
-    /// evaluated here: it would re-parse the whole catalog on the first lookup.
+    /// locale configuration, including per-resource reference graph failures.
+    /// Cross-locale schema parity is intentionally a separate strict policy.
     /// Use [`Self::validate`] (generated as a test by `declare_module_i18n!`)
     /// for the fail-closed schema contract. Calling this before the first lookup triggers the same
     /// one-time `OnceLock` initialization used by [`Self::fluent_catalog`]; it never

@@ -159,9 +159,11 @@ runtime filesystem discovery.
     iterators. Host code no longer needs to duplicate fallback traversal for cache/diagnostic metadata.
 
 27. **Reference-aware startup schema validation.**
-    Strict preparation separates message-value and attribute contracts, follows message/term references,
-    respects term-local argument scope, rejects unresolved/cyclic graphs using an explicit worklist, and validates attribute variable parity.
-    Schema parity is checked by strict validation/preparation, not the lenient initialization path.
+    Every bundle admission path separates message-value and attribute contracts, follows message/term
+    references, respects term-local argument scope and rejects unresolved/cyclic graphs using an
+    explicit worklist. Strict preparation compares cross-locale schemas extracted from the same
+    runtime AST, avoiding a second ordinary FTL parse. Cross-locale schema parity remains a strict
+    validation/preparation policy, not a lenient lookup policy.
 
 28. **Fluent identifier hardening.**
     Message keys now enforce Fluent's ASCII identifier grammar after allowing the documented dot-to-hyphen
@@ -262,10 +264,11 @@ All resource admission and strict schema extraction reject unsupported function 
 options and discarded positional term arguments. String literals/options use the same Unicode
 unescaping as runtime Fluent resolution. `try_fluent_args!` checks original Rust integer values
 before conversion; compatibility macros and raw Fluent arguments remain available, and migration
-of numeric consumers requires workspace inventory evidence. Strict graph validation rejects
+of numeric consumers requires workspace inventory evidence. All bundle admission paths reject
 term-local reads following nested term scope loss in Fluent 0.16 (including message indirection
-and possible branch paths), while preserving safe nesting. Lenient resource-only initialization
-does not run the graph check. High-level lookup rejects explicit Fluent error sentinels.
+and possible branch paths), while preserving safe nesting. Schema extraction uses the same graph
+validator and rejects conflicts in Fluent's shared identifier namespace. High-level lookup
+rejects explicit Fluent error sentinels.
 Keep currency precision and
 time-zone selection policy with their respective owners and framework/transport concerns outside
 this crate.
