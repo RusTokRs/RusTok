@@ -419,6 +419,10 @@ mod tests {
         config.retention.domain_max_age_days -= 1;
         config.topology.durability = TopicDurability::Replicated;
         assert_ne!(original, config.outbox_route_fingerprint());
+
+        config.topology.durability = TopicDurability::Persisted;
+        config.topology.consumer_offset_durability = TopicDurability::Replicated;
+        assert_ne!(original, config.outbox_route_fingerprint());
     }
 
     #[test]
@@ -434,6 +438,26 @@ mod tests {
         assert_eq!(options["domain"].max_topic_size_bytes, None);
         assert_eq!(options["system"].message_expiry_micros, None);
         assert_eq!(options["dlq"].message_expiry_micros, None);
+    }
+
+    #[test]
+    fn topology_config_defaults_to_persisted_durability() {
+        let topology: TopologyConfig = serde_json::from_str(
+            r#"{"stream_name":"rustok","domain_partitions":8,"replication_factor":1}"#,
+        )
+        .unwrap();
+        assert_eq!(topology.durability, TopicDurability::Persisted);
+        assert_eq!(
+            topology.consumer_offset_durability,
+            TopicDurability::Persisted
+        );
+    }
+
+    #[test]
+    fn retention_duration_overflow_is_rejected() {
+        let mut config = IggyConfig::default();
+        config.retention.domain_max_age_days = u32::MAX;
+        assert!(config.validate().is_err());
     }
 
     #[test]
