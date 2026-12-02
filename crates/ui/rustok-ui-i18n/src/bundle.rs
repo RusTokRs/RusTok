@@ -18,7 +18,7 @@ use unic_langid::LanguageIdentifier;
 use crate::datetime::DateTimeCache;
 use crate::decimal::{checked_number, format_fluent_value};
 use crate::dimension::DimensionCache;
-use crate::formatting::invalid_pattern_formatting;
+use crate::formatting::validate_pattern_formatting;
 use crate::error::BundleBuildError;
 use crate::locale::parse_language_identifier;
 
@@ -114,11 +114,7 @@ pub(crate) fn build_fluent_bundle_from_parsed(
 
 fn validate_resource_formatting(locale: &str, resource: &FluentResource) -> Result<(), BundleBuildError> {
     let check = |pattern: &ast::Pattern<&str>, message: String| {
-        if let Some(failure) = invalid_pattern_formatting(pattern) {
-            Err(failure.bundle_error(locale, message))
-        } else {
-            Ok(())
-        }
+        validate_pattern_formatting(locale, &message, pattern)
     };
     for entry in resource.entries() {
         match entry {

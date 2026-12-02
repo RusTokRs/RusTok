@@ -115,6 +115,8 @@ pub enum BundleBuildError {
         message: String,
         function: String,
     },
+    /// A term invocation supplies positional arguments that Fluent cannot bind.
+    InvalidTermArguments { locale: String, message: String },
     /// A pattern contains an unsafe number literal or unsupported NUMBER options.
     InvalidNumber { locale: String, message: String },
     /// A pattern contains an invalid DATETIME literal or unsupported options.
@@ -221,6 +223,10 @@ impl fmt::Display for BundleBuildError {
             } => write!(
                 f,
                 "Fluent pattern '{message}' in locale '{locale}' calls unsupported function '{function}'"
+            ),
+            Self::InvalidTermArguments { locale, message } => write!(
+                f,
+                "Fluent pattern '{message}' in locale '{locale}' supplies unsupported positional term arguments"
             ),
             Self::InvalidNumber { locale, message } => write!(
                 f, "Fluent pattern '{message}' in locale '{locale}' contains an unsafe number or unsupported NUMBER options"

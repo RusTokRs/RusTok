@@ -14,6 +14,7 @@
 //! Accept-Language parsing, and UI message translation helpers for RusToK.
 
 mod accept_language;
+mod arguments;
 pub mod bundle;
 mod datetime;
 mod decimal;
@@ -45,6 +46,7 @@ pub use accept_language::{
     parse_accept_language, preferred_catalog_locale_from_accept_language,
     preferred_locale_from_accept_language, try_parse_accept_language,
 };
+pub use arguments::{FluentArgumentError, TryFluentValue};
 pub use bundle::{
     FluentCatalog, FluentCatalogBuildReport, build_fluent_bundle, build_fluent_catalog,
     build_fluent_catalog_report, try_build_fluent_catalog,

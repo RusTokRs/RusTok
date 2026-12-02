@@ -286,3 +286,15 @@ runtime = { DATETIME($instant, timeZone: "UTC", timeStyle: "medium") }
         Err(BundleBuildError::InvalidDateTime { .. })
     ));
 }
+
+#[test]
+fn escaped_datetime_literals_and_options_have_runtime_semantics_at_admission() {
+    const SOURCE: &str = r#"
+value = { DATETIME("2025-01-01T00:00:00\u005a", timeZone: "Asia/\u0054okyo", timeStyle: "\u0073hort") }
+"#;
+    let messages = UiMessages::new("en", &[("en", SOURCE)]);
+    let prepared = messages.prepare().unwrap();
+    let expected = UiDateTimeFormatter::new("en", None, Some(UiTimeStyle::Short)).unwrap()
+        .format_in_time_zone("2025-01-01T00:00:00Z", "Asia/Tokyo").unwrap();
+    assert_eq!(prepared.try_format(Some("en"), "value", None).unwrap(), expected);
+}

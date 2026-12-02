@@ -17,7 +17,7 @@ use chrono::{
 };
 use chrono_tz::Tz;
 use fluent_bundle::{FluentArgs, FluentValue};
-use fluent_syntax::ast;
+use fluent_syntax::{ast, unicode::unescape_unicode_to_string};
 use icu_datetime::fieldsets::{T, YMD, YMDE, YMDET, YMDT};
 use icu_datetime::input::{Date, DateTime, Time};
 use icu_datetime::{DateTimeFormatter, NoCalendarFormatter};
@@ -494,18 +494,21 @@ pub(crate) fn valid_datetime_call(arguments: &ast::CallArguments<&str>) -> bool 
         let ast::InlineExpression::StringLiteral { value } = &argument.value else {
             return false;
         };
-        named.set(argument.name.name, *value);
+        named.set(argument.name.name, unescape_unicode_to_string(value));
     }
     let Some(options) = parse_styles(&named) else {
         return false;
     };
     match arguments.positional.first() {
-        Some(ast::InlineExpression::StringLiteral { value }) => match options.zone {
-            Some(zone) => resolve_zoned_datetime(value, zone).is_ok(),
-            None => parse_iso(value)
-                .is_ok_and(|(date, time)| (1..=9999).contains(&date.year())
-                    && (options.time.is_none() || time.is_some())),
-        },
+        Some(ast::InlineExpression::StringLiteral { value }) => {
+            let value = unescape_unicode_to_string(value);
+            match options.zone {
+                Some(zone) => resolve_zoned_datetime(&value, zone).is_ok(),
+                None => parse_iso(&value)
+                    .is_ok_and(|(date, time)| (1..=9999).contains(&date.year())
+                        && (options.time.is_none() || time.is_some())),
+            }
+        }
         Some(ast::InlineExpression::NumberLiteral { value }) => {
             valid_number_literal(value)
                 && value.parse::<f64>().ok()

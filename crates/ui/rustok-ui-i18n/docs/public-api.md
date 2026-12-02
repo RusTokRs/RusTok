@@ -20,7 +20,8 @@ New module-owned UI code should prefer `rustok_ui_i18n::prelude::*` when a glob 
 - `I18nError`
 - `FluentArgs`
 - `declare_module_i18n!`
-- `fluent_args!`
+- `fluent_args!` / `try_fluent_args!`
+- `TryFluentValue` / `FluentArgumentError`
 - `t!`
 - `module_t!`
 - `validate_message_key`
@@ -33,6 +34,14 @@ New module-owned UI code should prefer `rustok_ui_i18n::prelude::*` when a glob 
 `FluentArgs` is retained in this tier because argument-bearing public formatting methods accept it directly and the public macros construct it. `LazyUiMessages` is a high-level opt-in rather than a replacement for `UiMessages`: it keeps embedded bytes static but defers each locale's Fluent parse and bundle allocation until lookup reaches that locale. `declared_locales()` reports canonical declarations without claiming their unparsed FTL is usable; `loaded_locales()` reports successful loads. Its `validate()` and `prepare()` methods still inspect the complete catalog.
 
 The prelude is additive. Existing crate-root imports remain valid.
+
+Prefer `try_fluent_args!(count = count, name = name)` for checked numeric arguments. It returns
+`Result<FluentArgs, FluentArgumentError>` and checks integer primitives before Fluent's lossy
+`From` conversion. It supports strings, floats, integer references, optional values and explicit
+Fluent values; custom types may implement `TryFluentValue`. Already-converted Fluent values and
+floats cannot recover precision lost upstream. Existing `fluent_args!`, `t!`, and direct `FluentArgs`
+construction retain their compatibility behavior; pass exact display text separately for values
+outside the bounded numeric contract.
 
 ## Supported lower-level interoperability surface
 

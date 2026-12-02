@@ -62,8 +62,14 @@ pub(crate) fn with_format_failure<T>(
     (result, failed)
 }
 
-/// Validate format function calls and numeric literals, including nested selects and terms.
-pub(crate) fn invalid_pattern_formatting(pattern: &ast::Pattern<&str>) -> Option<FormattingFailure> {
+/// Validate function identities, calls, numeric literals and term arguments in
+/// both resource admission and schema extraction, including nested expressions.
+pub(crate) fn validate_pattern_formatting(
+    locale: &str,
+    message: &str,
+    pattern: &ast::Pattern<&str>,
+) -> Result<(), BundleBuildError> {
+    let error = |failure: FormattingFailure| failure.bundle_error(locale, message.to_string());
     enum Pending<'a, 's> {
         Pattern(&'a ast::Pattern<&'s str>),
         Expression(&'a ast::Expression<&'s str>),
@@ -82,42 +88,56 @@ pub(crate) fn invalid_pattern_formatting(pattern: &ast::Pattern<&str>) -> Option
             Pending::Expression(ast::Expression::Inline(inline)) => pending.push(Pending::Inline(inline)),
             Pending::Expression(ast::Expression::Select { selector, variants }) => {
                 if is_display_number_selector(selector) {
-                    return Some(FormattingFailure::Number);
+                    return Err(error(FormattingFailure::Number));
                 }
                 pending.push(Pending::Inline(selector));
                 for variant in variants {
                     if let ast::VariantKey::NumberLiteral { value } = &variant.key
                         && !valid_number_literal(value)
                     {
-                        return Some(FormattingFailure::Number);
+                        return Err(error(FormattingFailure::Number));
                     }
                     pending.push(Pending::Pattern(&variant.value));
                 }
             }
             Pending::Inline(ast::InlineExpression::NumberLiteral { value }) => {
                 if !valid_number_literal(value) {
-                    return Some(FormattingFailure::Number);
+                    return Err(error(FormattingFailure::Number));
                 }
             }
             Pending::Inline(ast::InlineExpression::Placeable { expression }) => {
                 pending.push(Pending::Expression(expression));
             }
             Pending::Inline(ast::InlineExpression::FunctionReference { id, arguments }) => {
+                if !matches!(id.name, crate::bundle::NUMBER_FUNCTION | crate::bundle::DATETIME_FUNCTION) {
+                    return Err(BundleBuildError::UnsupportedFunction {
+                        locale: locale.to_string(),
+                        message: message.to_string(),
+                        function: id.name.to_string(),
+                    });
+                }
                 if id.name == crate::bundle::NUMBER_FUNCTION && !valid_number_call(arguments) {
-                    return Some(FormattingFailure::Number);
+                    return Err(error(FormattingFailure::Number));
                 }
                 if id.name == crate::bundle::DATETIME_FUNCTION && !valid_datetime_call(arguments) {
-                    return Some(FormattingFailure::DateTime);
+                    return Err(error(FormattingFailure::DateTime));
                 }
                 pending.extend(arguments.positional.iter().map(Pending::Inline));
                 pending.extend(arguments.named.iter().map(|argument| Pending::Inline(&argument.value)));
             }
             Pending::Inline(ast::InlineExpression::TermReference { arguments: Some(arguments), .. }) => {
-                pending.extend(arguments.positional.iter().map(Pending::Inline));
+                // Fluent 0.16 evaluates but discards positional term arguments.
+                // Only named arguments bind the term's local parameter scope.
+                if !arguments.positional.is_empty() {
+                    return Err(BundleBuildError::InvalidTermArguments {
+                        locale: locale.to_string(),
+                        message: message.to_string(),
+                    });
+                }
                 pending.extend(arguments.named.iter().map(|argument| Pending::Inline(&argument.value)));
             }
             Pending::Inline(_) => {}
         }
     }
-    None
+    Ok(())
 }

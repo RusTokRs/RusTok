@@ -119,7 +119,8 @@ an override policy for Rust catalogs.
 - `BundleBuildError`
 - `I18nError`
 - `declare_module_i18n!`
-- `fluent_args!`
+- `fluent_args!` / `try_fluent_args!`
+- `TryFluentValue` / `FluentArgumentError`
 - `t!`
 - `module_t!`
 - `normalize_admin_locale`
@@ -184,7 +185,12 @@ and are **not** implemented by the current runtime:
   options are rejected. Use `UiDecimalFormatter` for exact
   decimal display, large numbers, and full Unicode numbering-system preferences,
   separately from the numeric plural selector. Strict schema validation rejects
-  unregistered functions before startup.
+  unregistered functions before startup. Resource admission also rejects unregistered functions,
+  including selectors that Fluent could otherwise silently route to their default branch. FTL
+  string options and literals are decoded with Fluent's own Unicode escape semantics.
+  Term calls accept named arguments only; positional arguments are rejected because Fluent discards them.
+  Use `try_fluent_args!` for checked numeric argument construction before upstream `From` conversions;
+  the compatibility `fluent_args!` macro and raw `FluentArgs::set` cannot recover lost integer precision.
 - **Exact percentage and currency display.** `UiPercentFormatter` accepts an exact
   decimal ratio (0.1250 → 12.50%); `UiCurrencyFormatter` accepts an exact major-unit
   amount and an explicit uppercase three-letter currency code. Both use locale-default

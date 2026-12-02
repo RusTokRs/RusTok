@@ -318,3 +318,29 @@ fn strict_catalog_rejects_unregistered_functions_even_in_attributes_and_terms() 
             if message == "-bad" && function == "UNKNOWN"
     ));
 }
+
+#[test]
+fn invalid_function_selectors_and_positional_term_arguments_fail_all_admission_paths() {
+    use rustok_ui_i18n::{LazyUiMessages, build_fluent_bundle};
+
+    const UNKNOWN: &str = "value = { MISSING() ->\n    [one] one\n   *[other] hidden failure\n}\n";
+    const TERM: &str = "-term = { $kind ->\n    [formal] Formal\n   *[other] Default\n}\nvalue = { -term(\"formal\") }\n";
+    for source in [UNKNOWN, TERM] {
+        let error = build_fluent_bundle("en", source).err().expect("invalid resource");
+        let schema_error = extract_locale_entry_schemas("en", source).unwrap_err();
+        for error in [error, schema_error] {
+            if source == UNKNOWN {
+                assert!(matches!(error, BundleBuildError::UnsupportedFunction { .. }));
+            } else {
+                assert!(matches!(error, BundleBuildError::InvalidTermArguments { .. }));
+            }
+        }
+    }
+    const BUNDLES: &[(&str, &str)] = &[("en", "value = Safe\n"), ("ru", UNKNOWN)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    assert_eq!(eager.t(Some("ru"), "value", "fallback"), "Safe");
+    assert_eq!(lazy.t(Some("ru"), "value", "fallback"), "Safe");
+    assert!(matches!(eager.initialization_diagnostics(), [BundleBuildError::UnsupportedFunction { .. }]));
+    assert!(matches!(lazy.loaded_bundle_diagnostics().next(), Some(BundleBuildError::UnsupportedFunction { .. })));
+}
