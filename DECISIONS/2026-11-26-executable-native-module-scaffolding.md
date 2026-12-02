@@ -53,8 +53,11 @@ through GraphQL and an optional storefront profile. The generated Leptos
 native transport and the GraphQL contribution share the host-facing reader.
 Leptos CSR and Next.js consume the same GraphQL documents. Ranked Search
 uses the shared Search projection and audience runtime with an exact
-owner-copy check. Cache is an optional storefront binding. Delegated
-administration remains a separate binding.
+owner-copy check. Cache is an optional storefront binding. The FBA
+administration profile selects the shared gateway when `--admin-resource`
+matches `--fba-resource` and renders the same browser operation names in both
+administration hosts. Both interactive clients keep one operation UUID over
+the initial request and its bounded uncertain-response retry.
 
 ## Sources of truth and ownership
 
@@ -124,6 +127,9 @@ separate receipt key namespace for delegated users and binds tenant, user,
 operation, subject and key. It verifies permission before admitting or
 replaying the receipt. One owner transaction commits the effect, receipt and
 required Outbox fact. Facts attribute the user who authorized the write.
+After a confirmed rollback on a retryable error, release the receipt while
+retaining the request fingerprint. Retry the same operation UUID. After an
+uncertain commit, use the existing receipt recovery semantics.
 
 ## Events and projections
 

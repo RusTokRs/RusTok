@@ -3,7 +3,7 @@ import { graphqlRequest } from '@/lib/graphql';
 // ---------- GqlOpts ----------
 
 export interface GqlOpts {
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
 }
@@ -208,8 +208,9 @@ export async function listPages(
   >(
     PAGES_LIST_QUERY,
     { filter: normalizedFilter, tenantId: opts.tenantId ?? undefined },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId }
   );
   return data.pages;
 }
@@ -219,7 +220,7 @@ export async function listPageLayoutKeys(locale: string, opts: GqlOpts = {}): Pr
   const data = await graphqlRequest<
     { locale: string; tenantId?: string },
     { pageTemplateKeys: unknown }
-  >(PAGE_LAYOUT_KEYS_QUERY, { locale, tenantId: opts.tenantId ?? undefined }, opts.token, opts.tenantSlug);
+  >(PAGE_LAYOUT_KEYS_QUERY, { locale, tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
   if (!Array.isArray(data.pageTemplateKeys) || !data.pageTemplateKeys.every((key) => typeof key === 'string' && key.length > 0)) {
     throw new Error('Invalid layout catalog response');
   }
@@ -230,7 +231,7 @@ export async function listPageStarters(opts: GqlOpts = {}): Promise<PageStarterS
   const data = await graphqlRequest<
     { tenantId?: string },
     { pageStarters: PageStarterSummary[] }
-  >(PAGE_STARTERS_QUERY, { tenantId: opts.tenantId ?? undefined }, opts.token, opts.tenantSlug);
+  >(PAGE_STARTERS_QUERY, { tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
   return data.pageStarters;
 }
 
@@ -242,7 +243,7 @@ export async function updateStarterMetadata(
   const data = await graphqlRequest<
     { input: PageStarterMetadataUpdate; tenantId?: string },
     { updatePageStarterMetadata: string }
-  >(UPDATE_STARTER_METADATA_MUTATION, { input, tenantId: opts.tenantId ?? undefined }, opts.token, opts.tenantSlug);
+  >(UPDATE_STARTER_METADATA_MUTATION, { input, tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
   return data.updatePageStarterMetadata;
 }
 
@@ -255,7 +256,7 @@ export async function deleteStarter(
   const data = await graphqlRequest<
     { key: string; expectedRevision: string; tenantId?: string },
     { deletePageStarter: boolean }
-  >(DELETE_STARTER_MUTATION, { key, expectedRevision, tenantId: opts.tenantId ?? undefined }, opts.token, opts.tenantSlug);
+  >(DELETE_STARTER_MUTATION, { key, expectedRevision, tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
   return data.deletePageStarter;
 }
 
@@ -266,7 +267,7 @@ export async function saveStarterFromPage(
   const data = await graphqlRequest<
     { input: SaveStarterFromPageInput; tenantId?: string },
     { savePageStarterFromPage: SavedStarterSnapshot }
-  >(SAVE_STARTER_FROM_PAGE_MUTATION, { input, tenantId: opts.tenantId ?? undefined }, opts.token, opts.tenantSlug);
+  >(SAVE_STARTER_FROM_PAGE_MUTATION, { input, tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
   return data.savePageStarterFromPage;
 }
 
@@ -281,8 +282,9 @@ export async function instantiatePageStarter(
   >(
     INSTANTIATE_PAGE_STARTER_MUTATION,
     { key: starter.key, expectedRevision: starter.revision, locale, tenantId: opts.tenantId ?? undefined },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId }
   );
   const document: unknown = JSON.parse(data.instantiatePageStarter);
   if (!document || typeof document !== 'object' || Array.isArray(document)) {
@@ -336,8 +338,9 @@ export async function createPage(
       },
       tenantId: opts.tenantId ?? undefined
     },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId }
   );
   return data.createPage;
 }
@@ -374,8 +377,9 @@ export async function unpublishPage(
       idempotencyKey: idempotencyKey ?? null,
       tenantId: opts.tenantId ?? undefined
     },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId }
   );
   return data.unpublishPage;
 }
@@ -402,8 +406,9 @@ export async function archivePage(
       idempotencyKey: idempotencyKey ?? null,
       tenantId: opts.tenantId ?? undefined
     },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId }
   );
   return data.archivePage;
 }
@@ -430,8 +435,9 @@ export async function deletePage(
       idempotencyKey: idempotencyKey ?? null,
       tenantId: opts.tenantId ?? undefined
     },
-    opts.token,
-    opts.tenantSlug
+    undefined,
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId }
   );
   return data.deletePage;
 }
@@ -439,3 +445,16 @@ export async function deletePage(
 // ---------- Builder & Storefront URLs ----------
 
 export { builderUrlForPage, storefrontUrlForPage } from './urls';
+
+export async function canManagePageStarters(opts: GqlOpts): Promise<boolean> {
+  const { me } = await graphqlRequest<undefined, { me: { permissions: string[] } }>(
+    'query PageStarterPermissions { me { permissions } }',
+    undefined,
+    undefined,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  );
+  return me.permissions.some((value) =>
+    ['pages:manage', 'pages:*'].includes(value.trim().toLowerCase())
+  );
+}

@@ -298,7 +298,7 @@ fn scaffold_in_workspace(
     options::validate_fba(
         options.with_db && options.entity.is_some(),
         options.ui,
-        options.admin_resource.is_some(),
+        options.admin_resource.as_deref(),
         options.fba_resource.as_deref(),
         options.skip_server_wire,
     )?;

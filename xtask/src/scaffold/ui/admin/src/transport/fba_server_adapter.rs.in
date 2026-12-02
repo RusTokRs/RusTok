@@ -1,0 +1,79 @@
+use leptos::prelude::*;
+use uuid::Uuid;
+
+use crate::model::{Record, RecordFilter, RecordPage, RecordTitle};
+
+#[cfg(feature = "ssr")]
+mod runtime;
+#[cfg(feature = "ssr")]
+use runtime::{execute, list_input, page, port_error, record};
+
+#[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/records", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub(super) async fn list(
+    input: RecordFilter,
+    locale: Option<String>,
+) -> Result<RecordPage, ServerFnError> {
+    execute(locale, None, |fallback| {
+        Ok(__OWNER__::admin::list_operation(
+            list_input(input),
+            fallback,
+        ))
+    })
+    .await
+    .and_then(page)
+}
+
+#[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/record", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub(super) async fn get(id: Uuid, locale: Option<String>) -> Result<Record, ServerFnError> {
+    execute(locale, None, |fallback| {
+        Ok(__OWNER__::admin::detail_operation(id, fallback))
+    })
+    .await
+    .and_then(record)
+}
+
+#[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/create-record", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub(super) async fn create(
+    input: RecordTitle,
+    idempotency_key: Uuid,
+) -> Result<Record, ServerFnError> {
+    execute(Some(input.locale.clone()), Some(idempotency_key), |_| {
+        Ok(__OWNER__::admin::create_operation(
+            input.locale,
+            input.title,
+        ))
+    })
+    .await
+    .and_then(record)
+}
+
+#[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/save-record-title", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub(super) async fn save_title(
+    id: Uuid,
+    expected_revision: String,
+    input: RecordTitle,
+    idempotency_key: Uuid,
+) -> Result<Record, ServerFnError> {
+    execute(Some(input.locale.clone()), Some(idempotency_key), |_| {
+        __OWNER__::admin::edit_operation(id, &expected_revision, input.locale, input.title)
+            .map_err(port_error)
+    })
+    .await
+    .and_then(record)
+}
+
+#[server(prefix = "/api/fn", endpoint = "__SLUG__/admin/set-record-publication", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+pub(super) async fn set_publication(
+    id: Uuid,
+    expected_revision: String,
+    published: bool,
+    locale: String,
+    idempotency_key: Uuid,
+) -> Result<Record, ServerFnError> {
+    execute(Some(locale.clone()), Some(idempotency_key), |_| {
+        __OWNER__::admin::publication_operation(id, &expected_revision, published, locale)
+            .map_err(port_error)
+    })
+    .await
+    .and_then(record)
+}

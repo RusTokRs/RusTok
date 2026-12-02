@@ -8,21 +8,27 @@ use uuid::Uuid;
 
 use crate::{PublicRecord, PublicRecordReader};
 
-pub struct __MODULE_STEM__GraphqlData(PublicRecordReader);
+__FBA_ADMIN_GRAPHQL__
+
+pub struct __MODULE_STEM__GraphqlData {
+    public: PublicRecordReader,
+    __FBA_ADMIN_DATA__
+}
 
 pub fn attach_schema_data(
     inputs: &GraphqlRuntimeInputs,
 ) -> std::result::Result<__MODULE_STEM__GraphqlData, String> {
-    Ok(__MODULE_STEM__GraphqlData(
-        PublicRecordReader::from_runtime(inputs.host()),
-    ))
+    Ok(__MODULE_STEM__GraphqlData {
+        public: PublicRecordReader::from_runtime(inputs.host()),
+        __FBA_ADMIN_DATA_INIT__
+    })
 }
 
 #[derive(Default)]
-pub struct __MODULE_STEM__Query;
+pub struct __FBA_STOREFRONT_QUERY__;
 
 #[Object]
-impl __MODULE_STEM__Query {
+impl __FBA_STOREFRONT_QUERY__ {
     #[graphql(name = "storefront__MODULE_STEM__Records")]
     async fn records(
         &self,
@@ -33,7 +39,7 @@ impl __MODULE_STEM__Query {
         page: Option<u32>,
         locale: Option<String>,
     ) -> Result<StorefrontPage> {
-        let reader = &context.data::<__MODULE_STEM__GraphqlData>()?.0;
+        let reader = &context.data::<__MODULE_STEM__GraphqlData>()?.public;
         let locale = resolve_graphql_locale(context, locale.as_deref());
         if let Some(term) = search.as_deref().filter(|term| !term.trim().is_empty()) {
             if after.is_some() {
@@ -86,7 +92,7 @@ impl __MODULE_STEM__Query {
         id: Uuid,
         locale: Option<String>,
     ) -> Result<Option<StorefrontRecord>> {
-        let reader = &context.data::<__MODULE_STEM__GraphqlData>()?.0;
+        let reader = &context.data::<__MODULE_STEM__GraphqlData>()?.public;
         let locale = resolve_graphql_locale(context, locale.as_deref());
         reader
             .get(

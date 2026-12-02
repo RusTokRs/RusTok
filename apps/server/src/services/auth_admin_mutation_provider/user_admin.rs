@@ -243,7 +243,7 @@ fn validate_admin_password(
     config: &AuthConfig,
     password: &str,
 ) -> Result<(), AuthAdminMutationError> {
-    rustok_auth::validate_password_policy(password, config.min_password_length)
+    rustok_auth::validate_password_policy(password, config.min_password_length())
         .map_err(map_auth_input_error)
 }
 
@@ -946,7 +946,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             &command.email,
             &command.password,
             command.name,
-            self.auth_config.min_password_length,
+            self.auth_config.min_password_length(),
         )
         .await
         .map_err(map_lifecycle_error)?;

@@ -8,15 +8,10 @@ use rustok_api::localized_index::{
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
 
 pub(crate) fn register(extensions: &mut ModuleRuntimeExtensions) -> Result<()> {
-    let binding = match std::env::var("__ENV___INDEX_PROVIDER") {
-        Err(std::env::VarError::NotPresent) => embedded(),
-        Ok(value) if value == "embedded" => embedded(),
-        Ok(value) if value == "grpc" => remote()?,
-        _ => {
-            return Err(Error::Validation(
-                "__ENV___INDEX_PROVIDER must be embedded or grpc".into(),
-            ));
-        }
+    let binding = if remote_selected()? {
+        remote()?
+    } else {
+        embedded()
     };
     extensions
         .get_or_insert_with::<LocalizedIndexSources, _>(Default::default)
@@ -26,6 +21,31 @@ pub(crate) fn register(extensions: &mut ModuleRuntimeExtensions) -> Result<()> {
             binding,
         });
     Ok(())
+}
+
+pub(super) fn remote_selected() -> Result<bool> {
+    match std::env::var("__ENV___INDEX_PROVIDER") {
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        Ok(value) if value == "embedded" => Ok(false),
+        Ok(value) if value == "grpc" => Ok(true),
+        _ => Err(Error::Validation("__ENV___INDEX_PROVIDER must be embedded or grpc".into())),
+    }
+}
+
+#[cfg(feature = "grpc-client")]
+pub(super) fn setting(key: &str) -> Result<String> {
+    std::env::var(key)
+        .map_err(|_| Error::Validation(format!("Missing or invalid setting {key}")))
+}
+
+#[cfg(feature = "grpc-client")]
+pub(super) fn allow_insecure_loopback() -> Result<bool> {
+    match std::env::var("__ENV___INDEX_ALLOW_INSECURE_LOOPBACK") {
+        Ok(value) if value == "true" => Ok(true),
+        Ok(value) if value == "false" => Ok(false),
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        _ => Err(Error::Validation("__ENV___INDEX_ALLOW_INSECURE_LOOPBACK must be true or false".into())),
+    }
 }
 
 fn embedded() -> LocalizedIndexBinding {
@@ -39,25 +59,12 @@ fn embedded() -> LocalizedIndexBinding {
 fn remote() -> Result<LocalizedIndexBinding> {
     use __OWNER___ports::grpc::GrpcRecords;
 
-    let read = |key: &str| {
-        std::env::var(key)
-            .map_err(|_| Error::Validation(format!("Missing or invalid setting {key}")))
-    };
-    let actor = read("__ENV___GRPC_ACTOR")?
+    let actor = setting("__ENV___GRPC_ACTOR")?
         .parse()
         .map_err(|_| Error::Validation("Invalid __ENV___GRPC_ACTOR".into()))?;
-    let endpoint = read("__ENV___INDEX_ENDPOINT")?;
-    let token = read("__ENV___INDEX_TOKEN")?;
-    let allow_insecure = match std::env::var("__ENV___INDEX_ALLOW_INSECURE_LOOPBACK") {
-        Ok(value) if value == "true" => true,
-        Ok(value) if value == "false" => false,
-        Err(std::env::VarError::NotPresent) => false,
-        _ => {
-            return Err(Error::Validation(
-                "__ENV___INDEX_ALLOW_INSECURE_LOOPBACK must be true or false".into(),
-            ));
-        }
-    };
+    let endpoint = setting("__ENV___INDEX_ENDPOINT")?;
+    let token = setting("__ENV___INDEX_TOKEN")?;
+    let allow_insecure = allow_insecure_loopback()?;
     tokio::runtime::Handle::try_current().map_err(|_| {
         Error::Validation("The gRPC Index provider requires a Tokio runtime".into())
     })?;

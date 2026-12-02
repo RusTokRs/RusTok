@@ -80,7 +80,10 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
         .with_shared_value(registry);
     let host = extensions
         .apply_to_host_runtime(host)
-        .with_shared_value(extensions.clone());
+        .with_shared_value(extensions.clone())
+        .with_shared_value(rustok_api::admin_delegation::AdminDelegation(Arc::new(
+            super::rbac_request_scope::HostAdminDelegation::new(ctx.db_clone()),
+        )));
     // Native FFA admin adapters reuse the same RBAC role writer and module
     // availability provider as GraphQL; no parallel mutation authority is created.
     let host = if extensions

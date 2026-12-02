@@ -9,7 +9,7 @@ export const metadata = {
 
 export default async function Page() {
   const session = await auth();
-  const token = session?.user?.rustokToken ?? null;
+  const expectedSessionId = session?.user?.rustokSessionId ?? null;
   const tenantSlug = session?.user?.tenantSlug ?? null;
   const tenantId = session?.user?.tenantId ?? null;
 
@@ -18,7 +18,7 @@ export default async function Page() {
       <Suspense fallback={<div>Loading form...</div>}>
         <PostFormPage
           actorId={session?.user?.id ?? ''}
-          token={token}
+          expectedSessionId={expectedSessionId}
           tenantSlug={tenantSlug}
           tenantId={tenantId}
         />

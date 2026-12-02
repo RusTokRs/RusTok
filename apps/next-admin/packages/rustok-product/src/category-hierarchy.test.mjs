@@ -32,12 +32,14 @@ test('category hierarchy tolerates missing parents and cycles without looping', 
   const options = buildCategoryHierarchyOptions([
     { id: 'a', parentId: 'b', code: 'a', slug: 'a', name: 'A' },
     { id: 'b', parentId: 'a', code: 'b', slug: 'b', name: 'B' },
-    { id: 'orphan', parentId: 'missing', code: 'orphan', slug: 'orphan', name: 'Orphan' }
+    { id: 'orphan', parentId: 'missing', code: 'orphan', slug: 'orphan', name: 'Orphan' },
+    { id: 'without-slug', parentId: 'missing', code: 'fallback', slug: '', name: 'Fallback' }
   ]);
 
   assert.deepEqual(options, [
     { id: 'a', label: 'b/a', depth: 1 },
     { id: 'b', label: 'a/b', depth: 1 },
-    { id: 'orphan', label: 'Orphan', depth: 0 }
+    { id: 'orphan', label: 'orphan', depth: 0 },
+    { id: 'without-slug', label: 'Fallback', depth: 0 }
   ]);
 });

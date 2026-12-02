@@ -1548,6 +1548,12 @@ tests for long chains and context-sensitive cycles are present but unrun.
 
 ## Runtime surface
 
+- Generated FBA administration uses the same host delegation handle for
+  GraphQL and native Leptos server functions. It requires the authenticated
+  request scope, revalidates the original credential and module policy, and
+  delegates one tenant-wide owner permission for the resolved user. Each
+  retry runs this check again. The owner controls the transaction and any
+  previously committed receipt.
 - `/api/graphql` and `/api/fn/*` are parallel transport layers; Leptos server functions do not replace the GraphQL API.
 - `/api/graphql/schema.graphql` publishes the assembled SDL schema without tenant context for contract tooling; full introspection is exported via POST request to `/api/graphql`. Both snapshots are part of reference artifacts alongside OpenAPI JSON/YAML.
 - Embedded UI is no longer considered an unconditional part of the backend binary: `rustok-admin` and `rustok-storefront` are linked only with compile-time feature flags `embed-admin` / `embed-storefront`, not merely by their presence in the workspace.

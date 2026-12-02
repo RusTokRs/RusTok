@@ -289,6 +289,10 @@ rollback for these errors; accidental terminal finalization can no longer
 poison subsequent replay with a temporary outage. The focused receipt
 regression is source-only and has not been executed.
 
+When a failed command rolls back to a savepoint while the caller still holds
+an authority lock, terminal finalization participates in the outer transaction.
+Rolling back that transaction discards the refusal receipt as well.
+
 ## Database-enforced delivery history (2026-11-28; source only)
 
 Migration `m20261128_000206_fence_outbox_delivery_history` and standalone schema setup use the same

@@ -138,6 +138,7 @@ fn RecordForm(record: Option<Record>, locale: Option<String>) -> impl IntoView {
             })}
             {translation}
             <form method="post" action=RECORD_ACTION class="space-y-3">
+                __ADMIN_FORM_KEY__
                 {record.as_ref().map(|record| view! {
                     <input type="hidden" name=RECORD_ID value=record.id.to_string() />
                     <input type="hidden" name="revision" value=record.revision.clone() />

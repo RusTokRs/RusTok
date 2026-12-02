@@ -333,7 +333,7 @@ export async function listCatalogCategorySearchOptions(
   opts: GqlOpts,
   locale: string
 ): Promise<ProductCatalogSearchOption[]> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     return [];
   }
 
@@ -345,7 +345,8 @@ export async function listCatalogCategorySearchOptions(
     CATALOG_CATEGORIES_QUERY,
     { tenantId: opts.tenantId, locale },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale }
   );
 
   return data.catalogCategories.items
@@ -360,7 +361,7 @@ export async function listCatalogAttributeSearchOptions(
   opts: GqlOpts,
   locale: string
 ): Promise<ProductCatalogSearchOption[]> {
-  if (!opts.token || !opts.tenantSlug || !opts.tenantId) {
+  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
     return [];
   }
 
@@ -372,7 +373,8 @@ export async function listCatalogAttributeSearchOptions(
     PRODUCT_ATTRIBUTES_QUERY,
     { tenantId: opts.tenantId, locale },
     opts.token,
-    opts.tenantSlug
+    opts.tenantSlug,
+    { expectedSessionId: opts.expectedSessionId, locale }
   );
 
   return data.productAttributes.items

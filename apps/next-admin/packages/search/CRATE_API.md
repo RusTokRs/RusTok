@@ -64,7 +64,7 @@
 - **Safe JSON Config Parsing**: Config parser utilities never throw unhandled exceptions on invalid JSON; `parseJsonValue` fails safely to `null`, and `mergeRelevanceEditorConfig` provides descriptive validation errors.
 - **Surface Isolation**: Relevance ranking profiles and filter presets are strictly scoped per surface (`search_preview`, `storefront_search`, `admin_global_search`).
 - **Telemetry Anti-Swallowing**: Search clicks and query execution telemetry capture error states without breaking end-user search rendering.
-- **Tenant Context Enforcement**: All queries and mutations propagate `tenantSlug` and authentication tokens to the backend gateway.
+- **Tenant Context Enforcement**: The package forwards `tenantSlug` and the expected session ID to the host executor. The Next Admin host supplies the tenant UUID and sends the request to its same-origin GraphQL gateway, which validates the session and attaches server-held credentials.
 
 ## 5. Verification & Testing
 

@@ -4,6 +4,7 @@
 // __PUBLIC_ADAPTER__
 mod commands;
 // __RECORD_PORT_MODULE__
+// __FBA_ADMIN_MODULE__
 // @publication
 mod list;
 mod publication;

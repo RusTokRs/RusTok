@@ -848,23 +848,48 @@ publication filtering, literal punctuation, PostgreSQL full-text matching,
 distinct records across translations, locale fallback, tenant isolation and
 separate Read and List permissions.
 
-The existing Product gRPC command credential attributes writes to its
-configured service UUID. Before mounting delegated administration, define
-the separate user authority contract with Auth and RBAC. The host must derive
-the tenant, effective permission and user from its authenticated request and
-revalidate the original authority through the existing
-[host request scope](../../apps/server/src/services/rbac_request_scope.rs).
-The owner must verify delegated authority for the exact operation before
-reading, writing or replaying a receipt, and attribute the receipt and Outbox
-event to the verified user. Specify revocation and in-flight write semantics
-across the host and owner databases. Service and replay credentials must
-remain isolated from the user path.
+The generated `RecordAdminPort` now serves list, detail, create, edit and
+publication in the embedded provider and through the standalone
+`ExecuteAdmin` RPC. The optional gateway credential is separate from the
+service and replay credentials. The owner narrows the request to one exact
+permission on its configured resource, checks its tenant allowlist before
+admission or receipt replay and scopes the receipt key to the user. Outbox
+facts carry that user's UUID. A retryable failure after confirmed rollback
+releases the original receipt without freeing the operation key for new
+input. See the [scaffold decision](../../DECISIONS/2026-11-26-executable-native-module-scaffolding.md#context-dimensions)
+for the trusted gateway and cross-database revocation semantics.
 
-Then wire both administration hosts to the same owner operations and retain
-the existing settings and enabled-module navigation contracts. Verify custom
-roles, scope ceilings, tenant isolation, permission loss, key reuse, list
-filtering, edits and lost-response recovery with the standalone process.
-The new local owner list has no delegated RPC or generated admin route.
+The generated `scaffold_rbac_delegate` passed strict FBA layout and the
+embedded SQLite and separate-process PostgreSQL 18 fixtures. The fixtures
+cover list and detail scope, create and edit, publish, duplicate command
+replay, command-key separation by actor, mismatched permission, foreign
+tenant, credential isolation and user attribution in Outbox. SQLite also
+forced an Outbox write failure and verified both rollback and a successful
+retry with the original operation UUID. The compact standalone fixture
+continued to pass its service-to-service scenario.
+
+The generated FBA administration profile mounts the existing table, editor,
+settings and navigation packages for Leptos and Next.js. The GraphQL and
+native Leptos adapters share the owner gateway. It uses the resolved tenant,
+principal and locale, checks current module enablement and revalidates the
+original credential and tenant-wide permission through the
+[host request scope](../../apps/server/src/services/rbac_request_scope.rs).
+The host resolves the embedded or gRPC provider at startup. Interactive write
+clients retry an uncertain call once with the same operation UUID. The
+selected provider remains authoritative through failure. Verify real
+credentials, revocation and uncertain-response recovery through the mounted
+hosts before promoting the profile.
+
+The generated dual profile passed strict FBA layout and 20 scoped Rust
+tests. The native HTTP fixture exercised module and tenant admission, list
+and detail, settings, writes and receipt replay. A two-database PostgreSQL
+fixture drove the generated GraphQL create mutation through the selected
+gRPC owner. It verified one owner write across an exact replay, no host
+database write and denial of the same retry after the fixture authority was
+revoked. Both fixtures used test authority providers. The focused Next.js
+transport tests covered an exact replay and a terminal permission denial.
+The full server check is blocked by the Media receipt transaction mismatch.
+The full Next Admin type check still reports unrelated auth migration errors.
 
 - [ ] Retain live Blog reference execution before certifying it for propagation.
   The current source-layout, admin and storefront boundaries, Next GraphQL client

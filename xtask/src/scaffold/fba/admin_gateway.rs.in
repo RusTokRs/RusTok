@@ -1,0 +1,219 @@
+#[cfg(feature = "grpc-client")]
+use std::sync::Arc;
+
+use __OWNER___ports::{RecordAdminPort, RecordOperation, SaveTitle};
+use rustok_api::{
+    AuthContext, HostRuntimeContext, PortActor, PortContext, PortError, RequestContext,
+    SharedStaticModuleSettingsReader, TenantContext, admin_delegation::AdminDelegation,
+};
+use rustok_core::{Error, ModuleRuntimeExtensions};
+use uuid::Uuid;
+
+pub use __OWNER___ports::{AdminList, AdminOperation, AdminResult};
+
+use super::{
+    EmbeddedRecords,
+    list::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
+};
+use crate::{List__ENTITY__Records, RecordOrder, RecordPublication};
+
+#[derive(Clone)]
+enum Provider {
+    Embedded,
+    #[cfg(feature = "grpc-client")]
+    Remote(Arc<dyn RecordAdminPort>),
+}
+
+pub(crate) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core::Result<()> {
+    // Share the owner topology with Index so admin writes and replay see the same data.
+    let provider = if super::index::remote_selected()? {
+        remote()?
+    } else {
+        Provider::Embedded
+    };
+    extensions.insert(provider);
+    Ok(())
+}
+
+#[cfg(feature = "grpc-client")]
+fn remote() -> rustok_core::Result<Provider> {
+    use __OWNER___ports::grpc::GrpcAdminRecords;
+    use super::index::{allow_insecure_loopback, setting};
+    tokio::runtime::Handle::try_current().map_err(|_| {
+        Error::Validation("The gRPC admin provider requires a Tokio runtime".into())
+    })?;
+    let owner = GrpcAdminRecords::connect_lazy(
+        setting("__ENV___INDEX_ENDPOINT")?,
+        &setting("__ENV___ADMIN_TOKEN")?,
+        None,
+        allow_insecure_loopback()?,
+    )
+    .map_err(|error| Error::Validation(error.message))?;
+    Ok(Provider::Remote(Arc::new(owner)))
+}
+
+#[cfg(not(feature = "grpc-client"))]
+fn remote() -> rustok_core::Result<Provider> {
+    Err(Error::Validation(
+        "__ENV___INDEX_PROVIDER=grpc requires grpc-client for administration".into(),
+    ))
+}
+
+// Both browser transports share host admission, provider selection and command identity.
+#[derive(Clone)]
+pub struct AdminGateway(HostRuntimeContext);
+
+impl AdminGateway {
+    pub fn new(host: HostRuntimeContext) -> Self {
+        Self(host)
+    }
+
+    pub async fn execute(
+        &self,
+        tenant: &TenantContext,
+        auth: &AuthContext,
+        request: &RequestContext,
+        locale: &str,
+        key: Option<Uuid>,
+        mut operation: AdminOperation,
+    ) -> Result<AdminResult, PortError> {
+        if !tenant.is_active
+            || tenant.id.is_nil()
+            || auth.user_id.is_nil()
+            || auth.tenant_id != tenant.id
+            || request.tenant_id != tenant.id
+            || request.user_id != Some(auth.user_id)
+        {
+            return Err(PortError::forbidden(
+                "record.admin_context",
+                "Invalid admin request authority",
+            ));
+        }
+        let permission = operation.permission()?;
+        let authority = self
+            .0
+            .shared_get::<AdminDelegation>()
+            .ok_or_else(unavailable)?;
+        let provider = self.0.shared_get::<Provider>().ok_or_else(unavailable)?;
+        if let AdminOperation::List(input) = &mut operation {
+            if input.per_page.is_none() {
+                let settings = self
+                    .0
+                    .shared_get::<SharedStaticModuleSettingsReader>()
+                    .ok_or_else(unavailable)?;
+                let Some(settings) = settings.settings(tenant.id, "__SLUG__").await? else {
+                    return Err(PortError::forbidden(
+                        "admin_delegation.module_disabled",
+                        "Module is disabled for this tenant",
+                    ));
+                };
+                if settings.enabled != Some(true) {
+                    return Err(PortError::forbidden(
+                        "admin_delegation.module_disabled",
+                        "Module is disabled for this tenant",
+                    ));
+                }
+                let values = settings.settings.as_object().ok_or_else(unavailable)?;
+                let size = match values.get("__PAGE_SIZE_KEY__") {
+                    None => DEFAULT_PAGE_SIZE,
+                    Some(size) => size
+                        .as_u64()
+                        .and_then(|value| u16::try_from(value).ok())
+                        .filter(|value| (1..=MAX_PAGE_SIZE).contains(value))
+                        .ok_or_else(unavailable)?,
+                };
+                input.per_page = Some(size);
+            }
+        }
+        let deadline = authority.0.authorize(auth, "__SLUG__", permission).await?;
+        let mut context = PortContext::new(
+            tenant.id.to_string(),
+            PortActor::user(auth.user_id.to_string()),
+            locale,
+            &request.correlation_id,
+        )
+        .with_claim(permission.to_string())
+        .with_deadline(deadline);
+        context.idempotency_key = key.map(|id| id.to_string());
+        match provider {
+            Provider::Embedded => {
+                EmbeddedRecords::new(self.0.db_clone(), auth.user_id, vec![tenant.id])?
+                    .execute_admin(context, operation)
+                    .await
+            }
+            #[cfg(feature = "grpc-client")]
+            Provider::Remote(owner) => owner.execute_admin(context, operation).await,
+        }
+    }
+}
+
+pub fn admin_revision(value: &str) -> Result<i64, PortError> {
+    value
+        .parse::<i64>()
+        .ok()
+        .filter(|revision| *revision > 0 && revision.to_string() == value)
+        .ok_or_else(|| {
+            PortError::validation(
+                "record.admin_revision",
+                "Expected a positive decimal revision",
+            )
+        })
+}
+
+pub fn create_operation(locale: String, title: String) -> AdminOperation {
+    AdminOperation::Record(RecordOperation::Create(SaveTitle { locale, title }))
+}
+
+pub fn edit_operation(
+    id: Uuid,
+    revision: &str,
+    locale: String,
+    title: String,
+) -> Result<AdminOperation, PortError> {
+    Ok(AdminOperation::Record(RecordOperation::SaveTitle {
+        id,
+        revision: admin_revision(revision)?,
+        input: SaveTitle { locale, title },
+    }))
+}
+
+pub fn publication_operation(
+    id: Uuid,
+    revision: &str,
+    published: bool,
+    locale: String,
+) -> Result<AdminOperation, PortError> {
+    Ok(AdminOperation::Record(RecordOperation::SetPublication {
+        id,
+        revision: admin_revision(revision)?,
+        published,
+        locale,
+    }))
+}
+
+pub fn detail_operation(id: Uuid, fallback_locale: String) -> AdminOperation {
+    AdminOperation::Record(RecordOperation::Get {
+        id,
+        fallback_locale: Some(fallback_locale),
+    })
+}
+
+pub fn list_operation(input: List__ENTITY__Records, fallback_locale: String) -> AdminOperation {
+    AdminOperation::List(AdminList {
+        fallback_locale: Some(fallback_locale),
+        page: input.page,
+        per_page: input.per_page,
+        search: input.search,
+        published: input
+            .publication
+            .map(|state| state == RecordPublication::Published),
+        newest_first: input.order == RecordOrder::NewestFirst,
+    })
+}
+
+fn unavailable() -> PortError {
+    PortError::unavailable(
+        "record.admin_unavailable",
+        "Administration is temporarily unavailable",
+    )
+}

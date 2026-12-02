@@ -1,5 +1,8 @@
-import { getLocale, getTranslations } from '@rustok/next-fluent/server';
-import { notFound } from 'next/navigation';
+'use client';
+
+import { useCallback, useMemo } from 'react';
+import { useLocale, useTranslations } from '@rustok/next-fluent/client';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { getPost } from '../api/posts';
 import type { GqlOpts } from '../api/posts';
 import PostForm from '../components/post-form';
@@ -7,24 +10,36 @@ import PostForm from '../components/post-form';
 interface PostFormPageProps {
   postId?: string;
   actorId: string;
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
 }
 
-export default async function PostFormPage({
+export default function PostFormPage({
   postId,
   actorId,
-  token,
+  expectedSessionId,
   tenantSlug,
   tenantId
 }: PostFormPageProps) {
-  const locale = await getLocale();
-  const t = await getTranslations('blog');
-  const opts: GqlOpts = { token, tenantSlug, tenantId, locale };
-  const initialData = postId ? await getPost(postId, opts) : null;
+  const locale = useLocale();
+  const t = useTranslations('blog');
+  const opts = useMemo<GqlOpts>(
+    () => ({ expectedSessionId, tenantSlug, tenantId, locale }),
+    [expectedSessionId, tenantSlug, tenantId, locale]
+  );
+  const load = useCallback(async () => {
+    if (!opts.expectedSessionId || !opts.tenantSlug || !opts.tenantId || !actorId) {
+      throw new Error('Sign in to manage blog posts.');
+    }
+    return postId ? getPost(postId, opts) : null;
+  }, [postId, opts, actorId]);
+  const { result } = useAdminQuery(load);
+  if (result.status === 'loading') return <p role='status'>Loading form…</p>;
+  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
+  const initialData = result.data;
+  if (postId && !initialData) return <p>{t('detail.notFound')}</p>;
 
-  if (postId && !initialData) notFound();
   return (
     <PostForm
       initialData={initialData}

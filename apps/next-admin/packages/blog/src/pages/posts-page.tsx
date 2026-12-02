@@ -1,3 +1,9 @@
+'use client';
+
+import { useCallback, useMemo } from 'react';
+import { useLocale } from '@rustok/next-fluent/client';
+import { DataTableSkeleton } from '@/widgets/data-table';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import type {
   BlogPostSortField,
   BlogPostSortOrder,
@@ -33,7 +39,7 @@ interface PostsPageProps {
     /** Sort direction of the keyset order; narrowed before it reaches the owner. */
     sortOrder?: string;
   };
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
 }
@@ -95,9 +101,9 @@ function buildPageHref(params: {
   return `?${query.toString()}`;
 }
 
-export default async function PostsPage({
+export default function PostsPage({
   searchParams,
-  token,
+  expectedSessionId,
   tenantSlug,
   tenantId
 }: PostsPageProps) {
@@ -123,21 +129,26 @@ export default async function PostsPage({
   const sortBy = parsePostSortField(searchParams.sortBy);
   const sortOrder = parsePostSortOrder(searchParams.sortOrder);
 
-  const opts: GqlOpts = { token, tenantSlug, tenantId };
-  const data = await listPosts(
-    {
-      after,
-      perPage,
-      status,
-      title,
-      slug,
-      locale,
-      authorId,
-      sortBy,
-      sortOrder
-    },
-    opts
+  const hostLocale = useLocale();
+  const opts = useMemo<GqlOpts>(
+    () => ({ expectedSessionId, tenantSlug, tenantId, locale: hostLocale }),
+    [expectedSessionId, tenantSlug, tenantId, hostLocale]
   );
+  const load = useCallback(async () => {
+    if (!opts.expectedSessionId || !opts.tenantSlug || !opts.tenantId) {
+      throw new Error('Sign in to view blog posts.');
+    }
+    return listPosts(
+      { after, perPage, status, title, slug, locale, authorId, sortBy, sortOrder },
+      opts
+    );
+  }, [after, perPage, status, title, slug, locale, authorId, sortBy, sortOrder, opts]);
+  const { result, reload } = useAdminQuery(load);
+  if (result.status === 'loading') {
+    return <DataTableSkeleton columnCount={6} rowCount={8} filterCount={2} />;
+  }
+  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
+  const data = result.data;
 
   const posts: PostSummary[] = data.items;
 
@@ -174,5 +185,5 @@ export default async function PostsPage({
       : null
   };
 
-  return <PostTable data={posts} pager={pager} gqlOpts={opts} />;
+  return <PostTable data={posts} pager={pager} gqlOpts={opts} onChanged={reload} />;
 }

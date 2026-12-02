@@ -1,18 +1,15 @@
 'use client';
 
 import { Badge } from '@/components/ui/badge';
-import type { useTranslations } from '@rustok/next-fluent/client';
 import { DataTableColumnHeader } from '@/components/ui/table/data-table-column-header';
 import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
 import { CircleDot } from 'lucide-react';
 import { CellAction } from './cell-action';
 import type { GqlOpts, PostSummary } from '../../api/posts';
 import { postStatusPresentation } from '../../model/presentation';
-import type { BlogMessageArgs, BlogMessageKey } from '../../i18n';
+import type { BlogMessageKey } from '../../i18n';
 
-type BlogTranslations = ReturnType<
-  typeof useTranslations<BlogMessageKey, BlogMessageArgs>
->;
+type BlogTranslations = (key: BlogMessageKey) => string;
 
 /**
  * ISO `YYYY-MM-DD` date cell: a deterministic slice of the owner's RFC 3339
@@ -44,7 +41,8 @@ function authorCell(post: PostSummary): string {
  */
 export function createColumns(
   gqlOpts: GqlOpts,
-  t: BlogTranslations
+  t: BlogTranslations,
+  onChanged: () => void
 ): ColumnDef<StockFeatures, PostSummary, any>[] {
   return [
     {
@@ -161,7 +159,7 @@ export function createColumns(
     },
     {
       id: 'actions',
-      cell: ({ row }) => <CellAction data={row.original} gqlOpts={gqlOpts} />
+      cell: ({ row }) => <CellAction data={row.original} gqlOpts={gqlOpts} onChanged={onChanged} />
     }
   ];
 }

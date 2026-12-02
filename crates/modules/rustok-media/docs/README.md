@@ -107,6 +107,12 @@ The Product consumer uses receipt-bound retain-before-commit and a Product-owned
 release queue; see its [workflow and open runtime gates](../../rustok-product/docs/media-reference-retention.md).
 This does not advance Media transport readiness or certify a new remote deployment.
 
+The Media write port locks the admitted receipt before changing a reference or
+translation. Both the owner row and successful replay receipt commit in one
+database transaction. Upload, deletion and reconciliation use their persisted
+lifecycle checkpoints for object storage recovery and finalize the successful
+port receipt in a separate database transaction.
+
 ## Public-image HTTP retry advice (2026-10-30; source only)
 
 `public_image_error` retains the Media port's exact `retryable` decision in the canonical

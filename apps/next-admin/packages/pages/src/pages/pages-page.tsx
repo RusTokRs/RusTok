@@ -1,6 +1,11 @@
+'use client';
+
+import { useCallback, useMemo } from 'react';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import type { GqlOpts } from '../api/pages';
 import {
   builderUrlForPage,
+  canManagePageStarters,
   listPages,
   listPageLayoutKeys,
   listPageStarters,
@@ -10,7 +15,7 @@ import { PageActions } from '../components/page-actions';
 import { StarterCatalogManager } from '../components/starter-catalog-manager';
 
 interface PagesPageProps {
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
   /** Origin of the Rust (FFA/Leptos) admin that owns the visual builder UI. */
@@ -18,7 +23,6 @@ interface PagesPageProps {
   /** Storefront base URL for "View live" links of published pages. */
   storefrontBaseUrl?: string | null;
   locale?: string;
-  canManageStarters?: boolean;
 }
 
 /**
@@ -27,45 +31,47 @@ interface PagesPageProps {
  * module-owned UI of `rustok-pages-admin` and is reached through "Open in
  * builder" deep links instead of a second editor implementation.
  */
-export default async function PagesPage({
-  token,
+export default function PagesPage({
+  expectedSessionId,
   tenantSlug,
   tenantId,
   builderBaseUrl,
   storefrontBaseUrl,
-  canManageStarters = false,
   locale = 'en'
 }: PagesPageProps) {
-  const opts: GqlOpts = { token, tenantSlug, tenantId };
-  let items: Awaited<ReturnType<typeof listPages>>['items'] = [];
-  let loadError: string | null = null;
-  try {
-    const result = await listPages({ locale, page: 1, perPage: 50 }, opts);
-    items = result.items;
-  } catch (cause) {
-    loadError = cause instanceof Error ? cause.message : 'Failed to load pages';
-  }
-  let starters: Awaited<ReturnType<typeof listPageStarters>> = [];
-  let starterError: string | null = null;
-  try {
-    starters = await listPageStarters(opts);
-  } catch (cause) {
-    starterError = cause instanceof Error ? cause.message : 'Failed to load starters';
-  }
+  const opts = useMemo<GqlOpts>(
+    () => ({ expectedSessionId, tenantSlug, tenantId }),
+    [expectedSessionId, tenantSlug, tenantId]
+  );
+  const load = useCallback(async () => {
+    if (!opts.expectedSessionId || !opts.tenantSlug || !opts.tenantId) {
+      throw new Error('Sign in to manage pages.');
+    }
+    return Promise.allSettled([
+      listPages({ locale, page: 1, perPage: 50 }, opts),
+      listPageStarters(opts),
+      listPageLayoutKeys(locale, opts),
+      canManagePageStarters(opts)
+    ]);
+  }, [opts, locale]);
+  const { result, reload } = useAdminQuery(load);
+  if (result.status === 'loading') return <p role='status'>Loading pages…</p>;
+  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
 
-  let layoutKeys: string[] = [];
-  let layoutError: string | null = null;
-  try {
-    layoutKeys = await listPageLayoutKeys(locale, opts);
-  } catch (cause) {
-    layoutError = cause instanceof Error ? cause.message : 'Failed to load layouts';
-  }
+  const [pages, catalog, layouts, access] = result.data;
+  const items = pages.status === 'fulfilled' ? pages.value.items : [];
+  const starters = catalog.status === 'fulfilled' ? catalog.value : [];
+  const layoutKeys = layouts.status === 'fulfilled' ? layouts.value : [];
+  const canManageStarters = access.status === 'fulfilled' && access.value;
+  const loadError = readError(pages, 'Failed to load pages');
+  const starterError = readError(catalog, 'Failed to load starters');
+  const layoutError = readError(layouts, 'Failed to load layouts');
 
   return (
     <section>
       <h1>Pages</h1>
-      <PageActions opts={opts} locale={locale} starters={starters} starterError={starterError} layoutKeys={layoutKeys} layoutError={layoutError} />
-      {canManageStarters ? <StarterCatalogManager opts={opts} starters={starters} error={starterError} /> : null}
+      <PageActions opts={opts} onChanged={reload} locale={locale} starters={starters} starterError={starterError} layoutKeys={layoutKeys} layoutError={layoutError} />
+      {canManageStarters ? <StarterCatalogManager opts={opts} onChanged={reload} starters={starters} error={starterError} /> : null}
       {loadError ? (
         <p role='alert'>Pages could not be loaded: {loadError}</p>
       ) : items.length === 0 ? (
@@ -134,6 +140,7 @@ export default async function PagesPage({
                 <td>
                   <PageActions
                     opts={opts}
+                    onChanged={reload}
                     pageId={page.id}
                     version={page.version}
                     status={page.status}
@@ -167,4 +174,9 @@ function StorefrontLink({ href }: { href: string | null }) {
       View live
     </a>
   );
+}
+
+function readError(result: PromiseSettledResult<unknown>, fallback: string) {
+  if (result.status === 'fulfilled') return null;
+  return result.reason instanceof Error ? result.reason.message : fallback;
 }

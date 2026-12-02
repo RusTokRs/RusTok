@@ -1569,6 +1569,21 @@ impl MediaService {
         media_id: Uuid,
         input: MediaAssetReferenceInput,
     ) -> Result<MediaAssetReference> {
+        let transaction = self.db.begin().await?;
+        let result = self
+            .retain_asset_reference_on(&transaction, tenant_id, media_id, input)
+            .await?;
+        transaction.commit().await?;
+        Ok(result)
+    }
+
+    pub(crate) async fn retain_asset_reference_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        media_id: Uuid,
+        input: MediaAssetReferenceInput,
+    ) -> Result<MediaAssetReference> {
         if tenant_id.is_nil() {
             return Err(MediaError::NilTenantId);
         }
@@ -1580,9 +1595,8 @@ impl MediaService {
             return Err(MediaError::InvalidAssetReferenceId);
         }
 
-        let transaction = self.db.begin().await?;
         if let Some(existing) = AssetReferenceEntity::find_by_id(input.reference_id)
-            .one(&transaction)
+            .one(transaction)
             .await?
         {
             // INVARIANT: In-memory verification ensures existing reference is not held across tenant, media, or module boundaries before returning existing hold.
@@ -1590,10 +1604,8 @@ impl MediaService {
                 || existing.media_id != media_id
                 || existing.owner_module != owner_module
             {
-                transaction.rollback().await?;
                 return Err(MediaError::AssetReferenceConflict(input.reference_id));
             }
-            transaction.commit().await?;
             return Ok(MediaAssetReference {
                 media_id: existing.media_id,
                 tenant_id: existing.tenant_id,
@@ -1604,11 +1616,10 @@ impl MediaService {
 
         let asset = AssetEntity::find_by_id(media_id)
             .filter(AssetCol::TenantId.eq(tenant_id))
-            .one(&transaction)
+            .one(transaction)
             .await?
             .ok_or(MediaError::NotFound(media_id))?;
         if asset.lifecycle_state != AssetState::Active.as_str() {
-            transaction.rollback().await?;
             return Err(MediaError::AssetReferenceNotAdmissible(media_id));
         }
 
@@ -1620,10 +1631,9 @@ impl MediaService {
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::Id.eq(media_id))
             .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
-            .exec(&transaction)
+            .exec(transaction)
             .await?;
         if locked.rows_affected != 1 {
-            transaction.rollback().await?;
             return Err(MediaError::AssetReferenceNotAdmissible(media_id));
         }
 
@@ -1633,11 +1643,10 @@ impl MediaService {
         let active_blob = BlobEntity::find_by_id(active_blob_id)
             .filter(BlobCol::TenantId.eq(tenant_id))
             .filter(BlobCol::AssetId.eq(media_id))
-            .one(&transaction)
+            .one(transaction)
             .await?
             .ok_or(MediaError::AssetReferenceNotAdmissible(media_id))?;
         if active_blob.state != BlobState::Ready.as_str() {
-            transaction.rollback().await?;
             return Err(MediaError::AssetReferenceNotAdmissible(media_id));
         }
 
@@ -1653,11 +1662,11 @@ impl MediaService {
                 .do_nothing()
                 .to_owned(),
         )
-        .exec(&transaction)
+        .exec(transaction)
         .await?;
 
         let existing = AssetReferenceEntity::find_by_id(input.reference_id)
-            .one(&transaction)
+            .one(transaction)
             .await?
             .ok_or_else(|| {
                 MediaError::Db(sea_orm::DbErr::Custom(
@@ -1669,11 +1678,9 @@ impl MediaService {
             || existing.media_id != media_id
             || existing.owner_module != owner_module
         {
-            transaction.rollback().await?;
             return Err(MediaError::AssetReferenceConflict(input.reference_id));
         }
 
-        transaction.commit().await?;
         Ok(MediaAssetReference {
             media_id: existing.media_id,
             tenant_id: existing.tenant_id,
@@ -1684,6 +1691,21 @@ impl MediaService {
 
     pub async fn release_asset_reference(
         &self,
+        tenant_id: Uuid,
+        media_id: Uuid,
+        input: MediaAssetReferenceInput,
+    ) -> Result<()> {
+        let transaction = self.db.begin().await?;
+        let result = self
+            .release_asset_reference_on(&transaction, tenant_id, media_id, input)
+            .await?;
+        transaction.commit().await?;
+        Ok(result)
+    }
+
+    pub(crate) async fn release_asset_reference_on(
+        &self,
+        transaction: &DatabaseTransaction,
         tenant_id: Uuid,
         media_id: Uuid,
         input: MediaAssetReferenceInput,
@@ -1699,12 +1721,10 @@ impl MediaService {
             return Err(MediaError::InvalidAssetReferenceId);
         }
 
-        let transaction = self.db.begin().await?;
         let Some(existing) = AssetReferenceEntity::find_by_id(input.reference_id)
-            .one(&transaction)
+            .one(transaction)
             .await?
         else {
-            transaction.commit().await?;
             return Ok(());
         };
         // INVARIANT: In-memory verification ensures caller cannot release a reference held by another tenant, media, or module.
@@ -1712,13 +1732,11 @@ impl MediaService {
             || existing.media_id != media_id
             || existing.owner_module != owner_module
         {
-            transaction.rollback().await?;
             return Err(MediaError::AssetReferenceConflict(input.reference_id));
         }
         AssetReferenceEntity::delete_by_id(input.reference_id)
-            .exec(&transaction)
+            .exec(transaction)
             .await?;
-        transaction.commit().await?;
         Ok(())
     }
 
@@ -1816,17 +1834,31 @@ impl MediaService {
         media_id: Uuid,
         input: UpsertTranslationInput,
     ) -> Result<MediaTranslationItem> {
+        let transaction = self.db.begin().await?;
+        let result = self
+            .upsert_translation_on(&transaction, tenant_id, media_id, input)
+            .await?;
+        transaction.commit().await?;
+        Ok(result)
+    }
+
+    pub(crate) async fn upsert_translation_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        media_id: Uuid,
+        input: UpsertTranslationInput,
+    ) -> Result<MediaTranslationItem> {
         if tenant_id.is_nil() {
             return Err(MediaError::NilTenantId);
         }
         if media_id.is_nil() {
             return Err(MediaError::NotFound(media_id));
         }
-        let transaction = self.db.begin().await?;
         let asset = AssetEntity::find_by_id(media_id)
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
-            .one(&transaction)
+            .one(transaction)
             .await?
             .ok_or(MediaError::NotFound(media_id))?;
         let input = input
@@ -1838,7 +1870,7 @@ impl MediaService {
             .filter(TransCol::TenantId.eq(tenant_id))
             .filter(TransCol::AssetId.eq(media_id))
             .filter(TransCol::Locale.eq(&locale))
-            .one(&transaction)
+            .one(transaction)
             .await?;
 
         let model = if let Some(existing) = existing {
@@ -1849,7 +1881,7 @@ impl MediaService {
             active.title = Set(input.title);
             active.alt_text = Set(input.alt_text);
             active.caption = Set(input.caption);
-            active.update(&transaction).await?
+            active.update(transaction).await?
         } else {
             TranslationActiveModel {
                 id: Set(generate_id()),
@@ -1861,7 +1893,7 @@ impl MediaService {
                 alt_text: Set(input.alt_text),
                 caption: Set(input.caption),
             }
-            .insert(&transaction)
+            .insert(transaction)
             .await?
         };
 
@@ -1876,7 +1908,7 @@ impl MediaService {
         };
         let resource_revision = media_resource_revision(&asset);
         record_translation_change_in_transaction(
-            &transaction,
+            transaction,
             &self.translation_event_bus,
             TranslationChangeEvidence {
                 tenant_id,
@@ -1891,7 +1923,6 @@ impl MediaService {
             },
         )
         .await?;
-        transaction.commit().await?;
         Ok(item)
     }
 

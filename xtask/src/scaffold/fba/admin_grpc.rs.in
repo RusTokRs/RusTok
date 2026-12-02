@@ -1,13 +1,13 @@
-use crate::{AdminOperation, AdminResult};
 #[cfg(feature = "grpc-server")]
 use crate::AdminList;
 #[cfg(feature = "grpc-client")]
 use crate::AdminPage;
+use crate::{AdminOperation, AdminResult};
 
 #[cfg(feature = "grpc-client")]
-use std::time::Duration;
-#[cfg(feature = "grpc-client")]
 use rustok_api::{PortContext, PortError};
+#[cfg(feature = "grpc-client")]
+use std::time::Duration;
 #[cfg(feature = "grpc-client")]
 use tonic::{
     Request,
@@ -43,7 +43,9 @@ impl GrpcAdminRecords {
 #[async_trait::async_trait]
 impl crate::RecordAdminPort for GrpcAdminRecords {
     async fn execute_admin(
-        &self, context: PortContext, operation: AdminOperation,
+        &self,
+        context: PortContext,
+        operation: AdminOperation,
     ) -> Result<AdminResult, PortError> {
         use super::client::{decode_record, encode_request, tokio_timeout};
         use crate::RecordOperation;
@@ -63,14 +65,17 @@ impl crate::RecordAdminPort for GrpcAdminRecords {
             }
             AdminOperation::List(input) => {
                 expected_page = Some((input.page, input.per_page));
-                (None, Some(proto::AdminList {
-                    fallback_locale: input.fallback_locale,
-                    page: input.page,
-                    per_page: input.per_page.map(u32::from),
-                    search: input.search,
-                    published: input.published,
-                    newest_first: input.newest_first,
-                }))
+                (
+                    None,
+                    Some(proto::AdminList {
+                        fallback_locale: input.fallback_locale,
+                        page: input.page,
+                        per_page: input.per_page.map(u32::from),
+                        search: input.search,
+                        published: input.published,
+                        newest_first: input.newest_first,
+                    }),
+                )
             }
         };
         let mut request = Request::new(proto::AdminRequest {
@@ -79,11 +84,15 @@ impl crate::RecordAdminPort for GrpcAdminRecords {
             permission: permission.to_string(),
             list,
         });
-        request.metadata_mut().insert(super::AUTHORIZATION, self.credential.clone());
+        request
+            .metadata_mut()
+            .insert(super::AUTHORIZATION, self.credential.clone());
         let deadline = Duration::from_millis(deadline);
         request.set_timeout(deadline);
-        let result = tokio_timeout(deadline, self.client.clone().execute_admin(request)).await?
-            .into_inner().result;
+        let result = tokio_timeout(deadline, self.client.clone().execute_admin(request))
+            .await?
+            .into_inner()
+            .result;
         match (result, expected_page) {
             (Some(Reply::Record(record)), None) => {
                 let record = decode_record(record)?;
@@ -94,14 +103,25 @@ impl crate::RecordAdminPort for GrpcAdminRecords {
             }
             (Some(Reply::Page(page)), Some((requested_page, requested_size))) => {
                 let per_page = u16::try_from(page.per_page).map_err(|_| invalid_reply())?;
-                if page.page != requested_page || per_page == 0
+                if page.page != requested_page
+                    || per_page == 0
                     || requested_size.is_some_and(|size| size != per_page)
-                    || page.items.len() > usize::from(per_page) || page.items.len() as u64 > page.total
+                    || page.items.len() > usize::from(per_page)
+                    || page.items.len() as u64 > page.total
                 {
                     return Err(invalid_reply());
                 }
-                let items = page.items.into_iter().map(decode_record).collect::<Result<Vec<_>, _>>()?;
-                Ok(AdminResult::Page(AdminPage { items, total: page.total, page: page.page, per_page }))
+                let items = page
+                    .items
+                    .into_iter()
+                    .map(decode_record)
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(AdminResult::Page(AdminPage {
+                    items,
+                    total: page.total,
+                    page: page.page,
+                    per_page,
+                }))
             }
             _ => Err(invalid_reply()),
         }
@@ -110,7 +130,10 @@ impl crate::RecordAdminPort for GrpcAdminRecords {
 
 #[cfg(feature = "grpc-client")]
 fn invalid_reply() -> PortError {
-    PortError::invariant_violation("record.admin_response_invalid", "Invalid record administration response")
+    PortError::invariant_violation(
+        "record.admin_response_invalid",
+        "Invalid record administration response",
+    )
 }
 
 #[cfg(feature = "grpc-server")]
@@ -119,23 +142,35 @@ pub(super) fn decode_request(
 ) -> Result<(rustok_api::PortContext, AdminOperation), tonic::Status> {
     use super::server::{decode_context, decode_operation};
 
-    let envelope = request.request.ok_or_else(|| tonic::Status::invalid_argument("Expected a record request"))?;
-    let (context, operation) = decode_context(envelope, rustok_api::PortActor::user(request.user_id));
+    let envelope = request
+        .request
+        .ok_or_else(|| tonic::Status::invalid_argument("Expected a record request"))?;
+    let (context, operation) =
+        decode_context(envelope, rustok_api::PortActor::user(request.user_id));
     let operation = match (operation, request.list) {
         (Some(operation), None) => AdminOperation::Record(decode_operation(Some(operation))?),
         (None, Some(list)) => AdminOperation::List(AdminList {
             fallback_locale: list.fallback_locale,
             page: list.page,
-            per_page: list.per_page.map(u16::try_from).transpose()
+            per_page: list
+                .per_page
+                .map(u16::try_from)
+                .transpose()
                 .map_err(|_| tonic::Status::invalid_argument("Invalid page size"))?,
             search: list.search,
             published: list.published,
             newest_first: list.newest_first,
         }),
-        _ => return Err(tonic::Status::invalid_argument("Expected one admin operation")),
+        _ => {
+            return Err(tonic::Status::invalid_argument(
+                "Expected one admin operation",
+            ));
+        }
     };
     let context = context.with_claim(request.permission);
-    operation.validate_admin_context(&context).map_err(super::to_status)?;
+    operation
+        .validate_admin_context(&context)
+        .map_err(super::to_status)?;
     Ok((context, operation))
 }
 
@@ -152,5 +187,7 @@ pub(super) fn encode_result(result: AdminResult) -> proto::AdminResponse {
             per_page: page.per_page.into(),
         }),
     };
-    proto::AdminResponse { result: Some(result) }
+    proto::AdminResponse {
+        result: Some(result),
+    }
 }

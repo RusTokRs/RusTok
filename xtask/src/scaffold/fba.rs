@@ -78,20 +78,32 @@ pub(super) fn render(options: &ScaffoldOptions, module: &str) -> Vec<(PathBuf, S
                 .into_iter()
                 .flatten(),
         )
+        .chain(options.has_fba_admin().then_some([
+            ("src/graphql/admin.rs", include_str!("fba/admin_graphql.rs.in")),
+            ("src/services/record/admin_gateway.rs", include_str!("fba/admin_gateway.rs.in")),
+        ]).into_iter().flatten())
         .map(|(path, source)| {
             let code = super::persistence::select_profile(source, options.has_publication(), false)
                 .replace("__PACKAGE__", &package)
                 .replace("__OWNER__", &package.replace('-', "_"))
                 .replace("__SLUG__", &options.slug)
+                .replace("__FBA_ADMIN_GRAPHQL__", if options.has_fba_admin() {
+                    "mod admin;\nmod types;\npub use admin::__MODULE_STEM__AdminMutation;\n\n#[derive(Default, async_graphql::MergedObject)]\npub struct __MODULE_STEM__Query(admin::AdminQuery, StorefrontQuery);"
+                } else { "" })
+                .replace("__FBA_ADMIN_DATA__", if options.has_fba_admin() { "admin: crate::admin::AdminGateway," } else { "" })
+                .replace("__FBA_ADMIN_DATA_INIT__", if options.has_fba_admin() { "admin: crate::admin::AdminGateway::new(inputs.host().clone())," } else { "" })
+                .replace("__FBA_STOREFRONT_QUERY__", if options.has_fba_admin() { "StorefrontQuery" } else { "__MODULE_STEM__Query" })
                 .replace("__ENV__", &options.slug.to_ascii_uppercase())
                 .replace("__MODULE__", module)
                 .replace("__MODULE_STEM__", module)
+                .replace("__MODULE_FIELD__", &super::options::graphql_field_prefix(module))
                 .replace("__ENTITY__", &name)
                 .replace(
                     "__ENTITY_SLUG__",
                     options.entity.as_deref().unwrap_or_default(),
                 )
                 .replace("__RESOURCE__", resource)
+                .replace("__PAGE_SIZE_KEY__", super::persistence::PAGE_SIZE_KEY)
                 .replace(
                     "__STOREFRONT_ROUTE__",
                     &format!(

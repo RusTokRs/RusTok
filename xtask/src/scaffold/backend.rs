@@ -63,7 +63,11 @@ pub(crate) fn render_backend(
     } else if opts.has_fba_public_graphql() {
         (
             "async-graphql = { workspace = true, optional = true }\n",
-            "storefront = [\"rustok-api/server\"]\ngraphql = [\"dep:async-graphql\", \"storefront\"]\n",
+            if opts.has_fba_admin() {
+                "storefront = [\"rustok-api/server\"]\nadmin = [\"rustok-api/server\"]\ngraphql = [\"dep:async-graphql\", \"storefront\", \"admin\"]\n"
+            } else {
+                "storefront = [\"rustok-api/server\"]\ngraphql = [\"dep:async-graphql\", \"storefront\"]\n"
+            },
         )
     } else {
         ("", "")
@@ -483,7 +487,9 @@ Native runtime owner identity for {title}. No business API is published yet.
         ""
     };
     let graphql_module = if opts.has_graphql() {
-        let admin = if opts.admin_resource.is_some() {
+        let admin = if opts.has_fba_admin() {
+            "#[cfg(feature = \"admin\")]\npub use services::admin_gateway as admin;\n\n"
+        } else if opts.admin_resource.is_some() {
             "#[cfg(feature = \"admin\")]\npub use services::{admin_record_revision, admin_record_security};\n\n"
         } else {
             ""
@@ -519,6 +525,17 @@ mod tests;
         crate::integrations::search::register(extensions)?;
         crate::integrations::index::register(extensions);
         Ok(())
+    }
+"#
+    } else if opts.has_fba_admin() {
+        r#"
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        #[cfg(feature = "admin")]
+        crate::admin::register(extensions)?;
+        crate::services::register_index(extensions)
     }
 "#
     } else if opts.has_publication() && opts.fba_resource.is_some() {

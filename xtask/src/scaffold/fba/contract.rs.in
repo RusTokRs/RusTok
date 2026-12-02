@@ -87,6 +87,26 @@ pub enum AdminResult {
     Page(AdminPage),
 }
 
+impl AdminResult {
+    pub fn into_record(self) -> Result<RecordView, PortError> {
+        match self {
+            Self::Record(value) => Ok(value),
+            Self::Page(_) => Err(invalid_admin_response()),
+        }
+    }
+
+    pub fn into_page(self) -> Result<AdminPage, PortError> {
+        match self {
+            Self::Page(value) => Ok(value),
+            Self::Record(_) => Err(invalid_admin_response()),
+        }
+    }
+}
+
+fn invalid_admin_response() -> PortError {
+    PortError::invariant_violation("record.admin_response_invalid", "Invalid admin operation response")
+}
+
 impl AdminOperation {
     /// Resource/action selected by the owner, before invoking the host's RBAC gate.
     pub fn permission(&self) -> Result<rustok_api::Permission, PortError> {

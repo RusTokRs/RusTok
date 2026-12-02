@@ -149,7 +149,9 @@ impl EmbeddedRecords {
             Err(error) => {
                 tx.rollback().await.map_err(storage_error)?;
                 let error = record_error(error);
-                if !error.retryable {
+                if error.retryable {
+                    idempotency::release_retryable(&self.service.db, lease, &error).await?;
+                } else {
                     idempotency::fail(&self.service.db, lease, &error).await?;
                 }
                 Err(error)
@@ -259,6 +261,9 @@ fn record_error(error: RecordError) -> PortError {
         RecordError::NotFound => PortError::not_found("record.not_found", error.to_string()),
         RecordError::Conflict => PortError::conflict("record.revision_conflict", error.to_string()),
         RecordError::Database(error) => storage_error(error),
+        // @publication
+        RecordError::Outbox(_) => PortError::unavailable("record.outbox_unavailable", "Record outbox unavailable"),
+        // @end-publication
         RecordError::MissingCopy => PortError::invariant_violation("record.copy_missing", "Record translation is missing"),
         _ => PortError::validation("record.input_invalid", error.to_string()),
     }

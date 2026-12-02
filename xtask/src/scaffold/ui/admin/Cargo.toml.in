@@ -57,6 +57,7 @@ any_spawner = { workspace = true, features = ["futures-executor"] }
 async-trait.workspace = true
 axum.workspace = true
 rustok-migrations.workspace = true
+__ADMIN_TEST_DEV_DEPS__
 rustok-modules.workspace = true
 rustok-outbox-storage.workspace = true
 rustok-test-utils.workspace = true

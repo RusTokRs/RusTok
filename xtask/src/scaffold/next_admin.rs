@@ -95,6 +95,11 @@ pub(super) fn render(
         path: package_root.join(path),
         original: None,
         content: content
+            .replace("__ADMIN_KEY_JSON__", if opts.has_fba_admin() { ", idempotencyKey: crypto.randomUUID()" } else { "" })
+            .replace("__ADMIN_WRITE_REQUEST__", if opts.has_fba_admin() { "write" } else { "request" })
+            .replace("__ADMIN_RETRY__", if opts.has_fba_admin() {
+                "async function write<T>(operation: string, field: string, variables: Record<string, unknown>, opts: GqlOpts): Promise<T> {\n  try {\n    return await request<T>(operation, field, variables, opts);\n  } catch (error) {\n    if (error instanceof GraphqlError && error.code && error.code !== 'INTERNAL_SERVER_ERROR') throw error;\n    return request<T>(operation, field, variables, opts);\n  }\n}"
+            } else { "" })
             .replace("__SLUG__", &opts.slug)
             .replace("__ROUTE__", &route)
             .replace("__MODULE_FIELD__", &field)

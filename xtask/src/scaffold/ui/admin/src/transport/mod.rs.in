@@ -82,14 +82,14 @@ impl AdminClient {
         .await
     }
 
-    pub async fn create(&self, input: RecordTitle) -> Result<Record, RequestFailure> {
-        let variables = json!({ "input": &input });
+    pub async fn create(&self, input: RecordTitle__ADMIN_KEY_PARAM__) -> Result<Record, RequestFailure> {
+        let variables = json!({ "input": &input __ADMIN_KEY_JSON__ });
         self.run(
             "__SLUG__/admin/create-record",
             document!("create_admin_record"),
             "__MODULE_FIELD__CreateAdminRecord",
             variables,
-            native_server_adapter::create(input),
+            native_server_adapter::create(input__ADMIN_KEY_VALUE__),
         )
         .await
     }
@@ -98,16 +98,16 @@ impl AdminClient {
         &self,
         id: Uuid,
         expected_revision: String,
-        input: RecordTitle,
+        input: RecordTitle__ADMIN_KEY_PARAM__,
     ) -> Result<Record, RequestFailure> {
         let variables =
-            json!({ "id": id, "expectedRevision": &expected_revision, "input": &input });
+            json!({ "id": id, "expectedRevision": &expected_revision, "input": &input __ADMIN_KEY_JSON__ });
         self.run(
             "__SLUG__/admin/save-record-title",
             document!("save_admin_record_title"),
             "__MODULE_FIELD__SaveAdminRecordTitle",
             variables,
-            native_server_adapter::save_title(id, expected_revision, input),
+            native_server_adapter::save_title(id, expected_revision, input__ADMIN_KEY_VALUE__),
         )
         .await
     }
@@ -117,35 +117,40 @@ impl AdminClient {
         id: Uuid,
         expected_revision: String,
         published: bool,
-        locale: String,
+        locale: String__ADMIN_KEY_PARAM__,
     ) -> Result<Record, RequestFailure> {
         let variables = json!({
             "id": id,
             "expectedRevision": &expected_revision,
             "published": published,
-            "locale": &locale,
+            "locale": &locale __ADMIN_KEY_JSON__,
         });
         self.run(
             "__SLUG__/admin/set-record-publication",
             document!("set_admin_record_publication"),
             "__MODULE_FIELD__SetAdminRecordPublication",
             variables,
-            native_server_adapter::set_publication(id, expected_revision, published, locale),
+            native_server_adapter::set_publication(id, expected_revision, published, locale__ADMIN_KEY_VALUE__),
         )
         .await
     }
 
-    pub(crate) async fn execute(&self, operation: Operation) -> Result<Record, RequestFailure> {
+    pub(crate) async fn execute(&self, operation: Operation __ADMIN_EXEC_PARAM__) -> Result<Record, RequestFailure> {
+        __ADMIN_RETRY__
+        self.execute_once(operation__ADMIN_KEY_VALUE__).await
+    }
+
+    async fn execute_once(&self, operation: Operation __ADMIN_EXEC_PARAM__) -> Result<Record, RequestFailure> {
         match operation {
             Operation::Load { id, locale } => self.get(id, locale).await,
-            Operation::Create(copy) => self.create(copy).await,
-            Operation::Save { id, revision, copy } => self.save_title(id, revision, copy).await,
+            Operation::Create(copy) => self.create(copy__ADMIN_KEY_VALUE__).await,
+            Operation::Save { id, revision, copy } => self.save_title(id, revision, copy__ADMIN_KEY_VALUE__).await,
             Operation::Publication {
                 id,
                 revision,
                 published,
                 locale,
-            } => self.set_publication(id, revision, published, locale).await,
+            } => self.set_publication(id, revision, published, locale__ADMIN_KEY_VALUE__).await,
         }
     }
 

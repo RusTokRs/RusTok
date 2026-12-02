@@ -158,6 +158,12 @@ pub(super) fn render(
                     "pub use record::EmbeddedRecords;\n#[cfg(feature = \"grpc-client\")]\npub use record::RecordDeployment;"
                 }
             } else { "" })
+            .replace("// __FBA_ADMIN_MODULE__", if options.has_fba_admin() {
+                "#[cfg(feature = \"admin\")]\npub mod admin_gateway;"
+            } else { "" })
+            .replace("// __FBA_ADMIN_EXPORT__", if options.has_fba_admin() {
+                "#[cfg(feature = \"admin\")]\npub use record::admin_gateway;"
+            } else { "" })
             .replace("__ENTITY__", &entity_type)
             .replace("__PUBLIC_SEARCH_ROUTE__", &search_route)
             .replace("__STOREFRONT_ROUTE_SEGMENT__", &format!("{:?}", options.mounts_record_storefront().then(|| options.kebab_name())))
@@ -191,6 +197,8 @@ pub(super) fn render(
             .replace("__ENTITY_SLUG__", entity)
             .replace("__PAGE_SIZE_KEY__", PAGE_SIZE_KEY)
             .replace("__PUBLIC_DISCOVERY_KEY__", PUBLIC_DISCOVERY_KEY)
+            .replace("__ADMIN_KEY_VARIABLE__", if options.has_fba_admin() { ", $idempotencyKey: UUID!" } else { "" })
+            .replace("__ADMIN_KEY_ARGUMENT__", if options.has_fba_admin() { ", idempotencyKey: $idempotencyKey" } else { "" })
             .replace("__LIST_DEFAULT_PAGE_SIZE__", if embedded_projections { "self.default_page_size(tenant_id).await?" } else { "DEFAULT_PAGE_SIZE" })
             .replace("__DEFAULT_PAGE_SIZE__", &DEFAULT_PAGE_SIZE.to_string())
             .replace("__MAX_PAGE_SIZE__", &MAX_PAGE_SIZE.to_string())
@@ -335,7 +343,11 @@ pub(super) fn render(
         ("contracts/graphql/save_admin_record_title.graphql", include_str!("persistence/graphql/save_admin_record_title.graphql.in")),
         ("contracts/graphql/set_admin_record_publication.graphql", include_str!("persistence/graphql/set_admin_record_publication.graphql.in")),
         ("tests/record/graphql.rs", include_str!("persistence/tests/graphql.rs.in")),
-    ]))
+    ]).filter(|(path, _)| !options.has_fba_admin() || !matches!(
+        *path,
+        "src/services/record/admin.rs" | "src/graphql/query.rs" | "src/graphql/runtime/admin.rs" |
+        "src/graphql/mutation.rs" | "tests/record/graphql.rs"
+    )))
     .map(|(path, source)| {
         let source = render(source);
         let source = if path == "src/dto/mod.rs" && options.fba_resource.is_some() {
@@ -558,7 +570,7 @@ pub(super) fn local_documentation(
     };
     let admin = if options.has_publication() && options.fba_resource.is_some() {
         format!(
-            "\nThe optional `{environment}_ADMIN_TOKEN` enables the gRPC admin port for a trusted gateway. Use a secret distinct from the service and replay credentials. Revalidate the authenticated user and tenant-wide owner permission for each attempt before forwarding it. Pass the original operation UUID on an uncertain write retry. The generated platform admin routes require a gateway binding.\n"
+            "\nThe optional `{environment}_ADMIN_TOKEN` enables the gRPC admin port for a trusted gateway. Use a secret distinct from the service and replay credentials. Revalidate the authenticated user and tenant-wide owner permission for each attempt before forwarding it. Pass the original operation UUID on an uncertain write retry. The generated admin package uses the same provider and endpoint settings as Index and a separate gateway credential on the host.\n"
         )
     } else {
         String::new()

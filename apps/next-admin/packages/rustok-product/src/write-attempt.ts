@@ -150,7 +150,7 @@ import {
   type ProductWriteJournal,
   type ProductJournalRecord,
   type ProductPendingAttempt
-} from './write-journal';
+} from './write-journal.ts';
 
 export const UNKNOWN_PRODUCT_WRITE =
   'The outcome is not confirmed. Recover the saved operation before making other changes.';

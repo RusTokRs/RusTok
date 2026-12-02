@@ -398,7 +398,13 @@ function renderAttributeControl(
         <Textarea
           id={`attr-${attr.attributeId}`}
           rows={2}
-          value={val.json || ''}
+          value={
+            typeof val.json === 'string'
+              ? val.json
+              : val.json == null
+                ? ''
+                : JSON.stringify(val.json)
+          }
           onChange={(e) =>
             onChange({ kind: 'JSON', json: e.target.value || null })
           }

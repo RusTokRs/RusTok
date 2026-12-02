@@ -4,7 +4,7 @@ import { useDeferredValue, useEffectEvent } from 'react';
 import * as React from 'react';
 import { useKBar, useRegisterActions } from 'kbar';
 import { useRouter } from 'next/navigation';
-import { useSession } from 'next-auth/react';
+import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { graphqlRequest } from '@/shared/api/graphql';
 
 const ADMIN_GLOBAL_SEARCH_QUERY = `
@@ -140,26 +140,23 @@ function resolveAdminHref(query: string, item: AdminGlobalSearchItem): string {
 
 export default function AdminGlobalSearchActions() {
   const router = useRouter();
-  const { data: session } = useSession();
+  const { scope } = useDashboardSessionScope();
   const { searchQuery, currentRootActionId } = useKBar((state) => ({
     searchQuery: state.searchQuery,
     currentRootActionId: state.currentRootActionId
   }));
   const deferredSearch = useDeferredValue(searchQuery.trim());
-  const token = session?.user?.rustokToken ?? null;
-  const tenantSlug = session?.user?.tenantSlug ?? null;
 
-  const [results, setResults] = React.useState<AdminGlobalSearchItem[]>([]);
-  const [queryLogId, setQueryLogId] = React.useState<string | null>(null);
-  const requestSeq = React.useRef(0);
-
-  const resetSearchState = React.useCallback(() => {
-    setResults((current) => (current.length === 0 ? current : []));
-    setQueryLogId((current) => (current === null ? current : null));
-  }, []);
+  const [response, setResponse] = React.useState<{
+    scopeKey: string;
+    query: string;
+    data: AdminGlobalSearchResponse['adminGlobalSearch'];
+  } | null>(null);
+  const searchResult = response && response.scopeKey === scope?.key &&
+    response.query === deferredSearch ? response.data : null;
 
   const fetchSearchResults = useEffectEvent(async (query: string) => {
-    if (!token || !tenantSlug) {
+    if (!scope) {
       return null;
     }
 
@@ -181,16 +178,18 @@ export default function AdminGlobalSearchActions() {
           offset: 0
         }
       },
-      token,
-      tenantSlug
+      undefined,
+      scope.tenantSlug,
+      { tenantId: scope.tenantId, expectedSessionId: scope.sessionId }
     );
   });
 
-  const trackClick = useEffectEvent(
+  const trackClick = React.useCallback(
     async (item: AdminGlobalSearchItem, href: string) => {
-      if (!token || !tenantSlug || !queryLogId) {
+      if (!scope || !searchResult?.queryLogId) {
         return;
       }
+      const { queryLogId, items } = searchResult;
 
       try {
         await graphqlRequest<
@@ -209,57 +208,50 @@ export default function AdminGlobalSearchActions() {
             input: {
               queryLogId,
               documentId: item.id,
-              position:
-                results.findIndex((candidate) => candidate.id === item.id) + 1,
+              position: items.findIndex((candidate) => candidate.id === item.id) + 1,
               href
             }
           },
-          token,
-          tenantSlug
+          undefined,
+          scope.tenantSlug,
+          { tenantId: scope.tenantId, expectedSessionId: scope.sessionId }
         );
       } catch {
         // Click tracking is best-effort and must not block navigation.
       }
-    }
+    },
+    [scope, searchResult]
   );
 
   React.useEffect(() => {
-    if (currentRootActionId || deferredSearch.length < 2) {
-      resetSearchState();
+    if (!scope || currentRootActionId || deferredSearch.length < 2) {
       return;
     }
-
-    const currentRequest = requestSeq.current + 1;
-    requestSeq.current = currentRequest;
+    let active = true;
 
     void (async () => {
       try {
         const data = await fetchSearchResults(deferredSearch);
-        if (!data || requestSeq.current !== currentRequest) {
+        if (!data || !active) {
           return;
         }
 
-        setResults(data.adminGlobalSearch.items);
-        setQueryLogId(data.adminGlobalSearch.queryLogId);
+        setResponse({ scopeKey: scope.key, query: deferredSearch, data: data.adminGlobalSearch });
       } catch {
-        if (requestSeq.current === currentRequest) {
-          resetSearchState();
-        }
+        if (active) setResponse(null);
       }
     })();
-  }, [
-    currentRootActionId,
-    deferredSearch,
-    fetchSearchResults,
-    resetSearchState
-  ]);
+    return () => {
+      active = false;
+    };
+  }, [currentRootActionId, deferredSearch, scope]);
 
   const actions = React.useMemo(() => {
     if (currentRootActionId || deferredSearch.length < 2) {
       return [];
     }
 
-    const dynamicActions = results.map((item) => {
+    const dynamicActions = (searchResult?.items ?? []).map((item) => {
       const href = resolveAdminHref(deferredSearch, item);
 
       return {
@@ -295,7 +287,7 @@ export default function AdminGlobalSearchActions() {
       },
       ...dynamicActions
     ];
-  }, [currentRootActionId, deferredSearch, results, router, trackClick]);
+  }, [currentRootActionId, deferredSearch, searchResult, router, trackClick]);
 
   useRegisterActions(actions, [actions]);
 

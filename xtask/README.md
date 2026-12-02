@@ -212,7 +212,15 @@ when such a gateway is deployed. Use an independent secret for administration,
 Index replay and service operations. The gateway must check live Auth and RBAC
 for every delegated call or retry. Pass an exact permission, actor UUID and,
 for writes, a non-nil operation UUID. The generated platform admin routes
-still require the gateway binding for this profile.
+use the same gateway for GraphQL and Leptos native requests. Generate both
+admin packages with `--admin-resource Posts --ui admin` or `--ui dual`
+alongside `--fba-resource Posts`. The resources must match. The host selects
+the embedded owner by default. For an independent owner, the host uses the
+same `KNOWLEDGE_BASE_INDEX_PROVIDER` and `KNOWLEDGE_BASE_INDEX_ENDPOINT`
+as replay and uses `KNOWLEDGE_BASE_ADMIN_TOKEN` for the gateway credential.
+Plaintext requires the explicit loopback fixture setting on both ends.
+Each write sends an operation UUID and both interactive clients
+reuse it for one retry when the response outcome is uncertain.
 
 Add `--with-public-cache` to this standalone storefront to cache public detail
 on the host. Each lookup first checks publication and the exact-locale revision

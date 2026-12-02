@@ -20,7 +20,7 @@ type PageProps = {
 export default async function Page(props: PageProps) {
   const searchParams = await props.searchParams;
   const session = await auth();
-  const token = session?.user?.rustokToken ?? null;
+  const expectedSessionId = session?.user?.rustokSessionId ?? null;
   const tenantSlug = session?.user?.tenantSlug ?? null;
   const tenantId = session?.user?.tenantId ?? null;
 
@@ -49,11 +49,14 @@ export default async function Page(props: PageProps) {
             history: searchParams.history as string | undefined,
             perPage: searchParams.perPage as string | undefined,
             title: searchParams.title as string | undefined,
+            slug: searchParams.slug as string | undefined,
+            locale: searchParams.locale as string | undefined,
+            authorId: searchParams.authorId as string | undefined,
             status: searchParams.status as string | undefined,
             sortBy: searchParams.sortBy as string | undefined,
             sortOrder: searchParams.sortOrder as string | undefined
           }}
-          token={token}
+          expectedSessionId={expectedSessionId}
           tenantSlug={tenantSlug}
           tenantId={tenantId}
         />

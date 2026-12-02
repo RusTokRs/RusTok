@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import { useCallback, useState, useMemo } from 'react';
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
 import { toast } from 'sonner';
 import { Plus, Search, Folder } from 'lucide-react';
@@ -29,28 +29,27 @@ import {
 
 import type { BlogCategory, GqlOpts } from '../api/categories';
 import { listAllBlogCategories, deleteBlogCategory } from '../api/categories';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { CategoryModal } from '../components/category-modal';
 
 interface CategoriesPageProps {
-  token?: string | null;
+  expectedSessionId?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
 }
 
 export default function CategoriesPage({
-  token,
+  expectedSessionId,
   tenantSlug,
   tenantId
 }: CategoriesPageProps) {
   const t = useTranslations('blog');
   const hostLocale = useLocale();
   const gqlOpts: GqlOpts = useMemo(
-    () => ({ token, tenantSlug, tenantId }),
-    [token, tenantSlug, tenantId]
+    () => ({ expectedSessionId, tenantSlug, tenantId }),
+    [expectedSessionId, tenantSlug, tenantId]
   );
 
-  const [categories, setCategories] = useState<BlogCategory[]>([]);
-  const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<BlogCategory | null>(
@@ -60,25 +59,17 @@ export default function CategoriesPage({
     null
   );
 
-  const fetchCategories = () => {
-    setLoading(true);
-    listAllBlogCategories({ locale: hostLocale }, gqlOpts)
-      .then((res) => {
-        setCategories(res);
-      })
-      .catch(() => {
-        toast.error(t('categories.loadError'));
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  };
-
-  useEffect(() => {
-    fetchCategories();
-  }, [hostLocale, gqlOpts]);
+  const fetchCategories = useCallback(async () => {
+    if (!expectedSessionId || !tenantSlug || !tenantId) {
+      throw new Error('Sign in to manage blog categories.');
+    }
+    return listAllBlogCategories({ locale: hostLocale }, gqlOpts);
+  }, [expectedSessionId, tenantSlug, tenantId, hostLocale, gqlOpts]);
+  const { result, reload } = useAdminQuery(fetchCategories);
 
   const filteredCategories = useMemo(() => {
+    if (result.status !== 'ready') return [];
+    const categories = result.data;
     if (!searchQuery.trim()) return categories;
     const q = searchQuery.toLowerCase();
     return categories.filter(
@@ -87,7 +78,7 @@ export default function CategoriesPage({
         cat.slug.toLowerCase().includes(q) ||
         (cat.description && cat.description.toLowerCase().includes(q))
     );
-  }, [categories, searchQuery]);
+  }, [result, searchQuery]);
 
   const handleCreate = () => {
     setEditingCategory(null);
@@ -105,7 +96,7 @@ export default function CategoriesPage({
       await deleteBlogCategory(deletingCategory.id, gqlOpts);
       toast.success(t('categories.deleted'));
       setDeletingCategory(null);
-      fetchCategories();
+      reload();
     } catch {
       toast.error(t('categories.deleteError'));
     }
@@ -174,7 +165,7 @@ export default function CategoriesPage({
             className='border-input placeholder:text-muted-foreground focus-visible:ring-ring flex h-9 w-full rounded-md border bg-transparent px-3 py-1 pl-9 text-sm shadow-sm transition-colors focus-visible:ring-1 focus-visible:outline-none'
           />
         </div>
-        <Button onClick={handleCreate}>
+        <Button onClick={handleCreate} disabled={result.status !== 'ready'}>
           <Plus className='mr-2 h-4 w-4' />
           {t('categories.create')}
         </Button>
@@ -186,10 +177,12 @@ export default function CategoriesPage({
           <CardDescription>{t('categories.subtitle')}</CardDescription>
         </CardHeader>
         <CardContent className='p-0'>
-          {loading ? (
+          {result.status === 'loading' ? (
             <div className='text-muted-foreground flex h-48 items-center justify-center text-sm'>
               {t('categories.loading')}
             </div>
+          ) : result.status === 'error' ? (
+            <p role='alert' className='p-4'>{result.message}</p>
           ) : filteredCategories.length === 0 ? (
             <div className='flex h-48 flex-col items-center justify-center gap-2 text-center'>
               <Folder className='text-muted-foreground h-8 w-8' />
@@ -219,10 +212,10 @@ export default function CategoriesPage({
         open={modalOpen}
         onOpenChange={setModalOpen}
         category={editingCategory}
-        categories={categories}
+        categories={result.status === 'ready' ? result.data : []}
         locale={hostLocale}
         gqlOpts={gqlOpts}
-        onSuccess={fetchCategories}
+        onSuccess={reload}
       />
 
       <AlertDialog

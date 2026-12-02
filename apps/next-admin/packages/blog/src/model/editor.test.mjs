@@ -283,7 +283,7 @@ test('detail transport carries the explicit host locale and current tenant ident
   await transport.getPost('p', {
     tenantId: 'tenant-a',
     tenantSlug: 'tenant',
-    token: 'token',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
     locale: 'fr'
   });
   assert.equal(calls.length, 1);
@@ -296,7 +296,12 @@ test('detail transport carries the explicit host locale and current tenant ident
     id: 'p',
     locale: 'fr'
   });
-  assert.equal(calls[0][4].locale, 'fr');
+  assert.equal(calls[0][2], undefined);
+  assert.equal(calls[0][3], 'tenant');
+  assert.deepEqual(calls[0][4], {
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
+    locale: 'fr'
+  });
 });
 test('post write acknowledgement never performs a second privileged detail query', async () => {
   const calls = [];

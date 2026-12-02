@@ -60,10 +60,10 @@ export function getRecord(id: string, locale: string, opts: GqlOpts) {
 }
 
 export function createDraft(input: RecordCopy, opts: GqlOpts) {
-  return request<RecordView>(
+  return __ADMIN_WRITE_REQUEST__<RecordView>(
     CREATE,
     '__MODULE_FIELD__CreateAdminRecord',
-    { input },
+    { input __ADMIN_KEY_JSON__ },
     opts
   );
 }
@@ -73,27 +73,29 @@ export function saveTitle(
   input: RecordCopy,
   opts: GqlOpts
 ) {
-  return request<RecordView>(
+  return __ADMIN_WRITE_REQUEST__<RecordView>(
     SAVE,
     '__MODULE_FIELD__SaveAdminRecordTitle',
-    { id: record.id, expectedRevision: record.revision, input },
+    { id: record.id, expectedRevision: record.revision, input __ADMIN_KEY_JSON__ },
     opts
   );
 }
 
 export function setPublication(record: RecordView, opts: GqlOpts) {
-  return request<RecordView>(
+  return __ADMIN_WRITE_REQUEST__<RecordView>(
     PUBLISH,
     '__MODULE_FIELD__SetAdminRecordPublication',
     {
       id: record.id,
       expectedRevision: record.revision,
       published: !record.published,
-      locale: record.requestedLocale
+      locale: record.requestedLocale __ADMIN_KEY_JSON__
     },
     opts
   );
 }
+
+__ADMIN_RETRY__
 
 export function readSettings(opts: GqlOpts) {
   return request<ModuleSettings>(

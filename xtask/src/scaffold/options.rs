@@ -294,7 +294,7 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
     validate_fba(
         with_db && entity.is_some(),
         ui,
-        admin_resource.is_some(),
+        admin_resource.as_deref(),
         fba_resource.as_deref(),
         skip_server_wire,
     )?;
@@ -334,7 +334,7 @@ pub(super) fn validate_local_records(
 pub(super) fn validate_fba(
     persisted: bool,
     ui: ScaffoldUi,
-    admin_resource: bool,
+    admin_resource: Option<&str>,
     resource: Option<&str>,
     skip_server_wire: bool,
 ) -> Result<()> {
@@ -344,8 +344,9 @@ pub(super) fn validate_fba(
             "--fba-resource requires --with-db --entity <name>"
         );
         anyhow::ensure!(
-            !ui.has_admin() && !admin_resource,
-            "--fba-resource does not yet support delegated administration"
+            (!ui.has_admin() || admin_resource.is_some())
+                && admin_resource.is_none_or(|admin| admin == resource && !skip_server_wire),
+            "FBA administration requires a wired --admin-resource matching --fba-resource"
         );
         anyhow::ensure!(
             !ui.has_storefront() || !skip_server_wire,
@@ -401,6 +402,10 @@ impl ScaffoldOptions {
 
     pub(super) fn has_fba_public_graphql(&self) -> bool {
         self.has_publication() && self.fba_resource.is_some() && !self.skip_server_wire
+    }
+
+    pub(super) fn has_fba_admin(&self) -> bool {
+        self.has_fba_public_graphql() && self.admin_resource.is_some()
     }
 
     pub(super) fn has_graphql(&self) -> bool {
@@ -560,6 +565,13 @@ mod tests {
         }
         let mismatch = [&full[..], &["--admin-resource", "Pages"]].concat();
         assert!(parse(&mismatch).is_err());
+        for surface in ["admin", "dual"] {
+            let admin = [&full[..], &["--admin-resource", "Posts", "--ui", surface]].concat();
+            let options = parse(&admin).unwrap();
+            assert!(options.mounts_record_admin() && options.has_fba_admin());
+            assert!(!options.has_record_graphql());
+        }
+        assert!(parse(&[&full[..], &["--ui", "admin"]].concat()).is_err());
         let invalid = [
             "example",
             "--with-db",

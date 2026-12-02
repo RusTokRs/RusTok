@@ -62,6 +62,10 @@
   plain-text extraction belong in `rustok-content::richtext`, not here.
 
 ## Entry points
+
+- `admin_delegation::AdminDelegation` is the server host binding that
+  revalidates the current request and returns a bounded lifetime for an
+  exact tenant-wide permission delegated to a native owner.
 - `src/lib.rs`
 - `src/artifact_ui.rs`
 - `src/context/`

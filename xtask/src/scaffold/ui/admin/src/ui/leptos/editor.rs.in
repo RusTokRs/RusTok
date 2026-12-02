@@ -48,7 +48,7 @@ pub(super) fn RecordEditor(
         let operation = operation.clone();
         let client = AdminClient::new(token.get_untracked(), tenant.get_untracked());
         async move {
-            let result = client.execute(operation.clone()).await;
+            let result = client.execute(operation.clone()__ADMIN_NEW_KEY__).await;
             (operation, result)
         }
     });

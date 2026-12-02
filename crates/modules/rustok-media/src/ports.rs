@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use rustok_outbox::idempotency;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, TransactionTrait};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -234,7 +234,7 @@ impl MediaAssetWritePort for MediaService {
                 expires_at: None,
             })
         };
-        finish_write(self, lease, result).await
+        finish_lifecycle(self, lease, result).await
     }
 
     async fn complete_upload(
@@ -267,7 +267,7 @@ impl MediaAssetWritePort for MediaService {
             .complete_upload_session(tenant_id, session_id)
             .await
             .map_err(media_error_to_port_error);
-        finish_write(self, lease, result).await
+        finish_lifecycle(self, lease, result).await
     }
 
     async fn delete_asset(&self, context: PortContext, media_id: Uuid) -> Result<(), PortError> {
@@ -296,7 +296,7 @@ impl MediaAssetWritePort for MediaService {
             .delete(tenant_id, media_id)
             .await
             .map_err(media_error_to_port_error);
-        finish_write(self, lease, result).await
+        finish_lifecycle(self, lease, result).await
     }
 
     async fn retain_asset_reference(
@@ -331,11 +331,12 @@ impl MediaAssetWritePort for MediaService {
             WriteAdmission::Replay(value) => return decode_replay(value),
             WriteAdmission::ReplayError(error) => return Err(error),
         };
+        let transaction = begin_write(self, lease).await?;
         let result = self
-            .retain_asset_reference(tenant_id, media_id, input)
+            .retain_asset_reference_on(&transaction, tenant_id, media_id, input)
             .await
             .map_err(media_error_to_port_error);
-        finish_write(self, lease, result).await
+        finish_write(self, transaction, lease, result).await
     }
 
     async fn release_asset_reference(
@@ -370,11 +371,12 @@ impl MediaAssetWritePort for MediaService {
             WriteAdmission::Replay(value) => return decode_replay(value),
             WriteAdmission::ReplayError(error) => return Err(error),
         };
+        let transaction = begin_write(self, lease).await?;
         let result = self
-            .release_asset_reference(tenant_id, media_id, input)
+            .release_asset_reference_on(&transaction, tenant_id, media_id, input)
             .await
             .map_err(media_error_to_port_error);
-        finish_write(self, lease, result).await
+        finish_write(self, transaction, lease, result).await
     }
 
     async fn upsert_translation(
@@ -404,11 +406,12 @@ impl MediaAssetWritePort for MediaService {
             WriteAdmission::Replay(value) => return decode_replay(value),
             WriteAdmission::ReplayError(error) => return Err(error),
         };
+        let transaction = begin_write(self, lease).await?;
         let result = self
-            .upsert_translation(tenant_id, media_id, input)
+            .upsert_translation_on(&transaction, tenant_id, media_id, input)
             .await
             .map_err(media_error_to_port_error);
-        finish_write(self, lease, result).await
+        finish_write(self, transaction, lease, result).await
     }
 
     async fn reconcile_storage(
@@ -436,7 +439,7 @@ impl MediaAssetWritePort for MediaService {
             .reconcile_storage(tenant_id, request.limit)
             .await
             .map_err(media_error_to_port_error);
-        finish_write(self, lease, result).await
+        finish_lifecycle(self, lease, result).await
     }
 }
 
@@ -470,27 +473,82 @@ async fn admit_write<T: Serialize>(
     }
 }
 
+async fn begin_write(
+    service: &MediaService,
+    lease: idempotency::Lease,
+) -> Result<DatabaseTransaction, PortError> {
+    let transaction = service
+        .database()
+        .begin()
+        .await
+        .map_err(receipt_database_error)?;
+    idempotency::lock_current(&transaction, lease).await?;
+    Ok(transaction)
+}
+
 async fn finish_write<T: Serialize>(
+    service: &MediaService,
+    transaction: DatabaseTransaction,
+    lease: idempotency::Lease,
+    result: Result<T, PortError>,
+) -> Result<T, PortError> {
+    let result = match result {
+        Ok(value) => idempotency::complete(&transaction, lease, &value)
+            .await
+            .map(|()| value),
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok(value) => {
+            transaction.commit().await.map_err(receipt_database_error)?;
+            Ok(value)
+        }
+        Err(error) => {
+            transaction
+                .rollback()
+                .await
+                .map_err(receipt_database_error)?;
+            settle_failure(service, lease, &error).await?;
+            Err(error)
+        }
+    }
+}
+
+// Upload, deletion and reconciliation span object storage. Their owner
+// state machines persist checkpoints and resume independently of a SQL receipt.
+async fn finish_lifecycle<T: Serialize>(
     service: &MediaService,
     lease: idempotency::Lease,
     result: Result<T, PortError>,
 ) -> Result<T, PortError> {
     match result {
         Ok(value) => {
-            idempotency::complete(service.database(), lease, &value).await?;
+            let transaction = begin_write(service, lease).await?;
+            idempotency::complete(&transaction, lease, &value).await?;
+            transaction.commit().await.map_err(receipt_database_error)?;
             Ok(value)
         }
         Err(error) => {
-            if let Err(receipt_error) = idempotency::fail(service.database(), lease, &error).await {
-                tracing::error!(
-                    operation_id = %lease.operation_id,
-                    error = %receipt_error.message,
-                    "Failed to persist Media port failure receipt"
-                );
-            }
+            settle_failure(service, lease, &error).await?;
             Err(error)
         }
     }
+}
+
+async fn settle_failure(
+    service: &MediaService,
+    lease: idempotency::Lease,
+    error: &PortError,
+) -> Result<(), PortError> {
+    if error.retryable {
+        idempotency::release_retryable(service.database(), lease, error).await
+    } else {
+        idempotency::fail(service.database(), lease, error).await
+    }
+}
+
+fn receipt_database_error(error: sea_orm::DbErr) -> PortError {
+    media_error_to_port_error(MediaError::Db(error))
 }
 
 fn decode_replay<T: DeserializeOwned>(value: serde_json::Value) -> Result<T, PortError> {

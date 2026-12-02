@@ -585,10 +585,11 @@ where
     Ok(())
 }
 
-/// Stores a terminal failure after the caller's owner transaction has rolled
-/// back. A replay returns the same typed failure instead of rerunning work.
+/// Stores a terminal failure after the attempted owner mutation has rolled back.
+/// On an outer transaction the receipt commits with the caller's authority checks.
+/// A replay returns the same typed failure instead of rerunning work.
 pub async fn fail(
-    database: &DatabaseConnection,
+    database: &impl TransactionTrait<Transaction = DatabaseTransaction>,
     lease: Lease,
     error: &PortError,
 ) -> Result<(), PortError> {
@@ -1922,6 +1923,42 @@ mod tests {
             error.retryable,
             "lost receipt ownership must remain retryable"
         );
+    }
+
+    #[tokio::test]
+    async fn terminal_failure_obeys_the_outer_authority_transaction() {
+        let database = Database::connect("sqlite::memory:").await.unwrap();
+        SysEventsMigration
+            .up(&SchemaManager::new(&database))
+            .await
+            .unwrap();
+        let scope = OwnerOperationScope::Platform;
+        let request = serde_json::json!({"event": "example"});
+        let Admission::Run(lease) =
+            admit(&database, scope, "outbox", "refused", "replay", &request)
+                .await
+                .unwrap()
+        else {
+            panic!("new request should acquire a lease");
+        };
+        let error = PortError::validation("test.terminal", "terminal test failure");
+
+        let txn = database.begin().await.unwrap();
+        lock_current(&txn, lease).await.unwrap();
+        fail(&txn, lease, &error).await.unwrap();
+        txn.rollback().await.unwrap();
+
+        let txn = database.begin().await.unwrap();
+        lock_current(&txn, lease)
+            .await
+            .expect("outer rollback should restore the original processing lease");
+        fail(&txn, lease, &error).await.unwrap();
+        txn.commit().await.unwrap();
+
+        let replay = admit(&database, scope, "outbox", "refused", "replay", &request)
+            .await
+            .unwrap();
+        assert!(matches!(replay, Admission::ReplayError(stored) if stored == error));
     }
 
     #[tokio::test]

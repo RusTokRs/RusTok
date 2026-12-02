@@ -32,7 +32,7 @@ async fn submit_record_form(
     record_id: Option<Uuid>,
     revision: Option<String>,
     locale: String,
-    title: String,
+    title: String__ADMIN_KEY_PARAM__,
 ) -> Result<(), ServerFnError> {
     let client = form_client().await?;
     let error = |failure| ServerFnError::new(failure_copy(&failure, true, Some(&locale)));
@@ -43,7 +43,7 @@ async fn submit_record_form(
             id,
             locale: Some(locale.clone()),
         };
-        let record = client.execute(load.clone()).await.map_err(error)?;
+        let record = client.execute(load.clone()__ADMIN_NEW_KEY__).await.map_err(error)?;
         if Some(record.revision.as_str()) != revision.as_deref() {
             return Err(error(RequestFailure::Rejected(Rejection::Conflict)));
         }
@@ -62,7 +62,7 @@ async fn submit_record_form(
         _ => None,
     }
     .ok_or_else(invalid)?;
-    let record = client.execute(op.clone()).await.map_err(error)?;
+    let record = client.execute(op.clone()__ADMIN_KEY_VALUE__).await.map_err(error)?;
     if !editor.apply(&op, record.clone()) {
         return Err(ServerFnError::new(
             "The record write could not be confirmed",

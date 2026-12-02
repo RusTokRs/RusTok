@@ -236,6 +236,12 @@ SSR/hydrate selects native `#[server]` functions and standalone CSR selects the
 parallel GraphQL contract. Selected-transport failures are returned directly;
 mutations are never retried through another protocol.
 
+Next Admin Blog screens use the host's same-origin GraphQL gateway for reads
+and writes. Routes pass the tenant and expected session ID to the Blog client
+package. The gateway validates that context against the current session and
+holds the access credential. The post list reloads through the gateway after
+an acknowledged row action and keeps its route filters and cursor parameters.
+
 ## Retained slice plans
 
 - [implementation-plan-slice-103.md](./implementation-plan-slice-103.md) — retained source-verified slice plan; compile/runtime execution not run by the implementation agent.

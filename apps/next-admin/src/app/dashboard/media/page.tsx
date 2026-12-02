@@ -13,7 +13,7 @@ export default async function Page() {
     <PageContainer scrollable pageTitle='Media' pageDescription='Media library'>
       <Suspense fallback={<p>Loading media…</p>}>
         <MediaPage
-          token={session?.user?.rustokToken ?? null}
+          expectedSessionId={session?.user?.rustokSessionId ?? null}
           tenantSlug={session?.user?.tenantSlug ?? null}
           tenantId={session?.user?.tenantId ?? null}
         />

@@ -24,6 +24,8 @@ use uuid::Uuid;
 
 use __OWNER__::__MODULE_STEM__Module;
 
+__ADMIN_TEST_AUTHORITY__
+
 struct SettingsReader(DatabaseConnection);
 
 #[async_trait::async_trait]
@@ -124,6 +126,7 @@ impl Fixture {
         enable(&db, tenant.id).await;
         let host = HostRuntimeContext::new(db.clone())
             .with_shared_value(DatabaseStaticModuleSettingsReader::shared(db.clone()));
+        __ADMIN_TEST_BINDING__
         Self {
             db,
             host,
@@ -141,7 +144,7 @@ impl Fixture {
     ) -> (StatusCode, String) {
         let mut request = Request::post(format!("/api/fn/__SLUG__/admin/{operation}"))
             .header("content-type", "application/json")
-            .body(Body::from(input.to_string()))
+            .body(Body::from(test_input(operation, input).to_string()))
             .unwrap();
         request
             .extensions_mut()
@@ -177,6 +180,10 @@ impl Fixture {
         assert_eq!(result.0, StatusCode::OK, "{}", result.1);
         serde_json::from_str(&result.1).unwrap()
     }
+}
+
+fn test_input(_operation: &str, _input: Value) -> Value {
+    __ADMIN_TEST_INPUT__
 }
 
 async fn create_tenant(db: &DatabaseConnection) -> TenantContext {
@@ -322,7 +329,7 @@ async fn native_http_uses_trusted_tenant_and_exercises_every_operation() {
                 json!({"id": id}),
             )
             .await,
-        "NOT_FOUND",
+                "NOT_FOUND",
     );
     let edit = |revision: &str| {
         json!({

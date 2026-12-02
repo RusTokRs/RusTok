@@ -314,6 +314,45 @@ async fn delegated_admin(
     assert_eq!(facts.len(), 2);
     assert!(facts.iter().all(|fact| fact.actor_id() == Some(user)));
 }
+
+async fn delegated_retry_after_rollback(
+    admin: &dyn __OWNER___ports::RecordAdminPort,
+    db: &DatabaseConnection,
+    tenant: Uuid,
+) {
+    use __OWNER___ports::{AdminOperation, AdminResult};
+
+    let user = Uuid::new_v4();
+    let request = |operation: &AdminOperation| {
+        PortContext::new(tenant.to_string(), PortActor::user(user.to_string()), "en", "fixture-retry")
+            .with_claim(operation.permission().unwrap().to_string())
+            .with_deadline(Duration::from_secs(3))
+            .with_idempotency_key(Uuid::new_v4().to_string())
+    };
+    let create = AdminOperation::Record(RecordOperation::Create(fixtures::title("en", "Retry draft")));
+    let AdminResult::Record(draft) = admin.execute_admin(request(&create), create).await.unwrap()
+        else { panic!("expected an owner record") };
+    let publish = AdminOperation::Record(RecordOperation::SetPublication {
+        id: draft.id, revision: draft.revision, published: true, locale: "en".into(),
+    });
+    let attempt = request(&publish);
+    db.execute_unprepared(
+        "CREATE TRIGGER fixture_outbox_unavailable BEFORE INSERT ON sys_events
+         BEGIN SELECT RAISE(ABORT, 'fixture outbox failure'); END",
+    ).await.unwrap();
+    let error = admin.execute_admin(attempt.clone(), publish.clone()).await.unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::Unavailable);
+    assert!(error.retryable);
+    let read = AdminOperation::Record(read(draft.id));
+    let AdminResult::Record(current) = admin.execute_admin(request(&read), read).await.unwrap()
+        else { panic!("expected an owner record") };
+    assert_eq!(current, draft);
+    db.execute_unprepared("DROP TRIGGER fixture_outbox_unavailable").await.unwrap();
+    let AdminResult::Record(recovered) = admin.execute_admin(attempt, publish).await.unwrap()
+        else { panic!("expected retry to commit") };
+    assert!(recovered.published);
+    assert_eq!(recovered.revision, draft.revision + 1);
+}
 // @end-publication
 
 #[tokio::test]
@@ -330,6 +369,7 @@ async fn embedded_receipts_share_the_record_contract_on_sqlite() {
     // @publication
     let admin = __OWNER__::EmbeddedRecords::new(db.clone(), actor, vec![tenant]).unwrap();
     delegated_admin(&admin, &db, tenant).await;
+    delegated_retry_after_rollback(&admin, &db, tenant).await;
     // @end-publication
 }
 

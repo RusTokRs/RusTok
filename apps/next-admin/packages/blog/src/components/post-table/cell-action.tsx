@@ -41,9 +41,10 @@ import { PreviewTokenModal } from './preview-token-modal';
 interface CellActionProps {
   data: PostSummary;
   gqlOpts: GqlOpts;
+  onChanged: () => void;
 }
 
-export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts }) => {
+export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts, onChanged }) => {
   const t = useTranslations('blog');
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
@@ -55,7 +56,7 @@ export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts }) => {
       setLoading(true);
       await deletePost(data.id, gqlOpts);
       toast.success(t('table.deleted'));
-      router.refresh();
+      onChanged();
     } catch {
       toast.error(t('table.deleteError'));
     } finally {
@@ -78,7 +79,7 @@ export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts }) => {
         await publishPost(data.id, gqlOpts);
         toast.success(t('table.published'));
       }
-      router.refresh();
+      onChanged();
     } catch {
       toast.error(t('table.statusError'));
     } finally {
@@ -92,7 +93,7 @@ export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts }) => {
     try {
       await archivePost(data.id, gqlOpts);
       toast.success(t('table.archived'));
-      router.refresh();
+      onChanged();
     } catch {
       toast.error(t('table.archiveError'));
     } finally {
@@ -111,7 +112,7 @@ export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts }) => {
         await pinPost(data.id, gqlOpts);
         toast.success(t('table.pinned'));
       }
-      router.refresh();
+      onChanged();
     } catch {
       toast.error(t('table.pinError'));
     } finally {

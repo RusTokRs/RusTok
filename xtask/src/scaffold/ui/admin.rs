@@ -68,11 +68,19 @@ pub(super) fn render(opts: &ScaffoldOptions, module_stem: &str) -> Vec<(PathBuf,
         ),
         (
             "src/transport/native_server_adapter.rs",
-            include_str!("admin/src/transport/native_server_adapter.rs.in"),
+            if opts.has_fba_admin() {
+                include_str!("admin/src/transport/fba_server_adapter.rs.in")
+            } else {
+                include_str!("admin/src/transport/native_server_adapter.rs.in")
+            },
         ),
         (
             "src/transport/native_server_adapter/runtime.rs",
-            include_str!("admin/src/transport/native_server_adapter/runtime.rs.in"),
+            if opts.has_fba_admin() {
+                include_str!("admin/src/transport/native_server_adapter/fba_runtime.rs.in")
+            } else {
+                include_str!("admin/src/transport/native_server_adapter/runtime.rs.in")
+            },
         ),
         (
             "src/ui/mod.rs",
@@ -120,6 +128,39 @@ pub(super) fn render(opts: &ScaffoldOptions, module_stem: &str) -> Vec<(PathBuf,
         (
             PathBuf::from("admin").join(path),
             source
+                .replace("__ADMIN_KEY_PARAM__", if opts.has_fba_admin() { ", idempotency_key: Uuid" } else { "" })
+                .replace("__ADMIN_EXEC_PARAM__", if opts.has_fba_admin() { ", idempotency_key: Uuid" } else { "" })
+                .replace("__ADMIN_KEY_VALUE__", if opts.has_fba_admin() { ", idempotency_key" } else { "" })
+                .replace("__ADMIN_NEW_KEY__", if opts.has_fba_admin() { ", Uuid::new_v4()" } else { "" })
+                .replace("__ADMIN_KEY_JSON__", if opts.has_fba_admin() { ", \"idempotencyKey\": idempotency_key" } else { "" })
+                .replace("__ADMIN_FORM_KEY__", if opts.has_fba_admin() {
+                    r#"<input type="hidden" name="idempotency_key" value=Uuid::new_v4().to_string() />"#
+                } else { "" })
+                .replace("__ADMIN_RETRY__", if opts.has_fba_admin() {
+                    "if operation.is_write() {\n            let first = self.execute_once(operation.clone(), idempotency_key).await;\n            if !matches!(&first, Err(RequestFailure::Transport(_))) {\n                return first;\n            }\n        }"
+                } else { "" })
+                .replace("__ADMIN_TEST_AUTHORITY__", if opts.has_fba_admin() {
+                    include_str!("admin/src/tests/fba_authority.rs.in")
+                } else { "" })
+                .replace("__ADMIN_TEST_DEV_DEPS__", if opts.has_fba_admin() {
+                    "rustok-core = { workspace = true, features = [\"server\"] }"
+                } else { "" })
+                .replace("__ADMIN_TEST_BINDING__", if opts.has_fba_admin() {
+                    r#"let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
+        rustok_core::RusToKModule::register_runtime_extensions(&__MODULE_STEM__Module, &mut extensions).unwrap();
+        let host = extensions.apply_to_host_runtime(host).with_shared_value(
+            rustok_api::admin_delegation::AdminDelegation(Arc::new(FixtureAuthority(db.clone()))),
+        );"#
+                } else { "" })
+                .replace("__ADMIN_TEST_INPUT__", if opts.has_fba_admin() {
+                    r#"let mut input = _input;
+    if matches!(_operation, "create-record" | "save-record-title" | "set-record-publication")
+        && input.get("idempotency_key").is_none()
+    {
+        input["idempotency_key"] = json!(Uuid::new_v4());
+    }
+    input"#
+                } else { "_input" })
                 .replace("__CRATE__", &package)
                 .replace("__OWNER__", &owner)
                 .replace("__SLUG__", &opts.slug)
