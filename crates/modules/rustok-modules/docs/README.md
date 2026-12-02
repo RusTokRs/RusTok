@@ -1185,8 +1185,10 @@ PostgreSQL transactions use READ COMMITTED so post-lock checks see commits made
 while waiting. The platform lock serializes all tenants of a slug, a deliberate
 concurrency cost. On PostgreSQL, migration 000098 requires the transaction
 advisory gate before the permanent platform activation row. The registry
-BEFORE ROW guard tries the same gate and uses NOWAIT on an existing row;
-a competing late writer fails with SQLSTATE 55P03 and must roll back.
+BEFORE ROW guard verifies the slug advisory gate, activation-table lock and
+pre-reserved witness-table lock through `pg_locks`; it never acquires an
+earlier-ranked lock after the release tuple has been locked. A raw writer that
+did not use the canonical owner fence fails with SQLSTATE 55P03.
 The AFTER trigger advances only the exact registry witness. Migration 000101
 also makes witness identities permanent and their integer revisions strictly
 successive; deletion, truncation, regression, and SQLite REPLACE of existing
@@ -1196,9 +1198,10 @@ rowid. This prevents REPLACE from silently deleting another release or witness
 and cascading receipt deletion without a continuity update, even with recursive
 triggers disabled. Canonical publication uses plain INSERT and later changes use
 UPDATE. Direct monotonic witness advancement can only invalidate
-old evidence; it is not a supported release writer. PostgreSQL raw witness
-writes share the nonblocking slug advisory gate. The release guards also
-acquire their required table locks and existing witness row without waiting.
+old evidence; it is not a supported release writer. PostgreSQL raw witness writes without the owner-first platform and witness
+fences are rejected. Canonical owners reserve the witness relation and exact
+existing row before the release tuple; triggers only verify those reservations
+and advance the exact successor.
 Migration `m20261201_000218_require_registry_witness_effect` verifies that the fence and witness writes
 actually occurred; suppressed writes abort the release statement on both
 backends. PostgreSQL rejects active RLS on these internal tables and checks

@@ -16,7 +16,8 @@ use rustok_iggy::IggyTransport;
 use rustok_modules::{
     ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ModuleControlPlane,
 };
-use rustok_outbox::{OutboxRelay, OutboxRelayPort, OutboxRelayRunOnceRequest, RelayConfig};
+use rustok_outbox::{
+    MAX_OUTBOX_RETENTION_BATCH_SIZE,OutboxRelay, OutboxRelayPort, OutboxRelayRunOnceRequest, RelayConfig};
 use tokio::task::JoinHandle;
 
 use crate::common::settings::EventDeliveryProfile;
@@ -68,7 +69,6 @@ pub type OutboxRetentionRuntimeConfig =
 /// unbounded table growth, so the bound is rejected at boot instead of silently
 /// keeping every delivered row forever.
 const MAX_OUTBOX_RETENTION_DAYS: u64 = 3_650;
-const MAX_OUTBOX_RETENTION_BATCH_SIZE: u64 = 100_000;
 const MAX_OUTBOX_RETENTION_INTERVAL_SECONDS: u64 = 86_400;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -991,6 +991,28 @@ mod tests {
             !ctx.shared_contains::<crate::services::cache_redis_status_monitor::CacheRedisStatusMonitorHandle>(),
             "Redis status monitor must not start before runtime validation succeeds"
         );
+    }
+
+    #[test]
+    fn outbox_retention_batch_limit_matches_storage_contract() {
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let settings = crate::common::settings::OutboxRetentionSettings {
+            enabled: true,
+            retention_days: 30,
+            batch_size: MAX_OUTBOX_RETENTION_BATCH_SIZE + 1,
+            interval_seconds: 60,
+            ..Default::default()
+        };
+        let error = match resolve_outbox_retention(&ctx, &settings) {
+            Err(error) => error,
+            Ok(_) => panic!("retention batch size must respect the storage bound"),
+        };
+        assert!(error.to_string().contains(&format!(
+            "batch_size must be between 1 and {MAX_OUTBOX_RETENTION_BATCH_SIZE}"
+        )));
     }
 
     #[test]

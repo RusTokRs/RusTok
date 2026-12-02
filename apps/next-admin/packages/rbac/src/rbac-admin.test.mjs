@@ -326,7 +326,7 @@ const selectionSource = stripTypeScriptTypes(
 );
 const selection = {};
 compileFunction(
-  selectionSource + '\nObject.assign(selection, { addAvailablePermissions, changedPermissionSet });',
+  selectionSource + '\nObject.assign(selection, { addAvailablePermissions, changedPermissionSet, rolePermissionSelection });',
   ['selection']
 )(selection);
 
@@ -346,6 +346,33 @@ test('metadata-only role edits omit grant replacement; intentional removal remai
   assert.equal(selection.changedPermissionSet(['a', 'b'], ['b', 'a', 'a']), undefined);
   assert.deepEqual(selection.changedPermissionSet(['a'], []), []);
   assert.deepEqual(selection.changedPermissionSet(['a'], ['b']), ['b']);
+});
+
+test('role edit selection preserves dormant persisted grants until explicitly removed', () => {
+  const persisted = selection.rolePermissionSelection(
+    ['catalog:read'],
+    ['users:create', 'catalog:read']
+  );
+  assert.deepEqual(persisted, ['catalog:read', 'users:create']);
+  assert.equal(selection.changedPermissionSet(persisted, persisted), undefined);
+  assert.deepEqual(
+    selection.changedPermissionSet(persisted, ['catalog:read']),
+    ['catalog:read']
+  );
+
+  const editDialog = readFileSync(
+    new URL('./components/edit-role-dialog.tsx', import.meta.url),
+    'utf8'
+  );
+  assert.match(
+    editDialog,
+    /rolePermissionSelection\(role\.permissions, role\.inactivePermissions \?\? \[\]\)/
+  );
+  const rolesTable = readFileSync(
+    new URL('./components/roles-table.tsx', import.meta.url),
+    'utf8'
+  );
+  assert.match(rolesTable, /rolePermissionSelection\([\s\S]*?role\.inactivePermissions \?\? \[\]/);
 });
 
 test('protected role matrix displays persisted selections, not synthetic all-checked state', () => {

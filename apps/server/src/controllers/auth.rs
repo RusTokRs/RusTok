@@ -997,7 +997,7 @@ async fn change_password(
         authority,
         &params.current_password,
         &params.new_password,
-        config.min_password_length,
+        config.min_password_length(),
     )
     .await
     .map_err(|e: AuthLifecycleError| Error::from(e))?;

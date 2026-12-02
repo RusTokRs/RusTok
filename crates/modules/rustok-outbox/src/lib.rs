@@ -49,6 +49,7 @@ pub use relay::{
 pub use retention::{
     DEFAULT_OUTBOX_RETENTION_BATCH_SIZE, OutboxPruneReport, OutboxRetention, OutboxRetentionConfig,
 };
+pub use rustok_outbox_storage::MAX_RETENTION_BATCH_SIZE as MAX_OUTBOX_RETENTION_BATCH_SIZE;
 pub use rustok_outbox_storage::{
     ContractEventWriteOnceError, OutboxConsumer, OutboxRootEventWriter, OutboxTransport, SysEvent,
     SysEvents, SysEventsMigration, TransactionalEventBus, entity, idempotency, migration,

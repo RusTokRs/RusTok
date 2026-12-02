@@ -67,9 +67,12 @@ GraphQL and native Leptos share the owner catalog reader and read permission gat
 The native adapter uses the Modules definition catalog and requires the composed
 policy reader, preserving all stored role grants and marking inactive keys.
 Next.js selection keeps existing dormant grants when adding all available grants,
-shows exact stored SuperAdmin grants, and omits unchanged grant replacements on
-metadata-only edits. Native writes and Next.js navigation permission parity remain
-separate gates. Source regressions authored, unrun.
+and both Next.js and Leptos edit forms seed from the union of active and inactive
+persisted grants; dormant grants are removed only when explicitly unchecked.
+Role overview, search and permission previews also show dormant grants as still
+assigned. The UI shows exact stored SuperAdmin grants and omits unchanged grant
+replacements on metadata-only edits. Native writes and Next.js navigation
+permission parity remain separate gates. Source regressions authored, unrun.
 
 ## Transaction-bound management alternatives
 

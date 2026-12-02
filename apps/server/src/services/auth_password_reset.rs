@@ -105,7 +105,7 @@ impl AuthLifecycleService {
             return Err(AuthLifecycleError::InvalidResetToken);
         }
 
-        validate_password_policy(new_password, config.min_password_length)
+        validate_password_policy(new_password, config.min_password_length())
             .map_err(AuthLifecycleError::from)?;
 
         let new_hash = hash_password_async(new_password.to_string())

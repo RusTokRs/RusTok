@@ -53,8 +53,15 @@ pub fn spawn_outbox_retention_worker(
     config: OutboxRetentionRuntimeConfig,
     stop_rx: tokio::sync::watch::Receiver<bool>,
 ) -> JoinHandle<()> {
+    if config.interval.is_zero() {
+        tracing::error!(
+            error_code = "outbox_retention_interval_invalid",
+            "Outbox retention worker requires a non-zero polling interval"
+        );
+        return tokio::spawn(async {});
+    }
     tracing::debug!(
-        interval_secs = config.interval.as_secs(),
+        interval_ms = config.interval.as_millis(),
         "Spawning outbox retention worker"
     );
     tokio::spawn(supervise_outbox_retention(config, stop_rx))
@@ -93,10 +100,11 @@ async fn supervise_outbox_retention(
                     PruneCycle::Complete
                 }
             }
-            Err(_error) => {
+            Err(error) => {
                 OUTBOX_RETENTION_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
                 tracing::error!(
                     error_code = "outbox_retention_prune_failed",
+                    error = %error,
                     "Outbox retention prune failed"
                 );
                 PruneCycle::Failed
@@ -223,4 +231,24 @@ mod tests {
         assert_eq!(snapshot1, snapshot2);
         assert_eq!(snapshot1.failure_total, 0);
     }
+
+    #[tokio::test]
+    async fn zero_interval_fails_closed_instead_of_busy_looping() {
+        let database = test_db().await;
+        let retention = OutboxRetention::new(database);
+        let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let handle = spawn_outbox_retention_worker(
+            OutboxRetentionRuntimeConfig {
+                interval: Duration::ZERO,
+                retention,
+            },
+            stop_rx,
+        );
+
+        tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .expect("zero-interval retention worker must exit immediately")
+            .expect("worker task should exit cleanly");
+    }
+
 }

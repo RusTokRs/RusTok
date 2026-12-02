@@ -32,13 +32,14 @@ impl SeaOrmModuleGovernanceService {
         } else {
             ""
         };
-        // Discover the immutable slug without locking the request row first.
-        // Re-read it under the request lock after taking the platform fence.
+        // Discover the immutable slug/version without locking the request row
+        // first. Reserve the platform and release-witness fences before the
+        // request row, then re-read and validate both values under that lock.
         let slug_query = |lock: &str| {
             Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT slug FROM registry_publish_requests WHERE id = {}{lock}",
+                    "SELECT slug, version FROM registry_publish_requests WHERE id = {}{lock}",
                     mark(1)
                 ),
                 vec![command.request_id.clone().into()],
@@ -50,10 +51,18 @@ impl SeaOrmModuleGovernanceService {
             .map_err(store_error)?
             .ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
         let fenced_slug: String = required_column(&row, "slug")?;
+        let fenced_version: String = required_column(&row, "version")?;
         crate::installation::acquire_artifact_activation_lock(
             &tx,
             &crate::ModuleInstallationScope::Platform,
             &fenced_slug,
+        )
+        .await
+        .map_err(store_error)?;
+        crate::installation::acquire_registry_release_authority_fence(
+            &tx,
+            &fenced_slug,
+            &fenced_version,
         )
         .await
         .map_err(store_error)?;
@@ -62,9 +71,11 @@ impl SeaOrmModuleGovernanceService {
             .await
             .map_err(store_error)?
             .ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
-        if required_column::<String>(&row, "slug")? != fenced_slug {
+        if required_column::<String>(&row, "slug")? != fenced_slug
+            || required_column::<String>(&row, "version")? != fenced_version
+        {
             return Err(ModuleGovernanceError::Store(
-                "registry publication slug changed during fence acquisition".into(),
+                "registry publication slug/version changed during fence acquisition".into(),
             ));
         }
         let command_approval_override = command

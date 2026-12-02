@@ -28,6 +28,13 @@ impl SeaOrmModuleGovernanceService {
         )
         .await
         .map_err(store_error)?;
+        crate::installation::acquire_registry_release_authority_fence(
+            &tx,
+            &command.slug,
+            &command.version,
+        )
+        .await
+        .map_err(store_error)?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
         let now = backend.now_sql();
@@ -166,6 +173,13 @@ impl SeaOrmModuleGovernanceService {
             &tx,
             &crate::ModuleInstallationScope::Platform,
             &command.slug,
+        )
+        .await
+        .map_err(store_error)?;
+        crate::installation::acquire_registry_release_authority_fence(
+            &tx,
+            &command.slug,
+            &command.version,
         )
         .await
         .map_err(store_error)?;

@@ -106,6 +106,10 @@ OAuth application presentation copy is owner-localized in `oauth_app_translation
 - `hash_password`
 - `verify_password`
 
+### Validated configuration boundary
+
+`AuthConfig` policy fields are private and exposed through read-only getters. Public `with_*` builders return `Result`, validate the complete policy bounds, and refuse policy changes after promotion to a live JWT runtime. Host configuration should prefer `AuthSettingsOverrides` with `build_auth_config_from_document` so the final policy and RSA keyring are validated together.
+
 ## Docs
 
 - [CRATE_API.md](CRATE_API.md)

@@ -14,8 +14,10 @@ back to non-transactional publication.
 
 The read-only admin surface uses a module-owned core, transport facade, and UI
 adapter. Native transport uses `HostRuntimeContext`. `OutboxRelayPort` uses the
-canonical `rustok_api::ports` write policy, including deadline and idempotency
-semantics; the owner crate exposes the required adapter feature.
+canonical `rustok_api::ports` write policy and requires the `platform` tenant,
+a service/system actor, a deadline, and a per-invocation idempotency key. The
+key is required call metadata; repeated `process_pending_once` calls with the
+same key are not durably replay-deduplicated.
 
 The read-only operator dashboard is an accepted single-adapter owner fragment:
 it has no public/headless outbox-admin contract, so its native `#[server]`
@@ -29,6 +31,34 @@ tenant and consult the nested legacy tenant only when the canonical key is
 absent. A conflicting nested tenant never grants visibility. Tenant admins
 cannot select another tenant or inspect platform-global relay state through
 these surfaces.
+
+## 2026-12-02 Outbox hardening (source changes; runtime verification pending)
+
+- Transactional publishing entrypoints and `OutboxTransport` write adapters now
+  require `&DatabaseTransaction`; successful owner-operation receipt completion
+  does too. Terminal failure and retryable receipt release require
+  `&DatabaseConnection`, matching their post-rollback contract.
+- Blank caller idempotency keys no longer become valid derived hashes.
+- Checkpointed fanout rejects the default `unclassified` route before primary
+  publication, so persisted delivery evidence cannot be reused across
+  unclassified topologies.
+- The global relay-control port is restricted to the `platform` tenant and
+  service/system actors. Tenant-scoped callers cannot trigger a global relay
+  pass or read its aggregate counters.
+- The server retention batch bound now comes from the storage-owned 10,000-row
+  limit. A zero polling interval fails closed instead of creating a busy loop;
+  prune failures include diagnostic error details in server logs.
+- Outbox crates inherit workspace lints; the CI-reported unused import is
+  test-only; Outbox-owned rustfmt deltas are applied.
+- The baseline `main` CI run exposed a Cargo Check failure and Outbox formatting
+  failures. This source pass addresses those findings, but runtime/database
+  behavior remains unverified until the new CI run and scoped PostgreSQL,
+  SQLite, and Iggy tests execute.
+
+**Still open:** remote consumer cursor-ACK bridges remain owner-specific;
+`OutboxRelayPort` does not durably replay-deduplicate a repeated same-key pass
+(the server worker supplies a unique per-tick key); operational adoption and
+incident runbooks remain separate release work.
 
 ## FFA/FBA status block
 

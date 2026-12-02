@@ -431,7 +431,7 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
             authority,
             &current_password,
             &new_password,
-            self.auth_config.min_password_length,
+            self.auth_config.min_password_length(),
         )
         .await
         .map_err(map_lifecycle_error)

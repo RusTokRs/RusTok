@@ -5,9 +5,12 @@ use chrono::Utc;
 use chrono::{DateTime, Duration, FixedOffset};
 use rustok_api::PortError;
 use rustok_core::generate_id;
+#[cfg(test)]
+use sea_orm::ActiveModelTrait;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    TransactionTrait,
     sea_query::{Expr, LockBehavior, LockType, OnConflict},
 };
 use serde::Serialize;
@@ -117,6 +120,10 @@ pub fn scoped_caller_idempotency_key(
     subject_id: Option<Uuid>,
     caller_key: &str,
 ) -> String {
+    let caller_key = caller_key.trim();
+    if caller_key.is_empty() {
+        return String::new();
+    }
     let mut digest = Sha256::new();
     hash_scoped_key_component(&mut digest, b"rustok.owner-operation-receipt-key.v1");
     hash_scoped_key_component(&mut digest, namespace.as_bytes());
@@ -130,7 +137,7 @@ pub fn scoped_caller_idempotency_key(
         }
         None => digest.update([0]),
     }
-    hash_scoped_key_component(&mut digest, caller_key.trim().as_bytes());
+    hash_scoped_key_component(&mut digest, caller_key.as_bytes());
     format!("{namespace}:{operation}:{}", hex::encode(digest.finalize()))
 }
 
@@ -498,9 +505,12 @@ pub async fn renew_lease(database: &DatabaseConnection, lease: Lease) -> Result<
 }
 
 /// Stores a successful response inside the caller's owner transaction.
-pub async fn complete<C, T>(connection: &C, lease: Lease, response: &T) -> Result<(), PortError>
+pub async fn complete<T>(
+    transaction: &DatabaseTransaction,
+    lease: Lease,
+    response: &T,
+) -> Result<(), PortError>
 where
-    C: ConnectionTrait + TransactionTrait<Transaction = DatabaseTransaction>,
     T: Serialize,
 {
     if lease.operation_id.is_nil() || lease.token.is_nil() {
@@ -512,7 +522,7 @@ where
     let response = serde_json::to_value(response).map_err(|error| {
         PortError::invariant_violation("outbox.operation_receipt_encode", error.to_string())
     })?;
-    let txn = connection.begin().await.map_err(database_error)?;
+    let txn = transaction.begin().await.map_err(database_error)?;
     let Some((mut expected, now)) = lock_processing(&txn, lease)
         .await?
         .filter(|(row, now)| lease_is_live(row.updated_at, *now))
@@ -577,10 +587,11 @@ where
 
 /// Stores a terminal failure after the caller's owner transaction has rolled
 /// back. A replay returns the same typed failure instead of rerunning work.
-pub async fn fail<C>(connection: &C, lease: Lease, error: &PortError) -> Result<(), PortError>
-where
-    C: ConnectionTrait + TransactionTrait<Transaction = DatabaseTransaction>,
-{
+pub async fn fail(
+    database: &DatabaseConnection,
+    lease: Lease,
+    error: &PortError,
+) -> Result<(), PortError> {
     if lease.operation_id.is_nil() || lease.token.is_nil() {
         return Err(PortError::validation(
             "outbox.operation_receipt_lease_invalid",
@@ -601,7 +612,7 @@ where
             encoding_error.to_string(),
         )
     })?;
-    let txn = connection.begin().await.map_err(database_error)?;
+    let txn = database.begin().await.map_err(database_error)?;
     let Some((mut expected, now)) = lock_processing(&txn, lease)
         .await?
         .filter(|(row, now)| lease_is_live(row.updated_at, *now))
@@ -670,14 +681,11 @@ where
 /// reclaimed the lease, we cannot release it.
 /// Call only after the command transaction has been rolled back or commit has
 /// returned, never while a write transaction is still live.
-pub async fn release_retryable<C>(
-    connection: &C,
+pub async fn release_retryable(
+    database: &DatabaseConnection,
     lease: Lease,
     error: &PortError,
-) -> Result<(), PortError>
-where
-    C: ConnectionTrait + TransactionTrait<Transaction = DatabaseTransaction>,
-{
+) -> Result<(), PortError> {
     if lease.operation_id.is_nil() || lease.token.is_nil() {
         return Err(PortError::validation(
             "outbox.operation_receipt_lease_invalid",
@@ -690,7 +698,7 @@ where
             "only retryable owner-operation failures may release a receipt",
         ));
     }
-    let txn = connection.begin().await.map_err(database_error)?;
+    let txn = database.begin().await.map_err(database_error)?;
     let Some((mut expected, now)) = lock_processing(&txn, lease)
         .await?
         .filter(|(row, now)| lease_is_live(row.updated_at, *now))
@@ -1275,6 +1283,21 @@ fn is_unique_constraint(error: &sea_orm::DbErr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn complete_on_database<T: Serialize>(
+        database: &DatabaseConnection,
+        lease: Lease,
+        response: &T,
+    ) -> Result<(), PortError> {
+        let txn = database.begin().await.map_err(database_error)?;
+        match complete(&txn, lease, response).await {
+            Ok(()) => txn.commit().await.map_err(database_error),
+            Err(error) => {
+                txn.rollback().await.map_err(database_error)?;
+                Err(error)
+            }
+        }
+    }
     use sea_orm::Database;
     use sea_orm_migration::{MigrationTrait, SchemaManager};
 
@@ -1463,7 +1486,7 @@ mod tests {
             Admission::Run(lease) => lease,
             _ => panic!("first admission must run"),
         };
-        complete(&database, lease, &serde_json::json!({"ok": true}))
+        complete_on_database(&database, lease, &serde_json::json!({"ok": true}))
             .await
             .expect("receipt should complete");
 
@@ -1525,10 +1548,13 @@ mod tests {
         crate::migration::create_outbox_owner_receipt_integrity(&SchemaManager::new(&database))
             .await
             .unwrap();
-        database.execute_unprepared(
-            "CREATE TRIGGER suppress_receipt_delete BEFORE DELETE ON owner_operation_receipts
+        database
+            .execute_unprepared(
+                "CREATE TRIGGER suppress_receipt_delete BEFORE DELETE ON owner_operation_receipts
              BEGIN SELECT RAISE(IGNORE); END",
-        ).await.unwrap();
+            )
+            .await
+            .unwrap();
         let error = prune_terminal_receipts(&database, Duration::days(90), 10)
             .await
             .expect_err("suppressed deletion must fail");
@@ -1540,8 +1566,10 @@ mod tests {
                 .is_some()
         );
         assert!(error.retryable);
-        database.execute_unprepared("DROP TRIGGER suppress_receipt_delete")
-            .await.unwrap();
+        database
+            .execute_unprepared("DROP TRIGGER suppress_receipt_delete")
+            .await
+            .unwrap();
         database.execute_unprepared(
             "CREATE TRIGGER rewrite_policy_on_receipt_delete AFTER DELETE ON owner_operation_receipts
              BEGIN UPDATE outbox_owner_receipt_retention_policy SET retention_ms = 1 WHERE id = 1; END",
@@ -1679,7 +1707,7 @@ mod tests {
         let txn = db.begin().await.unwrap();
         assert!(lock_current(&txn, lease).await.unwrap_err().retryable);
         txn.rollback().await.unwrap();
-        assert!(complete(&db, lease, &()).await.unwrap_err().retryable);
+        assert!(complete_on_database(&db, lease, &()).await.unwrap_err().retryable);
         assert!(
             fail(
                 &db,
@@ -1814,7 +1842,7 @@ mod tests {
         crate::migration::create_outbox_owner_receipt_integrity(&SchemaManager::new(&db))
             .await
             .unwrap();
-        complete(&db, lease, &serde_json::json!({"ok": true}))
+        complete_on_database(&db, lease, &serde_json::json!({"ok": true}))
             .await
             .unwrap();
         assert!(
@@ -2003,7 +2031,7 @@ mod tests {
         assert!(released.completed_at.is_none());
         assert!(renew_lease(&database, first).await.is_err());
         assert!(
-            complete(&database, first, &serde_json::json!({"stale": true}))
+            complete_on_database(&database, first, &serde_json::json!({"stale": true}))
                 .await
                 .is_err()
         );
@@ -2051,11 +2079,11 @@ mod tests {
         assert_ne!(second.token, first.token);
         assert_ne!(second.token, released.lease_token);
         assert!(
-            complete(&database, first, &serde_json::json!({"stale": true}))
+            complete_on_database(&database, first, &serde_json::json!({"stale": true}))
                 .await
                 .is_err()
         );
-        complete(&database, second, &serde_json::json!({"comment": "ok"}))
+        complete_on_database(&database, second, &serde_json::json!({"comment": "ok"}))
             .await
             .expect("commit receipt");
 
@@ -2103,7 +2131,7 @@ mod tests {
                 panic!("first admission must run")
             }
         };
-        complete(&database, lease, &serde_json::json!({"ok": true}))
+        complete_on_database(&database, lease, &serde_json::json!({"ok": true}))
             .await
             .expect("receipt should complete");
 
@@ -2133,4 +2161,18 @@ mod tests {
         .expect("owners should have independent idempotency namespaces");
         assert!(matches!(distinct_owner, Admission::Run(_)));
     }
+
+    #[test]
+    fn scoped_caller_idempotency_key_rejects_blank_caller_key() {
+        let key = scoped_caller_idempotency_key(
+            "catalog",
+            Uuid::from_u128(1),
+            Uuid::from_u128(2),
+            "create",
+            None,
+            "  \t ",
+        );
+        assert!(key.is_empty());
+    }
+
 }

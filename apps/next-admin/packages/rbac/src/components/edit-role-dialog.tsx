@@ -20,7 +20,10 @@ import {
   type RoleInfo
 } from '../api/roles';
 import { PermissionMatrix } from './permission-matrix';
-import { changedPermissionSet } from '../permission-selection';
+import {
+  changedPermissionSet,
+  rolePermissionSelection
+} from '../permission-selection';
 
 interface EditRoleDialogProps {
   role: RoleInfo | null;
@@ -57,7 +60,9 @@ export function EditRoleDialog({
     if (open && role) {
       setName(role.displayName);
       setDescription(role.description || '');
-      setSelectedPermissions([...role.permissions]);
+      setSelectedPermissions(
+        rolePermissionSelection(role.permissions, role.inactivePermissions ?? [])
+      );
     }
   }, [open, role]);
 
@@ -77,7 +82,10 @@ export function EditRoleDialog({
 
     const permissionPatch = isSuperAdmin
       ? undefined
-      : changedPermissionSet(role.permissions, selectedPermissions);
+      : changedPermissionSet(
+          rolePermissionSelection(role.permissions, role.inactivePermissions ?? []),
+          selectedPermissions
+        );
     if (permissionPatch !== undefined && platformPermissions.length === 0) {
       toast.error(t('catalog-load-error'));
       return;

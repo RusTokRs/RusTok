@@ -1,10 +1,24 @@
 use async_trait::async_trait;
-use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
+use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError, PortErrorKind};
 pub use rustok_core::events::TransactionalEventWriter;
 use serde::{Deserialize, Serialize};
 
-/// Require shared write semantics for relay control calls.
+const PLATFORM_TENANT_ID: &str = "platform";
+
+/// Require platform service authority and shared write semantics for relay control calls.
 pub fn require_outbox_relay_policy(context: &PortContext) -> Result<(), PortError> {
+    if context.tenant_id != PLATFORM_TENANT_ID
+        || context.actor.id.trim().is_empty()
+        || !matches!(
+            &context.actor.kind,
+            &PortActorKind::Service | &PortActorKind::System
+        )
+    {
+        return Err(PortError::forbidden(
+            "outbox.relay_platform_actor_required",
+            "outbox relay control is restricted to platform service actors",
+        ));
+    }
     context
         .require_policy(PortCallPolicy::write())
         .map_err(|error| match error.kind {
@@ -122,7 +136,7 @@ mod tests {
 
     fn test_context() -> PortContext {
         PortContext::new(
-            "tenant-1",
+            "platform",
             rustok_api::PortActor::service("outbox-test"),
             "en",
             "outbox-test",
@@ -135,6 +149,45 @@ mod tests {
             .with_idempotency_key("idem-123")
             .with_deadline(Duration::from_secs(5));
         assert!(require_outbox_relay_policy(&ctx).is_ok());
+    }
+
+    #[test]
+    fn require_outbox_relay_policy_rejects_non_platform_actors() {
+        let user = PortContext::new(
+            "platform",
+            rustok_api::PortActor::user("user-1"),
+            "en",
+            "correlation",
+        )
+        .with_idempotency_key("relay-pass-1")
+        .with_deadline(Duration::from_secs(5));
+        assert_eq!(
+            require_outbox_relay_policy(&user).unwrap_err().kind,
+            PortErrorKind::Forbidden
+        );
+
+        let tenant_service = PortContext::new(
+            "tenant-1",
+            rustok_api::PortActor::service("tenant-worker"),
+            "en",
+            "correlation",
+        )
+        .with_idempotency_key("relay-pass-1")
+        .with_deadline(Duration::from_secs(5));
+        assert_eq!(
+            require_outbox_relay_policy(&tenant_service).unwrap_err().kind,
+            PortErrorKind::Forbidden
+        );
+
+        let platform_system = PortContext::new(
+            "platform",
+            rustok_api::PortActor::system(),
+            "en",
+            "correlation",
+        )
+        .with_idempotency_key("relay-pass-1")
+        .with_deadline(Duration::from_secs(5));
+        assert!(require_outbox_relay_policy(&platform_system).is_ok());
     }
 
     #[test]
@@ -190,12 +243,18 @@ mod tests {
 
     #[test]
     fn only_zero_batch_hint_is_rejected_at_request_boundary() {
-        let invalid = OutboxRelayRunOnceRequest { max_batch_hint: Some(0) };
+        let invalid = OutboxRelayRunOnceRequest {
+            max_batch_hint: Some(0),
+        };
         let error = invalid.validate().unwrap_err();
         assert_eq!(error.kind, PortErrorKind::Validation);
         assert_eq!(error.code, "outbox.max_batch_hint_invalid");
         for max_batch_hint in [None, Some(1), Some(u64::MAX)] {
-            assert!(OutboxRelayRunOnceRequest { max_batch_hint }.validate().is_ok());
+            assert!(
+                OutboxRelayRunOnceRequest { max_batch_hint }
+                    .validate()
+                    .is_ok()
+            );
         }
     }
 

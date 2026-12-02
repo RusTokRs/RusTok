@@ -444,8 +444,8 @@ mod tests {
         .expect("auth config");
 
         assert_eq!(generation, 7);
-        assert_eq!(config.access_expiration, 900);
-        assert_eq!(config.refresh_expiration, 60 * 60 * 24 * 30);
+        assert_eq!(config.access_expiration(), 900);
+        assert_eq!(config.refresh_expiration(), 60 * 60 * 24 * 30);
     }
 
     #[test]

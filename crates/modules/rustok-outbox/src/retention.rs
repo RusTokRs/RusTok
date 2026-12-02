@@ -344,12 +344,10 @@ impl OutboxRetention {
             .ok_or_else(|| Error::Validation("outbox retention cutoff is out of range".into()))?;
         let txn = self.begin_event_delete().await?;
         let now = rustok_outbox_storage::database_now(&txn).await?;
-        let cutoff = cutoff.min(
-            now.checked_sub_signed(window)
-                .ok_or_else(|| {
-                    Error::Validation("outbox retention cutoff is out of range".into())
-                })?,
-        );
+        let cutoff =
+            cutoff.min(now.checked_sub_signed(window).ok_or_else(|| {
+                Error::Validation("outbox retention cutoff is out of range".into())
+            })?);
         let backend = txn.get_database_backend();
         let candidates = entity::Entity::find()
             .select_only()
@@ -385,12 +383,10 @@ impl OutboxRetention {
         }
         // Recheck SQL time and all eligibility predicates after row admission.
         let now = rustok_outbox_storage::database_now(&txn).await?;
-        let cutoff = cutoff.min(
-            now.checked_sub_signed(window)
-                .ok_or_else(|| {
-                    Error::Validation("outbox retention cutoff is out of range".into())
-                })?,
-        );
+        let cutoff =
+            cutoff.min(now.checked_sub_signed(window).ok_or_else(|| {
+                Error::Validation("outbox retention cutoff is out of range".into())
+            })?);
         let deleted = entity::Entity::delete_many()
             .filter(entity::Column::Id.is_in(candidate_ids.iter().copied()))
             .filter(entity::Column::Status.eq(status))
@@ -816,20 +812,25 @@ mod tests {
     async fn invalid_ack_time_blocks_retention_and_retirement() {
         let db = test_db().await;
         rustok_outbox_storage::migration::drop_outbox_ack_time_integrity(&SchemaManager::new(&db))
-            .await.unwrap();
+            .await
+            .unwrap();
         let event_id = insert_event(&db, SysEventStatus::Dispatched).await;
         let consumer = crate::OutboxConsumer::new(db.clone());
         for (key, timestamp) in [
             ("consumer.past", "2000-01-01T00:00:00+00:00"),
             ("consumer.future", "2099-01-01T00:00:00+00:00"),
         ] {
-            consumer.register_required_event_types(key, &["test.pruned".to_string()])
-                .await.unwrap();
+            consumer
+                .register_required_event_types(key, &["test.pruned".to_string()])
+                .await
+                .unwrap();
             db.execute_unprepared(&format!(
                 "INSERT INTO sys_event_consumer_receipts
                  (outbox_event_id, consumer_key, event_type, acknowledged_at)
                  SELECT id, '{key}', event_type, '{timestamp}' FROM sys_events",
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
             assert!(consumer.retire_if_drained(key).await.is_err());
         }
         let retention = OutboxRetention::new(db.clone()).with_config(OutboxRetentionConfig {
@@ -838,7 +839,13 @@ mod tests {
         });
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         assert_eq!(retention.prune_once().await.unwrap().pruned, 0);
-        assert!(crate::entity::Entity::find_by_id(event_id).one(&db).await.unwrap().is_some());
+        assert!(
+            crate::entity::Entity::find_by_id(event_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[tokio::test]
