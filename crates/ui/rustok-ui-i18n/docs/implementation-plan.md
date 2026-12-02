@@ -417,3 +417,15 @@ zones, diagnoses refused options without requiring an explicit time zone, and
 ignores inherited named-format properties. This is a targeted adapter fix, not
 complete parity of NUMBER/DATETIME, decimal scale, or time-zone policies.
 Runtime and generated distribution verification remain open.
+
+### TypeScript formatter cache identity
+
+The next-fluent formatter facade now keys flat own-data option records by
+primitive type and value, including non-enumerable properties. Inherited,
+accessor, object-valued and oversized records bypass the cache rather than
+aliasing a different Intl configuration. CURRENCY/PERCENT cache keys use
+structured option identities instead of delimiter concatenation. The admin and
+product dependency pins and lockfile reference the updated library. The dateTime
+facade retains its existing option merging policy. Exact fractional-decimal
+formatting, complete cross-runtime parity, runtime and generated distribution
+verification remain open.
