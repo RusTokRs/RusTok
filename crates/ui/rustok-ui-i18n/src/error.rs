@@ -109,6 +109,12 @@ pub enum BundleBuildError {
         message: String,
         reference: String,
     },
+    /// A pattern calls a Fluent function not registered by this runtime.
+    UnsupportedFunction {
+        locale: String,
+        message: String,
+        function: String,
+    },
     /// A message/term reference graph contains a cycle.
     CyclicReference { locale: String, reference: String },
 }
@@ -204,6 +210,14 @@ impl fmt::Display for BundleBuildError {
                     "Fluent pattern '{message}' in locale '{locale}' references missing entry '{reference}'"
                 )
             }
+            Self::UnsupportedFunction {
+                locale,
+                message,
+                function,
+            } => write!(
+                f,
+                "Fluent pattern '{message}' in locale '{locale}' calls unsupported function '{function}'"
+            ),
             Self::CyclicReference { locale, reference } => {
                 write!(
                     f,

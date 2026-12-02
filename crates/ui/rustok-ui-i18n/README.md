@@ -169,10 +169,11 @@ default locale before comparing values and attributes with default-locale contra
 These are tracked in [`docs/implementation-plan.md`](./docs/implementation-plan.md)
 and are **not** implemented by the current runtime:
 
-- **No locale-aware number/date formatting.** `NUMBER` and `DATETIME` are not
-  registered on the bundles, so an FTL that calls them fails to format, and
-  `{ $count }` renders without locale digit grouping. CLDR *plural selection*
-  does work; only formatting functions are missing.
+- **No full locale-aware number/date formatting.** Fluent 0.16's native
+  `NUMBER` function is registered, including ordinal plural selection and its
+  native numeric options. It does not implement full locale-specific digit grouping,
+  numbering systems or date/time rendering. `DATETIME` is not registered.
+  Strict schema validation rejects unregistered functions before startup.
 - **`normalize_admin_locale` is host policy inside this crate.** It collapses
   every request to `ru` or `en` and exists only for packages that have not yet
   migrated to a Fluent catalog. Do not use it in new code.

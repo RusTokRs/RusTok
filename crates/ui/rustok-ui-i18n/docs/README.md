@@ -17,7 +17,7 @@
 - expose CLDR directionality, likely-script-aware fallback, and same-language regional inheritance without host-maintained language lists;
 - resolve requested, default, platform and literal fallback paths;
 - resolve compound-message values/attributes and report the catalog locale that supplied them;
-- validate value/attribute schemas and transitive Fluent references before strict startup;
+- validate value/attribute schemas, transitive Fluent references, and supported function names before strict startup;
 - expose lenient UI rendering and strict validation/resolution APIs with typed diagnostics;
 - provide module declaration and argument-construction macros without framework dependencies.
 

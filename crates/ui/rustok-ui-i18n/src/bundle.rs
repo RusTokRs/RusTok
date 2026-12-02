@@ -17,6 +17,10 @@ use unic_langid::LanguageIdentifier;
 use crate::error::BundleBuildError;
 use crate::locale::parse_language_identifier;
 
+/// Fluent 0.16 implements NUMBER but not DATETIME. Use the same identity in
+/// bundle construction and strict catalog schema validation.
+pub(crate) const NUMBER_FUNCTION: &str = "NUMBER";
+
 /// A thread-safe, sorted map of normalized locale tags to their concurrent `FluentBundle`.
 pub type FluentCatalog = BTreeMap<String, FluentBundle<FluentResource>>;
 
@@ -70,6 +74,12 @@ pub(crate) fn build_fluent_bundle_from_parsed(
 ) -> Result<FluentBundle<FluentResource>, BundleBuildError> {
     let mut bundle = FluentBundle::new_concurrent(vec![langid]);
     bundle.set_use_isolating(true);
+    bundle
+        .add_function(NUMBER_FUNCTION, fluent_bundle::builtins::NUMBER)
+        .map_err(|error| BundleBuildError::AddResource {
+            locale: normalized_locale.to_string(),
+            errors: vec![error],
+        })?;
     let resource = FluentResource::try_new(ftl_source.to_string()).map_err(|(_, errors)| {
         BundleBuildError::FluentParse {
             locale: normalized_locale.to_string(),

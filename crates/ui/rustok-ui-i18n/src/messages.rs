@@ -16,7 +16,7 @@ use fluent_bundle::{FluentArgs, FluentResource};
 use fluent_syntax::ast;
 
 use crate::bundle::{
-    FluentCatalog, FluentCatalogBuildReport, build_fluent_catalog_report,
+    FluentCatalog, FluentCatalogBuildReport, NUMBER_FUNCTION, build_fluent_catalog_report,
     try_build_fluent_catalog,
 };
 use crate::error::{BundleBuildError, I18nError, MessageKeyError};
@@ -500,6 +500,7 @@ struct PatternReference {
 #[derive(Debug, Clone, Default)]
 struct PatternContract {
     direct_variables: BTreeSet<String>,
+    functions: BTreeSet<String>,
     references: Vec<PatternReference>,
 }
 
@@ -544,7 +545,8 @@ fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut Patte
         ast::InlineExpression::Placeable { expression } => {
             collect_expression_contract(expression, out);
         }
-        ast::InlineExpression::FunctionReference { arguments, .. } => {
+        ast::InlineExpression::FunctionReference { id, arguments } => {
+            out.functions.insert(id.name.to_string());
             collect_call_arguments_contract(arguments, out);
         }
         ast::InlineExpression::MessageReference { id, attribute } => {
@@ -584,6 +586,15 @@ fn insert_schema_node(
 ) -> Result<(), BundleBuildError> {
     let mut contract = PatternContract::default();
     collect_pattern_contract(pattern, &mut contract);
+    for function in &contract.functions {
+        if function != NUMBER_FUNCTION {
+            return Err(BundleBuildError::UnsupportedFunction {
+                locale: locale.to_string(),
+                message: id.display_name(),
+                function: function.clone(),
+            });
+        }
+    }
     if nodes.insert(id.clone(), contract).is_some() {
         return Err(BundleBuildError::DuplicateEntry {
             locale: locale.to_string(),

@@ -262,3 +262,59 @@ outer = { bridge }
         "Formal"
     );
 }
+
+#[test]
+fn fluent_number_supports_ordinals_across_catalog_modes() {
+    use rustok_ui_i18n::LazyUiMessages;
+
+    const SOURCE: &str = r#"
+rank = { NUMBER($count, type: "ordinal") ->
+    [one] { $count }st
+    [two] { $count }nd
+    [few] { $count }rd
+   *[other] { $count }th
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("NUMBER is a supported function");
+    for (count, expected) in [(1, "1st"), (2, "2nd"), (3, "3rd"), (11, "11th"), (22, "22nd")] {
+        let args = fluent_args!(count = count);
+        for result in [
+            eager.try_format(Some("en"), "rank", Some(&args)),
+            lazy.try_format(Some("en"), "rank", Some(&args)),
+            prepared.try_format(Some("en"), "rank", Some(&args)),
+        ] {
+            assert_eq!(
+                strip_bidi_isolates(&result.expect("ordinal must format")),
+                expected,
+            );
+        }
+    }
+}
+
+#[test]
+fn strict_catalog_rejects_unregistered_functions_even_in_attributes_and_terms() {
+    use rustok_ui_i18n::LazyUiMessages;
+
+    const SOURCE: &str = "field = Title\n    .label = { DATETIME($date) }\n";
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    for error in [
+        eager.validate().expect_err("unsupported function must fail validation"),
+        lazy.prepare().expect_err("unsupported function must fail preparation"),
+    ] {
+        assert!(matches!(
+            error,
+            BundleBuildError::UnsupportedFunction { locale, message, function }
+                if locale == "en" && message == "field.label" && function == "DATETIME"
+        ));
+    }
+    assert!(matches!(
+        extract_locale_entry_schemas("en", "-bad = { UNKNOWN() }\nfield = { -bad }\n"),
+        Err(BundleBuildError::UnsupportedFunction { message, function, .. })
+            if message == "-bad" && function == "UNKNOWN"
+    ));
+}

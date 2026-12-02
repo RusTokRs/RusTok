@@ -235,8 +235,11 @@ on intuition alone.
 
 ### 4. Locale-aware domain formatting
 
-Currency/date/number formatting remains intentionally outside core lookup semantics. If introduced,
-expose it through Fluent functions and keep framework/transport concerns outside this crate.
+Fluent 0.16's native `NUMBER` function is registered and strict validation rejects unregistered
+functions, including `DATETIME`. Full localized decimal, currency and date/time formatting remains
+pending. Introduce it through approved ICU4X dependencies and Fluent integration; keep currency
+precision and time-zone policy with their respective owners and framework/transport concerns outside
+this crate.
 
 ## Verification matrix
 
