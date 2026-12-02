@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 use fluent_bundle::FluentValue;
-use fluent_bundle::types::number::FluentNumber;
+use fluent_bundle::types::FluentNumber;
 
 use crate::decimal::{is_safe_fluent_number, valid_number_literal};
 
@@ -81,7 +81,9 @@ macro_rules! integer_arguments {
     )+};
 }
 
-integer_arguments!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
+integer_arguments!(
+    i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize
+);
 
 macro_rules! float_arguments {
     ($($ty:ty),+ $(,)?) => {$(
