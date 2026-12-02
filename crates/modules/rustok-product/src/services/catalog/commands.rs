@@ -780,21 +780,20 @@ impl CatalogService {
         if let Some(brands) = input.brands.as_deref() {
             validate_product_brands(brands)?;
         }
-        let metadata_shipping_profile_slug = if input.shipping_profile_slug.is_keep()
-            && input.metadata.is_some()
-        {
-            let existing = entities::product::Entity::find_by_id(product_id)
-                .filter(entities::product::Column::TenantId.eq(tenant_id))
-                .one(&self.db)
-                .await?
-                .ok_or(CommerceError::ProductNotFound(product_id))?;
-            metadata_shipping_profile_for_admission(
-                &input,
-                existing.shipping_profile_slug.as_deref(),
-            )
-        } else {
-            None
-        };
+        let metadata_shipping_profile_slug =
+            if input.shipping_profile_slug.is_keep() && input.metadata.is_some() {
+                let existing = entities::product::Entity::find_by_id(product_id)
+                    .filter(entities::product::Column::TenantId.eq(tenant_id))
+                    .one(&self.db)
+                    .await?
+                    .ok_or(CommerceError::ProductNotFound(product_id))?;
+                metadata_shipping_profile_for_admission(
+                    &input,
+                    existing.shipping_profile_slug.as_deref(),
+                )
+            } else {
+                None
+            };
         let shipping_slug = match &input.shipping_profile_slug {
             Patch::Set(slug) => Some(slug.as_str()),
             Patch::Keep => metadata_shipping_profile_slug.as_deref(),
@@ -3561,9 +3560,7 @@ mod tests {
             ensure_metadata_shipping_profile_admitted(&input, None, admitted.as_deref()).is_ok()
         );
         // A concurrent typed assignment makes the mirror irrelevant again.
-        assert!(
-            ensure_metadata_shipping_profile_admitted(&input, Some("standard"), None).is_ok()
-        );
+        assert!(ensure_metadata_shipping_profile_admitted(&input, Some("standard"), None).is_ok());
         assert!(matches!(
             ensure_metadata_shipping_profile_admitted(&input, None, Some("other")),
             Err(CommerceError::Database(_))

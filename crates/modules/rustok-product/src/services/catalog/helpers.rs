@@ -3,11 +3,11 @@ use crate::dto::{
     VariantResponse,
 };
 use crate::entities;
+use crate::error::{CommerceError, CommerceResult};
 use crate::index_channel_visibility::{
     MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES, MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS,
     ProductChannelVisibility, decode_product_visibility,
 };
-use crate::error::{CommerceError, CommerceResult};
 use crate::ports::{AsTaxonomyConnection, ProductTaxonomyPort};
 use crate::services::catalog_schema_service::effective_forms::load_taxonomy_category_parent_map;
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, locale_tags_match};
@@ -549,10 +549,16 @@ pub fn normalize_update_product_metadata(
 }
 
 // These values belong to Product, not to an independently authored Flex schema.
-const PRODUCT_OWNER_METADATA_KEYS: &[&str] =
-    &["tags", "shipping_profile", "shipping_profile_slug", "channel_visibility"];
+const PRODUCT_OWNER_METADATA_KEYS: &[&str] = &[
+    "tags",
+    "shipping_profile",
+    "shipping_profile_slug",
+    "channel_visibility",
+];
 
-pub(crate) fn product_custom_fields_schema(definitions: Vec<FieldDefinition>) -> CustomFieldsSchema {
+pub(crate) fn product_custom_fields_schema(
+    definitions: Vec<FieldDefinition>,
+) -> CustomFieldsSchema {
     CustomFieldsSchema::new(
         definitions
             .into_iter()
@@ -708,9 +714,8 @@ where
 {
     // Public callers may supply a schema directly. Apply the same owner boundary
     // as the embedded and remote schema loaders before resolving any locale data.
-    let schema = product_custom_fields_schema(
-        schema.active_definitions().into_iter().cloned().collect(),
-    );
+    let schema =
+        product_custom_fields_schema(schema.active_definitions().into_iter().cloned().collect());
     let localized_keys: HashSet<String> = schema
         .active_definitions()
         .into_iter()
@@ -720,7 +725,8 @@ where
     let localized = if localized_keys.is_empty() {
         Default::default()
     } else {
-        let mut rows = attached_localized_storage::load_by_locale(conn, tenant_id, product_id).await?;
+        let mut rows =
+            attached_localized_storage::load_by_locale(conn, tenant_id, product_id).await?;
         // Stale rows from removed or changed Flex definitions must never shadow
         // shared Product metadata. Empty rows must not suppress locale fallback.
         rows.retain(|_, values| {
@@ -1156,7 +1162,11 @@ mod product_metadata_tests {
         let schema = CustomFieldsSchema::new(definitions);
         let visibility = json!({"allowed_channel_slugs": ["wholesale"]});
         for (key, locale, value) in [
-            ("channel_visibility", "en", json!({"allowed_channel_slugs": []})),
+            (
+                "channel_visibility",
+                "en",
+                json!({"allowed_channel_slugs": []}),
+            ),
             ("shipping_profile", "en", json!("wrong")),
             ("source", "en", json!("wrong")),
             ("material", "en", json!("wrong")),
@@ -1168,8 +1178,12 @@ mod product_metadata_tests {
                  (id, tenant_id, product_id, field_key, locale, value)
                  VALUES (?, ?, ?, ?, ?, ?)",
                 [
-                    Uuid::new_v4().into(), tenant_id.into(), product_id.into(),
-                    key.into(), locale.into(), value.into(),
+                    Uuid::new_v4().into(),
+                    tenant_id.into(),
+                    product_id.into(),
+                    key.into(),
+                    locale.into(),
+                    value.into(),
                 ],
             ))
             .await
@@ -1193,8 +1207,14 @@ mod product_metadata_tests {
         assert_eq!(resolved.get("source"), Some(&json!("erp")));
         assert_eq!(resolved.get("fit"), Some(&json!("oversized")));
         assert_eq!(resolved.get("material"), Some(&json!("cotton")));
-        assert_eq!(resolved.get("channel_visibility"), metadata.get("channel_visibility"));
-        assert_eq!(resolved.get("shipping_profile"), metadata.get("shipping_profile"));
+        assert_eq!(
+            resolved.get("channel_visibility"),
+            metadata.get("channel_visibility")
+        );
+        assert_eq!(
+            resolved.get("shipping_profile"),
+            metadata.get("shipping_profile")
+        );
         assert_eq!(resolved.get("headline"), Some(&json!("French headline")));
     }
 }
@@ -1582,18 +1602,66 @@ mod product_handle_and_visibility_tests {
 
         let cases = [
             (json!({}), true, true),
-            (json!({"channel_visibility": {"allowed_channel_slugs": []}}), true, true),
-            (json!({"channel_visibility": {"allowed_channel_slugs": ["web"]}}), false, true),
-            (json!({"channel_visibility": {"allowed_channel_slugs": ["mobile"]}}), false, false),
-            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", null]}}), false, false),
-            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", "web"]}}), false, false),
-            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", "WEB"]}}), false, false),
-            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", " x "]}}), false, false),
-            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", "\u{00a0}x"]}}), false, false),
-            (json!({"channel_visibility": {"allowed_channel_slugs": ["web", "x".repeat(101)]}}), false, false),
-            (json!({"channel_visibility": {"allowed_channel_slugs": vec!["web"; super::MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS + 1]}}), false, false),
-            (json!({"channel_visibility": {"allowed_channel_slugs": "web"}}), false, false),
-            (json!({"channel_visibility": {"allowed_channel_slugs": null}}), false, false),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": []}}),
+                true,
+                true,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web"]}}),
+                false,
+                true,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["mobile"]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web", null]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web", "web"]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web", "WEB"]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web", " x "]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web", "\u{00a0}x"]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": ["web", "x".repeat(101)]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": vec!["web"; super::MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS + 1]}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": "web"}}),
+                false,
+                false,
+            ),
+            (
+                json!({"channel_visibility": {"allowed_channel_slugs": null}}),
+                false,
+                false,
+            ),
             (json!({"channel_visibility": {}}), false, false),
             (json!({"channel_visibility": null}), false, false),
             (json!({"channel_visibility": "web"}), false, false),

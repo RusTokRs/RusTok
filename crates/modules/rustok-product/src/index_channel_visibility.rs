@@ -77,7 +77,11 @@ pub(crate) fn normalize_product_visibility(
     let canonical = slugs
         .iter()
         .map(|value| {
-            canonical_channel_slug(value.as_str().ok_or(ProductChannelVisibilityError::Invalid)?)
+            canonical_channel_slug(
+                value
+                    .as_str()
+                    .ok_or(ProductChannelVisibilityError::Invalid)?,
+            )
         })
         .collect::<Result<BTreeSet<_>, _>>()?;
     *values = JsonValue::Array(canonical.into_iter().map(JsonValue::String).collect());
@@ -161,7 +165,10 @@ mod tests {
                 "channel_visibility": {"allowed_channel_slugs": ["alpha", "beta"], "source": "operator"}
             })
         );
-        assert!(matches!(decode_product_visibility(&metadata), Ok(ProductChannelVisibility::Restricted(_))));
+        assert!(matches!(
+            decode_product_visibility(&metadata),
+            Ok(ProductChannelVisibility::Restricted(_))
+        ));
         for mut invalid in [
             serde_json::json!({"channel_visibility": null}),
             serde_json::json!({"channel_visibility": {}}),

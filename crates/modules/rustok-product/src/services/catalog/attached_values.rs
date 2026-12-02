@@ -54,7 +54,9 @@ impl ProductAttachedValuesReadPort for CatalogService {
             .await
             .map_err(|error| attached_values_error(error.into()))?
             .ok_or_else(|| attached_values_error(CommerceError::ProductNotFound(product_id)))?;
-        let schema = self.flex_schema_source.load(&snapshot, tenant_id)
+        let schema = self
+            .flex_schema_source
+            .load(&snapshot, tenant_id)
             .await
             .map_err(attached_values_error)?;
         let values = resolve_values(
@@ -160,7 +162,9 @@ impl CatalogService {
         let row = find_product_for_update_in_tx(&txn, tenant_id, product_id)
             .await
             .map_err(attached_values_error)?;
-        let schema = self.flex_schema_source.load(&*txn, tenant_id)
+        let schema = self
+            .flex_schema_source
+            .load(&*txn, tenant_id)
             .await
             .map_err(attached_values_error)?;
         if let Some(values) = values.as_ref().and_then(Value::as_object) {
@@ -223,7 +227,9 @@ impl CatalogService {
         let row = find_product_for_update_in_tx(&txn, tenant_id, product_id)
             .await
             .map_err(attached_values_error)?;
-        let schema = self.flex_schema_source.load(&*txn, tenant_id)
+        let schema = self
+            .flex_schema_source
+            .load(&*txn, tenant_id)
             .await
             .map_err(attached_values_error)?;
         let (reserved, _) = field_values::split_donor_metadata(&schema, &row.metadata);
