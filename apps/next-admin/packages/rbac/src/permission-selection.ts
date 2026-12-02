@@ -24,3 +24,12 @@ export function changedPermissionSet(
   }
   return [...next];
 }
+
+
+/** Include active and dormant persisted grants when editing an existing role. */
+export function rolePermissionSelection(
+  active: readonly string[],
+  inactive: readonly string[] = []
+): string[] {
+  return [...new Set([...active, ...inactive])].sort();
+}

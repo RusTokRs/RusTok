@@ -12,6 +12,7 @@ use crate::core::{
     RbacPermissionRowViewModel, build_rbac_admin_overview_view_model, build_rbac_permission_rows,
     filter_rbac_permission_rows, filter_rbac_roles, format_rbac_admin_bootstrap_error,
     parse_role_permission_text, rbac_permission_grid_columns, rbac_role_grid_columns,
+    role_permissions_for_edit,
 };
 use crate::i18n::t;
 use crate::model::RbacRoleInfo;
@@ -250,7 +251,7 @@ fn RbacRolesGridSection(
         set_name.set(role.display_name.clone());
         set_slug.set(role.slug.clone());
         set_description.set(role.description.clone().unwrap_or_default());
-        set_permissions_text.set(role.permissions.join("\n"));
+        set_permissions_text.set(role_permissions_for_edit(&role).join("\n"));
         set_editing_role.set(Some(role));
         set_pending_delete.set(None);
         set_error.set(None);
@@ -428,7 +429,7 @@ fn RbacRolesGridSection(
                 .into_any()
             }
             "preview" => {
-                let perms = item.permissions;
+                let perms = role_permissions_for_edit(&item);
                 let inactive = item.inactive_permissions;
                 view! {
                     <div class="flex flex-wrap gap-1 max-h-16 overflow-y-auto py-1">

@@ -32,6 +32,7 @@ import {
   IconLock
 } from '@tabler/icons-react';
 import type { RoleInfo } from '../api/roles';
+import { rolePermissionSelection } from '../permission-selection';
 
 interface RolesTableProps {
   roles: RoleInfo[];
@@ -66,7 +67,7 @@ export function RolesTable({
   const totalUniquePermissions = React.useMemo(() => {
     const set = new Set<string>();
     for (const role of roles) {
-      for (const p of role.permissions) {
+      for (const p of rolePermissionSelection(role.permissions, role.inactivePermissions ?? [])) {
         set.add(p);
       }
     }
@@ -89,7 +90,9 @@ export function RolesTable({
         role.displayName.toLowerCase().includes(q) ||
         role.slug.toLowerCase().includes(q) ||
         (role.description && role.description.toLowerCase().includes(q)) ||
-        role.permissions.some((p) => p.toLowerCase().includes(q))
+        rolePermissionSelection(role.permissions, role.inactivePermissions ?? []).some((p) =>
+          p.toLowerCase().includes(q)
+        )
     );
   }, [roles, search]);
 
@@ -209,6 +212,10 @@ export function RolesTable({
           </TableHeader>
           <TableBody>
             {filteredRoles.map((role) => {
+              const rolePermissions = rolePermissionSelection(
+                role.permissions,
+                role.inactivePermissions ?? []
+              );
               const isExpanded = expandedRole === role.slug;
               const isSystem =
                 Boolean(role.isSystem) ||
@@ -288,7 +295,7 @@ export function RolesTable({
                           {isExpanded
                             ? t('action-hide-perms')
                             : t('action-view-perms', {
-                                count: role.permissions.length
+                                count: rolePermissions.length
                               })}
                           <IconChevronDown
                             className={`h-3 w-3 transition-transform ${
@@ -359,12 +366,12 @@ export function RolesTable({
                             </span>
                             <span>
                               {t('perms-total', {
-                                count: role.permissions.length
+                                count: rolePermissions.length
                               })}
                             </span>
                           </div>
                           <div className='bg-background flex max-h-48 flex-wrap gap-1.5 overflow-y-auto rounded-lg border p-2'>
-                            {role.permissions.map((perm) => {
+                            {rolePermissions.map((perm) => {
                               const inactive =
                                 role.inactivePermissions?.includes(perm);
                               return (
