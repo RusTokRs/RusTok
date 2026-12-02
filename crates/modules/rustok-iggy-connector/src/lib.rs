@@ -310,6 +310,20 @@ impl Default for TopicTopologyOptions {
     }
 }
 
+impl TopicTopologyOptions {
+    /// Validate that the broker's zero-valued server-default sentinel is not
+    /// confused with an explicit no-expiry/unlimited policy.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.message_expiry_micros == Some(0) {
+            return Err("message_expiry_micros must be positive; use None to never expire".into());
+        }
+        if self.max_topic_size_bytes == Some(0) {
+            return Err("max_topic_size_bytes must be positive; use None for unlimited size".into());
+        }
+        Ok(())
+    }
+}
+
 #[cfg(feature = "iggy")]
 impl From<TopicDurability> for Durability {
     fn from(value: TopicDurability) -> Self {
@@ -1066,11 +1080,9 @@ impl ExternalConnector {
             .to_owned()
             .try_into()
             .map_err(|error: IggyError| ConnectorError::Topology(error.to_string()))?;
-        if policy.message_expiry_micros == Some(0) || policy.max_topic_size_bytes == Some(0) {
-            return Err(ConnectorError::Topology(
-                "Iggy topic expiry and size must use None for unbounded values; zero is reserved by the broker".into(),
-            ));
-        }
+        policy
+            .validate()
+            .map_err(ConnectorError::Topology)?;
         let expected_message_expiry = policy
             .message_expiry_micros
             .map(IggyExpiry::from)
@@ -1292,6 +1304,11 @@ impl IggyConnector for ExternalConnector {
                 return Err(ConnectorError::Config(
                     "Iggy topic replication_factor must be greater than zero".to_string(),
                 ));
+            }
+            for (topic, policy) in &config.topic_options {
+                policy.validate().map_err(|error| {
+                    ConnectorError::Config(format!("invalid Iggy topic policy for {topic}: {error}"))
+                })?;
             }
             let remote_config = config.external.clone();
 
@@ -2196,6 +2213,19 @@ mod tests {
         };
         let token_debug = format!("{token:?}");
         assert!(!token_debug.contains("consumer-id-secret"));
+    }
+
+    #[test]
+    fn topic_topology_options_reject_ambiguous_zero_values() {
+        let mut options = TopicTopologyOptions::default();
+        assert!(options.validate().is_ok());
+
+        options.message_expiry_micros = Some(0);
+        assert!(options.validate().is_err());
+
+        options.message_expiry_micros = None;
+        options.max_topic_size_bytes = Some(0);
+        assert!(options.validate().is_err());
     }
 
     #[test]
