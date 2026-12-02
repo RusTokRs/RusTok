@@ -153,3 +153,13 @@ for Fluent plural selection. The formatter does not select a host locale or own 
 and wall times; `format_unix_millis` displays UTC instants. `DateTimeFormatError` carries no raw
 input. Fluent `DATETIME($date, dateStyle: "long", timeStyle: "short")` uses the source catalog
 locale, with numeric values interpreted as UTC milliseconds. No machine time-zone inference.
+
+### Exact percent and currency display
+
+`UiPercentFormatter::new(locale)?.format("0.1250")` displays a ratio as a percentage without
+rounding. `UiCurrencyFormatter::new(locale)?.format("1234.50", "EUR")` displays a major-unit
+amount with locale-default grouping and standard currency symbol, preserving its scale. The
+currency identifier must be three uppercase ASCII letters; syntactic acceptance is not business
+validation. Use the canonical money owner for validation, minor-unit conversion and precision.
+Both return display strings; pass them into Fluent as string arguments. Neither introduces a
+numeric selector or expands the `NUMBER` style contract.

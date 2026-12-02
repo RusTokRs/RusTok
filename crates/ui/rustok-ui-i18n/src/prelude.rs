@@ -22,7 +22,7 @@ pub use crate::{
     MAX_ACCEPT_LANGUAGE_RANGES, MAX_DECIMAL_INPUT_LEN, MAX_LOCALE_TAG_LEN, MAX_MESSAGE_KEY_LEN,
     MessageKeyError,
     PreparedUiMessages, ResolvedMessage, TextDirection, UiDateStyle, UiDateTimeFormatter, UiDecimalFormatter, UiLocaleTranslator,
-    UiMessages, UiTimeStyle,
+    UiMessages, UiTimeStyle, UiCurrencyFormatter, UiPercentFormatter,
     UiTranslator, accept_language_catalog_locales, accept_language_locales, declare_module_i18n,
     fluent_args, locale_text_direction, module_t, parse_accept_language,
     preferred_catalog_locale_from_accept_language, preferred_locale_from_accept_language, t,

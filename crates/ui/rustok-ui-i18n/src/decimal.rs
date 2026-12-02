@@ -42,6 +42,8 @@ pub enum DecimalFormatError {
     InputTooLong { length: usize, max_len: usize },
     /// The input is not a signed base-ten decimal without an exponent.
     InvalidDecimal,
+    /// The currency code is not exactly three uppercase ASCII letters.
+    InvalidCurrencyCode,
 }
 
 impl fmt::Display for DecimalFormatError {
@@ -54,6 +56,7 @@ impl fmt::Display for DecimalFormatError {
                 "Decimal input length {length} bytes exceeds the supported maximum of {max_len} bytes"
             ),
             Self::InvalidDecimal => f.write_str("Invalid exact decimal input"),
+            Self::InvalidCurrencyCode => f.write_str("Invalid currency display code"),
         }
     }
 }
@@ -99,19 +102,23 @@ impl UiDecimalFormatter {
     /// exponent notation also prevents a tiny input from expanding to a huge
     /// output. This method does not round or infer currency precision.
     pub fn format(&self, value: &str) -> Result<String, DecimalFormatError> {
-        if value.len() > MAX_DECIMAL_INPUT_LEN {
-            return Err(DecimalFormatError::InputTooLong {
-                length: value.len(),
-                max_len: MAX_DECIMAL_INPUT_LEN,
-            });
-        }
-        if !is_exact_decimal(value) {
-            return Err(DecimalFormatError::InvalidDecimal);
-        }
-        let decimal = Decimal::try_from_str(value)
-            .map_err(|_| DecimalFormatError::InvalidDecimal)?;
+        let decimal = parse_exact_decimal(value)?;
         Ok(self.formatter.format_to_string(&decimal))
     }
+}
+
+// One exact input boundary for decimal, percent and currency display.
+pub(crate) fn parse_exact_decimal(value: &str) -> Result<Decimal, DecimalFormatError> {
+    if value.len() > MAX_DECIMAL_INPUT_LEN {
+        return Err(DecimalFormatError::InputTooLong {
+            length: value.len(),
+            max_len: MAX_DECIMAL_INPUT_LEN,
+        });
+    }
+    if !is_exact_decimal(value) {
+        return Err(DecimalFormatError::InvalidDecimal);
+    }
+    Decimal::try_from_str(value).map_err(|_| DecimalFormatError::InvalidDecimal)
 }
 
 fn is_exact_decimal(value: &str) -> bool {
