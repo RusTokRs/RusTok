@@ -44,7 +44,7 @@ fn catalogs_are_not_limited_to_english_and_russian() {
     assert_eq!(prepared.available_locales().count(), 15);
     assert_eq!(prepared.t(Some("ar-EG"), "hello", "fallback"), "مرحبًا");
     assert_eq!(prepared.t(Some("hi-IN"), "hello", "fallback"), "नमस्ते");
-    assert_eq!(prepared.t(Some("es-MX"), "hello", "fallback"), "Hello");
+    assert_eq!(prepared.t(Some("es-MX"), "hello", "fallback"), "Hola");
     assert_eq!(prepared.t(Some("es-419"), "hello", "fallback"), "Hola");
     assert_eq!(prepared.t(Some("fil-PH"), "hello", "fallback"), "Kumusta");
 

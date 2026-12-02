@@ -67,7 +67,7 @@ runtime filesystem discovery.
    `LanguageIdentifier` catalog identity only after validation and CLDR alias canonicalization.
    Fallback operates on structure rather than serialized suffix chopping: exact locale -> all variants
    removed as one layer -> a CLDR likely-script branch when region changes the language's default script
-   -> region removed -> script removed -> language. This prevents canonical variant sorting from
+   -> same-language CLDR regional parents -> region removed -> script removed -> language. This prevents canonical variant sorting from
    manufacturing arbitrary partial-variant parents and resolves region/script cases such as `zh-TW`.
 
 10. **Strict and lenient message resolution.**
@@ -128,8 +128,8 @@ runtime filesystem discovery.
 22. **Generated boundary validation with repository-standard tooling.**
     Bounded `proptest` coverage exercises arbitrary Unicode locale inputs across 256 generated cases per
     property. Successful normalization must remain parseable, canonical and idempotent; fallback chains
-    must remain deduplicated, canonical, include platform `en`, and stay within the structural eleven-entry
-    bound. Oversized raw inputs remain fail-closed. No crate-local `cargo-fuzz` island was introduced.
+    must remain deduplicated, canonical, include platform `en`, and stay within the conservative
+    32-entry regression ceiling accounting for regional parents. Oversized raw inputs remain fail-closed. No crate-local `cargo-fuzz` island was introduced.
 
 23. **Complete request locale with explicit catalog projection.**
     Runtime request identity is an ICU4X Unicode locale: Unicode (`-u-...`), transformed (`-t-...`), and

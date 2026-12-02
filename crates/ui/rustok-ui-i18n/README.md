@@ -50,6 +50,9 @@ create duplicate message catalogs. They are canonicalized through the same alias
 modern spellings cannot silently become separate identities. Region-only requests whose region changes
 the language's likely writing system receive a CLDR-backed script branch, for example
 `zh-TW-u-ca-chinese -> zh-TW -> zh-Hant-TW -> zh-Hant -> zh`.
+Same-language regional parents from compiled CLDR data precede generic parents
+(`es-MX -> es-419 -> es`, `en-GB -> en-001 -> en`). Cross-language ICU data
+inheritance is excluded from product message lookup; host defaults remain separate.
 
 The engine is not limited to English and Russian. The no-argument module macro remains a compatibility
 shortcut for the current two-file modules; new multilingual modules can declare any checked-in set with
@@ -166,11 +169,6 @@ default locale before comparing values and attributes with default-locale contra
 These are tracked in [`docs/implementation-plan.md`](./docs/implementation-plan.md)
 and are **not** implemented by the current runtime:
 
-- **CLDR `parentLocales` are not applied.** The fallback chain peels variants,
-  region and script, so `es-MX` reaches `es` and then the default locale — it
-  never reaches an `es-419` catalog. The same applies to `en-GB -> en-001` and
-  `zh-Hant-MO -> zh-Hant-HK`. Modules that ship a macro-regional catalog must
-  currently also ship the specific regional locales they advertise.
 - **No locale-aware number/date formatting.** `NUMBER` and `DATETIME` are not
   registered on the bundles, so an FTL that calls them fails to format, and
   `{ $count }` renders without locale digit grouping. CLDR *plural selection*

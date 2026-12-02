@@ -10,7 +10,7 @@
 
 use icu_locale::{
     Direction as IcuDirection, Locale as IcuLocale, LocaleCanonicalizer, LocaleDirectionality,
-    LocaleExpander,
+    LocaleExpander, LocaleFallbacker,
 };
 use unic_langid::LanguageIdentifier;
 
@@ -167,6 +167,7 @@ pub fn locale_text_direction(locale: &str) -> Option<TextDirection> {
 /// 1. Requested catalog locale from most-specific to least-specific.
 /// 2. If a request has a region but no script, CLDR likely-subtag data adds the
 ///    inferred script branch before the base language (`zh-TW` -> `zh-Hant`).
+///    Same-language CLDR regional parents precede generic language/script parents.
 /// 3. Valid extension-free default locale from most-specific to least-specific.
 /// 4. Canonical platform fallback (`"en"`).
 ///
@@ -222,12 +223,18 @@ fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIden
     // A region often determines the writing system (for example zh-TW and
     // sr-RS). Add that CLDR-backed branch without inventing a region for a plain
     // language request such as `en`.
-    if langid.script.is_none()
-        && langid.region.is_some()
-        && let Some(inferred) = infer_script(&langid)
-    {
-        push_langid_candidate(candidates, &inferred);
-        let mut script_parent = inferred;
+    let inferred = if langid.script.is_none() && langid.region.is_some() {
+        infer_script(&langid)
+    } else {
+        None
+    };
+    if let Some(inferred) = &inferred {
+        push_langid_candidate(candidates, inferred);
+    }
+    if langid.region.is_some() {
+        push_cldr_regional_parents(candidates, &langid);
+    }
+    if let Some(mut script_parent) = inferred {
         script_parent.region = None;
         push_langid_candidate(candidates, &script_parent);
     }
@@ -243,12 +250,46 @@ fn push_langid_candidates(candidates: &mut Vec<String>, mut langid: LanguageIden
     }
 }
 
+/// Use compiled CLDR regional inheritance without allowing ICU data fallback
+/// to introduce another message language (e.g. hi-Latn to en-IN).
+fn push_cldr_regional_parents(candidates: &mut Vec<String>, langid: &LanguageIdentifier) {
+    let Ok(locale) = langid.to_string().parse::<IcuLocale>() else {
+        return;
+    };
+    let fallbacker = LocaleFallbacker::new().for_config(Default::default());
+    let mut fallback = fallbacker.fallback_for(locale.into());
+
+    // The normalized initial data locale is not a parent.
+    while !fallback.get().is_unknown() {
+        fallback.step();
+        if fallback.get().is_unknown() {
+            break;
+        }
+        let Ok(parent) = fallback.get().to_string().parse::<LanguageIdentifier>() else {
+            break;
+        };
+        if parent.language != langid.language || parent.region.is_none() {
+            break;
+        }
+        if parent.region == langid.region {
+            continue;
+        }
+        if parent.script.is_none()
+            && let Some(inferred) = infer_script(&parent)
+        {
+            push_langid_candidate(candidates, &inferred);
+        }
+        push_langid_candidate(candidates, &parent);
+    }
+}
+
 fn infer_script(langid: &LanguageIdentifier) -> Option<LanguageIdentifier> {
     let expander = LocaleExpander::new_extended();
     let mut regional = langid
         .to_string()
         .parse::<icu_locale::LanguageIdentifier>()
         .ok()?;
+    let original_language = regional.language;
     let mut language = regional.clone();
     language.region = None;
 
@@ -258,7 +299,10 @@ fn infer_script(langid: &LanguageIdentifier) -> Option<LanguageIdentifier> {
     // Add an inferred branch only when the region changes the language's usual
     // script. This keeps common chains compact (`ru-RU` -> `ru`) while fixing
     // genuinely ambiguous cases such as `zh-TW` (Hant vs the default Hans).
-    if regional.script.is_none() || regional.script == language.script {
+    if regional.language != original_language
+        || regional.script.is_none()
+        || regional.script == language.script
+    {
         return None;
     }
     regional.to_string().parse().ok()

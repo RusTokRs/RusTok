@@ -9,7 +9,7 @@
 - **Thread Safety & WASM Portability**: `UiMessages` and `PreparedUiMessages` implement `Send + Sync` and compile without filesystem access for WebAssembly targets.
 - **Project Fluent Message Catalogs**: Wraps `fluent-bundle` into ergonomic catalog abstractions with lazy (`LazyUiMessages`) and pre-validated (`PreparedUiMessages`) runtime modes.
 - **Bidirectional Unicode Isolation**: Preserves Unicode directional isolation characters (`\u{2068}` and `\u{2069}`) to prevent text injection and bidirectional formatting bleeding.
-- **Fail-Soft Locale Fallback Hierarchy**: Implements CLDR candidate resolution: exact locale, all variants removed, inferred script branch when applicable, region and script removal, valid configured default, `"en"`, then caller-provided literal fallback.
+- **Fail-Soft Locale Fallback Hierarchy**: Implements CLDR candidate resolution: exact locale, all variants removed, inferred script branch when applicable, same-language CLDR regional parents, region and script removal, valid configured default, `"en"`, then caller-provided literal fallback.
 - **Header Parsing & Protection**: Parses and weights HTTP `Accept-Language` headers with bounded length and range limits to prevent algorithmic denial of service.
 
 ## Public Surface

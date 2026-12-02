@@ -14,7 +14,7 @@
 - compile embedded `.ftl` resources into concurrent Fluent bundles, either eagerly as one catalog or lazily per locale;
 - parse complete Unicode locales, canonicalize CLDR aliases, and project them to Fluent catalog identities;
 - parse bounded `Accept-Language` values with exact q-values and full/catalog projections;
-- expose CLDR directionality and likely-script-aware fallback without host-maintained language lists;
+- expose CLDR directionality, likely-script-aware fallback, and same-language regional inheritance without host-maintained language lists;
 - resolve requested, default, platform and literal fallback paths;
 - resolve compound-message values/attributes and report the catalog locale that supplied them;
 - validate value/attribute schemas and transitive Fluent references before strict startup;
