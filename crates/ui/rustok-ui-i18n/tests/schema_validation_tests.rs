@@ -319,3 +319,46 @@ fn lenient_lookup_with_invalid_or_missing_key_returns_fallback_cleanly() {
     // Empty key returns fallback
     assert_eq!(messages.t(Some("en"), "", "Fallback"), "Fallback");
 }
+
+#[test]
+fn catalog_admission_rejects_unaddressable_message_and_attribute_ids() {
+    use rustok_ui_i18n::{
+        build_fluent_bundle, build_fluent_catalog_report, extract_locale_entry_schemas,
+        UiTranslator,
+    };
+
+    let boundary = "a".repeat(MAX_MESSAGE_KEY_LEN);
+    let oversized = "a".repeat(MAX_MESSAGE_KEY_LEN + 1);
+    let valid = format!("{boundary} = Value\n    .{boundary} = Label\n");
+    let report = build_fluent_catalog_report(&[("en", valid.as_str())]);
+    assert!(report.is_clean());
+    let translator = UiTranslator::new(report.catalog(), "en");
+    assert_eq!(translator.t(Some("en"), &boundary, "fallback"), "Value");
+    assert_eq!(
+        translator.format_attribute(Some("en"), &boundary, &boundary, None, "fallback"),
+        "Label"
+    );
+
+    for (source, is_attribute) in [
+        (format!("{oversized} = Value\n"), false),
+        (format!("message = Value\n    .{oversized} = Label\n"), true),
+    ] {
+        for error in [
+            build_fluent_bundle("en", &source).err().expect("bundle must reject"),
+            extract_locale_entry_schemas("en", &source).expect_err("schema must reject"),
+            validate_catalog_schemas(&[("en", &source)], "en").expect_err("catalog must reject"),
+        ] {
+            assert!(matches!(
+                &error,
+                BundleBuildError::InvalidEntryIdentifier {
+                    attribute, reason: MessageKeyError::TooLong { length, max_len }, ..
+                } if attribute.is_some() == is_attribute
+                    && *length == MAX_MESSAGE_KEY_LEN + 1 && *max_len == MAX_MESSAGE_KEY_LEN
+            ));
+            assert!(!error.to_string().contains(&oversized));
+        }
+        let report = build_fluent_catalog_report(&[("en", source.as_str())]);
+        assert!(report.catalog().is_empty());
+        assert_eq!(report.diagnostics().len(), 1);
+    }
+}

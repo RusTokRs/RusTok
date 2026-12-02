@@ -50,7 +50,9 @@ fn parse_unicode_locale(locale: &str) -> Option<IcuLocale> {
     let normalized = trimmed.replace('_', "-");
     let mut locale = normalized.parse::<IcuLocale>().ok()?;
     LocaleCanonicalizer::new_extended().canonicalize(&mut locale);
-    Some(locale)
+    // An alias can add subtags. Never return a canonical identity that our
+    // own bounded parsers would reject on the next lookup.
+    (locale.to_string().len() <= MAX_LOCALE_TAG_LEN).then_some(locale)
 }
 
 fn icu_to_fluent_langid(locale: &IcuLocale) -> Option<LanguageIdentifier> {
@@ -85,13 +87,21 @@ pub(crate) fn parse_language_identifier(
 
     let trimmed = locale.trim();
     let normalized = trimmed.replace('_', "-");
-    normalized
+    let langid = normalized
         .parse()
         .map(canonicalize_language_identifier)
         .map_err(|source| BundleBuildError::InvalidLocale {
             locale: locale.to_string(),
             source,
-        })
+        })?;
+    let length = langid.to_string().len();
+    if length > MAX_LOCALE_TAG_LEN {
+        return Err(BundleBuildError::LocaleTooLong {
+            length,
+            max_len: MAX_LOCALE_TAG_LEN,
+        });
+    }
+    Ok(langid)
 }
 
 /// Normalizes the admin UI effective locale to either "ru" or "en".
@@ -320,7 +330,9 @@ pub fn push_locale_candidate(candidates: &mut Vec<String>, locale: Option<&str>)
 
 fn push_langid_candidate(candidates: &mut Vec<String>, langid: &LanguageIdentifier) {
     let locale = langid.to_string();
-    push_unique_internal(candidates, &locale);
+    if locale.len() <= MAX_LOCALE_TAG_LEN {
+        push_unique_internal(candidates, &locale);
+    }
 }
 
 fn push_unique_internal(candidates: &mut Vec<String>, locale: &str) {

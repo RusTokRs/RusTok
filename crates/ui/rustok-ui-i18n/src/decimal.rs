@@ -156,7 +156,17 @@ pub(crate) fn is_safe_fluent_number(number: &FluentNumber) -> bool {
     {
         return false;
     }
-    number.value.to_string().split_once('.').is_none_or(|(_, fraction)| {
+    let rendered = number.value.to_string();
+    // Above 2^53 a shortest round-trip decimal can differ from the exact
+    // integer stored in f64. Accept only values whose display and numeric
+    // selector denote that same integer. Fractional floats retain the
+    // existing shortest-decimal representation contract.
+    if number.value.abs() >= 9_007_199_254_740_992.0
+        && rendered != format!("{:.0}", number.value)
+    {
+        return false;
+    }
+    rendered.split_once('.').is_none_or(|(_, fraction)| {
         fraction.len() <= MAX_FLUENT_FRACTION_DIGITS
     })
 }

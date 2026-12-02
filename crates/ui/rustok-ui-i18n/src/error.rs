@@ -101,6 +101,13 @@ pub enum BundleBuildError {
         expected: Vec<String>,
         actual: Vec<String>,
     },
+    /// A public message or attribute identifier cannot be addressed by runtime lookup.
+    InvalidEntryIdentifier {
+        locale: String,
+        message: String,
+        attribute: Option<String>,
+        reason: MessageKeyError,
+    },
     /// A Fluent message or term identifier is duplicated in one resource.
     DuplicateEntry { locale: String, entry: String },
     /// A message/term pattern references an entry that does not exist.
@@ -204,6 +211,16 @@ impl fmt::Display for BundleBuildError {
                     f,
                     "Message attribute schema mismatch for '{message}.{attribute}' in locale '{locale}': expected variables {expected:?}, got {actual:?}"
                 )
+            }
+            Self::InvalidEntryIdentifier { locale, message, attribute, reason } => {
+                match attribute {
+                    Some(attribute) => write!(
+                        f, "Invalid Fluent attribute '{message}.{attribute}' in locale '{locale}': {reason}"
+                    ),
+                    None => write!(
+                        f, "Invalid Fluent message '{message}' in locale '{locale}': {reason}"
+                    ),
+                }
             }
             Self::DuplicateEntry { locale, entry } => {
                 write!(f, "Duplicate Fluent entry '{entry}' in locale '{locale}'")

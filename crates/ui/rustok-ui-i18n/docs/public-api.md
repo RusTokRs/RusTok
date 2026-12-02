@@ -192,3 +192,16 @@ an exact ratio string or a bounded Fluent numeric ratio; optional fraction preci
 applies after scaling. Both use the source catalog locale and locale-default grouping,
 return strings and must not be direct selectors. Use a separate numeric argument
 for plural selection. For a runtime-selected currency use the explicit Rust formatter.
+
+### Shared admission boundaries
+
+Public Fluent message and attribute identifiers are limited to 256 bytes at both
+catalog admission and lookup. Admission reports `BundleBuildError::InvalidEntryIdentifier`
+with a bounded identifier and a `MessageKeyError` reason. Locale identities must fit
+the 64-byte bound after canonicalization as well as before parsing; oversized aliases
+cannot become unreachable catalog keys. Malformed non-ASCII or control-byte HTTP
+language ranges are ignored without discarding valid ranges.
+
+Checked numeric arguments and FTL literals reject integral f64 values whose shortest
+decimal representation differs from the exact represented integer. Use exact decimal
+strings and the explicit display formatters for larger amounts.

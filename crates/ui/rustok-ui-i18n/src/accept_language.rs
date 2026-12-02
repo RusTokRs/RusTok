@@ -173,6 +173,14 @@ fn collect_locales(header: &str, mut project: impl FnMut(&str) -> Option<String>
 }
 
 fn parse_preference(range: &str, source_index: usize) -> Option<AcceptLanguagePreference> {
+    // HTTP field values use ASCII language ranges and SP/HTAB whitespace.
+    // Do not normalize CR/LF, other control bytes or Unicode whitespace into
+    // otherwise valid preferences (including inside ignored parameters).
+    if !range.is_ascii()
+        || range.bytes().any(|byte| byte.is_ascii_control() && byte != b'\t')
+    {
+        return None;
+    }
     let mut segments = range.trim().split(';');
     let raw_range = segments.next()?.trim();
     if raw_range.is_empty() {
@@ -301,6 +309,14 @@ mod tests {
         assert_eq!(
             preferred_catalog_locale_from_accept_language(header),
             Some("de-DE".to_string())
+        );
+    }
+
+    #[test]
+    fn malformed_field_bytes_do_not_become_valid_preferences() {
+        assert_eq!(
+            accept_language_locales("fr\r\n, de;ignored=\0, \u{a0}es, ja;q=1\x7f, \ten;q=0.8\t, ru;q=0.7"),
+            vec!["en", "ru"]
         );
     }
 

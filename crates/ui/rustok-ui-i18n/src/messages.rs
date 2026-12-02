@@ -843,6 +843,14 @@ pub(crate) fn extract_entry_schemas<'a, 's: 'a>(
     for entry in entries {
         match entry {
             ast::Entry::Message(message) => {
+                validate_identifier(message.id.name, false).map_err(|reason| {
+                    BundleBuildError::InvalidEntryIdentifier {
+                        locale: locale.to_string(),
+                        message: diagnostic_identifier(message.id.name),
+                        attribute: None,
+                        reason,
+                    }
+                })?;
                 let message_id = message.id.name.to_string();
                 if !seen_entries.insert(message_id.clone()) {
                     return Err(BundleBuildError::DuplicateEntry {
@@ -860,6 +868,14 @@ pub(crate) fn extract_entry_schemas<'a, 's: 'a>(
                 }
                 let mut attributes = Vec::new();
                 for attribute in &message.attributes {
+                    validate_identifier(attribute.id.name, false).map_err(|reason| {
+                        BundleBuildError::InvalidEntryIdentifier {
+                            locale: locale.to_string(),
+                            message: diagnostic_identifier(&message_id),
+                            attribute: Some(diagnostic_identifier(attribute.id.name)),
+                            reason,
+                        }
+                    })?;
                     let attribute_id = attribute.id.name.to_string();
                     insert_schema_node(
                         locale,

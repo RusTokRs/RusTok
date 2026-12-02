@@ -265,6 +265,8 @@ fn ftl_numeric_literals_must_preserve_their_decimal_value() {
 
     for source in [
         "value = { 9007199254740993 }\n",
+        "value = { 1000000000000000100 }\n",
+        "value = { -1000000000000000100 }\n",
         "value = { NUMBER(1.0000000000000001) }\n",
         "value = { NUMBER($n, maximumFractionDigits: 2.0000000000000001) }\n",
         "value = { NUMBER(0.1234567890123456789, style: \"percent\") }\n",

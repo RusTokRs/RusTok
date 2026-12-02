@@ -81,12 +81,18 @@ The Rust locale-input policy rejects raw locale strings longer than 64 bytes bef
 underscore normalization. Runtime lookup, direct bundle construction, strict/lenient catalog
 construction, and default-locale validation use the same bounded-input contract. Oversized diagnostics
 retain only length metadata and never copy or log the full untrusted payload.
+The canonical identity is also bounded to 64 bytes: CLDR alias expansion cannot
+produce a locale that subsequent lookup rejects. HTTP language ranges containing
+non-ASCII or forbidden control bytes are ignored; ordinary SP/HTAB remains valid.
 
 ## Key Identity and Catalog Collisions
 
 Application-facing dotted keys are a convenience spelling for Fluent kebab IDs: `account.profile.title`
 and `account-profile-title` intentionally resolve to the same message identity. Treat those spellings as aliases,
 not as two independent keys; a module must not assign different semantics to the dotted and kebab forms.
+Catalog admission enforces the same 256-byte limit as runtime message and attribute
+lookup. Oversized public identifiers fail with `InvalidEntryIdentifier`; lenient
+construction skips the invalid bundle with diagnostics.
 
 Catalog construction has three explicit modes:
 
@@ -186,7 +192,10 @@ and are **not** implemented by the current runtime:
   cannot be mixed in the same call. Rounded values must remain representable by
   Fluent's bounded f64/u64 plural contract. Numeric FTL literals (including selector keys and
   function arguments) must preserve their decimal value through Fluent's f64 conversion;
-  trailing fractional zeroes remain valid. Strict lookup reports callback failures
+  trailing fractional zeroes remain valid. Large integral f64 values whose shortest
+  decimal differs from their exact binary integer are rejected as well; use exact
+  decimal strings for display outside the supported numeric selector contract.
+  Strict lookup reports callback failures
   instead of accepting partial output or a default branch. Direct caller-supplied
   FluentNumber options must not contain unprocessed rounding options. Unsupported
   options are rejected. Use `UiDecimalFormatter` for exact

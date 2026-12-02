@@ -135,3 +135,16 @@ fn raw_error_sentinel_cannot_silently_choose_a_default_variant() {
     }
     assert_eq!(eager.format(Some("en"), "value", Some(&args), "fallback"), "fallback");
 }
+
+#[test]
+fn checked_integers_reject_shortest_roundtrip_that_hides_binary_rounding() {
+    assert!(matches!(
+        try_fluent_args!(count = 1_000_000_000_000_000_100_u64),
+        Err(FluentArgumentError::InvalidNumber)
+    ));
+    assert!(matches!(
+        try_fluent_args!(count = -1_000_000_000_000_000_100_i64),
+        Err(FluentArgumentError::InvalidNumber)
+    ));
+    assert!(try_fluent_args!(count = 1_000_000_000_000_000_000_u64).is_ok());
+}
