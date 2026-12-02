@@ -225,6 +225,9 @@ and are **not** implemented by the current runtime:
   supports display-only `style: "currency", currency: "USD"` (exact string only,
   no rounding) and `style: "percent"` (exact ratio string or bounded numeric ratio;
   optional minimum/maximum fraction digits 0–19 after scaling, half-expand).
+  A percent maximum clamps the scaled input's visible fractional scale without
+  discarding trailing zeroes that fit; a minimum is a padding floor. Numeric
+  precision options treat signed zero as zero where zero is within their bounds.
   Direct use of either style as a Fluent selector is rejected. Both use locale-default
   grouping; currency display is the standard symbol only. ICU4X 2.2's experimental
   formatters are pinned behind private adapters. Accounting patterns, currency name/code

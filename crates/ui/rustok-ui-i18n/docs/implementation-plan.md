@@ -351,3 +351,15 @@ returns the existing formatting error; lenient lookup uses its literal fallback.
 Regression sources exercise raw Fluent and eager, lazy, prepared and locale-bound
 facades, attributes, and optional selectors. Runtime and Next adapter parity
 verification remain open.
+
+### Fraction precision boundary consistency
+
+Percent NUMBER now preserves the scaled exact or numeric ratio's visible
+fractional scale up to maximumFractionDigits, while retaining half-expand
+rounding and minimumFractionDigits as a padding floor. This also preserves
+inherited literal/nested NUMBER scale. The shared integral option parser
+accepts signed zero wherever zero is within the option's allowed bounds,
+without weakening positive precision or negative-value checks. Regression
+sources cover eager, lazy and prepared catalogs, rounding carry, zero,
+negative amounts, exact strings, literals and nested numeric calls.
+Runtime verification and cross-adapter parity remain open.

@@ -276,8 +276,13 @@ pub(crate) fn bounded_integer(value: &FluentValue<'_>, min: usize, max: usize) -
     if !raw.is_finite() || raw.fract() != 0.0 {
         return None;
     }
-    // Parse the small integer rather than relying on saturating float casts.
-    let integer = raw.to_string().parse::<usize>().ok()?;
+    // Signed zero is numerically zero, including in authored FTL literals.
+    // Parse other integers rather than relying on saturating float casts.
+    let integer = if raw == 0.0 {
+        0
+    } else {
+        raw.to_string().parse::<usize>().ok()?
+    };
     (min..=max).contains(&integer).then_some(integer)
 }
 

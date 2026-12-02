@@ -70,14 +70,19 @@ impl UiPercentFormatter {
         // i16 magnitude limit even after the two-place shift.
         decimal.multiply_pow10(2);
         decimal.trim_start();
-        if let Some(maximum) = maximum_fraction {
-            round_half_expand(&mut decimal, -maximum);
-            decimal.trim_end();
-        }
-        if let Some(minimum) = minimum_fraction {
-            let existing = (*decimal.magnitude_range().start()).min(0);
-            decimal.pad_end(existing.min(-minimum));
-        }
+        // A maximum is a precision ceiling, not a request to discard
+        // authored trailing zeroes that already fit within that ceiling.
+        let inherited_scale = -(*decimal.magnitude_range().start()).min(0);
+        let scale_floor = match maximum_fraction {
+            Some(maximum) => {
+                round_half_expand(&mut decimal, -maximum);
+                decimal.trim_end();
+                inherited_scale.min(maximum)
+            }
+            None => inherited_scale,
+        }.max(minimum_fraction.unwrap_or(0));
+        let actual_scale = -(*decimal.magnitude_range().start()).min(0);
+        decimal.pad_end(-actual_scale.max(scale_floor));
         self.formatter.format(&decimal).to_string()
     }
 }

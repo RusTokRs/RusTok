@@ -199,7 +199,10 @@ Both return display strings. Use them directly or use
 `NUMBER($ratio, style: "percent", maximumFractionDigits: 2)` in FTL.
 Currency requires an exact decimal string and rejects rounding options. Percent accepts
 an exact ratio string or a bounded Fluent numeric ratio; optional fraction precision
-applies after scaling. Both use the source catalog locale and locale-default grouping,
+applies after scaling. The maximum clamps the scaled input's visible fractional
+scale without stripping in-range trailing zeroes; the minimum is a padding floor.
+Signed zero is accepted for precision options that permit zero.
+Both use the source catalog locale and locale-default grouping,
 return strings and must not be direct selectors. Use a separate numeric argument
 for plural selection. For a runtime-selected currency use the explicit Rust formatter.
 

@@ -443,3 +443,54 @@ second = { $n ->
     assert_eq!(prepared.try_format(Some("en"), "value", Some(&args)).unwrap(), "exact");
     assert_eq!(prepared.try_format(Some("en"), "second", Some(&args)).unwrap(), "exact again");
 }
+
+#[test]
+fn signed_zero_is_a_valid_zero_fraction_precision_but_not_positive_precision() {
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    const SOURCE: &str = r#"
+round = { NUMBER($n, maximumFractionDigits: -0) }
+minimum = { NUMBER($n, minimumFractionDigits: -0) }
+nested = { NUMBER(NUMBER($n, minimumFractionDigits: 2), maximumFractionDigits: -0) }
+plural = { NUMBER($n, maximumFractionDigits: -0) ->
+    [one] one
+   *[other] other
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("signed zero is zero precision");
+
+    for (key, n, expected) in [
+        ("round", 1.6, "2"),
+        ("minimum", 1.25, "1.25"),
+        ("nested", 1.4, "1"),
+        ("plural", 1.4, "one"),
+    ] {
+        let args = fluent_args!(n = n);
+        for result in [
+            eager.try_format(Some("en"), key, Some(&args)),
+            lazy.try_format(Some("en"), key, Some(&args)),
+            prepared.try_format(Some("en"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}");
+        }
+    }
+
+    for source in [
+        "value = { NUMBER($n, minimumIntegerDigits: -0) }\n",
+        "value = { NUMBER($n, minimumSignificantDigits: -0) }\n",
+        "value = { NUMBER($n, maximumSignificantDigits: -0) }\n",
+        "value = { NUMBER($n, maximumFractionDigits: -1) }\n",
+    ] {
+        assert!(matches!(
+            build_fluent_bundle("en", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+        assert!(matches!(
+            extract_locale_entry_schemas("en", source),
+            Err(BundleBuildError::InvalidNumber { .. })
+        ));
+    }
+}

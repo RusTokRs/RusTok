@@ -216,3 +216,54 @@ value = { NUMBER($ratio, style: "\u0070ercent") ->
     assert!(matches!(build_fluent_bundle("en", BAD), Err(BundleBuildError::InvalidNumber { .. })));
     assert!(matches!(extract_locale_entry_schemas("en", BAD), Err(BundleBuildError::InvalidNumber { .. })));
 }
+
+#[test]
+fn percent_maximum_precision_preserves_or_clamps_the_scaled_input_scale() {
+    const SOURCE: &str = r#"
+wide = { NUMBER($ratio, style: "percent", maximumFractionDigits: 3) }
+narrow = { NUMBER($ratio, style: "percent", maximumFractionDigits: 1) }
+fixed = { NUMBER($ratio, style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 3) }
+whole = { NUMBER($ratio, style: "percent", maximumFractionDigits: -0) }
+literal = { NUMBER(0.1250, style: "percent", maximumFractionDigits: 3) }
+nested = { NUMBER(NUMBER($ratio, minimumFractionDigits: 4), style: "percent", maximumFractionDigits: 3) }
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("valid percent options");
+
+    for (key, ratio, expected) in [
+        ("wide", "0.1250", "12.50%"),
+        ("wide", "0.125", "12.5%"),
+        ("wide", "0.12000", "12.000%"),
+        ("wide", "0.12", "12%"),
+        ("narrow", "0.1250", "12.5%"),
+        ("narrow", "0.1295", "13.0%"),
+        ("narrow", "-0.1295", "-13.0%"),
+        ("fixed", "0.12", "12.00%"),
+        ("fixed", "0.12500", "12.500%"),
+        ("whole", "0.1250", "13%"),
+        ("wide", "0.00000", "0.000%"),
+    ] {
+        let args = fluent_args!(ratio = ratio);
+        for result in [
+            eager.try_format(Some("en"), key, Some(&args)),
+            lazy.try_format(Some("en"), key, Some(&args)),
+            prepared.try_format(Some("en"), key, Some(&args)),
+        ] {
+            assert_eq!(result.unwrap(), expected, "{key}: {ratio}");
+        }
+    }
+
+    let numeric = fluent_args!(ratio = 0.125);
+    for result in [
+        eager.try_format(Some("en"), "literal", None),
+        lazy.try_format(Some("en"), "literal", None),
+        prepared.try_format(Some("en"), "literal", None),
+        eager.try_format(Some("en"), "nested", Some(&numeric)),
+        lazy.try_format(Some("en"), "nested", Some(&numeric)),
+        prepared.try_format(Some("en"), "nested", Some(&numeric)),
+    ] {
+        assert_eq!(result.unwrap(), "12.50%");
+    }
+}
