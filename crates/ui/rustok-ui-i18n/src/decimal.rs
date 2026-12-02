@@ -8,7 +8,6 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-use std::cell::Cell;
 use std::fmt;
 
 use fixed_decimal::{SignedRoundingMode, UnsignedRoundingMode};
@@ -22,6 +21,7 @@ use icu_locale::Locale;
 use intl_memoizer::{Memoizable, concurrent::IntlLangMemoizer};
 use unic_langid::LanguageIdentifier;
 
+use crate::formatting::{FormattingFailure, mark_format_failure};
 use crate::normalize_unicode_locale;
 
 /// Maximum byte length of an exact decimal input, including sign and point.
@@ -153,55 +153,26 @@ pub(crate) fn is_safe_fluent_number(number: &FluentNumber) -> bool {
     })
 }
 
-// Fluent 0.16 does not record a resolver error when a registered function
-// returns FluentValue::Error, and formatter callbacks cannot return errors.
-// Associate a failure bit with the current synchronous facade lookup only;
-// nested lookups and unwinding restore the previous scope.
-thread_local! {
-    static NUMBER_FAILURE: Cell<Option<bool>> = const { Cell::new(None) };
-}
-
-fn mark_number_failure() {
-    NUMBER_FAILURE.with(|failure| {
-        if failure.get().is_some() {
-            failure.set(Some(true));
-        }
-    });
-}
-
-pub(crate) fn with_number_failure<T>(format: impl FnOnce() -> T) -> (T, bool) {
-    struct Restore(Option<bool>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            NUMBER_FAILURE.with(|failure| failure.set(self.0));
-        }
-    }
-    let _restore = Restore(NUMBER_FAILURE.with(|failure| failure.replace(Some(false))));
-    let result = format();
-    let failed = NUMBER_FAILURE.with(|failure| failure.get() == Some(true));
-    (result, failed)
-}
-
 pub(crate) fn checked_number<'a>(
     positional: &[FluentValue<'a>],
     named: &FluentArgs,
 ) -> FluentValue<'a> {
     let [FluentValue::Number(input)] = positional else {
-        mark_number_failure();
+        mark_format_failure(FormattingFailure::Number);
         return FluentValue::Error;
     };
     if !is_safe_fluent_number(input) || !valid_number_options(named) {
-        mark_number_failure();
+        mark_format_failure(FormattingFailure::Number);
         return FluentValue::Error;
     }
     let FluentValue::Number(number) = fluent_bundle::builtins::NUMBER(positional, named) else {
-        mark_number_failure();
+        mark_format_failure(FormattingFailure::Number);
         return FluentValue::Error;
     };
     match normalize_number(number, named) {
         Some(number) => FluentValue::Number(number),
         None => {
-            mark_number_failure();
+            mark_format_failure(FormattingFailure::Number);
             FluentValue::Error
         }
     }
@@ -366,16 +337,16 @@ pub(crate) fn format_fluent_value(value: &FluentValue<'_>, memoizer: &IntlLangMe
             .ok()
     };
     Some(format().unwrap_or_else(|| {
-        mark_number_failure();
+        mark_format_failure(FormattingFailure::Number);
         "�".to_string()
     }))
 }
 
-fn valid_number_literal(raw: &str) -> bool {
+pub(crate) fn valid_number_literal(raw: &str) -> bool {
     raw.parse::<FluentNumber>().is_ok_and(|number| is_safe_fluent_number(&number))
 }
 
-fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
+pub(crate) fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
     if arguments.positional.len() != 1
         || matches!(arguments.positional.first(), Some(ast::InlineExpression::StringLiteral { .. }))
     {
@@ -393,59 +364,4 @@ fn valid_number_call(arguments: &ast::CallArguments<&str>) -> bool {
         named.set(argument.name.name, value);
     }
     valid_number_options(&named)
-}
-
-/// Check numeric literals and NUMBER options before they can enter Fluent's
-/// unchecked plural operand conversion, including nested selects and terms.
-pub(crate) fn pattern_has_invalid_number(pattern: &ast::Pattern<&str>) -> bool {
-    enum Pending<'a, 's> {
-        Pattern(&'a ast::Pattern<&'s str>),
-        Expression(&'a ast::Expression<&'s str>),
-        Inline(&'a ast::InlineExpression<&'s str>),
-    }
-    let mut pending = vec![Pending::Pattern(pattern)];
-    while let Some(next) = pending.pop() {
-        match next {
-            Pending::Pattern(pattern) => {
-                for element in &pattern.elements {
-                    if let ast::PatternElement::Placeable { expression } = element {
-                        pending.push(Pending::Expression(expression));
-                    }
-                }
-            }
-            Pending::Expression(ast::Expression::Inline(inline)) => pending.push(Pending::Inline(inline)),
-            Pending::Expression(ast::Expression::Select { selector, variants }) => {
-                pending.push(Pending::Inline(selector));
-                for variant in variants {
-                    if let ast::VariantKey::NumberLiteral { value } = &variant.key
-                        && !valid_number_literal(value)
-                    {
-                        return true;
-                    }
-                    pending.push(Pending::Pattern(&variant.value));
-                }
-            }
-            Pending::Inline(ast::InlineExpression::NumberLiteral { value }) => {
-                if !valid_number_literal(value) {
-                    return true;
-                }
-            }
-            Pending::Inline(ast::InlineExpression::Placeable { expression }) => {
-                pending.push(Pending::Expression(expression));
-            }
-            Pending::Inline(ast::InlineExpression::FunctionReference { id, arguments }) => {
-                if id.name == crate::bundle::NUMBER_FUNCTION && !valid_number_call(arguments) {
-                    return true;
-                }
-                pending.extend(arguments.positional.iter().map(Pending::Inline));
-                pending.extend(arguments.named.iter().map(|argument| Pending::Inline(&argument.value)));
-            }
-            Pending::Inline(ast::InlineExpression::TermReference { arguments: Some(arguments), .. }) => {
-                pending.extend(arguments.positional.iter().map(Pending::Inline));
-                pending.extend(arguments.named.iter().map(|argument| Pending::Inline(&argument.value)));
-            }
-            Pending::Inline(_) => {}
-        }
-    }
-    false
 }

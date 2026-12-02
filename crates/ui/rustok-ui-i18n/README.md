@@ -179,10 +179,17 @@ and are **not** implemented by the current runtime:
   Fluent's bounded f64/u64 plural contract; strict lookup reports callback failures
   instead of accepting partial output or a default branch. Direct caller-supplied
   FluentNumber options must not contain unprocessed rounding options. Percent,
-  currency, and `DATETIME` are not implemented; unsupported options are rejected. Use `UiDecimalFormatter` for exact
+  currency are not implemented; unsupported options are rejected. Use `UiDecimalFormatter` for exact
   decimal display, large numbers, and full Unicode numbering-system preferences,
   separately from the numeric plural selector. Strict schema validation rejects
   unregistered functions before startup.
+- **Date/time formatting is a bounded ICU4X subset.** `UiDateTimeFormatter` and
+  Fluent `DATETIME` support ISO dates, ISO wall times (optionally UTC Z), and UTC Unix
+  milliseconds, with date styles short/medium/long/full and time styles short/medium.
+  No options means medium date. The caller owns time-zone conversion; named zones,
+  offset input, time-zone names, fractional-second strings, individual ECMA-402
+  field options and time styles long/full are not supported. The explicit formatter
+  honors complete Unicode locale preferences, while Fluent uses the source catalog locale.
 - **`normalize_admin_locale` is host policy inside this crate.** It collapses
   every request to `ru` or `en` and exists only for packages that have not yet
   migrated to a Fluent catalog. Do not use it in new code.

@@ -298,7 +298,7 @@ rank = { NUMBER($count, type: "ordinal") ->
 fn strict_catalog_rejects_unregistered_functions_even_in_attributes_and_terms() {
     use rustok_ui_i18n::LazyUiMessages;
 
-    const SOURCE: &str = "field = Title\n    .label = { DATETIME($date) }\n";
+    const SOURCE: &str = "field = Title\n    .label = { MISSING($date) }\n";
     const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
     let eager = UiMessages::new("en", BUNDLES);
     let lazy = LazyUiMessages::new("en", BUNDLES);
@@ -309,7 +309,7 @@ fn strict_catalog_rejects_unregistered_functions_even_in_attributes_and_terms() 
         assert!(matches!(
             error,
             BundleBuildError::UnsupportedFunction { locale, message, function }
-                if locale == "en" && message == "field.label" && function == "DATETIME"
+                if locale == "en" && message == "field.label" && function == "MISSING"
         ));
     }
     assert!(matches!(

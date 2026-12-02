@@ -15,8 +15,10 @@
 
 mod accept_language;
 pub mod bundle;
+mod datetime;
 mod decimal;
 pub mod error;
+mod formatting;
 mod lazy;
 pub mod locale;
 #[macro_use]
@@ -46,6 +48,7 @@ pub use bundle::{
     FluentCatalog, FluentCatalogBuildReport, build_fluent_bundle, build_fluent_catalog,
     build_fluent_catalog_report, try_build_fluent_catalog,
 };
+pub use datetime::{DateTimeFormatError, UiDateStyle, UiDateTimeFormatter, UiTimeStyle};
 pub use decimal::{DecimalFormatError, MAX_DECIMAL_INPUT_LEN, UiDecimalFormatter};
 pub use error::{BundleBuildError, I18nError, MessageKeyError};
 pub use lazy::{LazyUiLocaleTranslator, LazyUiMessages};

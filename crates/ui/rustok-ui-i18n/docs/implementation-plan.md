@@ -243,9 +243,10 @@ decimal formatters in the source catalog locale. Numeric arguments, literals and
 bounded before unchecked upstream plural operand conversion. Explicit fraction and significant
 digit rounding uses ICU4X half-expand semantics, normalizes the numeric selector and scale, and
 reports unrepresentable results through scoped callback failure handling. Mixed fraction/significant
-options are rejected; this is not the full ECMA-402 option model. Percent, currency and date/time
-formatting remain pending; strict validation rejects unregistered functions
-including `DATETIME`. Keep currency
+options are rejected; this is not the full ECMA-402 option model. Percent and currency formatting remain pending. ICU4X date/time display is available via
+`UiDateTimeFormatter` and `DATETIME` with bounded ISO and UTC millisecond inputs, a finite style
+cache, and typed callback failures. Named time zones, DST conversion, and full ECMA-402 options
+remain outside this subset. Strict validation rejects unsupported function names and options. Keep currency
 precision and time-zone policy with their respective owners and framework/transport concerns outside
 this crate.
 
@@ -255,6 +256,7 @@ Rust foundation:
 - `cargo fmt -p rustok-ui-i18n -- --check`
 - `cargo test -p rustok-ui-i18n --all-features`
 - `cargo test -p rustok-ui-i18n --test decimal_format_tests --locked`
+- `cargo test -p rustok-ui-i18n --test datetime_format_tests --locked`
 - `cargo clippy -p rustok-ui-i18n --all-targets --all-features -- -D warnings`
 - `cargo check -p rustok-ui-i18n --all-features --target wasm32-unknown-unknown`
 - optional measured work: `cargo bench -p rustok-ui-i18n --bench lookup`

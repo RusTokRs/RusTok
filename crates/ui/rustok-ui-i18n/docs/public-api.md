@@ -145,3 +145,11 @@ formatter; `format("1234.50")` returns localized display text without rounding t
 `DecimalFormatError` reports bounded, payload-free failures. The input accepts ASCII decimal digits,
 an optional minus and fractional part, but not exponent notation. Keep a separate numeric argument
 for Fluent plural selection. The formatter does not select a host locale or own monetary precision.
+
+### Date/time display
+
+`UiDateTimeFormatter::new(locale, date_style, time_style)` accepts at least one `UiDateStyle`
+(short, medium, long, full) or `UiTimeStyle` (short, medium). `format` accepts bounded ISO dates
+and wall times; `format_unix_millis` displays UTC instants. `DateTimeFormatError` carries no raw
+input. Fluent `DATETIME($date, dateStyle: "long", timeStyle: "short")` uses the source catalog
+locale, with numeric values interpreted as UTC milliseconds. No machine time-zone inference.

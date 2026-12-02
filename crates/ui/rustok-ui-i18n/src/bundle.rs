@@ -15,13 +15,15 @@ use fluent_bundle::concurrent::FluentBundle;
 use fluent_syntax::ast;
 use unic_langid::LanguageIdentifier;
 
-use crate::decimal::{checked_number, format_fluent_value, pattern_has_invalid_number};
+use crate::datetime::DateTimeCache;
+use crate::decimal::{checked_number, format_fluent_value};
+use crate::formatting::invalid_pattern_formatting;
 use crate::error::BundleBuildError;
 use crate::locale::parse_language_identifier;
 
-/// Fluent 0.16 implements NUMBER but not DATETIME. Use the same identity in
-/// bundle construction and strict catalog schema validation.
+/// Registered function identities shared with strict catalog schema validation.
 pub(crate) const NUMBER_FUNCTION: &str = "NUMBER";
+pub(crate) const DATETIME_FUNCTION: &str = "DATETIME";
 
 /// A thread-safe, sorted map of normalized locale tags to their concurrent `FluentBundle`.
 pub type FluentCatalog = BTreeMap<String, FluentBundle<FluentResource>>;
@@ -83,13 +85,20 @@ pub(crate) fn build_fluent_bundle_from_parsed(
             locale: normalized_locale.to_string(),
             errors: vec![error],
         })?;
+    let datetime = DateTimeCache::new(normalized_locale);
+    bundle
+        .add_function(DATETIME_FUNCTION, move |positional, named| datetime.format(positional, named))
+        .map_err(|error| BundleBuildError::AddResource {
+            locale: normalized_locale.to_string(),
+            errors: vec![error],
+        })?;
     let resource = FluentResource::try_new(ftl_source.to_string()).map_err(|(_, errors)| {
         BundleBuildError::FluentParse {
             locale: normalized_locale.to_string(),
             errors: errors.into_iter().map(|e| format!("{e:?}")).collect(),
         }
     })?;
-    validate_resource_numbers(normalized_locale, &resource)?;
+    validate_resource_formatting(normalized_locale, &resource)?;
     bundle
         .add_resource(resource)
         .map_err(|errors| BundleBuildError::AddResource {
@@ -99,10 +108,10 @@ pub(crate) fn build_fluent_bundle_from_parsed(
     Ok(bundle)
 }
 
-fn validate_resource_numbers(locale: &str, resource: &FluentResource) -> Result<(), BundleBuildError> {
+fn validate_resource_formatting(locale: &str, resource: &FluentResource) -> Result<(), BundleBuildError> {
     let check = |pattern: &ast::Pattern<&str>, message: String| {
-        if pattern_has_invalid_number(pattern) {
-            Err(BundleBuildError::InvalidNumber { locale: locale.to_string(), message })
+        if let Some(failure) = invalid_pattern_formatting(pattern) {
+            Err(failure.bundle_error(locale, message))
         } else {
             Ok(())
         }

@@ -117,6 +117,8 @@ pub enum BundleBuildError {
     },
     /// A pattern contains an unsafe number literal or unsupported NUMBER options.
     InvalidNumber { locale: String, message: String },
+    /// A pattern contains an invalid DATETIME literal or unsupported options.
+    InvalidDateTime { locale: String, message: String },
     /// A message/term reference graph contains a cycle.
     CyclicReference { locale: String, reference: String },
 }
@@ -223,6 +225,9 @@ impl fmt::Display for BundleBuildError {
             Self::InvalidNumber { locale, message } => write!(
                 f, "Fluent pattern '{message}' in locale '{locale}' contains an unsafe number or unsupported NUMBER options"
             ),
+            Self::InvalidDateTime { locale, message } => write!(
+                f, "Fluent pattern '{message}' in locale '{locale}' contains an invalid DATETIME call"
+            ),
             Self::CyclicReference { locale, reference } => {
                 write!(
                     f,
@@ -271,6 +276,8 @@ pub enum I18nError {
     InvalidNumericArgument { locale: String, key: String },
     /// A registered NUMBER function or numeric formatter could not produce a value.
     NumericFormattingFailed { locale: String, key: String },
+    /// A registered DATETIME function could not format the supplied date/time.
+    DateTimeFormattingFailed { locale: String, key: String },
     /// Message key is invalid.
     InvalidMessageKey {
         key: String,
@@ -315,6 +322,9 @@ impl fmt::Display for I18nError {
             ),
             Self::NumericFormattingFailed { locale, key } => write!(
                 f, "Numeric formatting failed for message '{key}' in locale '{locale}'"
+            ),
+            Self::DateTimeFormattingFailed { locale, key } => write!(
+                f, "Date/time formatting failed for message '{key}' in locale '{locale}'"
             ),
             Self::InvalidMessageKey { key, reason } => {
                 if key.is_empty() {

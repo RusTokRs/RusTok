@@ -53,6 +53,7 @@
 ## Dependencies & Boundaries
 
 - **Upstream Dependencies**:
+  - `icu_datetime`: Locale-aware dates and time, with caller-owned time-zone conversion.
   - `icu_decimal`: Exact locale-aware decimal display, grouping and supported numbering systems.
   - `fluent-bundle`, `fluent-syntax`: Mozilla Project Fluent parsing and runtime formatting.
   - `icu_locale`: Unicode CLDR locale canonicalization and parsing.

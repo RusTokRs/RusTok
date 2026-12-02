@@ -16,13 +16,13 @@
 //! documented lower-level catalog or locale primitive.
 
 pub use crate::{
-    AcceptLanguageError, AcceptLanguagePreference, BundleBuildError, DecimalFormatError, FluentArgs,
+    AcceptLanguageError, AcceptLanguagePreference, BundleBuildError, DateTimeFormatError, DecimalFormatError, FluentArgs,
     FluentValue,
     I18nError, LazyUiLocaleTranslator, LazyUiMessages, MAX_ACCEPT_LANGUAGE_LEN,
     MAX_ACCEPT_LANGUAGE_RANGES, MAX_DECIMAL_INPUT_LEN, MAX_LOCALE_TAG_LEN, MAX_MESSAGE_KEY_LEN,
     MessageKeyError,
-    PreparedUiMessages, ResolvedMessage, TextDirection, UiDecimalFormatter, UiLocaleTranslator,
-    UiMessages,
+    PreparedUiMessages, ResolvedMessage, TextDirection, UiDateStyle, UiDateTimeFormatter, UiDecimalFormatter, UiLocaleTranslator,
+    UiMessages, UiTimeStyle,
     UiTranslator, accept_language_catalog_locales, accept_language_locales, declare_module_i18n,
     fluent_args, locale_text_direction, module_t, parse_accept_language,
     preferred_catalog_locale_from_accept_language, preferred_locale_from_accept_language, t,

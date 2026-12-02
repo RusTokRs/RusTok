@@ -16,10 +16,11 @@ use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use fluent_syntax::ast;
 
 use crate::bundle::{
-    FluentCatalog, FluentCatalogBuildReport, NUMBER_FUNCTION, build_fluent_catalog_report,
+    DATETIME_FUNCTION, FluentCatalog, FluentCatalogBuildReport, NUMBER_FUNCTION, build_fluent_catalog_report,
     try_build_fluent_catalog,
 };
-use crate::decimal::{is_safe_fluent_number, pattern_has_invalid_number, with_number_failure};
+use crate::decimal::is_safe_fluent_number;
+use crate::formatting::{FormattingFailure, invalid_pattern_formatting, with_format_failure};
 use crate::error::{BundleBuildError, I18nError, MessageKeyError};
 use crate::locale::{locale_candidates, parse_language_identifier};
 
@@ -585,16 +586,13 @@ fn insert_schema_node(
     id: SchemaNodeId,
     pattern: &ast::Pattern<&str>,
 ) -> Result<(), BundleBuildError> {
-    if pattern_has_invalid_number(pattern) {
-        return Err(BundleBuildError::InvalidNumber {
-            locale: locale.to_string(),
-            message: id.display_name(),
-        });
+    if let Some(failure) = invalid_pattern_formatting(pattern) {
+        return Err(failure.bundle_error(locale, id.display_name()));
     }
     let mut contract = PatternContract::default();
     collect_pattern_contract(pattern, &mut contract);
     for function in &contract.functions {
-        if function != NUMBER_FUNCTION {
+        if function != NUMBER_FUNCTION && function != DATETIME_FUNCTION {
             return Err(BundleBuildError::UnsupportedFunction {
                 locale: locale.to_string(),
                 message: id.display_name(),
@@ -1411,8 +1409,8 @@ fn lookup_fluent_candidates_with<'bundle, 'args>(
                 });
             }
             let mut errors = vec![];
-            let (formatted, numeric_failed) =
-                with_number_failure(|| bundle.format_pattern(pattern, args, &mut errors));
+            let (formatted, formatting_failure) =
+                with_format_failure(|| bundle.format_pattern(pattern, args, &mut errors));
             if !errors.is_empty() {
                 return LookupResult::Failed(I18nError::FormattingFailed {
                     locale: candidate.clone(),
@@ -1420,10 +1418,12 @@ fn lookup_fluent_candidates_with<'bundle, 'args>(
                     errors,
                 });
             }
-            if numeric_failed {
-                return LookupResult::Failed(I18nError::NumericFormattingFailed {
-                    locale: candidate.clone(),
-                    key: part.diagnostic_key(key),
+            if let Some(failure) = formatting_failure {
+                let locale = candidate.clone();
+                let key = part.diagnostic_key(key);
+                return LookupResult::Failed(match failure {
+                    FormattingFailure::Number => I18nError::NumericFormattingFailed { locale, key },
+                    FormattingFailure::DateTime => I18nError::DateTimeFormattingFailed { locale, key },
                 });
             }
             return LookupResult::Found {

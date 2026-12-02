@@ -1,0 +1,119 @@
+/*
+ * Copyright (c) 2026 RusTokRs.
+ *
+ * This file is part of RusTok.
+ * Licensed under the Business Source License 1.1 with RusTok Additional Use Grant.
+ * See the LICENSE file in the project root for full license terms.
+ *
+ * You may not remove or alter this copyright notice or license header.
+ */
+
+use std::cell::Cell;
+
+use fluent_syntax::ast;
+
+use crate::datetime::valid_datetime_call;
+use crate::decimal::{valid_number_call, valid_number_literal};
+use crate::error::BundleBuildError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FormattingFailure {
+    Number,
+    DateTime,
+}
+
+impl FormattingFailure {
+    pub(crate) fn bundle_error(self, locale: &str, message: String) -> BundleBuildError {
+        match self {
+            Self::Number => BundleBuildError::InvalidNumber { locale: locale.to_string(), message },
+            Self::DateTime => BundleBuildError::InvalidDateTime { locale: locale.to_string(), message },
+        }
+    }
+}
+
+// Fluent 0.16 does not report every registered function failure. Keep only
+// the first failure in the current synchronous scope, restoring nested scopes
+// and unwinding without retaining user-supplied values.
+thread_local! {
+    static FORMAT_FAILURE: Cell<Option<Option<FormattingFailure>>> = const { Cell::new(None) };
+}
+
+pub(crate) fn mark_format_failure(error: FormattingFailure) {
+    FORMAT_FAILURE.with(|failure| {
+        if failure.get() == Some(None) {
+            failure.set(Some(Some(error)));
+        }
+    });
+}
+
+pub(crate) fn with_format_failure<T>(
+    format: impl FnOnce() -> T,
+) -> (T, Option<FormattingFailure>) {
+    struct Restore(Option<Option<FormattingFailure>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FORMAT_FAILURE.with(|failure| failure.set(self.0));
+        }
+    }
+    let _restore = Restore(FORMAT_FAILURE.with(|failure| failure.replace(Some(None))));
+    let result = format();
+    let failed = FORMAT_FAILURE.with(|failure| failure.get().flatten());
+    (result, failed)
+}
+
+/// Validate format function calls and numeric literals, including nested selects and terms.
+pub(crate) fn invalid_pattern_formatting(pattern: &ast::Pattern<&str>) -> Option<FormattingFailure> {
+    enum Pending<'a, 's> {
+        Pattern(&'a ast::Pattern<&'s str>),
+        Expression(&'a ast::Expression<&'s str>),
+        Inline(&'a ast::InlineExpression<&'s str>),
+    }
+    let mut pending = vec![Pending::Pattern(pattern)];
+    while let Some(next) = pending.pop() {
+        match next {
+            Pending::Pattern(pattern) => {
+                for element in &pattern.elements {
+                    if let ast::PatternElement::Placeable { expression } = element {
+                        pending.push(Pending::Expression(expression));
+                    }
+                }
+            }
+            Pending::Expression(ast::Expression::Inline(inline)) => pending.push(Pending::Inline(inline)),
+            Pending::Expression(ast::Expression::Select { selector, variants }) => {
+                pending.push(Pending::Inline(selector));
+                for variant in variants {
+                    if let ast::VariantKey::NumberLiteral { value } = &variant.key
+                        && !valid_number_literal(value)
+                    {
+                        return Some(FormattingFailure::Number);
+                    }
+                    pending.push(Pending::Pattern(&variant.value));
+                }
+            }
+            Pending::Inline(ast::InlineExpression::NumberLiteral { value }) => {
+                if !valid_number_literal(value) {
+                    return Some(FormattingFailure::Number);
+                }
+            }
+            Pending::Inline(ast::InlineExpression::Placeable { expression }) => {
+                pending.push(Pending::Expression(expression));
+            }
+            Pending::Inline(ast::InlineExpression::FunctionReference { id, arguments }) => {
+                if id.name == crate::bundle::NUMBER_FUNCTION && !valid_number_call(arguments) {
+                    return Some(FormattingFailure::Number);
+                }
+                if id.name == crate::bundle::DATETIME_FUNCTION && !valid_datetime_call(arguments) {
+                    return Some(FormattingFailure::DateTime);
+                }
+                pending.extend(arguments.positional.iter().map(Pending::Inline));
+                pending.extend(arguments.named.iter().map(|argument| Pending::Inline(&argument.value)));
+            }
+            Pending::Inline(ast::InlineExpression::TermReference { arguments: Some(arguments), .. }) => {
+                pending.extend(arguments.positional.iter().map(Pending::Inline));
+                pending.extend(arguments.named.iter().map(|argument| Pending::Inline(&argument.value)));
+            }
+            Pending::Inline(_) => {}
+        }
+    }
+    None
+}

@@ -67,3 +67,7 @@ honored by the explicit exact formatter; catalog declarations remain extension-f
 Explicit NUMBER rounding normalizes its numeric selector before plural selection. The bounded subset
 supports fraction or significant digit precision, not mixed precision priorities. High-level lookup
 reports NUMBER callback failures even when upstream Fluent records no resolver diagnostic.
+
+Date/time display uses ICU4X `UiDateTimeFormatter` and Fluent `DATETIME`. The explicit formatter
+honors complete Unicode calendar/hour-cycle preferences. Fluent uses the source catalog locale
+and caches a finite set of date/time styles. Time-zone conversion stays with the host.
