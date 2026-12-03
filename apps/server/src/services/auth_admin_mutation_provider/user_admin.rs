@@ -2,9 +2,9 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rustok_api::{AuthPrincipalKind, Permission};
 use rustok_auth::{
-    lock_active_auth_tenant, AuthAdminMutationContext, AuthAdminMutationError, CreateUserCommand, IssueUserInviteCommand,
-    IssuedUserInviteResult, UpdateUserCommand, UserAdminMutationPort, UserInviteRecord,
-    UserMutationRecord,
+    lock_active_auth_tenant, AuthAdminMutationContext, AuthAdminMutationError,
+    CreateUserCommand, IssueUserInviteCommand, IssuedUserInviteResult, UpdateUserCommand,
+    UserAdminMutationPort, UserInviteRecord, UserMutationRecord,
 };
 use rustok_cache::CacheService;
 use rustok_core::{UserRole, UserStatus};

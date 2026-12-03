@@ -9,16 +9,13 @@ use sha2::{Digest, Sha256};
 
 use crate::auth::{AuthConfig, decode_invite_token, normalize_email};
 use crate::error::Error;
-use crate::models::{auth_invite_consumptions, auth_invites, tenants, users};
+use crate::models::{auth_invite_consumptions, auth_invites, users};
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
 use crate::services::email::spawn_email_verification;
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
-/// Shared active-tenant fence for authenticated administration and invite
-/// acceptance. Acquire before app/user/ledger locks; KEY SHARE would not
-/// prevent an is_active update. SQLite must acquire its writer first.
 /// Identifies an issuance-ledger row whose lifecycle is being changed.
 #[derive(Clone, Copy)]
 pub(crate) enum InviteLookup<'a> {
@@ -778,6 +775,7 @@ fn map_lifecycle_error(error: AuthLifecycleError) -> InviteAcceptanceError {
 mod tests {
     use super::*;
     use crate::common::RustokSettings;
+    use crate::models::tenants;
     use sha2::{Digest, Sha256};
 
     #[test]

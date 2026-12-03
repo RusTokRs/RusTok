@@ -1,5 +1,5 @@
 use crate::error::Error;
-use rustok_auth::{AuthRefreshRetryKey, CredentialAuthority, lock_active_auth_tenant};
+use rustok_auth::{lock_active_auth_tenant, AuthRefreshRetryKey, CredentialAuthority};
 use rustok_events::DomainEvent;
 
 use chrono::{Duration, Utc};

@@ -159,7 +159,7 @@ async fn observe_existing_superadmin(
     if role == rustok_core::UserRole::SuperAdmin {
         if ctx.settings().features.email_verification && user.email_verified_at.is_none() {
             tracing::warn!(
-                tenant_id = %tenant_id,
+                tenant_id = %user.tenant_id,
                 user_id = %user.id,
                 error_code = "bootstrap_superadmin_email_unverified",
                 "Existing bootstrap SuperAdmin remains unverified; bootstrap does not rewrite existing identities"

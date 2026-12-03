@@ -129,7 +129,8 @@ impl AuthUserBootstrapDbWriter {
         if Self::find_user_on(db, request.tenant_id, &email).await?.is_some() {
             if !crate::lock_active_auth_tenant(db, request.tenant_id)
             .await
-            .map_err(internal_bootstrap_error)? {
+            .map_err(internal_bootstrap_error)?
+        {
                 return Err(AuthLifecycleMutationError::TenantUnavailable);
             }
             return Self::find_user_on(db, request.tenant_id, &email)
@@ -186,7 +187,8 @@ impl AuthUserBootstrapDbWriter {
 
         if !crate::lock_active_auth_tenant(db, request.tenant_id)
             .await
-            .map_err(internal_bootstrap_error)? {
+            .map_err(internal_bootstrap_error)?
+        {
             return Err(AuthLifecycleMutationError::TenantUnavailable);
         }
         if let Some(existing) = Self::find_user_on(db, request.tenant_id, &email).await? {
