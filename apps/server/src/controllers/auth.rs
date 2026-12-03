@@ -720,6 +720,7 @@ async fn decode_invite_request(request: Request) -> Result<AcceptInviteParams> {
     (status = 415, description = "Missing, ambiguous or unsupported JSON media type")))]
 pub(crate) async fn accept_invite(
     State(ctx): State<ServerAuthRuntime>,
+    request_context: RequestContext,
     request: Request,
 ) -> Result<Response> {
     tracing::debug!("auth::accept_invite entry");
@@ -739,13 +740,14 @@ pub(crate) async fn accept_invite(
         .auth_config()
         .cloned()
         .ok_or(Error::InternalServerError)?;
-    let accepted = AuthLifecycleService::accept_invite_once_runtime(
+    let accepted = AuthLifecycleService::accept_invite_once_runtime_with_locale(
         ctx.runtime_ctx(),
         &config,
         tenant_id,
         &params.token,
         &params.password,
         params.name,
+        request_context.locale.as_str(),
     )
     .await
     .map_err(Error::from)?;

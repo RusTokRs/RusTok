@@ -508,13 +508,14 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         password: String,
         name: Option<String>,
     ) -> Result<AcceptInviteRecord, AuthLifecycleMutationError> {
-        let accepted = AuthLifecycleService::accept_invite_once_runtime(
+        let accepted = AuthLifecycleService::accept_invite_once_runtime_with_locale(
             &self.runtime_ctx,
             &self.auth_config,
             context.tenant_id,
             &token,
             &password,
             name,
+            context.locale.as_str(),
         )
         .await
         .map_err(map_invite_error)?;
