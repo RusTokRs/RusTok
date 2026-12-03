@@ -68,6 +68,12 @@ BEGIN
         PERFORM 1 FROM users WHERE tenant_id = OLD.id ORDER BY id FOR UPDATE NOWAIT;
         PERFORM 1 FROM roles WHERE tenant_id = OLD.id ORDER BY id FOR UPDATE NOWAIT;
         PERFORM 1 FROM permissions WHERE tenant_id = OLD.id ORDER BY id FOR UPDATE NOWAIT;
+        IF EXISTS (
+            SELECT 1 FROM roles WHERE tenant_id = OLD.id AND lower(slug) = 'super_admin'
+        ) THEN
+            RAISE EXCEPTION 'RBAC tenant with reserved super_admin role cannot be hard-deleted'
+                USING ERRCODE = '23514';
+        END IF;
         PERFORM 1 FROM user_roles m WHERE
             EXISTS (SELECT 1 FROM users u WHERE u.id = m.user_id AND u.tenant_id = OLD.id)
             OR EXISTS (SELECT 1 FROM roles r WHERE r.id = m.role_id AND r.tenant_id = OLD.id)
@@ -120,6 +126,10 @@ END;
 CREATE TRIGGER rbac_tenant_static_cascade_fence
 BEFORE DELETE ON tenants
 BEGIN
+    SELECT RAISE(ABORT, 'RBAC tenant with reserved super_admin role cannot be hard-deleted')
+      WHERE EXISTS (
+        SELECT 1 FROM roles WHERE tenant_id = OLD.id AND lower(slug) = 'super_admin'
+      );
     SELECT RAISE(ABORT, 'RBAC tenant has active artifact grants; revoke them before deletion')
       WHERE EXISTS (
         SELECT 1 FROM rbac_artifact_role_permissions WHERE tenant_id = OLD.id
