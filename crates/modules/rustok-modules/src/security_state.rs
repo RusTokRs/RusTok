@@ -215,6 +215,17 @@ pub struct ModuleArtifactSecurityReceipt {
 
 #[async_trait]
 pub trait ModuleArtifactSecurityAuthorizer: Send + Sync {
+    /// Acquire tenant and direct-credential identity fences before the
+    /// platform slug/composition fence. Implementations without a host
+    /// credential boundary may keep the default no-op.
+    async fn authorize_identity(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _command: &ModuleArtifactSecurityCommand,
+    ) -> Result<(), ModuleArtifactSecurityError> {
+        Ok(())
+    }
+
     async fn authorize_quarantine(
         &self,
         transaction: &DatabaseTransaction,
@@ -395,9 +406,23 @@ where
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
-        // Authorization runs before idempotency replay and before the platform
-        // slug lock. The host can acquire credential/RBAC row fences first and
-        // retain them through the durable state, receipt and outbox commit.
+        // Global order: tenant/app/user/session identity -> platform slug and
+        // activation fence -> module policy/RBAC roles -> security epoch ->
+        // operation receipt -> security state -> Outbox. The identity phase
+        // deliberately cannot acquire RBAC roles or a module slug.
+        self.authorizer
+            .authorize_identity(&transaction, &command)
+            .await?;
+        crate::installation::acquire_artifact_activation_lock(
+            &transaction,
+            &crate::ModuleInstallationScope::Platform,
+            &command.release.slug,
+        )
+        .await
+        .map_err(store_error)?;
+
+        // Current role authority is checked after the composition fence but
+        // still before replay, epoch advancement, receipt or state mutation.
         match action {
             SecurityAction::Quarantine => {
                 self.authorizer
@@ -786,26 +811,19 @@ fn snapshot_from_row(
     })
 }
 
-/// Admit a new security operation in the same order as governed transition
-/// finalization: platform slug -> security epoch -> receipt -> state.
-/// Read completed receipts without reserving a new receipt or advancing the
-/// epoch; the caller still performs its transaction-bound authorization.
+/// Admit a new security operation after the caller has acquired the
+/// tenant/credential prefix, platform slug and current RBAC authority.
+/// New mutations then reserve security epoch -> receipt -> state. Exact
+/// replay does not advance the epoch or reserve a new receipt.
 async fn admit_security_operation(
     transaction: &DatabaseTransaction,
     command: &ModuleArtifactSecurityCommand,
     action: SecurityAction,
     request_digest: &str,
 ) -> Result<Option<ModuleArtifactSecurityReceipt>, ModuleArtifactSecurityError> {
-    crate::installation::acquire_artifact_activation_lock(
-        transaction,
-        &crate::ModuleInstallationScope::Platform,
-        &command.release.slug,
-    )
-    .await
-    .map_err(store_error)?;
     // Even the replay lookup must not wait for a conflicting relation lock
-    // while holding the slug. The stronger write mode is acquired only
-    // after the epoch for a new operation.
+    // while holding the earlier identity and slug fences. The stronger write
+    // mode is acquired only after the epoch for a new operation.
     if transaction.get_database_backend() == sea_orm::DbBackend::Postgres {
         transaction
             .execute_unprepared(
@@ -1671,12 +1689,21 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 pid_tx.send(row.try_get::<i32>("", "pid").unwrap()).unwrap();
-                let result = admit_security_operation(
-                    &tx,
-                    &worker_command,
-                    SecurityAction::Quarantine,
-                    &worker_digest,
-                )
+                let result = async {
+                    crate::installation::acquire_artifact_activation_lock(
+                        &tx,
+                        &crate::ModuleInstallationScope::Platform,
+                        &worker_command.release.slug,
+                    )
+                    .await?;
+                    admit_security_operation(
+                        &tx,
+                        &worker_command,
+                        SecurityAction::Quarantine,
+                        &worker_digest,
+                    )
+                    .await
+                }
                 .await;
                 tx.rollback().await.unwrap();
                 result
