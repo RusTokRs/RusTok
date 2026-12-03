@@ -65,10 +65,13 @@ runtime filesystem discovery.
 9. **Structured locale fallback.**
    Runtime requests are parsed as complete ICU4X Unicode locales and projected to Fluent's
    `LanguageIdentifier` catalog identity only after validation and CLDR alias canonicalization.
-   Fallback operates on structure rather than serialized suffix chopping: exact locale -> all variants
-   removed as one layer -> a CLDR likely-script branch when region changes the language's default script
-   -> same-language CLDR regional parents -> region removed -> script removed -> language. This prevents canonical variant sorting from
-   manufacturing arbitrary partial-variant parents and resolves region/script cases such as `zh-TW`.
+   Fallback operates on structure rather than serialized suffix chopping: exact locale -> equivalent
+   regional spelling only when the explicit script matches the region's likely script -> all variants
+   removed as one layer with the same equivalence -> same-language CLDR regional parents -> likely-script
+   parent -> region removed -> script removed -> language. Region-only locales receive a likely-script
+   candidate even when it matches the language default (`ru-RU -> ru-Cyrl-RU`); conflicting explicit
+   scripts are never dropped (`az-Latn-IR` does not fall back through `az-IR`). This prevents canonical
+   variant sorting from manufacturing arbitrary partial-variant parents and resolves cases such as `zh-TW`.
 
 10. **Strict and lenient message resolution.**
     `try_resolve_fluent_message` / strict format APIs report missing keys and Fluent formatting errors;
@@ -195,6 +198,16 @@ runtime filesystem discovery.
     projections. `rustok-api` keeps its old function name as a compatibility re-export, while Page Builder and the
     admin host consume the shared implementation. Host code still owns source precedence, allowlists and defaults.
 
+33. **Unified cardinal and ordinal plural rules.**
+    Vendored Fluent now uses the workspace ICU4X 2.2.0 / CLDR 48.2.1 data for both
+    plural rule types. The baked provider's resolved locale is inspected to preserve
+    the existing English fallback for unsupported languages. A pinned, private
+    `RawPluralOperands` bridge preserves the 19-visible-fraction-digit contract
+    that ICU4X's stable `FixedDecimal` conversion truncates to 18 digits.
+    Regressions cover Arabic cardinal categories, Japanese no-inflection, English
+    ordinals, regional language fallback, unknown-locale English fallback and the
+    nineteenth fractional digit. Runtime verification remains open.
+
 ## Remaining engineering work
 
 ### 1. Public API / semver surface before 1.0
@@ -242,7 +255,7 @@ including grouping and supported Unicode numbering-system preferences. Its bound
 preserve scale without a binary-float round trip; callers pass display text separately from numeric
 plural selectors. Fluent numeric interpolation and the supported subset of `NUMBER` now use cached ICU4X
 decimal formatters in the source catalog locale. Numeric arguments, literals and NUMBER options are
-bounded before unchecked upstream plural operand conversion. Catalog admission also rejects
+bounded before the vendored Fluent runtime's fallible ICU4X plural-operand conversion. Catalog admission also rejects
 numeric literals whose decimal value changes through Fluent's f64 conversion, including numeric
 selector keys and named function arguments. Integral DATETIME literals share the runtime
 millisecond conversion (including trailing fractional zeroes). Explicit fraction and significant
@@ -403,10 +416,13 @@ The separate next-fluent repository now includes compact region-disambiguated
 likely-script candidates, 145 same-language regional parent mappings from CLDR
 48.2, and 64-byte raw/canonical locale limits. The admin dependency and its
 product workspace pin reference the updated library commit. The adapter keeps
-exact extension-bearing configured identities for compatibility; Dart also
-supports additional equivalent regional spellings and common-script branches.
-Exact cross-runtime parity still depends on ICU/CLDR versions and these policy
-differences. Runtime and generated distribution verification remain open.
+exact extension-bearing configured identities for compatibility. Rust now mirrors
+Dart's symmetric regional-script equivalence and common-script branch behavior:
+an explicit script is dropped only when it matches the region's CLDR likely script,
+and scriptless regional requests may try that likely-script spelling.
+Exact cross-runtime parity still depends on ICU/CLDR versions, alias data, and
+the separate Next adapter's policy. Runtime and generated distribution
+verification remain open.
 
 ### TypeScript formatting hardening
 

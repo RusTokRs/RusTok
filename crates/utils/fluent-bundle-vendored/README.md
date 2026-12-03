@@ -18,8 +18,15 @@ The local functional corrections are:
 - `src/types/number.rs`: plain number stringification bounds minimum-fraction
   padding to the resolver's 1 MiB output limit, avoids allocation amplification,
   and treats zero minimum fraction digits as no additional decimal point.
-- `src/types/plural.rs`: locale negotiation handles empty results and invalid
-  built-in fallback parsing without indexing or unwrapping.
+- `src/types/plural.rs`: cardinal and ordinal categories use ICU4X 2.2.0
+  (CLDR 48.2.1), matching the workspace's locale/decimal data generation.
+  The baked provider's actual fallback locale is inspected so unsupported
+  languages retain Fluent's established English fallback instead of silently
+  selecting ICU's generic `und` rules.
+- `src/types/number.rs`: a narrowly isolated `RawPluralOperands` adapter
+  preserves the existing 19-visible-fraction-digit contract. ICU4X's stable
+  `FixedDecimal` conversion retains only 18 digits; the vendored dependency is
+  pinned to 2.2.0 because this internal raw operand API is explicitly unstable.
 - `src/resolver/inline_expression.rs`: interpolating a missing term-local
   variable records a resolver error instead of returning an unreported
   placeholder. Missing term-local selector variables still choose the default
@@ -49,7 +56,9 @@ The local functional corrections are:
 The workspace patch selects this source for all consumers of fluent-bundle
 0.16.0; it is excluded from workspace membership like other third-party
 vendored dependencies. Regressions live in rustok-ui-i18n's decimal formatting and compound-message
-integration tests. No new runtime dependencies. Retire each correction once
+integration tests. The ICU4X packages are already present in the workspace lockfile through the
+shared locale/decimal stack; the vendored crate adds direct edges only. Retire
+each correction once
 a compatible upstream release includes it and passes the corresponding regressions.
 
 ## Upstream README

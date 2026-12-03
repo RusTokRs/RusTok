@@ -110,3 +110,63 @@ items = { $count ->
         );
     }
 }
+
+#[test]
+fn cardinal_plural_rules_preserve_language_fallback_and_english_default() {
+    const RU: &str = r#"
+items = { $count ->
+    [few] few
+   *[other] other
+}
+"#;
+    const UNKNOWN: &str = r#"
+items = { $count ->
+    [one] one
+   *[other] other
+}
+"#;
+    static RUSSIAN: UiMessages = UiMessages::new("ru-RU", &[("ru-RU", RU)]);
+    static UNKNOWN_LOCALE: UiMessages = UiMessages::new("zz", &[("zz", UNKNOWN)]);
+
+    let args = fluent_args!(count = 2);
+    assert_eq!(
+        RUSSIAN.format(Some("ru-RU"), "items", Some(&args), "fallback"),
+        "few"
+    );
+
+    let args = fluent_args!(count = 1);
+    assert_eq!(
+        UNKNOWN_LOCALE.format(Some("zz"), "items", Some(&args), "fallback"),
+        "one"
+    );
+}
+
+#[test]
+fn english_ordinal_plural_rules_are_available() {
+    const EN: &str = r#"
+rank = { NUMBER($position, type: "ordinal") ->
+    [one] first
+    [two] second
+    [few] third
+   *[other] other
+}
+"#;
+    static MESSAGES: UiMessages = UiMessages::new("en", &[("en", EN)]);
+
+    for (position, expected) in [
+        (1, "first"),
+        (2, "second"),
+        (3, "third"),
+        (4, "other"),
+        (11, "other"),
+        (21, "first"),
+        (22, "second"),
+        (23, "third"),
+    ] {
+        let args = fluent_args!(position = position);
+        assert_eq!(
+            strip_bidi_isolates(&MESSAGES.format(Some("en"), "rank", Some(&args), "fallback")),
+            expected
+        );
+    }
+}
