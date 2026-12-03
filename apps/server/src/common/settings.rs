@@ -539,9 +539,10 @@ pub struct BuildRuntimeSettings {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RateLimitSettings {
-    // Fail closed: rate limiting is on unless an operator explicitly
-    // disables it. Login/registration endpoints are internet-facing
-    // credential surfaces and must never ship unthrottled by default.
+    // Fail closed: rate limiting is enabled by default and may be disabled
+    // only in development. Settings validation rejects `enabled = false` in
+    // production security mode. Login/registration endpoints are internet-facing
+    // credential surfaces and must never ship unthrottled.
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
