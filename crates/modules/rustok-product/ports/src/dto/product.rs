@@ -226,7 +226,10 @@ impl UpdateProductInput {
         self.attribute_values
             .iter()
             .any(|batch| !batch.patches.is_empty())
-            || self.translations.is_some()
+            || self
+                .translations
+                .as_ref()
+                .is_some_and(|translations| !translations.is_empty())
             || self.brands.is_some()
             || self.tags.is_some()
             || self.metadata.is_some()
@@ -482,6 +485,13 @@ mod tests {
         };
         assert!(!empty.changes_document());
         assert!(!empty.missing_expected_revision());
+
+        let empty_translations = UpdateProductInput {
+            translations: Some(Vec::new()),
+            ..Default::default()
+        };
+        assert!(!empty_translations.changes_document());
+        assert!(!empty_translations.missing_expected_revision());
 
         let changed = UpdateProductInput {
             attribute_values: vec![ProductAttributeValueBatch {
