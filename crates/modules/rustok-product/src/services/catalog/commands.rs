@@ -1941,6 +1941,9 @@ impl CatalogService {
         let product = find_product_for_update_in_tx(&txn, tenant_id, product_id).await?;
         let variant = find_variant_for_update_in_tx(&txn, tenant_id, variant_id).await?;
         ensure_variant_parent_matches(product_id, variant.product_id)?;
+        if has_catalog_changes {
+            ensure_expected_variant_revision(&variant, input.expected_revision.as_deref())?;
+        }
         if let Patch::Set(slug) = &input.shipping_profile_slug {
             let requested_shipping_profile_slug =
                 super::helpers::normalize_shipping_profile_slug(slug);
@@ -1956,9 +1959,6 @@ impl CatalogService {
                     requested_shipping_profile_slug.as_deref(),
                 )?;
             }
-        }
-        if has_catalog_changes {
-            ensure_expected_variant_revision(&variant, input.expected_revision.as_deref())?;
         }
         if !has_changes {
             let result = self.get_variant_in(&txn, tenant_id, variant_id).await?;
