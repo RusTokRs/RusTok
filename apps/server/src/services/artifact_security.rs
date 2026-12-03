@@ -146,9 +146,10 @@ fn map_admin_authorization_error(error: AuthAdminMutationError) -> ModuleArtifac
     }
 }
 
-/// Request-bound authorization evidence passed into the Modules owner. The
-/// owner invokes this adapter inside its transition transaction, before
-/// idempotency replay and before taking the platform release slug fence.
+/// Request-bound authorization evidence passed into the Modules owner.
+/// Identity admission runs before the platform slug fence; current module
+/// policy and RBAC role authority are revalidated after the slug and before
+/// idempotency replay.
 #[derive(Clone)]
 pub struct ServerArtifactSecurityAuthorizer {
     provider: Arc<ServerAuthAdminMutationProvider>,
