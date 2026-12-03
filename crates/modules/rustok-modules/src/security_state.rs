@@ -216,8 +216,8 @@ pub struct ModuleArtifactSecurityReceipt {
 #[async_trait]
 pub trait ModuleArtifactSecurityAuthorizer: Send + Sync {
     /// Acquire tenant and direct-credential identity fences before the
-    /// platform slug/composition fence. Implementations without a host
-    /// credential boundary may keep the default no-op.
+    /// platform slug/composition fence. Host adapters must implement this
+    /// phase explicitly; test adapters may provide an intentional no-op.
     async fn authorize_identity(
         &self,
         transaction: &DatabaseTransaction,
@@ -1025,6 +1025,86 @@ mod tests {
         ArtifactReleaseRef, ControlPlaneInfrastructure, ModuleCommandContext, ModulesModule,
     };
 
+    struct LockOrderSecurityTransitions;
+
+    async fn assert_platform_slug_fence(
+        transaction: &sea_orm::DatabaseTransaction,
+        command: &ModuleArtifactSecurityCommand,
+        expected: i64,
+    ) -> Result<(), ModuleArtifactSecurityError> {
+        let row = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT COUNT(*) AS count FROM module_artifact_activation_locks
+                 WHERE scope_kind = ?1 AND scope_tenant_key = ?2 AND slug = ?3",
+                vec![
+                    "platform".into(),
+                    "platform".into(),
+                    command.release.slug.clone().into(),
+                ],
+            ))
+            .await
+            .map_err(|error| ModuleArtifactSecurityError::Store(error.to_string()))?
+            .ok_or_else(|| {
+                ModuleArtifactSecurityError::Store("activation fence count missing".into())
+            })?;
+        let count = row
+            .try_get::<i64>("", "count")
+            .map_err(|error| ModuleArtifactSecurityError::Store(error.to_string()))?;
+        if count != expected {
+            return Err(ModuleArtifactSecurityError::Store(format!(
+                "platform slug fence order mismatch: expected {expected}, found {count}"
+            )));
+        }
+        Ok(())
+    }
+
+    #[async_trait]
+    impl ModuleArtifactSecurityAuthorizer for LockOrderSecurityTransitions {
+        async fn authorize_identity(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            // A fresh slug must not be reserved before tenant/credential
+            // identity admission completes.
+            assert_platform_slug_fence(transaction, command, 0).await
+        }
+
+        async fn authorize_quarantine(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            // RBAC authority is evaluated only after the platform slug fence.
+            assert_platform_slug_fence(transaction, command, 1).await
+        }
+
+        async fn authorize_clear_quarantine(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            assert_platform_slug_fence(transaction, command, 1).await
+        }
+
+        async fn authorize_revoke(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            assert_platform_slug_fence(transaction, command, 1).await
+        }
+
+        async fn ensure_authority_at_commit(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            assert_platform_slug_fence(transaction, command, 1).await
+        }
+    }
+
     struct AllowSecurityTransitions;
 
     #[async_trait]
@@ -1189,6 +1269,36 @@ mod tests {
                 idempotency_key: Uuid::new_v4(),
             },
         }
+    }
+
+    #[tokio::test]
+    async fn security_authority_phases_straddle_the_platform_slug_fence() {
+        let database = Database::connect("sqlite::memory:")
+            .await
+            .expect("sqlite database");
+        rustok_outbox::SysEventsMigration
+            .up(&SchemaManager::new(&database))
+            .await
+            .expect("outbox migration");
+        for migration in ModulesModule.migrations() {
+            migration
+                .up(&SchemaManager::new(&database))
+                .await
+                .expect("module migration");
+        }
+        let service = SeaOrmModuleArtifactSecurityService::with_infrastructure(
+            database.clone(),
+            LockOrderSecurityTransitions,
+            ControlPlaneInfrastructure::for_database(database.clone()),
+        );
+        let mut command = command();
+        command.release.slug = "lock_order_probe".to_string();
+
+        let receipt = service
+            .quarantine(command)
+            .await
+            .expect("identity admission, slug fence, then RBAC authority");
+        assert!(receipt.created);
     }
 
     #[tokio::test]
