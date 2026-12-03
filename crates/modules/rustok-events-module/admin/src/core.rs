@@ -10,21 +10,8 @@ pub fn is_known_profile(value: &str) -> bool {
     KNOWN_PROFILES.contains(&value)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProfileSelectionDecision {
-    Select(String),
-    RequiresIggyDialog,
-}
-
-pub fn evaluate_profile_selection(
-    desired_profile: &str,
-    iggy_configured: bool,
-) -> ProfileSelectionDecision {
-    if desired_profile == PROFILE_OUTBOX_IGGY && !iggy_configured {
-        ProfileSelectionDecision::RequiresIggyDialog
-    } else {
-        ProfileSelectionDecision::Select(desired_profile.to_string())
-    }
+pub fn can_save_profile(profile: &str, iggy_ready: bool) -> bool {
+    profile == PROFILE_OUTBOX || (profile == PROFILE_OUTBOX_IGGY && iggy_ready)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,10 +53,7 @@ pub struct EventsAdminLabels {
     pub saving: String,
     pub saved_restart_required: String,
     pub saved_already_active: String,
-    pub iggy_dialog_title: String,
-    pub iggy_dialog_body: String,
-    pub iggy_dialog_open: String,
-    pub iggy_dialog_cancel: String,
+    pub iggy_configuration_required: String,
 }
 
 impl EventsAdminLabels {
@@ -88,11 +72,11 @@ impl EventsAdminLabels {
                 "events-profile-outbox-description",
                 "Transactional database outbox with a lightweight in-process relay.",
             ),
-            profile_outbox_iggy: i18n::t(locale, "events-profile-outbox-iggy", "Outbox + Iggy"),
+            profile_outbox_iggy: i18n::t(locale, "events-profile-outbox-iggy", "Iggy"),
             profile_outbox_iggy_description: i18n::t(
                 locale,
                 "events-profile-outbox-iggy-description",
-                "Transactional outbox with Iggy relay for high-throughput workloads.",
+                "Iggy delivers events to independent consumers for high-throughput workloads.",
             ),
             active_profile: i18n::t(locale, "events-active-profile", "Active profile"),
             desired_profile: i18n::t(locale, "events-desired-profile", "Desired profile"),
@@ -115,14 +99,11 @@ impl EventsAdminLabels {
                 "events-saved-already-active",
                 "Saved. This profile is already active.",
             ),
-            iggy_dialog_title: i18n::t(locale, "events-iggy-dialog-title", "Configure Iggy first"),
-            iggy_dialog_body: i18n::t(
+            iggy_configuration_required: i18n::t(
                 locale,
-                "events-iggy-dialog-body",
-                "The outbox_iggy profile requires a ready bundled or external Iggy connection.",
+                "events-iggy-configuration-required",
+                "Enable internal Iggy or check and save the external connection before saving the Iggy profile.",
             ),
-            iggy_dialog_open: i18n::t(locale, "events-iggy-dialog-open", "Open Iggy Connector"),
-            iggy_dialog_cancel: i18n::t(locale, "events-iggy-dialog-cancel", "Cancel"),
         }
     }
 
@@ -174,23 +155,12 @@ mod tests {
     }
 
     #[test]
-    fn test_evaluate_profile_selection() {
-        assert_eq!(
-            evaluate_profile_selection(PROFILE_OUTBOX, false),
-            ProfileSelectionDecision::Select(PROFILE_OUTBOX.to_string())
-        );
-        assert_eq!(
-            evaluate_profile_selection(PROFILE_OUTBOX, true),
-            ProfileSelectionDecision::Select(PROFILE_OUTBOX.to_string())
-        );
-        assert_eq!(
-            evaluate_profile_selection(PROFILE_OUTBOX_IGGY, false),
-            ProfileSelectionDecision::RequiresIggyDialog
-        );
-        assert_eq!(
-            evaluate_profile_selection(PROFILE_OUTBOX_IGGY, true),
-            ProfileSelectionDecision::Select(PROFILE_OUTBOX_IGGY.to_string())
-        );
+    fn saving_the_iggy_profile_requires_a_ready_connector() {
+        assert!(can_save_profile(PROFILE_OUTBOX, false));
+        assert!(can_save_profile(PROFILE_OUTBOX, true));
+        assert!(!can_save_profile(PROFILE_OUTBOX_IGGY, false));
+        assert!(can_save_profile(PROFILE_OUTBOX_IGGY, true));
+        assert!(!can_save_profile("unknown", true));
     }
 
     #[test]

@@ -24,6 +24,11 @@ change to make the local acknowledgement boundary reliable.
 
 ## Decision
 
+The [independent Iggy delivery decision](./2026-12-03-independent-iggy-event-delivery.md)
+replaces the server fanout sequence described below. Both delivery profiles
+use this acknowledged listener registry. The Iggy consumer applies it after
+the broker accepts the event and before advancing its own cursor.
+
 The Outbox relay's root-event delivery path uses the existing explicit
 `EventHandler` / module listener registry and awaits every matching root
 handler before returning success to the relay.

@@ -575,8 +575,9 @@ impl OutboxRelay {
 
     /// Refuses managed relay startup while the queue contains unfinished work
     /// bound to a different route. This read-only preflight assumes conflicting
-    /// producers are quiescent. Dispatch still verifies each pinned route.
+    /// relays are quiescent. Dispatch still verifies each pinned route.
     pub async fn verify_startup_route(&self) -> Result<()> {
+        self.validate_config()?;
         validate_checkpoint_delivery_route(&self.delivery_route)?;
         let backend = self.db.get_database_backend();
         let route_parameter = match backend {
@@ -606,7 +607,7 @@ impl OutboxRelay {
             let id = conflict.try_get::<Uuid>("", "event_id")?;
             let route = conflict.try_get::<String>("", "route_key")?;
             return Err(Error::Validation(format!(
-                "outbox event {id} is still pending on route {route}; finish that route before starting {}",
+                "outbox event {id} is still pending on route {route:?}; finish that route before starting {:?}",
                 self.delivery_route,
             )));
         }
@@ -4454,7 +4455,10 @@ mod tests {
         let db = match std::env::var("RUSTOK_OUTBOX_ROUTE_TEST_DATABASE_URL") {
             Ok(url) => {
                 let db = Database::connect(url).await.unwrap();
-                SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+                SysEventsMigration
+                    .up(&SchemaManager::new(&db))
+                    .await
+                    .unwrap();
                 db
             }
             Err(std::env::VarError::NotPresent) => database().await,
@@ -4463,27 +4467,52 @@ mod tests {
         let event = EventEnvelope::new(
             Uuid::new_v4(),
             None,
-            rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() },
+            rustok_events::DomainEvent::UserLoggedIn {
+                user_id: Uuid::new_v4(),
+            },
         );
         let memory = Arc::new(MemoryTransport::default());
         let mut received = memory.event_bus().subscribe();
-        let original = OutboxRelay::new(db.clone(), memory)
-            .with_delivery_route("server-iggy-fanout:previous");
+        let original =
+            OutboxRelay::new(db.clone(), memory).with_delivery_route("server-iggy-fanout:previous");
         let changed = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
             .with_delivery_route("server-iggy-broker:replacement");
-        crate::OutboxTransport::new(db.clone()).publish(event.clone()).await.unwrap();
-        let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
-        let claimed = original.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
+        crate::OutboxTransport::new(db.clone())
+            .publish(event.clone())
+            .await
+            .unwrap();
+        let horizon = rustok_outbox_storage::observe_database_clock(&db)
+            .await
+            .unwrap();
+        let claimed = original
+            .claim_batch(1, horizon, None)
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
         let claimed = original.refresh_claim(&claimed).await.unwrap();
-        let AttemptAdmission::Ready(attempt) = original.begin_dispatch_attempt(&claimed).await.unwrap() else {
+        let AttemptAdmission::Ready(attempt) =
+            original.begin_dispatch_attempt(&claimed).await.unwrap()
+        else {
             panic!("expected the prior relay's dispatch attempt");
         };
-        original.release_unpublished_claim(&claimed, Some(attempt)).await.unwrap();
+        original
+            .release_unpublished_claim(&claimed, Some(attempt))
+            .await
+            .unwrap();
         assert!(changed.verify_startup_route().await.is_err());
         assert_eq!(original.process_pending_once(None).await.unwrap(), 1);
         assert_eq!(received.try_recv().unwrap().id, event.id);
         changed.verify_startup_route().await.unwrap();
-        assert_eq!(checkpoints::Entity::find_by_id(event.id).one(&db).await.unwrap().unwrap().route_key, "server-iggy-fanout:previous");
+        assert_eq!(
+            checkpoints::Entity::find_by_id(event.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap()
+                .route_key,
+            "server-iggy-fanout:previous"
+        );
     }
 
     #[tokio::test]

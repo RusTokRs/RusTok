@@ -43,6 +43,7 @@ use tokio::{
 };
 
 mod control;
+mod cutover;
 pub mod module;
 pub use module::IggyConnectorModule;
 #[cfg(feature = "migrations")]
@@ -52,6 +53,7 @@ pub use control::{
     IggyConnectorConfigurationSnapshot, IggyConnectorControl, IggyConnectorControlError,
     IggyConnectorSettingsInput, IggyConnectorUpdateOutcome, SharedIggyConnectorControl,
 };
+pub use cutover::ConsumerGroupBoundary;
 
 /// Whether this build can supervise the bundled Iggy artifact.
 pub const fn bundled_runtime_supported() -> bool {
@@ -62,7 +64,7 @@ pub const fn bundled_runtime_supported() -> bool {
 use futures_util::StreamExt;
 #[cfg(feature = "iggy")]
 use iggy::prelude::{
-    Client, CommitPolicy, Consumer, ConsumerKind, ConsumerOffsetClient, Durability, Identifier,
+    Checkpoint, Client, CommitPolicy, Consumer, ConsumerKind, Durability, Identifier,
     IggyClient, IggyConsumer, IggyError, IggyExpiry, MaxTopicSize, PollOptions, StreamClient,
     StreamCreateOptions, TopicClient, TopicCreateOptions, TopicUpdateOptions,
 };
@@ -514,6 +516,38 @@ pub trait IggyConnector: Send + Sync + 'static {
         )))
     }
 
+    /// Capture the topic boundary for a paused consumer group.
+    async fn capture_group_boundary(
+        &self,
+        stream: &str,
+        topic: &str,
+        group: &str,
+    ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+        Err(ConnectorError::Config(format!(
+            "consumer cutover is unavailable for {stream}/{topic} ({group})"
+        )))
+    }
+
+    /// Initialize a paused group from an already reviewed boundary.
+    async fn initialize_group_boundary(
+        &self,
+        boundary: &ConsumerGroupBoundary,
+    ) -> Result<(), ConnectorError> {
+        Err(ConnectorError::Config(format!(
+            "consumer cutover is unavailable for {}", boundary.stream()
+        )))
+    }
+
+    /// Verifies the saved group identity and the minimum committed positions.
+    async fn verify_initialized_group_boundary(
+        &self,
+        boundary: &ConsumerGroupBoundary,
+    ) -> Result<(), ConnectorError> {
+        Err(ConnectorError::Config(format!(
+            "consumer cutover verification is unavailable for {}", boundary.stream()
+        )))
+    }
+
     /// Graceful shutdown
     async fn shutdown(&self) -> Result<(), ConnectorError>;
 }
@@ -923,7 +957,7 @@ impl From<tokio::time::error::Elapsed> for ConnectorError {
 
 /// Observed topic and partition incarnations, not a cluster UUID or proof
 /// that the broker retained its deduplication history.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct TopicIncarnation {
     id: u32,
     created_at: u64,
@@ -1005,6 +1039,16 @@ impl ExternalConnector {
         topic: &str,
         partitions: u32,
     ) -> Result<TopicIncarnation, ConnectorError> {
+        Ok(Self::observe_topic_details(client, stream, topic, partitions).await?.0)
+    }
+
+    #[cfg(feature = "iggy")]
+    async fn observe_topic_details(
+        client: &IggyClient,
+        stream: &str,
+        topic: &str,
+        partitions: u32,
+    ) -> Result<(TopicIncarnation, iggy::prelude::TopicDetails), ConnectorError> {
         use iggy::prelude::{Identifier, TopicClient};
         let stream_id: Identifier = stream
             .to_owned()
@@ -1039,13 +1083,13 @@ impl ExternalConnector {
             observed.created_at.into(),
             observed
                 .partitions
-                .into_iter()
+                .iter()
                 .map(|partition| (partition.id, partition.created_at.into()))
                 .collect(),
             partitions,
         )?;
         incarnation.policy_fingerprint = policy_fingerprint;
-        Ok(incarnation)
+        Ok((incarnation, observed))
     }
 
     #[cfg(feature = "iggy")]
@@ -1660,24 +1704,14 @@ impl IggyConnector for ExternalConnector {
         };
         let mut offsets = BTreeMap::new();
         for &(partition, _) in &expected.partitions {
-            let Some(position) = client
-                .get_consumer_offset(&consumer, &stream_id, &topic_id, Some(partition))
-                .await
-                .map_err(|error| ConnectorError::Receive(error.to_string()))?
+            let Some(offset) = cutover::stored_offset(client, &consumer, &stream_id, &topic_id, partition).await?
             else {
                 continue;
             };
-            if position.partition_id != partition
-                || position.stored_offset > position.current_offset
-            {
-                return Err(ConnectorError::Receive(
-                    "incoherent Iggy group position".into(),
-                ));
-            }
             let number = connector_partition_number(partition).ok_or_else(|| {
                 ConnectorError::Receive("invalid Iggy broker partition ID".into())
             })?;
-            offsets.insert(number, position.stored_offset);
+            offsets.insert(number, offset);
         }
         if Self::observe_topic(client, stream, topic, partitions).await? != expected {
             return Err(ConnectorError::Topology(
@@ -1685,6 +1719,32 @@ impl IggyConnector for ExternalConnector {
             ));
         }
         Ok(offsets)
+    }
+
+    #[cfg(feature = "iggy")]
+    async fn capture_group_boundary(
+        &self,
+        stream: &str,
+        topic: &str,
+        group: &str,
+    ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+        self.capture_boundary(stream, topic, group).await
+    }
+
+    #[cfg(feature = "iggy")]
+    async fn initialize_group_boundary(
+        &self,
+        boundary: &ConsumerGroupBoundary,
+    ) -> Result<(), ConnectorError> {
+        self.initialize_boundary(boundary).await
+    }
+
+    #[cfg(feature = "iggy")]
+    async fn verify_initialized_group_boundary(
+        &self,
+        boundary: &ConsumerGroupBoundary,
+    ) -> Result<(), ConnectorError> {
+        self.verify_initialized_boundary(boundary).await
     }
 
     async fn shutdown(&self) -> Result<(), ConnectorError> {
@@ -1707,7 +1767,7 @@ pub struct ExternalConsumerGroupCursor {
     consumer: IggyConsumer,
     stream: String,
     topic: String,
-    pending: Option<PendingIggyDelivery>,
+    pending: Option<(PendingIggyDelivery, Checkpoint)>,
 }
 
 #[cfg(feature = "iggy")]
@@ -1782,12 +1842,12 @@ impl ConsumerCursor for ExternalConsumerGroupCursor {
                 .with_offset(offset)
                 .with_ack_token(pending.ack_token.clone()),
         );
-        self.pending = Some(pending);
+        self.pending = Some((pending, received.checkpoint()));
         Ok(Some(message))
     }
 
     async fn acknowledge(&mut self, ack_token: &str) -> Result<(), ConnectorError> {
-        let pending = self.pending.as_ref().ok_or_else(|| {
+        let (pending, checkpoint) = self.pending.as_ref().ok_or_else(|| {
             ConnectorError::Config("consumer-group cursor has no outstanding delivery".to_string())
         })?;
         let (partition, offset) = pending.acknowledged_position(ack_token)?;
@@ -1795,9 +1855,15 @@ impl ConsumerCursor for ExternalConsumerGroupCursor {
             ConnectorError::Receive("invalid connector partition number".to_owned())
         })?;
         self.consumer
-            .store_offset(offset, Some(broker_partition))
+            .commit(*checkpoint)
             .await
             .map_err(|error: IggyError| ConnectorError::Receive(error.to_string()))?;
+        if self.consumer.get_last_stored_offset(broker_partition).is_none_or(|stored| stored < offset)
+        {
+            return Err(ConnectorError::Receive(
+                "Iggy did not confirm the delivered checkpoint for this cursor".into(),
+            ));
+        }
         self.pending = None;
         Ok(())
     }
@@ -2185,6 +2251,29 @@ impl IggyConnector for BundledConnector {
         self.external
             .committed_group_offsets(stream, topic, group)
             .await
+    }
+
+    async fn capture_group_boundary(
+        &self,
+        stream: &str,
+        topic: &str,
+        group: &str,
+    ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+        self.external.capture_group_boundary(stream, topic, group).await
+    }
+
+    async fn initialize_group_boundary(
+        &self,
+        boundary: &ConsumerGroupBoundary,
+    ) -> Result<(), ConnectorError> {
+        self.external.initialize_group_boundary(boundary).await
+    }
+
+    async fn verify_initialized_group_boundary(
+        &self,
+        boundary: &ConsumerGroupBoundary,
+    ) -> Result<(), ConnectorError> {
+        self.external.verify_initialized_group_boundary(boundary).await
     }
 
     async fn shutdown(&self) -> Result<(), ConnectorError> {

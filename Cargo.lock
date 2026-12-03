@@ -15744,6 +15744,8 @@ dependencies = [
  "rustok-api",
  "rustok-auth-ui",
  "rustok-graphql",
+ "rustok-iggy-connector-admin",
+ "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-transport",
  "serde",

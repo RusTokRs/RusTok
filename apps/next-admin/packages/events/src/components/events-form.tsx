@@ -1,6 +1,6 @@
 'use client';
 
-import type { GqlOpts } from '../api/events';
+import { IggyConnectorSettings } from '@rustok/iggy-connector-admin/settings';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { useState, useTransition } from 'react';
 import { Button } from '@/shared/ui/shadcn/button';
@@ -11,16 +11,6 @@ import {
   CardTitle
 } from '@/shared/ui/shadcn/card';
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from '@/shared/ui/shadcn/alert-dialog';
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -30,10 +20,11 @@ import {
 import {
   saveEventDeliveryProfile,
   type EventDeliveryConfiguration,
-  type EventsStatus
+  type EventsStatus,
+  type GqlOpts
 } from '../api/events';
 import {
-  evaluateProfileSelection,
+  canSaveProfile,
   formatSaveOutcomeKey,
   isRestartRequired
 } from './events-model';
@@ -42,17 +33,19 @@ interface EventsFormProps {
   status: EventsStatus;
   configuration: EventDeliveryConfiguration;
   opts: GqlOpts;
+  onSaved: () => void;
 }
 
 export function EventsForm({
   status,
   configuration,
-  opts
+  opts,
+  onSaved
 }: EventsFormProps) {
   const t = useTranslations('events');
   const [isPending, startTransition] = useTransition();
   const [profile, setProfile] = useState(configuration.desiredProfile);
-  const [showIggyConfiguration, setShowIggyConfiguration] = useState(false);
+  const [iggyReady, setIggyReady] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; msg?: string } | null>(
     null
   );
@@ -67,20 +60,17 @@ export function EventsForm({
     configuration.restartRequired
   );
 
+  const canSave = canSaveProfile(profile, iggyReady);
+
   function selectProfile(nextProfile: string) {
-    const outcome = evaluateProfileSelection(nextProfile, {
-      activeProfile: configuration.activeProfile,
-      iggyConfigured: configuration.iggyConfigured,
-      serverRestartRequired: configuration.restartRequired
-    });
-    if (outcome.showIggyConfiguration) {
-      setShowIggyConfiguration(true);
-      return;
-    }
+    if (nextProfile === profile) return;
     setProfile(nextProfile);
+    setIggyReady(false);
+    setResult(null);
   }
 
   function handleSave() {
+    if (!canSave || isPending) return;
     startTransition(async () => {
       try {
         const saved = await saveEventDeliveryProfile(profile, opts);
@@ -89,6 +79,7 @@ export function EventsForm({
           ok: true,
           msg: t(outcomeKey)
         });
+        onSaved();
       } catch (error) {
         setResult({ ok: false, msg: String(error) });
       }
@@ -102,7 +93,11 @@ export function EventsForm({
           <CardTitle className='text-base'>{t('transport.label')}</CardTitle>
         </CardHeader>
         <CardContent className='space-y-3'>
-          <Select value={profile} onValueChange={selectProfile}>
+          <Select
+            value={profile}
+            onValueChange={selectProfile}
+            disabled={isPending}
+          >
             <SelectTrigger className='w-80'>
               <SelectValue />
             </SelectTrigger>
@@ -120,16 +115,22 @@ export function EventsForm({
               {t('transport.restartRequired')}
             </p>
           )}
-          {profile === 'outbox_iggy' && (
-            <p className='text-sm text-amber-700 dark:text-amber-300'>
-              {t('transport.iggyDeployment', { mode: configuration.iggyMode })}
-            </p>
-          )}
         </CardContent>
       </Card>
 
+      {profile === 'outbox_iggy' && (
+        <>
+          <IggyConnectorSettings onReadinessChange={setIggyReady} />
+          {!iggyReady && (
+            <p className='text-muted-foreground text-sm'>
+              {t('iggyConfiguration.description')}
+            </p>
+          )}
+        </>
+      )}
+
       <div className='flex items-center gap-4'>
-        <Button onClick={handleSave} disabled={isPending}>
+        <Button onClick={handleSave} disabled={isPending || !canSave}>
           {isPending ? t('saving') : t('save')}
         </Button>
         {result?.ok && (
@@ -159,7 +160,9 @@ export function EventsForm({
             <dt className='text-muted-foreground'>
               {t('status.desiredProfile')}
             </dt>
-            <dd className='font-mono font-medium'>{profile}</dd>
+            <dd className='font-mono font-medium'>
+              {configuration.desiredProfile}
+            </dd>
             <dt className='text-muted-foreground'>
               {t('status.pendingEvents')}
             </dt>
@@ -169,30 +172,6 @@ export function EventsForm({
           </dl>
         </CardContent>
       </Card>
-
-      <AlertDialog
-        open={showIggyConfiguration}
-        onOpenChange={setShowIggyConfiguration}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('iggyConfiguration.title')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('iggyConfiguration.description')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>
-              {t('iggyConfiguration.cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction asChild>
-              <a href='/dashboard/iggy-connector'>
-                {t('iggyConfiguration.confirm')}
-              </a>
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }

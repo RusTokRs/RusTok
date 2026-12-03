@@ -15,10 +15,14 @@
 - `pub struct IggyTransport` (implements `EventTransport`)
 - `pub enum IggyMode { Bundled, External }`
 - `pub struct BundledConfig`, `ExternalConfig`, `IggyConfig`
+- Bundled transport connects over TCP to the configured bundled port on loopback. External addresses, protocol and TLS options apply to external mode.
 - `pub enum TopicDurability { Replicated, Persisted }` and `pub struct TopicTopologyOptions` describe per-topic message/offset durability and retention.
 - `IggyConfig::validate()` rejects invalid topology and retention values before connecting; `IggyConfig::topic_options()` materializes the broker policy for `domain`, `system`, `module_build`, and `dlq`.
 - `IggyConfig::outbox_route_fingerprint()` includes replication, retention, and durability policy as well as endpoint/topology identity.
 - `IggyTransport::committed_group_offsets()` reads stored offsets on the transport's admitted broker connection. Keys are one-based partition numbers. An unstored offset is omitted.
+- `IggyTransport::verify_initialized_cutover(&boundary)` checks the running group's identity and the minimum offsets recorded at initialization. It leaves the group's current progress intact.
+- `IggyTransport::capture_cutover_boundary(group, topic)` reads a paused group's tail offsets and returns a serializable `IggyCutoverBoundary` bound to the admitted route and actual broker history.
+- `IggyTransport::initialize_cutover(&boundary)` initializes missing offsets after the caller proves old-route completion and stops publishers and group workers. It accepts matching retries, rejects conflicting stored offsets, and leaves empty partitions uninitialized.
 - `producer::event_topic` resolves the same topic for publication and consumer registration.
 - `pub trait EventSerializer` + `JsonSerializer`, `MessagePackSerializer`
 - `EventSerializer::{serialize, deserialize}` for established root envelopes

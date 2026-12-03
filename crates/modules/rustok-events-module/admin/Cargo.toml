@@ -14,8 +14,8 @@ crate-type = ["rlib"]
 
 [features]
 default = []
-hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate"]
-ssr = ["leptos/ssr", "rustok-auth-ui/ssr", "rustok-api/server", "dep:leptos_axum"]
+hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate", "rustok-iggy-connector-admin/hydrate"]
+ssr = ["leptos/ssr", "rustok-auth-ui/ssr", "rustok-api/server", "dep:leptos_axum", "rustok-iggy-connector-admin/ssr"]
 
 [dependencies]
 leptos.workspace = true
@@ -23,6 +23,8 @@ rustok-auth-ui.workspace = true
 leptos_axum = { workspace = true, optional = true }
 rustok-api = { workspace = true, default-features = false }
 rustok-graphql.workspace = true
+rustok-iggy-connector-admin = { path = "../../rustok-iggy-connector/admin", default-features = false }
+rustok-ui-core.workspace = true
 rustok-ui-i18n.workspace = true
 rustok-ui-transport.workspace = true
 serde = { workspace = true, features = ["derive"] }

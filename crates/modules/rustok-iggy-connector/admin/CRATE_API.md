@@ -10,7 +10,8 @@
 
 ## Public surface
 - `pub mod i18n`: Project Fluent localization helpers.
-- `pub use ui::IggyConnectorAdmin`: Root admin view component for Iggy connector configuration.
+- `IggyConnectorAdmin`: Standalone Iggy connector settings page.
+- `IggyConnectorSettings`: Shared settings panel used on the standalone page and embedded in Events. Reports readiness for the selected connection.
 
 ## Minimum Contract Set
 

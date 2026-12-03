@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use tracing::{error, info};
 
 use crate::config::{IggyConfig, IggyMode};
@@ -14,7 +15,9 @@ use crate::topology::TopologyManager;
 use rustok_core::Result;
 use rustok_core::events::{EventTransport, ReliabilityLevel};
 use rustok_events::{ContractEventEnvelope, EventEnvelope};
-use rustok_iggy_connector::{BundledConnector, ConnectorConfig, ExternalConnector, IggyConnector};
+use rustok_iggy_connector::{
+    BundledConnector, ConnectorConfig, ConsumerGroupBoundary, ExternalConnector, IggyConnector,
+};
 #[cfg(feature = "iggy")]
 use tokio::sync::Mutex;
 
@@ -25,6 +28,31 @@ pub struct IggyTransport {
     admitted_route: String,
     #[cfg(feature = "iggy")]
     dlq_publisher: Mutex<Option<IggyDlqPublisher>>,
+}
+
+/// Auditable boundary for one topic and paused group on an admitted route.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IggyCutoverBoundary {
+    route: String,
+    group: ConsumerGroupBoundary,
+}
+
+impl IggyCutoverBoundary {
+    pub fn route_fingerprint(&self) -> &str {
+        &self.route
+    }
+
+    pub fn topic(&self) -> &str {
+        self.group.topic()
+    }
+
+    pub fn group_name(&self) -> &str {
+        self.group.group_name()
+    }
+
+    pub fn offsets(&self) -> &BTreeMap<u32, Option<u64>> {
+        self.group.offsets()
+    }
 }
 
 impl IggyTransport {
@@ -180,6 +208,57 @@ impl IggyTransport {
     ) -> Result<BTreeMap<u32, u64>> {
         self.connector
             .committed_group_offsets(&self.config.topology.stream_name, topic, group_name)
+            .await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))
+    }
+
+    /// Reads a paused group's boundary without advancing any position.
+    pub async fn capture_cutover_boundary(
+        &self,
+        group: &str,
+        topic: &str,
+    ) -> Result<IggyCutoverBoundary> {
+        self.verify_admitted_route().await?;
+        let group = self
+            .connector
+            .capture_group_boundary(&self.config.topology.stream_name, topic, group)
+            .await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))?;
+        Ok(IggyCutoverBoundary {
+            route: self.admitted_route.clone(),
+            group,
+        })
+    }
+
+    /// Initializes a paused group after the caller proves the old delivery
+    /// route completed every event through this boundary. Keep both publication
+    /// and group workers stopped for the full observation and write window.
+    pub async fn initialize_cutover(&self, boundary: &IggyCutoverBoundary) -> Result<()> {
+        if boundary.route != self.admitted_route
+            || boundary.group.stream() != self.config.topology.stream_name
+        {
+            return Err(rustok_core::Error::Validation(
+                "Iggy cutover belongs to another admitted route".into(),
+            ));
+        }
+        self.verify_admitted_route().await?;
+        self.connector
+            .initialize_group_boundary(&boundary.group)
+            .await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))
+    }
+
+    /// Checks a running group's saved baseline without resetting its positions.
+    pub async fn verify_initialized_cutover(&self, boundary: &IggyCutoverBoundary) -> Result<()> {
+        if boundary.route != self.admitted_route
+            || boundary.group.stream() != self.config.topology.stream_name
+        {
+            return Err(rustok_core::Error::Validation(
+                "Iggy cutover belongs to another admitted route".into(),
+            ));
+        }
+        self.connector
+            .verify_initialized_group_boundary(&boundary.group)
             .await
             .map_err(|error| rustok_core::Error::External(error.to_string()))
     }

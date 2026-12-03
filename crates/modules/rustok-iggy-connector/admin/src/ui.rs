@@ -5,8 +5,8 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::Button;
 
 use crate::core::{
-    BundledState, CONNECTOR_MODES, ExternalFields, bundled_form, bundled_state, is_known_mode,
-    readiness_key, save_outcome_key,
+    BundledState, CONNECTOR_MODES, ConnectorEdits, ExternalFields, bundled_form, bundled_state,
+    can_enable_bundled, is_known_mode, readiness_key, save_outcome_key,
 };
 use crate::model::IggyConnectorForm;
 use crate::transport;
@@ -26,19 +26,6 @@ where
     T: serde::Serialize + for<'de> serde::Deserialize<'de> + Send + Sync + 'static,
 {
     Resource::new(source, fetcher)
-}
-
-/// The connector fields the operator has changed. `None` means "unchanged", so the value the
-/// backend resolved is what the form shows.
-#[derive(Clone, Debug, Default)]
-struct ConnectorEdits {
-    mode: Option<String>,
-    addresses: Option<String>,
-    username: Option<String>,
-    password_resolver: Option<String>,
-    password_key: Option<String>,
-    tls_enabled: Option<bool>,
-    tls_domain: Option<String>,
 }
 
 fn backend_addresses(current: &crate::model::IggyConnectorConfiguration) -> String {
@@ -73,6 +60,15 @@ fn backend_password_key(current: &crate::model::IggyConnectorConfiguration) -> S
 
 #[component]
 pub fn IggyConnectorAdmin() -> impl IntoView {
+    view! { <IggyConnectorSettings standalone=true /> }
+}
+
+#[component]
+pub fn IggyConnectorSettings(
+    #[prop(optional)] standalone: bool,
+    #[prop(optional)] on_readiness: Option<Callback<bool>>,
+    #[prop(optional)] on_saved: Option<Callback<()>>,
+) -> impl IntoView {
     let locale = use_context::<UiRouteContext>()
         .and_then(|context| context.locale)
         .unwrap_or_else(|| "en".to_string());
@@ -93,6 +89,13 @@ pub fn IggyConnectorAdmin() -> impl IntoView {
     let (save_result, set_save_result) = signal(Option::<Result<String, String>>::None);
 
     let resolved = move || configuration.get().and_then(Result::ok);
+    if let Some(on_readiness) = on_readiness {
+        Effect::new(move |_| {
+            let ready = !saving.get()
+                && resolved().is_some_and(|current| edits.get().is_ready_for_profile(&current));
+            on_readiness.run(ready);
+        });
+    }
     let field =
         move |read: fn(&ConnectorEdits) -> Option<String>,
               extract: fn(&crate::model::IggyConnectorConfiguration) -> String| {
@@ -146,6 +149,10 @@ pub fn IggyConnectorAdmin() -> impl IntoView {
     });
 
     let submit = move |input: IggyConnectorForm| {
+        if saving.get_untracked() {
+            return;
+        }
+        let requested_mode = input.mode.clone();
         let token = token.get();
         let tenant = tenant.get();
         let active_mode = resolved()
@@ -158,6 +165,10 @@ pub fn IggyConnectorAdmin() -> impl IntoView {
                 .await
                 .map(|outcome| {
                     configuration.refetch();
+                    set_edits.update(|edits| edits.mark_saved(&requested_mode));
+                    if let Some(on_saved) = on_saved {
+                        on_saved.run(());
+                    }
                     t(save_outcome_key(&active_mode, &outcome))
                 })
                 .map_err(|error| error.to_string());
@@ -181,19 +192,23 @@ pub fn IggyConnectorAdmin() -> impl IntoView {
     let enable_bundled = move || submit(bundled_form());
 
     view! {
-        <section class="flex flex-1 flex-col gap-6 p-4 md:px-6">
-            <header class="rounded-xl border border-border bg-card p-6 shadow-sm">
-                <h1 class="text-2xl font-semibold text-card-foreground">{t("iggy-title")}</h1>
-                <p class="mt-2 max-w-3xl text-sm text-muted-foreground">{t("iggy-subtitle")}</p>
-            </header>
+        <section class=if standalone { "flex flex-1 flex-col gap-6 p-4 md:px-6" } else { "flex flex-col gap-6" }>
+            {standalone.then(|| view! {
+                <header class="rounded-xl border border-border bg-card p-6 shadow-sm">
+                    <h1 class="text-2xl font-semibold text-card-foreground">{t("iggy-title")}</h1>
+                    <p class="mt-2 max-w-3xl text-sm text-muted-foreground">{t("iggy-subtitle")}</p>
+                </header>
+            })}
 
             <Suspense fallback=move || view! { <div class="h-48 animate-pulse rounded-xl bg-muted"></div> }>
                 {move || configuration.get().map(|result| match result {
                     Ok(current) => {
                         let local = bundled_state(&current);
+                        let can_enable_local = can_enable_bundled(&current, local);
                         let readiness = t(readiness_key(&current));
                         view! {
                             <div class="space-y-5 rounded-xl border border-border bg-card p-6 shadow-sm">
+                                <h2 class="text-base font-semibold text-card-foreground">{t("iggy-connection-mode")}</h2>
                                 <div class="grid gap-3 md:grid-cols-2">
                                     {CONNECTOR_MODES.into_iter().map(|value| {
                                         view! {
@@ -243,7 +258,7 @@ pub fn IggyConnectorAdmin() -> impl IntoView {
                                             <p>{t("iggy-install-help")}</p>
                                         </details>
                                     })}
-                                    {(local == BundledState::Disabled).then(|| view! {
+                                    {can_enable_local.then(|| view! {
                                         <Button loading=move || saving.get() on_click=Box::new(enable_bundled)>
                                             {t("iggy-enable")}
                                         </Button>
@@ -261,7 +276,10 @@ pub fn IggyConnectorAdmin() -> impl IntoView {
             </Suspense>
 
             <Show when=move || mode.get() == "external">
-                <div class="grid gap-5 rounded-xl border border-border bg-card p-6 shadow-sm md:grid-cols-2">
+                <fieldset
+                    class="grid gap-5 rounded-xl border border-border bg-card p-6 shadow-sm md:grid-cols-2"
+                    disabled=move || saving.get()
+                >
                     <label class="space-y-2 md:col-span-2">
                         <span class="text-sm font-medium">{t("iggy-addresses")}</span>
                         <textarea
@@ -321,7 +339,7 @@ pub fn IggyConnectorAdmin() -> impl IntoView {
                             />
                         </label>
                     </Show>
-                </div>
+                </fieldset>
             </Show>
 
             <div class="flex flex-wrap items-center gap-4">

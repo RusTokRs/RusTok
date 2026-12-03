@@ -7,6 +7,14 @@ import { getIggyConnectorConfiguration } from '../api/iggy-connector';
 import { IggyConnectorForm } from '../components/iggy-connector-form';
 
 export function IggyConnectorPage() {
+  return <IggyConnectorSettings />;
+}
+
+export function IggyConnectorSettings({
+  onReadinessChange
+}: {
+  onReadinessChange?: (ready: boolean) => void;
+}) {
   const { graphqlScope: opts } = useDashboardSessionScope();
   const load = useCallback(async () => {
     if (!opts) throw new Error('Sign in to continue.');
@@ -18,6 +26,11 @@ export function IggyConnectorPage() {
   if (!opts) return null;
 
   return (
-    <IggyConnectorForm configuration={result.data} opts={opts} onSaved={reload} />
+    <IggyConnectorForm
+      configuration={result.data}
+      opts={opts}
+      onSaved={reload}
+      onReadinessChange={onReadinessChange}
+    />
   );
 }

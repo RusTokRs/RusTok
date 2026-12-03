@@ -1,5 +1,29 @@
 use super::*;
 use sea_orm::{ExprTrait, QueryOrder};
+use sha2::{Digest, Sha256};
+
+mod completion {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "outbox_consumer_completed_events")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub cursor_key: String,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub outbox_event_id: Uuid,
+        pub route: String,
+        pub topic: String,
+        pub partition: i64,
+        pub broker_offset: i64,
+        pub envelope_digest: String,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
 
 mod position {
     use sea_orm::entity::prelude::*;
@@ -92,7 +116,13 @@ impl OutboxConsumer {
         source: &sys_event::Model,
         partition: u32,
         offset: u64,
+        envelope: &ContractEventEnvelope,
     ) -> Result<bool> {
+        if envelope.id() != source.id {
+            return Err(Error::Validation(
+                "Iggy completion event ID mismatch".into(),
+            ));
+        }
         let expected = scope.position(source, partition, offset)?;
         let txn = self.db.begin().await?;
         let pending =
@@ -102,6 +132,7 @@ impl OutboxConsumer {
             txn.commit().await?;
             return Ok(false);
         }
+        Self::ensure_bound_route_on(&txn, source.id, &scope.route).await?;
         reserve_position_writes(&txn).await?;
         Self::acknowledge_source_on(&txn, &scope.handler_key, source, ReceiptAction::Record)
             .await?;
@@ -116,8 +147,81 @@ impl OutboxConsumer {
                 "outbox consumer position conflicts with stored delivery".into(),
             ));
         }
+        Self::record_completed_event(&txn, expected, envelope_digest(envelope)?).await?;
         txn.commit().await?;
         Ok(true)
+    }
+
+    // The source lock serializes first completion with retries and retention.
+    async fn record_completed_event(
+        txn: &DatabaseTransaction,
+        position: position::Model,
+        digest: String,
+    ) -> Result<()> {
+        if txn.get_database_backend() == DatabaseBackend::Postgres {
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_consumer_completed_events IN ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
+        }
+        let expected = completion::Model {
+            cursor_key: position.cursor_key,
+            outbox_event_id: position.outbox_event_id,
+            route: position.route,
+            topic: position.topic,
+            partition: position.partition,
+            broker_offset: position.broker_offset,
+            envelope_digest: digest,
+        };
+        let find = || {
+            completion::Entity::find_by_id((expected.cursor_key.clone(), expected.outbox_event_id))
+        };
+        if find().one(txn).await?.is_none() {
+            completion::Entity::insert(completion::ActiveModel::from(expected.clone()))
+                .exec_without_returning(txn)
+                .await?;
+        }
+        if find().one(txn).await?.as_ref() != Some(&expected) {
+            return Err(Error::Validation(
+                "Iggy completion evidence readback mismatch".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Checks a redelivery whose source was removed by retention. A matching
+    /// digest can only authorize acknowledgement on the original route and
+    /// partition, at the original position or a later duplicate position.
+    pub async fn verify_completed_event(
+        &self,
+        scope: &ConsumerPositionScope,
+        envelope: &ContractEventEnvelope,
+        partition: u32,
+        offset: u64,
+    ) -> Result<()> {
+        let completed = completion::Entity::find_by_id((scope.cursor_key.clone(), envelope.id()))
+            .one(&self.db)
+            .await?;
+        let offset = i64::try_from(offset)
+            .map_err(|_| Error::Validation("Iggy replay offset exceeds durable range".into()))?;
+        let Some(completed) = completed else {
+            return Err(Error::External(format!(
+                "Iggy event {} has no Outbox source or completion evidence",
+                envelope.id()
+            )));
+        };
+        if completed.route != scope.route
+            || completed.topic != scope.topic
+            || completed.partition != i64::from(partition)
+            || completed.broker_offset > offset
+            || completed.envelope_digest != envelope_digest(envelope)?
+        {
+            return Err(Error::Validation(format!(
+                "Iggy event {} does not match completed delivery evidence",
+                envelope.id()
+            )));
+        }
+        Ok(())
     }
 
     /// Releases exactly the position prepared before the broker commit.
@@ -231,6 +335,7 @@ impl OutboxConsumer {
                 ));
             }
         }
+        Self::ensure_bound_route_on(&txn, source.id, &expected.route).await?;
         if Self::acknowledge_source_on(&txn, &expected.handler_key, source, ReceiptAction::Inspect)
             .await?
         {
@@ -256,6 +361,12 @@ impl OutboxConsumer {
         txn.commit().await?;
         Ok(true)
     }
+}
+
+fn envelope_digest(envelope: &ContractEventEnvelope) -> Result<String> {
+    let mut canonical = serde_json::to_value(envelope)?;
+    canonical.sort_all_objects();
+    Ok(hex::encode(Sha256::digest(serde_json::to_vec(&canonical)?)))
 }
 
 async fn reserve_position_writes(txn: &DatabaseTransaction) -> Result<()> {

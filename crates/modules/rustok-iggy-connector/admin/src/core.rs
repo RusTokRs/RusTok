@@ -6,6 +6,42 @@ pub fn is_known_mode(value: &str) -> bool {
     CONNECTOR_MODES.contains(&value)
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct ConnectorEdits {
+    pub mode: Option<String>,
+    pub addresses: Option<String>,
+    pub username: Option<String>,
+    pub password_resolver: Option<String>,
+    pub password_key: Option<String>,
+    pub tls_enabled: Option<bool>,
+    pub tls_domain: Option<String>,
+}
+
+impl ConnectorEdits {
+    pub fn is_ready_for_profile(&self, configuration: &IggyConnectorConfiguration) -> bool {
+        let mode = self.mode.as_deref().unwrap_or(&configuration.desired_mode);
+        configuration.configured
+            && mode == configuration.desired_mode
+            && (mode != "external" || !self.has_external_edits())
+    }
+
+    fn has_external_edits(&self) -> bool {
+        self.addresses.is_some()
+            || self.username.is_some()
+            || self.password_resolver.is_some()
+            || self.password_key.is_some()
+            || self.tls_enabled.is_some()
+            || self.tls_domain.is_some()
+    }
+
+    pub fn mark_saved(&mut self, mode: &str) {
+        if mode == "external" {
+            *self = Self::default();
+        }
+        self.mode = Some(mode.to_owned());
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BundledState {
     Unsupported,
@@ -39,6 +75,11 @@ pub fn bundled_state(current: &IggyConnectorConfiguration) -> BundledState {
     } else {
         BundledState::Disabled
     }
+}
+
+pub fn can_enable_bundled(current: &IggyConnectorConfiguration, state: BundledState) -> bool {
+    state == BundledState::Disabled
+        || (state == BundledState::Enabled && current.desired_mode != "bundled")
 }
 
 pub fn readiness_key(current: &IggyConnectorConfiguration) -> &'static str {
@@ -131,6 +172,22 @@ mod tests {
             restart_required: false,
         };
         assert_eq!(bundled_state(&current), BundledState::Disabled);
+        assert!(can_enable_bundled(&current, BundledState::Disabled));
+        assert!(ConnectorEdits::default().is_ready_for_profile(&current));
+        let mut edits = ConnectorEdits {
+            mode: Some("external".into()),
+            addresses: Some("iggy.example.com:8090".into()),
+            ..ConnectorEdits::default()
+        };
+        assert!(!edits.is_ready_for_profile(&current));
+        current.desired_mode = "external".into();
+        assert!(!edits.is_ready_for_profile(&current));
+        edits.mark_saved("external");
+        assert!(edits.is_ready_for_profile(&current));
+        current.configured = false;
+        assert!(!edits.is_ready_for_profile(&current));
+        current.configured = true;
+        current.desired_mode = "bundled".into();
         assert_eq!(readiness_key(&current), "iggy-inactive");
         current.active_mode = "external".into();
         current.restart_required = true;
@@ -140,6 +197,11 @@ mod tests {
         current.restart_required = false;
         assert_eq!(bundled_state(&current), BundledState::Enabled);
         assert_eq!(readiness_key(&current), "iggy-ready");
+        assert!(!can_enable_bundled(&current, BundledState::Enabled));
+        current.desired_mode = "external".into();
+        current.restart_required = true;
+        assert_eq!(bundled_state(&current), BundledState::Enabled);
+        assert!(can_enable_bundled(&current, BundledState::Enabled));
     }
 
     #[test]

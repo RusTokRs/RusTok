@@ -18,7 +18,9 @@ import {
   CONNECTOR_MODES,
   bundledInput,
   bundledState,
+  canEnableBundled,
   isKnownMode,
+  isReadyForProfile,
   parseAddresses,
   readinessKey,
   saveOutcomeKey
@@ -106,6 +108,16 @@ test('configured settings only report readiness after runtime activation', () =>
   assert.equal(saveOutcomeKey('external', true), 'saved.restart');
 });
 
+test('a profile requires the selected connector mode and saved external settings', () => {
+  const bundled = { configured: true, desiredMode: 'bundled' };
+  const external = { configured: true, desiredMode: 'external' };
+  assert.equal(isReadyForProfile(bundled, 'bundled', false), true);
+  assert.equal(isReadyForProfile(bundled, 'external', false), false);
+  assert.equal(isReadyForProfile(external, 'external', true), false);
+  assert.equal(isReadyForProfile(external, 'external', false), true);
+  assert.equal(isReadyForProfile({ ...external, configured: false }, 'external', false), false);
+});
+
 test('local broker distinguishes a missing artifact, disabled runtime and activation', () => {
   const configuration = {
     bundledSupported: true,
@@ -119,6 +131,10 @@ test('local broker distinguishes a missing artifact, disabled runtime and activa
   assert.equal(bundledState(configuration), 'disabled');
   assert.equal(bundledState({ ...configuration, activeMode: 'external', restartRequired: true }), 'pending');
   assert.equal(bundledState({ ...configuration, activeMode: 'bundled' }), 'enabled');
+  const pendingExternal = { ...configuration, activeMode: 'bundled', desiredMode: 'external', restartRequired: true };
+  assert.equal(bundledState(pendingExternal), 'enabled');
+  assert.equal(canEnableBundled(pendingExternal, bundledState(pendingExternal)), true);
+  assert.equal(canEnableBundled(configuration, 'missing'), false);
   assert.equal(bundledInput().mode, 'bundled');
   assert.equal(bundledInput().passwordKey, '');
 });

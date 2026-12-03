@@ -1,6 +1,12 @@
 use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
 
+mod consumer_completions;
+pub use consumer_completions::{
+    OutboxConsumerCompletionsMigration, create_outbox_consumer_completions,
+    drop_outbox_consumer_completions,
+};
+
 #[derive(DeriveMigrationName)]
 pub struct SysEventsMigration;
 
@@ -29,6 +35,7 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_temporal_clock_integrity(manager).await?;
         create_outbox_dispatch_attempts(manager).await?;
         create_outbox_delivery_checkpoints(manager).await?;
+        add_consumer_route_column(manager).await?;
         create_outbox_delivery_history_integrity(manager).await?;
         create_outbox_event_envelope_integrity(manager).await?;
         create_outbox_event_state_integrity(manager).await?;
@@ -59,10 +66,14 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_event_clock_fence(manager).await?;
         create_outbox_replay_audit_obligation(manager).await?;
         create_outbox_consumer_positions(manager).await?;
+        create_outbox_consumer_completions(manager).await?;
+        create_outbox_iggy_cutovers(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_consumer_completions(manager).await?;
+        drop_outbox_iggy_cutovers(manager).await?;
         drop_outbox_consumer_positions(manager).await?;
         drop_outbox_replay_audit_obligation(manager).await?;
         drop_outbox_event_clock_fence(manager).await?;
@@ -3093,6 +3104,230 @@ impl MigrationTrait for OutboxConsumerPositionsMigration {
     }
 }
 
+pub async fn create_outbox_iggy_cutovers(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager.get_connection().execute_unprepared(
+        "CREATE TABLE IF NOT EXISTS outbox_iggy_cutovers (
+            target_route VARCHAR(128) PRIMARY KEY NOT NULL CHECK (length(target_route) BETWEEN 1 AND 128),
+            source_route VARCHAR(128) NOT NULL CHECK (length(source_route) BETWEEN 1 AND 128 AND source_route <> target_route),
+            group_name VARCHAR(128) NOT NULL CHECK (length(group_name) BETWEEN 1 AND 128),
+            boundaries JSONB NOT NULL,
+            initialized BOOLEAN NOT NULL DEFAULT FALSE
+        )",
+    ).await?;
+    Ok(())
+}
+
+pub async fn drop_outbox_iggy_cutovers(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    if SchemaManager::new(&txn)
+        .has_table("outbox_iggy_cutovers")
+        .await?
+    {
+        let backend = txn.get_database_backend();
+        match backend {
+            DbBackend::Postgres => {
+                txn.execute_unprepared(
+                    "LOCK TABLE outbox_iggy_cutovers IN ACCESS EXCLUSIVE MODE NOWAIT",
+                )
+                .await?
+            }
+            DbBackend::Sqlite => {
+                txn.execute_unprepared(
+                    "UPDATE outbox_iggy_cutovers SET initialized = initialized WHERE 1 = 0",
+                )
+                .await?
+            }
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported outbox cutover backend".into(),
+                ));
+            }
+        };
+        if txn
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT 1 FROM outbox_iggy_cutovers LIMIT 1",
+            ))
+            .await?
+            .is_some()
+        {
+            return Err(DbErr::Migration(
+                "durable Iggy cutover evidence prevents schema rollback".into(),
+            ));
+        }
+        txn.execute_unprepared("DROP TABLE outbox_iggy_cutovers")
+            .await?;
+    }
+    txn.commit().await
+}
+
+#[derive(DeriveMigrationName)]
+pub struct OutboxIggyCutoversMigration;
+
+#[async_trait::async_trait]
+impl MigrationTrait for OutboxIggyCutoversMigration {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create_outbox_iggy_cutovers(manager).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_iggy_cutovers(manager).await
+    }
+}
+
+async fn add_consumer_route_column(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    if !manager
+        .has_column("sys_event_consumers", "route_key")
+        .await?
+    {
+        let route_check = match manager.get_database_backend() {
+            DbBackend::Postgres => {
+                "octet_length(route_key) BETWEEN 1 AND 128 AND trim(route_key) = route_key"
+            }
+            DbBackend::Sqlite => {
+                "typeof(route_key) = 'text' AND instr(route_key, char(0)) = 0 AND \
+                 length(CAST(route_key AS BLOB)) BETWEEN 1 AND 128 AND trim(route_key) = route_key"
+            }
+            _ => {
+                return Err(DbErr::Migration(
+                    "unsupported outbox consumer route backend".into(),
+                ));
+            }
+        };
+        manager
+            .get_connection()
+            .execute_unprepared(&format!(
+                "ALTER TABLE sys_event_consumers ADD COLUMN route_key VARCHAR(128) \
+             CHECK (route_key IS NULL OR ({route_check}))"
+            ))
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn create_outbox_consumer_routes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_consumer_routes(manager, true).await
+}
+
+pub async fn drop_outbox_consumer_routes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    set_outbox_consumer_routes(manager, false).await
+}
+
+async fn set_outbox_consumer_routes(
+    manager: &SchemaManager<'_>,
+    install: bool,
+) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let manager = SchemaManager::new(&txn);
+    let backend = txn.get_database_backend();
+    match backend {
+        DbBackend::Postgres => {
+            txn.execute_unprepared(
+                "LOCK TABLE sys_event_consumers, sys_events, sys_event_consumer_receipts IN ACCESS EXCLUSIVE MODE NOWAIT",
+            ).await?;
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_delivery_checkpoints IN ACCESS SHARE MODE NOWAIT",
+            )
+            .await?;
+        }
+        DbBackend::Sqlite => {
+            txn.execute_unprepared(
+                "UPDATE sys_event_consumers SET consumer_key = consumer_key WHERE 1 = 0",
+            )
+            .await?;
+        }
+        _ => {
+            return Err(DbErr::Migration(
+                "unsupported outbox consumer route backend".into(),
+            ));
+        }
+    }
+    if install {
+        add_consumer_route_column(&manager).await?;
+    } else if manager
+        .has_column("sys_event_consumers", "route_key")
+        .await?
+    {
+        if txn
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT 1 FROM sys_event_consumers WHERE route_key IS NOT NULL LIMIT 1",
+            ))
+            .await?
+            .is_some()
+        {
+            return Err(DbErr::Migration(
+                "route-scoped Outbox consumers must be retired before schema rollback".into(),
+            ));
+        }
+        drop_outbox_ack_time_integrity(&manager).await?;
+        drop_outbox_consumer_receipt_integrity(&manager).await?;
+        drop_outbox_event_envelope_integrity(&manager).await?;
+        txn.execute_unprepared("ALTER TABLE sys_event_consumers DROP COLUMN route_key")
+            .await?;
+    }
+    create_outbox_event_envelope_integrity(&manager).await?;
+    create_outbox_consumer_receipt_integrity(&manager).await?;
+    create_outbox_ack_time_integrity(&manager).await?;
+    create_outbox_trigger_schema_fence(&manager).await?;
+    txn.commit().await
+}
+
+#[derive(DeriveMigrationName)]
+pub struct OutboxConsumerRoutesMigration;
+
+#[async_trait::async_trait]
+impl MigrationTrait for OutboxConsumerRoutesMigration {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create_outbox_consumer_routes(manager).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_consumer_routes(manager).await
+    }
+}
+
+// These installers also serve historical migrations which precede route scopes.
+fn render_consumer_route_guards(sql: &str, scoped: bool) -> String {
+    use crate::consumers::subscription_route_predicate;
+
+    let checkpoints = "outbox_delivery_checkpoints";
+    let schema_checkpoints = "%1$I.outbox_delivery_checkpoints";
+    let mut sql = sql.to_owned();
+    for (marker, route, event, table) in [
+        ("EVENT", "c.route_key", "OLD.id", checkpoints),
+        ("RETIRE", "OLD.route_key", "e.id", checkpoints),
+        ("RECEIPT", "c.route_key", "NEW.outbox_event_id", checkpoints),
+        ("ACK_EVENT", "c.route_key", "$1", schema_checkpoints),
+        ("ACK_RETIRE", "$4", "e.id", schema_checkpoints),
+    ] {
+        let predicate = if scoped {
+            format!("AND {}", subscription_route_predicate(route, event, table))
+        } else {
+            String::new()
+        };
+        sql = sql.replace(&format!("/* ROUTE_{marker} */"), &predicate);
+    }
+    sql.replace("/* ACK_ROUTE_ARG */", if scoped { ", OLD.route_key" } else { "" })
+        .replace("/* LOCK_ROUTE_FOR_RETIRE */", if scoped {
+            "LOCK TABLE outbox_delivery_checkpoints IN ACCESS SHARE MODE NOWAIT;"
+        } else { "" })
+        .replace("/* LOCK_ROUTE_FOR_RECEIPT */", if scoped {
+            "LOCK TABLE outbox_delivery_checkpoints IN ACCESS SHARE MODE NOWAIT;"
+        } else { "" })
+        .replace("/* LOCK_ACK_ROUTE */", if scoped {
+            "EXECUTE format('LOCK TABLE %I.outbox_delivery_checkpoints IN ACCESS SHARE MODE NOWAIT', TG_TABLE_SCHEMA);"
+        } else { "" })
+}
+
 const POSTGRES_DELIVERY_HISTORY_GUARDS: &str = r#"
 CREATE OR REPLACE FUNCTION outbox_guard_dispatch_attempt() RETURNS TRIGGER LANGUAGE plpgsql AS $$
 BEGIN
@@ -3350,6 +3585,7 @@ BEGIN
     END IF;
     LOCK TABLE sys_event_consumers IN SHARE MODE NOWAIT;
     IF EXISTS (SELECT 1 FROM sys_event_consumers c WHERE c.event_type = OLD.event_type
+    /* ROUTE_EVENT */
     AND NOT EXISTS (SELECT 1 FROM sys_event_consumer_receipts a
         WHERE a.outbox_event_id = OLD.id AND a.consumer_key = c.consumer_key AND a.event_type = c.event_type)) THEN
         RAISE EXCEPTION 'outbox event still has required consumer acknowledgements' USING ERRCODE = '23514';
@@ -3513,6 +3749,7 @@ CREATE TRIGGER outbox_event_retention_guard BEFORE DELETE ON sys_events
 WHEN OLD.status NOT IN ('dispatched', 'failed') OR OLD.claimed_by IS NOT NULL
     OR OLD.claimed_at IS NOT NULL OR (OLD.status = 'dispatched' AND OLD.dispatched_at IS NULL)
     OR EXISTS (SELECT 1 FROM sys_event_consumers c WHERE c.event_type = OLD.event_type
+    /* ROUTE_EVENT */
     AND NOT EXISTS (SELECT 1 FROM sys_event_consumer_receipts a
         WHERE a.outbox_event_id = OLD.id AND a.consumer_key = c.consumer_key AND a.event_type = c.event_type))
 BEGIN SELECT RAISE(ABORT, 'outbox event is not terminal, unclaimed and acknowledged'); END;
@@ -3669,14 +3906,16 @@ pub async fn create_outbox_event_envelope_integrity(
             )
             .await?;
             drop_outbox_event_envelope_integrity(manager).await?;
-            db.execute_unprepared(POSTGRES_EVENT_ENVELOPE_GUARD).await?;
+            let scoped = manager.has_column("sys_event_consumers", "route_key").await?;
+            db.execute_unprepared(&render_consumer_route_guards(POSTGRES_EVENT_ENVELOPE_GUARD, scoped)).await?;
             db.execute_unprepared("CREATE TRIGGER outbox_event_envelope_guard BEFORE UPDATE OR DELETE ON sys_events FOR EACH ROW EXECUTE FUNCTION outbox_guard_event_envelope()").await?;
         }
         DbBackend::Sqlite => {
             db.execute_unprepared("UPDATE sys_events SET retry_count = retry_count WHERE 1 = 0")
                 .await?;
             drop_outbox_event_envelope_integrity(manager).await?;
-            db.execute_unprepared(SQLITE_EVENT_ENVELOPE_GUARDS).await?;
+            let scoped = manager.has_column("sys_event_consumers", "route_key").await?;
+            db.execute_unprepared(&render_consumer_route_guards(SQLITE_EVENT_ENVELOPE_GUARDS, scoped)).await?;
         }
         _ => {
             return Err(DbErr::Migration(
@@ -4465,9 +4704,11 @@ BEGIN
         -- Registry -> event is the canonical retirement order. A direct
         -- DELETE must fail fast rather than wait while holding the registry.
         LOCK TABLE sys_events IN SHARE MODE NOWAIT;
+        /* LOCK_ROUTE_FOR_RETIRE */
         IF EXISTS (
             SELECT 1 FROM sys_events e
             WHERE e.event_type = OLD.event_type
+              /* ROUTE_RETIRE */
               AND NOT EXISTS (
                   SELECT 1 FROM sys_event_consumer_receipts r
                   WHERE r.outbox_event_id = e.id
@@ -4502,8 +4743,10 @@ BEGIN
         IF NOT FOUND THEN
             RAISE EXCEPTION 'outbox consumer receipt has no matching source event' USING ERRCODE = '23514';
         END IF;
-        PERFORM 1 FROM sys_event_consumers
-        WHERE event_type = NEW.event_type AND consumer_key = NEW.consumer_key
+        /* LOCK_ROUTE_FOR_RECEIPT */
+        PERFORM 1 FROM sys_event_consumers c
+        WHERE c.event_type = NEW.event_type AND c.consumer_key = NEW.consumer_key
+        /* ROUTE_RECEIPT */
         FOR SHARE NOWAIT;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'outbox consumer receipt has no active subscription' USING ERRCODE = '23514';
@@ -4548,6 +4791,7 @@ CREATE TRIGGER outbox_consumer_registry_delete_guard BEFORE DELETE ON sys_event_
 WHEN EXISTS (
     SELECT 1 FROM sys_events e
     WHERE e.event_type = OLD.event_type
+      /* ROUTE_RETIRE */
       AND NOT EXISTS (
           SELECT 1 FROM sys_event_consumer_receipts r
           WHERE r.outbox_event_id = e.id
@@ -4575,6 +4819,7 @@ BEGIN
     SELECT CASE WHEN NOT EXISTS (
         SELECT 1 FROM sys_event_consumers c
         WHERE c.event_type = NEW.event_type AND c.consumer_key = NEW.consumer_key
+        /* ROUTE_RECEIPT */
         ) THEN RAISE(ABORT, 'outbox consumer receipt has no active subscription') END;
     SELECT CASE WHEN EXISTS (
         SELECT 1 FROM sys_event_consumer_receipts r
@@ -4668,10 +4913,11 @@ pub async fn create_outbox_consumer_receipt_integrity(
         ));
     }
 
+    let scoped = manager.has_column("sys_event_consumers", "route_key").await?;
     drop_outbox_consumer_receipt_integrity(manager).await?;
     match backend {
         DbBackend::Postgres => {
-            db.execute_unprepared(POSTGRES_CONSUMER_RECEIPT_GUARDS)
+            db.execute_unprepared(&render_consumer_route_guards(POSTGRES_CONSUMER_RECEIPT_GUARDS, scoped))
                 .await?;
             db.execute_unprepared(
                 "CREATE TRIGGER outbox_consumer_registry_guard BEFORE INSERT OR UPDATE OR DELETE ON sys_event_consumers FOR EACH ROW EXECUTE FUNCTION outbox_guard_consumer_registry()"
@@ -4687,7 +4933,7 @@ pub async fn create_outbox_consumer_receipt_integrity(
             ).await?;
         }
         DbBackend::Sqlite => {
-            db.execute_unprepared(SQLITE_CONSUMER_RECEIPT_GUARDS)
+            db.execute_unprepared(&render_consumer_route_guards(SQLITE_CONSUMER_RECEIPT_GUARDS, scoped))
                 .await?;
         }
         _ => {
@@ -5517,20 +5763,23 @@ BEGIN
     now_at := clock_timestamp();
     IF TG_TABLE_NAME = 'sys_events' THEN
         EXECUTE format('SELECT EXISTS (
-            SELECT 1 FROM %I.sys_event_consumers c WHERE c.event_type = $2
-            AND NOT EXISTS (SELECT 1 FROM %I.sys_event_consumer_receipts r
+            SELECT 1 FROM %1$I.sys_event_consumers c WHERE c.event_type = $2
+            /* ROUTE_ACK_EVENT */
+            AND NOT EXISTS (SELECT 1 FROM %1$I.sys_event_consumer_receipts r
                 WHERE r.outbox_event_id = $1 AND r.consumer_key = c.consumer_key
                 AND r.event_type = c.event_type AND r.acknowledged_at BETWEEN $3 AND $4)
-        )', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA)
+        )', TG_TABLE_SCHEMA)
             INTO invalid_ack USING OLD.id, OLD.event_type, OLD.created_at, now_at;
     ELSIF TG_TABLE_NAME = 'sys_event_consumers' THEN
+        /* LOCK_ACK_ROUTE */
         EXECUTE format('SELECT EXISTS (
-            SELECT 1 FROM %I.sys_events e WHERE e.event_type = $1
-            AND NOT EXISTS (SELECT 1 FROM %I.sys_event_consumer_receipts r
+            SELECT 1 FROM %1$I.sys_events e WHERE e.event_type = $1
+            /* ROUTE_ACK_RETIRE */
+            AND NOT EXISTS (SELECT 1 FROM %1$I.sys_event_consumer_receipts r
                 WHERE r.outbox_event_id = e.id AND r.consumer_key = $2
                 AND r.event_type = e.event_type AND r.acknowledged_at BETWEEN e.created_at AND $3)
-        )', TG_TABLE_SCHEMA, TG_TABLE_SCHEMA)
-            INTO invalid_ack USING OLD.event_type, OLD.consumer_key, now_at;
+        )', TG_TABLE_SCHEMA)
+            INTO invalid_ack USING OLD.event_type, OLD.consumer_key, now_at /* ACK_ROUTE_ARG */;
     ELSE
         RAISE EXCEPTION 'unsupported outbox acknowledgement guard' USING ERRCODE = '23514';
     END IF;
@@ -5557,6 +5806,7 @@ BEGIN SELECT RAISE(ABORT, 'invalid outbox acknowledgement time'); END;
 CREATE TRIGGER outbox_ack_time_event_delete BEFORE DELETE ON sys_events
 WHEN EXISTS (
     SELECT 1 FROM sys_event_consumers c WHERE c.event_type = OLD.event_type
+      /* ROUTE_EVENT */
       AND NOT EXISTS (
         SELECT 1 FROM sys_event_consumer_receipts r
         WHERE r.outbox_event_id = OLD.id AND r.consumer_key = c.consumer_key
@@ -5569,6 +5819,7 @@ BEGIN SELECT RAISE(ABORT, 'outbox requires temporally valid consumer acknowledge
 CREATE TRIGGER outbox_ack_time_registry_delete BEFORE DELETE ON sys_event_consumers
 WHEN EXISTS (
     SELECT 1 FROM sys_events e WHERE e.event_type = OLD.event_type
+      /* ROUTE_RETIRE */
       AND NOT EXISTS (
         SELECT 1 FROM sys_event_consumer_receipts r
         WHERE r.outbox_event_id = e.id AND r.consumer_key = OLD.consumer_key
@@ -5644,9 +5895,10 @@ async fn set_outbox_ack_time_integrity(
         };
         txn.execute_unprepared(&sql).await?;
     }
+    let scoped = SchemaManager::new(&txn).has_column("sys_event_consumers", "route_key").await?;
     match backend {
         DbBackend::Postgres if install => {
-            txn.execute_unprepared(POSTGRES_ACK_TIME_GUARD).await?;
+            txn.execute_unprepared(&render_consumer_route_guards(POSTGRES_ACK_TIME_GUARD, scoped)).await?;
             for (table, name, operation) in ACK_TIME_TRIGGERS {
                 txn.execute_unprepared(&format!(
                     "CREATE TRIGGER {name} BEFORE {operation} ON {table} FOR EACH ROW EXECUTE FUNCTION outbox_guard_ack_time()"
@@ -5658,7 +5910,7 @@ async fn set_outbox_ack_time_integrity(
                 .await?;
         }
         DbBackend::Sqlite if install => {
-            txn.execute_unprepared(SQLITE_ACK_TIME_GUARDS).await?;
+            txn.execute_unprepared(&render_consumer_route_guards(SQLITE_ACK_TIME_GUARDS, scoped)).await?;
         }
         _ => {}
     }

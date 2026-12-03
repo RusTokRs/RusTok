@@ -119,11 +119,12 @@ An initialized empty registry is valid when no module handler matches a root
 event; an absent or inactive registry is not.
 
 For `outbox`, the relay acknowledges only after local module handlers complete.
-For `outbox_iggy`, the configured primary accepts the unchanged envelope first,
-then local module handlers must complete. A local failure can resend the same
-event identity to Iggy, so remote consumers remain at-least-once and must be
-idempotent. This path does not notify arbitrary broadcast subscribers or
-acknowledge a remote persistent receive/cursor.
+For server `outbox_iggy`, the relay acknowledges after Iggy accepts the
+unchanged envelope. Independent topic cursors invoke the registered module
+handlers and persist their result before advancing the broker position.
+Publication and handler execution retain the same event identity and are
+at-least-once. The first start follows the
+[Iggy transition contract](../../DECISIONS/2026-12-03-independent-iggy-event-delivery.md).
 
 The generic `EventBus.publish_envelope` broadcast API remains best-effort.
 The Outbox root path does not broadcast to arbitrary EventBus subscribers; it
@@ -275,12 +276,12 @@ relay's root path has a separate acknowledged local module-handler boundary, doc
 This is not another event bus, in-memory fallback queue or domain publisher; Outbox remains the
 single durable retry/DLQ owner.
 
-For `outbox`, the existing relay target awaits required sealed local handlers. For `outbox_iggy`,
-the configured primary first accepts the unchanged envelope, then matching local handlers must
-succeed. Failure after send can republish the **same identity**; every consumer must tolerate
-at-least-once intake. Iggy send/local acknowledgement is not remote persistent receive/cursor
-ACK. Artifact exact/wildcard subscriptions validate and durably enqueue original-source sealed
-frames before forwarding, retaining the existing root representation.
+For `outbox`, the relay target awaits required sealed local handlers. In server
+`outbox_iggy`, Iggy accepts the unchanged envelope and its module consumer
+awaits the required sealed handlers. An unsuccessful handler leaves the
+consumer position pending. Artifact exact/wildcard subscriptions validate and
+durably enqueue original-source sealed frames in the acknowledgement path,
+retaining the existing root representation.
 
 The Inventory owner now emits quantity-free `inventory.reservation.changed` v1 for fresh positive
 identity/anonymous reserve/release on its counter/receipt transaction. Replay/zero/adoption emit

@@ -28,6 +28,12 @@ for the event capability. Canonical event contracts remain in
 - `admin/`
 - `next-admin/`
 
+## Known Limitations / Pending Implementation
+
+The current Iggy profile still uses the Outbox transaction writer, relay, and
+consumer source evidence. A standalone Iggy profile is tracked in the
+[separate delivery profiles proposal](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
+
 ## Documentation
 
 - See [CRATE_API.md](CRATE_API.md) for full contract specification.

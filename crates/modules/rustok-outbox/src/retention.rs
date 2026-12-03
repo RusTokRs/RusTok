@@ -602,6 +602,11 @@ fn required_consumers_acknowledged_predicate(
 ) -> Expr {
     let (time_sql, time_value) =
         rustok_outbox_storage::consumers::receipt_time_predicate(backend, now);
+    let route_scope = rustok_outbox_storage::consumers::subscription_route_predicate(
+        "required_consumer.route_key",
+        "sys_events.id",
+        "outbox_delivery_checkpoints",
+    );
     Expr::cust_with_values(
         format!(
             r#"
@@ -609,6 +614,7 @@ NOT EXISTS (
     SELECT 1
     FROM sys_event_consumers AS required_consumer
     WHERE required_consumer.event_type = sys_events.event_type
+      AND {route_scope}
       AND NOT EXISTS (
           SELECT 1
           FROM sys_event_consumer_receipts

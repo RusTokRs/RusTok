@@ -112,6 +112,9 @@ mod composition {
     mod m20261201_000237_fence_outbox_event_clock;
     mod m20261201_000238_require_outbox_replay_audit;
     mod m20261203_000001_create_outbox_consumer_positions;
+    mod m20261203_000002_create_outbox_iggy_cutovers;
+    mod m20261203_000003_add_outbox_consumer_routes;
+    mod m20261203_000004_create_outbox_consumer_completions;
 
     #[cfg(test)]
     mod contract_tests;
@@ -678,6 +681,15 @@ mod composition {
         ));
         all.push(Box::new(
             m20261203_000001_create_outbox_consumer_positions::Migration,
+        ));
+        all.push(Box::new(
+            m20261203_000002_create_outbox_iggy_cutovers::Migration,
+        ));
+        all.push(Box::new(
+            m20261203_000003_add_outbox_consumer_routes::Migration,
+        ));
+        all.push(Box::new(
+            m20261203_000004_create_outbox_consumer_completions::Migration,
         ));
         all
     }

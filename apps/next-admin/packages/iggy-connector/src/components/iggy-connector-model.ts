@@ -20,6 +20,24 @@ export function bundledState(configuration: IggyConnectorConfiguration) {
   return configuration.activeMode === 'bundled' ? 'enabled' : 'disabled';
 }
 
+export function canEnableBundled(
+  configuration: IggyConnectorConfiguration,
+  state: ReturnType<typeof bundledState>
+): boolean {
+  return state === 'disabled'
+    || (state === 'enabled' && configuration.desiredMode !== 'bundled');
+}
+
+export function isReadyForProfile(
+  configuration: Pick<IggyConnectorConfiguration, 'configured' | 'desiredMode'>,
+  mode: string,
+  hasExternalEdits: boolean
+): boolean {
+  return configuration.configured
+    && configuration.desiredMode === mode
+    && (mode !== 'external' || !hasExternalEdits);
+}
+
 export function readinessKey(configuration: IggyConnectorConfiguration) {
   if (!configuration.configured) return 'configuration.required';
   if (configuration.restartRequired) return 'restart.required';

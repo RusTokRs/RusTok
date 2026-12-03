@@ -16,7 +16,7 @@ import { compileFunction } from 'node:vm';
 
 import {
   isRestartRequired,
-  evaluateProfileSelection,
+  canSaveProfile,
   formatSaveOutcomeKey
 } from './components/events-model.ts';
 
@@ -83,35 +83,12 @@ test('isRestartRequired correctly evaluates profile drift and server flag', () =
   assert.equal(isRestartRequired('outbox_iggy', 'outbox', true), true);
 });
 
-test('evaluateProfileSelection enforces Iggy connector prerequisite', () => {
-  // outbox_iggy when Iggy connector is not configured -> must prompt configuration
-  const unconfiguredIggy = evaluateProfileSelection('outbox_iggy', {
-    activeProfile: 'outbox',
-    iggyConfigured: false,
-    serverRestartRequired: false
-  });
-  assert.equal(unconfiguredIggy.canApply, false);
-  assert.equal(unconfiguredIggy.showIggyConfiguration, true);
-
-  // outbox_iggy when Iggy connector is configured -> succeeds with restart required
-  const configuredIggy = evaluateProfileSelection('outbox_iggy', {
-    activeProfile: 'outbox',
-    iggyConfigured: true,
-    serverRestartRequired: false
-  });
-  assert.equal(configuredIggy.canApply, true);
-  assert.equal(configuredIggy.showIggyConfiguration, false);
-  assert.equal(configuredIggy.restartRequired, true);
-
-  // standard outbox -> succeeds regardless of Iggy state
-  const outboxSelection = evaluateProfileSelection('outbox', {
-    activeProfile: 'outbox',
-    iggyConfigured: false,
-    serverRestartRequired: false
-  });
-  assert.equal(outboxSelection.canApply, true);
-  assert.equal(outboxSelection.showIggyConfiguration, false);
-  assert.equal(outboxSelection.restartRequired, false);
+test('saving the Iggy profile requires a ready connector', () => {
+  assert.equal(canSaveProfile('outbox', false), true);
+  assert.equal(canSaveProfile('outbox', true), true);
+  assert.equal(canSaveProfile('outbox_iggy', false), false);
+  assert.equal(canSaveProfile('outbox_iggy', true), true);
+  assert.equal(canSaveProfile('unknown', true), false);
 });
 
 test('formatSaveOutcomeKey distinguishes restart required from no restart', () => {

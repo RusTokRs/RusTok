@@ -1,0 +1,411 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use super::TopicIncarnation;
+#[cfg(feature = "iggy")]
+pub(super) use sdk::stored_offset;
+
+/// Saved high-water boundary for one paused consumer group. Partition numbers
+/// are one-based. A partition with no messages has no offset to initialize.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsumerGroupBoundary {
+    stream: String,
+    topic: String,
+    group: String,
+    group_id: u32,
+    incarnation: TopicIncarnation,
+    offsets: BTreeMap<u32, Option<u64>>,
+    partition_incarnations: BTreeMap<u32, u64>,
+}
+
+impl ConsumerGroupBoundary {
+    pub fn stream(&self) -> &str {
+        &self.stream
+    }
+
+    pub fn topic(&self) -> &str {
+        &self.topic
+    }
+
+    pub fn group_name(&self) -> &str {
+        &self.group
+    }
+
+    pub fn offsets(&self) -> &BTreeMap<u32, Option<u64>> {
+        &self.offsets
+    }
+}
+
+#[cfg(feature = "iggy")]
+mod sdk {
+    use std::time::Duration;
+
+    use iggy::prelude::{
+        CommitPolicy, Consumer, ConsumerGroupClient, ConsumerKind, ConsumerOffsetClient,
+        Identifier, IggyClient, MessageClient, PollOptions, PollingStrategy,
+    };
+
+    use super::ConsumerGroupBoundary;
+    use crate::{
+        ConnectorError, ExternalConnector, broker_partition_id, connector_partition_number,
+    };
+
+    impl ExternalConnector {
+        pub(crate) async fn capture_boundary(
+            &self,
+            stream: &str,
+            topic: &str,
+            group: &str,
+        ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+            let client = self.client.read().await;
+            let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
+            let boundary = self
+                .observe_boundary(client, stream, topic, group, true)
+                .await?;
+            self.verify_boundary(client, &boundary).await?;
+            Ok(boundary)
+        }
+
+        pub(crate) async fn verify_initialized_boundary(
+            &self,
+            boundary: &ConsumerGroupBoundary,
+        ) -> Result<(), ConnectorError> {
+            let client = self.client.read().await;
+            let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
+            let observed = self
+                .observe_boundary(
+                    client,
+                    &boundary.stream,
+                    &boundary.topic,
+                    &boundary.group,
+                    false,
+                )
+                .await?;
+            if observed.group_id != boundary.group_id
+                || observed.incarnation != boundary.incarnation
+                || observed.partition_incarnations != boundary.partition_incarnations
+                || !observed.offsets.keys().eq(boundary.offsets.keys())
+            {
+                return Err(ConnectorError::Topology(
+                    "Iggy cutover group or partition identity changed".into(),
+                ));
+            }
+            let stream = identifier(&boundary.stream)?;
+            let topic = identifier(&boundary.topic)?;
+            let consumer = Consumer {
+                kind: ConsumerKind::ConsumerGroup,
+                id: Identifier::numeric(boundary.group_id)
+                    .map_err(|error| ConnectorError::Config(error.to_string()))?,
+            };
+            for (&number, &floor) in &boundary.offsets {
+                let partition = broker_partition_id(number).ok_or_else(|| {
+                    ConnectorError::Config("invalid Iggy cutover partition number".into())
+                })?;
+                let offset = stored_offset(client, &consumer, &stream, &topic, partition).await?;
+                if floor.is_some_and(|floor| offset.is_none_or(|actual| actual < floor)) {
+                    return Err(ConnectorError::Receive(
+                        "Iggy cursor is outside the initialized delivery boundary".into(),
+                    ));
+                }
+            }
+            Ok(())
+        }
+
+        pub(crate) async fn initialize_boundary(
+            &self,
+            boundary: &ConsumerGroupBoundary,
+        ) -> Result<(), ConnectorError> {
+            let config = self
+                .config
+                .read()
+                .await
+                .clone()
+                .ok_or(ConnectorError::NotConnected)?;
+            // The temporary membership belongs to this dedicated connection,
+            // which also closes when initialization is cancelled.
+            let client = Self::create_and_connect(&config).await?;
+            self.verify_boundary(&client, boundary).await?;
+            let stream_id = identifier(&boundary.stream)?;
+            let topic_id = Identifier::numeric(boundary.incarnation.id)
+                .map_err(|error| ConnectorError::Config(error.to_string()))?;
+            let consumer = Consumer {
+                kind: ConsumerKind::ConsumerGroup,
+                id: Identifier::numeric(boundary.group_id)
+                    .map_err(|error| ConnectorError::Config(error.to_string()))?,
+            };
+
+            // Check every existing offset before writing any. A partial write
+            // can be resumed at the same boundary, and never moves a cursor.
+            let mut missing = Vec::new();
+            for (&partition, &offset) in &boundary.offsets {
+                let broker_partition = broker_partition_id(partition).ok_or_else(|| {
+                    ConnectorError::Config("invalid Iggy cutover partition".into())
+                })?;
+                let current =
+                    stored_offset(&client, &consumer, &stream_id, &topic_id, broker_partition)
+                        .await?;
+                match (current, offset) {
+                    (None, Some(offset)) => missing.push((broker_partition, offset)),
+                    (current, offset) if current == offset => {}
+                    _ => {
+                        return Err(ConnectorError::Config(format!(
+                            "Iggy cutover offset conflicts with the stored position on partition {partition}"
+                        )));
+                    }
+                }
+            }
+            self.verify_boundary(&client, boundary).await?;
+            if !missing.is_empty() {
+                client
+                    .join_consumer_group(&stream_id, &topic_id, &consumer.id)
+                    .await
+                    .map_err(|error| ConnectorError::Receive(error.to_string()))?;
+                let initialized =
+                    seed_offsets(&client, &stream_id, &topic_id, &consumer, boundary, missing)
+                        .await;
+                let left = client
+                    .leave_consumer_group(&stream_id, &topic_id, &consumer.id)
+                    .await
+                    .map_err(|error| ConnectorError::Receive(error.to_string()));
+                if let (Err(error), Err(leave_error)) = (&initialized, &left) {
+                    tracing::warn!(%error, %leave_error, "failed to leave Iggy cutover group");
+                }
+                initialized.and(left)?;
+            }
+            for (&partition, &offset) in &boundary.offsets {
+                let broker_partition = broker_partition_id(partition).ok_or_else(|| {
+                    ConnectorError::Config("invalid Iggy cutover partition".into())
+                })?;
+                if stored_offset(&client, &consumer, &stream_id, &topic_id, broker_partition)
+                    .await?
+                    != offset
+                {
+                    return Err(ConnectorError::Receive(format!(
+                        "Iggy cutover offset could not be confirmed on partition {partition}"
+                    )));
+                }
+            }
+            self.verify_boundary(&client, boundary).await
+        }
+
+        async fn observe_boundary(
+            &self,
+            client: &IggyClient,
+            stream: &str,
+            topic: &str,
+            group: &str,
+            paused: bool,
+        ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+            let expected = self
+                .admitted_topics
+                .read()
+                .await
+                .get(&(stream.to_owned(), topic.to_owned()))
+                .cloned()
+                .ok_or_else(|| {
+                    ConnectorError::Topology("Iggy cutover topic has not been admitted".into())
+                })?;
+            let partition_count = *self.partitions.read().await;
+            let (incarnation, observed) =
+                Self::observe_topic_details(client, stream, topic, partition_count).await?;
+            if incarnation != expected {
+                return Err(ConnectorError::Topology(
+                    "Iggy cutover topic incarnation changed".into(),
+                ));
+            }
+            let stream_id = identifier(stream)?;
+            let topic_id = Identifier::numeric(incarnation.id)
+                .map_err(|error| ConnectorError::Config(error.to_string()))?;
+            let group_details = client
+                .get_consumer_group(&stream_id, &topic_id, &identifier(group)?)
+                .await
+                .map_err(|error| ConnectorError::Receive(error.to_string()))?
+                .ok_or_else(|| {
+                    ConnectorError::Config(
+                        "Iggy cutover group must exist before initialization".into(),
+                    )
+                })?;
+            if group_details.name != group
+                || group_details.partitions_count != partition_count
+                || (paused
+                    && (group_details.members_count != 0 || !group_details.members.is_empty()))
+            {
+                return Err(ConnectorError::Config(
+                    "Iggy cutover requires the expected group and membership state".into(),
+                ));
+            }
+            let mut offsets = std::collections::BTreeMap::new();
+            let mut partition_incarnations = std::collections::BTreeMap::new();
+            for partition in observed.partitions {
+                let number = connector_partition_number(partition.id).ok_or_else(|| {
+                    ConnectorError::Receive("invalid Iggy cutover partition".into())
+                })?;
+                if paused && partition.messages_count == 0 && partition.current_offset != 0 {
+                    return Err(ConnectorError::Receive(
+                        "Iggy cutover partition has an empty retained history".into(),
+                    ));
+                }
+                let offset = (partition.messages_count != 0 || partition.current_offset != 0)
+                    .then_some(partition.current_offset);
+                offsets.insert(number, offset);
+                partition_incarnations.insert(partition.id, partition.context.incarnation);
+            }
+            Ok(ConsumerGroupBoundary {
+                stream: stream.to_owned(),
+                topic: topic.to_owned(),
+                group: group.to_owned(),
+                group_id: group_details.id,
+                incarnation,
+                offsets,
+                partition_incarnations,
+            })
+        }
+
+        async fn verify_boundary(
+            &self,
+            client: &IggyClient,
+            boundary: &ConsumerGroupBoundary,
+        ) -> Result<(), ConnectorError> {
+            if self
+                .observe_boundary(
+                    client,
+                    &boundary.stream,
+                    &boundary.topic,
+                    &boundary.group,
+                    true,
+                )
+                .await?
+                != *boundary
+            {
+                return Err(ConnectorError::Topology(
+                    "Iggy topic or group moved past the captured cutover boundary".into(),
+                ));
+            }
+            Ok(())
+        }
+    }
+
+    async fn seed_offsets(
+        client: &IggyClient,
+        stream: &Identifier,
+        topic: &Identifier,
+        consumer: &Consumer,
+        boundary: &ConsumerGroupBoundary,
+        missing: Vec<(u32, u64)>,
+    ) -> Result<(), ConnectorError> {
+        let generation = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let group = client
+                    .get_consumer_group(stream, topic, &consumer.id)
+                    .await
+                    .map_err(|error| ConnectorError::Receive(error.to_string()))?
+                    .ok_or_else(|| {
+                        ConnectorError::Receive("Iggy cutover group disappeared".into())
+                    })?;
+                if group.id != boundary.group_id
+                    || group.name != boundary.group
+                    || group.members_count > 1
+                {
+                    return Err(ConnectorError::Receive(
+                        "Iggy cutover requires exclusive group membership".into(),
+                    ));
+                }
+                let assignment = client
+                    .sync_consumer_group(stream, topic, &consumer.id)
+                    .await
+                    .map_err(|error| ConnectorError::Receive(error.to_string()))?;
+                if let Some(assignment) = assignment {
+                    let expected = boundary.incarnation.partitions.iter().map(|&(id, _)| id);
+                    if group.members_count == 1 && assignment.partitions.into_iter().eq(expected) {
+                        return Ok(assignment.generation);
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await??;
+
+        // Obtain the broker's own incarnation and owner checkpoint. Reading a
+        // boundary message with manual commits does not dispatch its effects.
+        let mut checkpoints = Vec::with_capacity(missing.len());
+        for (partition, offset) in missing {
+            let batch = client
+                .poll_messages(
+                    stream,
+                    topic,
+                    partition,
+                    consumer,
+                    &PollingStrategy::offset(offset),
+                    PollOptions {
+                        count: 1,
+                        commit: CommitPolicy::Manual,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .map_err(|error| ConnectorError::Receive(error.to_string()))?;
+            let checkpoint = batch
+                .checkpoint()
+                .filter(|checkpoint| {
+                    checkpoint.offset() == offset
+                        && checkpoint.partition_id() == partition
+                        && checkpoint.context().owner_generation != 0
+                        && boundary.partition_incarnations.get(&partition)
+                            == Some(&checkpoint.context().incarnation)
+                        && batch.current_offset == offset
+                })
+                .ok_or_else(|| {
+                    ConnectorError::Receive(format!(
+                        "Iggy cutover cannot confirm tail offset {offset} on partition {partition}"
+                    ))
+                })?;
+            checkpoints.push(checkpoint);
+        }
+        let assignment = client
+            .sync_consumer_group(stream, topic, &consumer.id)
+            .await
+            .map_err(|error| ConnectorError::Receive(error.to_string()))?;
+        if !assignment.is_some_and(|assignment| assignment.generation == generation) {
+            return Err(ConnectorError::Receive(
+                "Iggy cutover group changed while confirming offsets".into(),
+            ));
+        }
+        for checkpoint in checkpoints {
+            client
+                .store_consumer_position(consumer, stream, topic, &checkpoint)
+                .await
+                .map_err(|error| ConnectorError::Receive(error.to_string()))?;
+        }
+        Ok(())
+    }
+
+    fn identifier(value: &str) -> Result<Identifier, ConnectorError> {
+        Identifier::try_from(value.to_owned())
+            .map_err(|error| ConnectorError::Config(error.to_string()))
+    }
+
+    pub(crate) async fn stored_offset(
+        client: &IggyClient,
+        consumer: &Consumer,
+        stream: &Identifier,
+        topic: &Identifier,
+        partition: u32,
+    ) -> Result<Option<u64>, ConnectorError> {
+        let offset = client
+            .get_consumer_offset(consumer, stream, topic, Some(partition))
+            .await
+            .map_err(|error| ConnectorError::Receive(error.to_string()))?;
+        match offset {
+            Some(row)
+                if row.partition_id == partition && row.stored_offset <= row.current_offset =>
+            {
+                Ok(Some(row.stored_offset))
+            }
+            Some(_) => Err(ConnectorError::Receive(
+                "incoherent Iggy group position".into(),
+            )),
+            None => Ok(None),
+        }
+    }
+}

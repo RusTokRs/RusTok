@@ -203,6 +203,13 @@ Contract tests cover public event-contract use cases.
 8. **Synchronize recovery guidance.** Outbox, replay, reindex, lag, dedup configuration,
    receipt retention, and DLQ runbooks must name exact schemas and avoid
    transport-owned payload copies.
+9. **Separate the Outbox and Iggy profiles.** Track the
+   [proposed delivery boundary](../../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
+   Following acceptance of the handoff and database support decisions, replace
+   the Iggy profile's Outbox-dependent writer, publication, and consumer
+   evidence together at activation. Keep the existing Outbox-only route
+   independently executable and verify the two profiles through the normal
+   application entrypoints.
 
 ## Verification
 

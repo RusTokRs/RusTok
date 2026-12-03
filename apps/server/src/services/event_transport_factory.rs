@@ -11,22 +11,26 @@ use rustok_cache::CacheService;
 use rustok_core::events::{
     EventBus, EventEnvelope, EventTransport, MemoryTransport, ReliabilityLevel,
 };
-use rustok_events::{ContractEventEnvelope, ContractEventPayload};
+use rustok_events::ContractEventEnvelope;
+#[cfg(test)]
+use rustok_events::ContractEventPayload;
 use rustok_iggy::IggyTransport;
 use rustok_modules::{
     ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ModuleControlPlane,
     SeaOrmArtifactEventSubscriptionProjector,
 };
 use rustok_outbox::{
-    IggyRelayPublisher, MAX_OUTBOX_RETENTION_BATCH_SIZE, OutboxRelay, OutboxRelayPort,
+    IggyBrokerDelivery, IggyCutover, MAX_OUTBOX_RETENTION_BATCH_SIZE, OutboxRelay, OutboxRelayPort,
     OutboxRelayRunOnceRequest, RelayConfig,
 };
+#[cfg(test)]
 use rustok_telemetry::metrics::{OutboxIggyStage, measure_outbox_iggy_stage};
 use tokio::task::JoinHandle;
 
 use crate::common::settings::EventDeliveryProfile;
 use crate::services::event_bus::shared_event_transport;
 use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
+use crate::services::iggy_module_delivery_worker::IggyModuleDeliveryConfig;
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::stop_handle::{
@@ -144,6 +148,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
     // deployment or an invalid artifact projector must not leave detached
     // listeners running after bootstrap has failed.
     let mut iggy_transport_handle: Option<Arc<IggyTransport>> = None;
+    let mut iggy_module_delivery = None;
     let runtime = match delivery_profile {
         EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {
             // Validate local DB-backed components before connecting/starting the external
@@ -191,15 +196,25 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     "registered event transport is not a transactional outbox".to_string(),
                 ));
             }
-            let (relay_target, listener_bus, iggy_mode, delivery_route) = match delivery_profile {
+            let local = MemoryTransport::with_capacity(channel_capacity);
+            let listener_bus = local.event_bus();
+            let (relay, iggy_mode) = match delivery_profile {
                 EventDeliveryProfile::Outbox => {
-                    let local = MemoryTransport::with_capacity(channel_capacity);
-                    let listener_bus = local.event_bus();
+                    if settings.runtime.runs_background_workers() {
+                        IggyCutover::verify_local_resume(&ctx.db_clone())
+                            .await
+                            .map_err(|error| Error::BadRequest(error.to_string()))?;
+                    }
+                    let target = with_delivery_effects(
+                        ctx,
+                        &cache,
+                        artifact_projector,
+                        Arc::new(LocalEventDeliveryTransport { local }),
+                    );
                     (
-                        Arc::new(LocalEventDeliveryTransport { local }) as Arc<dyn EventTransport>,
-                        listener_bus,
+                        OutboxRelay::new(ctx.db_clone(), target)
+                            .with_delivery_route("server-local"),
                         None,
-                        "server-local".to_owned(),
                     )
                 }
                 EventDeliveryProfile::OutboxIggy => {
@@ -222,22 +237,41 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     // process on the same ports and split lifecycle ownership. Register it only
                     // after the rest of event-runtime construction succeeds.
                     iggy_transport_handle = Some(Arc::clone(&iggy_transport));
-                    let route = format!(
+                    let legacy_route = format!(
                         "server-iggy-fanout:{}",
                         iggy_transport.admitted_route_fingerprint()
                     );
-                    let primary = FanoutPrimary::Iggy(IggyRelayPublisher::new(iggy_transport));
-                    let (transport, listener_bus) =
-                        transport_with_primary_delivery(primary, channel_capacity);
-                    (transport, listener_bus, Some(iggy_config.mode), route)
+                    let target = Arc::new(IggyBrokerDelivery::new(
+                        iggy_transport,
+                        "server-iggy-broker",
+                    ));
+                    let route = target.delivery_route().to_owned();
+                    let delivery_ctx = ctx.clone();
+                    let delivery_cache = cache.clone();
+                    iggy_module_delivery = Some(IggyModuleDeliveryConfig {
+                        db: ctx.db_clone(),
+                        target: target.clone(),
+                        legacy_route,
+                        listeners: listener_bus.clone(),
+                        decorate: Arc::new(move |downstream| {
+                            with_delivery_effects(
+                                &delivery_ctx,
+                                &delivery_cache,
+                                artifact_projector.clone(),
+                                downstream,
+                            )
+                        }),
+                    });
+                    (
+                        OutboxRelay::new_broker_only(ctx.db_clone(), target)
+                            .with_delivery_route(route),
+                        Some(iggy_config.mode),
+                    )
                 }
             };
-            let relay_target = with_delivery_effects(ctx, &cache, artifact_projector, relay_target);
             let relay_config = RelayRuntimeConfig {
                 interval: Duration::from_millis(settings.events.relay_interval_ms),
-                relay: OutboxRelay::new(ctx.db_clone(), relay_target)
-                    .with_config(relay_policy_config)
-                    .with_delivery_route(delivery_route),
+                relay: relay.with_config(relay_policy_config),
             };
 
             EventRuntime {
@@ -253,7 +287,11 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
         }
     };
 
-    if let Some(config) = runtime.relay_config.as_ref().filter(|_| settings.runtime.runs_background_workers()) {
+    if let Some(config) = runtime
+        .relay_config
+        .as_ref()
+        .filter(|_| settings.runtime.runs_background_workers())
+    {
         let verification = await_worker_startup_or_stop(&stop, config.relay.verify_startup_route())
             .await
             .ok_or_else(event_runtime_shutdown_error)
@@ -302,6 +340,9 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
     }
     if let Some(iggy_transport) = iggy_transport_handle {
         ctx.shared_insert(iggy_transport);
+    }
+    if let Some(config) = iggy_module_delivery {
+        ctx.shared_insert(config);
     }
     // Module listeners and relay startup resolve this exact published graph.
     ctx.shared_insert(Arc::new(runtime.clone()));
@@ -687,6 +728,7 @@ fn transport_with_local_delivery_policy(
     )
 }
 
+#[cfg(test)]
 fn transport_with_primary_delivery(
     primary: FanoutPrimary,
     channel_capacity: usize,
@@ -752,29 +794,25 @@ impl EventTransport for LocalEventDeliveryTransport {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone)]
 enum FanoutPrimary {
-    Iggy(IggyRelayPublisher),
-    #[cfg(test)]
     Test {
         transport: Arc<dyn EventTransport>,
         checkpoint_enabled: bool,
     },
 }
 
+#[cfg(test)]
 impl FanoutPrimary {
     fn transport(&self) -> &dyn EventTransport {
         match self {
-            Self::Iggy(publisher) => publisher.broker(),
-            #[cfg(test)]
             Self::Test { transport, .. } => transport.as_ref(),
         }
     }
 
     async fn publish_root(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
         match self {
-            Self::Iggy(publisher) => publisher.publish_root(envelope, true).await,
-            #[cfg(test)]
             Self::Test {
                 transport,
                 checkpoint_enabled,
@@ -796,8 +834,6 @@ impl FanoutPrimary {
         local_required: bool,
     ) -> rustok_core::Result<()> {
         match self {
-            Self::Iggy(publisher) => publisher.publish_contract(envelope, local_required).await,
-            #[cfg(test)]
             Self::Test {
                 transport,
                 checkpoint_enabled,
@@ -814,12 +850,14 @@ impl FanoutPrimary {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone)]
 struct LocalDeliveryFanoutTransport {
     primary: FanoutPrimary,
     local: MemoryTransport,
 }
 
+#[cfg(test)]
 #[async_trait]
 impl EventTransport for LocalDeliveryFanoutTransport {
     async fn publish(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {

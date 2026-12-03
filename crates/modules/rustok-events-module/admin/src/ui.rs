@@ -2,9 +2,12 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 
+use rustok_iggy_connector_admin::IggyConnectorSettings;
+use rustok_ui_core::UiRouteContext;
+
 use crate::core::{
-    EventDeliverySummaryViewModel, EventsAdminLabels, KNOWN_PROFILES, ProfileSelectionDecision,
-    evaluate_profile_selection, is_known_profile,
+    EventDeliverySummaryViewModel, EventsAdminLabels, KNOWN_PROFILES, PROFILE_OUTBOX,
+    PROFILE_OUTBOX_IGGY, can_save_profile, is_known_profile,
 };
 use crate::transport;
 
@@ -40,9 +43,10 @@ pub fn EventsAdmin() -> impl IntoView {
     let (profile_edit, set_profile_edit) = signal(Option::<String>::None);
     let (saving, set_saving) = signal(false);
     let (save_result, set_save_result) = signal(Option::<Result<String, String>>::None);
-    let (show_iggy_dialog, set_show_iggy_dialog) = signal(false);
+    let (iggy_ready, set_iggy_ready) = signal(false);
 
-    let labels = EventsAdminLabels::resolve(None);
+    let locale = use_context::<UiRouteContext>().and_then(|context| context.locale);
+    let labels = EventsAdminLabels::resolve(locale.as_deref());
 
     let selected_profile = Signal::derive(move || {
         if let Some(edited) = profile_edit.get() {
@@ -53,28 +57,28 @@ pub fn EventsAdmin() -> impl IntoView {
             .and_then(Result::ok)
             .map(|configuration| configuration.desired_profile)
             .filter(|profile| is_known_profile(profile))
-            .unwrap_or_else(|| String::from("outbox"))
+            .unwrap_or_else(|| String::from(PROFILE_OUTBOX))
     });
 
     let select_profile = move |profile: String| {
-        let iggy_configured = configuration
-            .get_untracked()
-            .and_then(Result::ok)
-            .map(|value| value.iggy_configured)
-            .unwrap_or(false);
-        match evaluate_profile_selection(&profile, iggy_configured) {
-            ProfileSelectionDecision::RequiresIggyDialog => {
-                set_show_iggy_dialog.set(true);
-            }
-            ProfileSelectionDecision::Select(p) => {
-                set_profile_edit.set(Some(p));
-                set_save_result.set(None);
-            }
+        if profile != selected_profile.get_untracked() {
+            set_iggy_ready.set(false);
+            set_profile_edit.set(Some(profile));
+            set_save_result.set(None);
         }
+    };
+
+    let can_save = move || {
+        !saving.get()
+            && configuration.get().is_some_and(|result| result.is_ok())
+            && can_save_profile(&selected_profile.get(), iggy_ready.get())
     };
 
     let labels_save = labels.clone();
     let save = move |_| {
+        if !can_save() {
+            return;
+        }
         let token = token.get();
         let tenant = tenant.get();
         let profile = selected_profile.get();
@@ -90,13 +94,16 @@ pub fn EventsAdmin() -> impl IntoView {
                         .to_string()
                 })
                 .map_err(|error| error.to_string());
+            if result.is_ok() {
+                configuration.refetch();
+            }
             set_save_result.set(Some(result));
             set_saving.set(false);
         });
     };
 
     let labels_view = labels.clone();
-    let labels_dialog = labels.clone();
+    let iggy_configuration_required = StoredValue::new(labels.iggy_configuration_required.clone());
 
     view! {
         <section class="flex flex-1 flex-col gap-6 p-4 md:px-6">
@@ -129,6 +136,8 @@ pub fn EventsAdmin() -> impl IntoView {
                                                     view! {
                                                         <button
                                                             type="button"
+                                                            disabled=move || saving.get()
+                                                            aria-pressed=move || selected_profile.get() == value
                                                             class=move || {
                                                                 if selected_profile.get() == value {
                                                                     "rounded-xl border border-primary bg-primary/5 p-4 text-left"
@@ -168,11 +177,21 @@ pub fn EventsAdmin() -> impl IntoView {
                 }
             </Suspense>
 
+            <Show when=move || selected_profile.get() == PROFILE_OUTBOX_IGGY>
+                <IggyConnectorSettings
+                    on_readiness=Callback::new(move |ready| set_iggy_ready.set(ready))
+                    on_saved=Callback::new(move |()| configuration.refetch())
+                />
+                <Show when=move || !iggy_ready.get()>
+                    <p class="text-sm text-muted-foreground">{iggy_configuration_required.get_value()}</p>
+                </Show>
+            </Show>
+
             <div class="flex flex-wrap items-center gap-4">
                 <button
                     type="button"
                     class="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
-                    disabled=move || saving.get()
+                    disabled=move || !can_save()
                     on:click=save
                 >
                     {
@@ -188,38 +207,6 @@ pub fn EventsAdmin() -> impl IntoView {
                 }}
             </div>
 
-            <Show when=move || show_iggy_dialog.get()>
-                <div
-                    role="alertdialog"
-                    aria-modal="true"
-                    aria-labelledby="iggy-required-title"
-                    class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-                >
-                    <div class="w-full max-w-lg rounded-xl border border-border bg-card p-6 shadow-xl">
-                        <h2 id="iggy-required-title" class="text-lg font-semibold text-card-foreground">
-                            {labels_dialog.iggy_dialog_title.clone()}
-                        </h2>
-                        <p class="mt-2 text-sm text-muted-foreground">
-                            {labels_dialog.iggy_dialog_body.clone()}
-                        </p>
-                        <div class="mt-5 flex flex-wrap gap-3">
-                            <a
-                                href="/modules/iggy-connector"
-                                class="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
-                            >
-                                {labels_dialog.iggy_dialog_open.clone()}
-                            </a>
-                            <button
-                                type="button"
-                                class="rounded-lg border border-border px-4 py-2 text-sm font-medium"
-                                on:click=move |_| set_show_iggy_dialog.set(false)
-                            >
-                                {labels_dialog.iggy_dialog_cancel.clone()}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </Show>
         </section>
     }
 }

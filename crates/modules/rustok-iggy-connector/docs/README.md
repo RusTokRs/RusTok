@@ -21,9 +21,9 @@ path. In a container, mount the executable read-only and mount the configured
 broker data directory writable by the RusToK process user. The default executable
 name is `iggy-server` and the default data directory is `./data/iggy-v010`.
 
-Open **Iggy Connector → Local Iggy → Enable module** after installation. Select
-`outbox_iggy` in **Events** if required and restart the server to activate the
-saved configuration. The connector starts and authenticates to the local process
+Open **Events → Iggy → Local Iggy → Enable module** after installation. The
+same settings panel is available on the **Iggy Connector** page. Save the Iggy
+profile in Events and restart the server to activate the saved configuration. The connector starts and authenticates to the local process
 during boot in this mode. To stop the local broker, select `outbox` in Events or
 save external mode in the connector, then restart. This retains the local data
 directory and the external settings for a later switch.
@@ -56,6 +56,22 @@ directory and the external settings for a later switch.
 - no ownership over transport-level serialization, DLQ, replay and topology policy;
 - connector metadata includes only low-level facts (`stream`, `topic`, `partition`, optional `offset`, `message_id`, `delivery_attempt`, opaque `ack_token`) and does not define retry/DLQ/replay rules;
 - `ConnectorAckToken` centralizes the Iggy SDK cursor token seam, and subscribers check scope tokens before acknowledgement without adding transport policy.
+
+## Paused consumer-group initialization
+
+Capture the boundary after the previous delivery route has stopped publishing.
+The coordinator must verify that the old route completed the events through
+that boundary and keep the target group paused throughout initialization. The
+boundary binds the group identity, topic incarnation and the exact partition
+tails. An empty partition contributes no cursor write, including when its
+reported current offset is zero.
+
+The connector joins the existing group on a dedicated connection, waits for
+its sole assignment and reads each reviewed tail with manual commits. It
+commits the broker-issued checkpoints, leaves the group and reads the positions
+back. A retry of the same boundary accepts positions already stored at the
+expected offset. Stop on a changed tail, group, history or conflicting offset.
+Keep consumer groups and topics in place while a boundary is pending.
 
 ## Durable poison-delivery publication receipts
 

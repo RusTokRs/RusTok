@@ -19,6 +19,17 @@ runtime dependency. Canonical typed contracts are imported from
 `rustok-events` by their publishers and consumers. The server composes delivery
 runtime state separately because this adapter has no host runtime context.
 
+## Admin delivery settings
+
+Events owns the global **Outbox / Iggy** selector in both admin clients. The
+**Iggy** selection embeds the Iggy Connector settings panel for choosing and
+configuring a local or external connection. The connector owns that panel and
+checks readiness before the Iggy profile can be saved.
+
+Outbox storage remains required in both profiles to commit events with their
+business transactions. The choice determines how those events are delivered
+after commit.
+
 ## Verification
 
 - `cargo check -p rustok-events-module`

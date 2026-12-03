@@ -92,6 +92,14 @@ impl IggyBrokerDelivery {
     pub fn delivery_route(&self) -> &str {
         &self.route
     }
+
+    pub(crate) fn broker(&self) -> &IggyTransport {
+        self.publisher.broker()
+    }
+
+    pub(crate) fn shared_broker(&self) -> Arc<IggyTransport> {
+        self.publisher.broker.clone()
+    }
 }
 
 #[async_trait::async_trait]

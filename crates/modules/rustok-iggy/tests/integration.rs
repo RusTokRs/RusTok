@@ -53,6 +53,138 @@ async fn test_iggy_transport_message_pack() -> TestResult<()> {
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires a dedicated Iggy broker or bundled executable"]
+async fn paused_cutover_initializes_only_the_reviewed_offsets() -> TestResult<()> {
+    use std::time::Duration;
+
+    use rustok_core::events::EventTransport;
+    use rustok_events::{DomainEvent, EventEnvelope};
+    use rustok_iggy::{
+        config::{ExternalConfig, TopologyConfig},
+        partition_key, tenant_partition_index,
+    };
+    use uuid::Uuid;
+
+    const GROUP: &str = "cutover";
+    const TOPIC: &str = "domain";
+    let address = std::env::var("RUSTOK_IGGY_EXTERNAL_TEST_ADDRESS")?;
+    let mut config = IggyConfig {
+        mode: IggyMode::External,
+        external: ExternalConfig {
+            addresses: vec![address.clone()],
+            username: std::env::var("RUSTOK_IGGY_EXTERNAL_TEST_USERNAME")
+                .unwrap_or_else(|_| "iggy".to_owned()),
+            password: std::env::var("RUSTOK_IGGY_EXTERNAL_TEST_PASSWORD")
+                .unwrap_or_else(|_| "iggy".to_owned()),
+            ..Default::default()
+        },
+        topology: TopologyConfig {
+            stream_name: format!("cutover-{}", Uuid::new_v4().simple()),
+            domain_partitions: 2,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    if let Ok(executable) = std::env::var("RUSTOK_IGGY_RECOVERY_TEST_BUNDLED_EXECUTABLE") {
+        config.mode = IggyMode::Bundled;
+        config.bundled.executable = executable;
+        config.bundled.data_dir = std::env::var("RUSTOK_IGGY_RECOVERY_TEST_BUNDLED_DATA_DIR")?;
+        config.bundled.tcp_port = address.parse::<std::net::SocketAddr>()?.port();
+        config.bundled.http_port = 0;
+        config.bundled.environment.extend([
+            ("IGGY_QUIC_ENABLED".into(), "false".into()),
+            ("IGGY_WEBSOCKET_ENABLED".into(), "false".into()),
+        ]);
+    }
+    let broker =
+        tokio::time::timeout(Duration::from_secs(15), IggyTransport::new(config)).await??;
+    let group = broker
+        .open_persistent_contract_consumer_group(GROUP, TOPIC)
+        .await?;
+    assert!(broker.capture_cutover_boundary(GROUP, TOPIC).await.is_err());
+    group.shutdown().await?;
+    let empty = broker.capture_cutover_boundary(GROUP, TOPIC).await?;
+    assert_eq!(empty.offsets().len(), 2);
+    assert!(empty.offsets().values().all(Option::is_none));
+    broker.initialize_cutover(&empty).await?;
+    assert!(
+        broker
+            .committed_group_offsets(GROUP, TOPIC)
+            .await?
+            .is_empty()
+    );
+
+    let tenant = Uuid::new_v4();
+    let event_for = |tenant| {
+        EventEnvelope::new(
+            tenant,
+            None,
+            DomainEvent::UserLoggedIn {
+                user_id: Uuid::new_v4(),
+            },
+        )
+    };
+    broker.publish(event_for(tenant)).await?;
+    assert!(broker.initialize_cutover(&empty).await.is_err());
+    assert!(
+        broker
+            .committed_group_offsets(GROUP, TOPIC)
+            .await?
+            .is_empty()
+    );
+    let zero = broker.capture_cutover_boundary(GROUP, TOPIC).await?;
+    let (&partition, _) = zero
+        .offsets()
+        .iter()
+        .find(|(_, offset)| **offset == Some(0))
+        .unwrap();
+    broker.initialize_cutover(&zero).await?;
+    assert_eq!(
+        broker.committed_group_offsets(GROUP, TOPIC).await?,
+        [(partition, 0)].into()
+    );
+    let saved = serde_json::to_string(&zero)?;
+    broker
+        .initialize_cutover(&serde_json::from_str(&saved)?)
+        .await?;
+
+    let other_tenant = (1..=32)
+        .map(Uuid::from_u128)
+        .find(|tenant| tenant_partition_index(&partition_key(*tenant), 2).unwrap() + 1 != partition)
+        .unwrap();
+    broker.publish(event_for(other_tenant)).await?;
+    let partial = broker.capture_cutover_boundary(GROUP, TOPIC).await?;
+    broker.initialize_cutover(&partial).await?;
+    let initialized = [(1, 0), (2, 0)].into();
+    assert_eq!(
+        broker.committed_group_offsets(GROUP, TOPIC).await?,
+        initialized
+    );
+
+    let event = event_for(tenant);
+    broker.publish(event.clone()).await?;
+    let later = broker.capture_cutover_boundary(GROUP, TOPIC).await?;
+    assert_eq!(later.offsets().get(&partition), Some(&Some(1)));
+    assert!(broker.initialize_cutover(&later).await.is_err());
+    assert_eq!(
+        broker.committed_group_offsets(GROUP, TOPIC).await?,
+        initialized
+    );
+    let resumed = broker
+        .open_persistent_contract_consumer_group(GROUP, TOPIC)
+        .await?;
+    let consumed = tokio::time::timeout(Duration::from_secs(15), resumed.receive())
+        .await??
+        .unwrap();
+    assert_eq!(consumed.envelope.id(), event.id);
+    assert_eq!(consumed.offset(), Some(1));
+    resumed.acknowledge(&consumed).await?;
+    resumed.shutdown().await?;
+    broker.shutdown().await?;
+    Ok(())
+}
+
 mod config_tests {
     use rustok_iggy::config::{
         BundledConfig, ExternalConfig, IggyConfig, IggyMode, RetentionConfig, SerializationFormat,

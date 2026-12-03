@@ -7,17 +7,18 @@
 ## Architecture & Responsibilities
 
 - **Module Registration:** Registers the Iggy connector with the host admin registry via `registerAdminModule` and supplies structured navigation items (`iggyConnectorNavItems`) under the Infrastructure group with `admin` role access guards.
-- **Connection Mode Management:** Exposes `IggyConnectorPage` and `IggyConnectorForm` allowing operators to switch between bundled embedded instances and external distributed Iggy broker deployments.
+- **Connection Mode Management:** The same `IggyConnectorSettings` panel handles bundled and external mode selection on the connector page and inside Events.
 - **Connection Configuration:** Provides inputs for external broker cluster addresses, authentication credentials (via environment or deployment secrets resolvers), and optional TLS parameters (enabled flag and domain name).
-- **Restart Signaling:** Informs administrators via `formatSaveOutcome` when changes to the connector mode require a platform server restart to take effect.
+- **Restart Signaling:** Informs administrators via `saveOutcomeKey` when changes to the connector mode require a platform server restart to take effect.
 - **GraphQL Integration:** Directly dispatches typed queries (`CONFIGURATION_QUERY`) and mutations (`UPDATE_MUTATION`) against the platform Iggy connector schema.
 
 ## Public Surface
 
 - `iggyConnectorNavItems`: Navigation configuration for the Next.js admin sidebar under Infrastructure (`access: { role: 'admin' }`).
-- `IggyConnectorPage`: Server-rendered async container fetching connector configuration.
+- `IggyConnectorPage`: Standalone connector settings page.
+- `IggyConnectorSettings` from `@rustok/iggy-connector-admin/settings`: Auth-scoped settings panel that reports whether the selected connection can be used for the Iggy profile.
 - `IggyConnectorForm`: Interactive client form managing mode selection, address parsing, and credential resolvers.
-- `CONNECTOR_MODES`, `isKnownMode`, `parseAddresses`, `formatSaveOutcome`: Framework-agnostic validation and formatting utilities in `iggy-connector-model.ts`.
+- `CONNECTOR_MODES`, `isKnownMode`, `parseAddresses`, `saveOutcomeKey`: Framework-agnostic validation and formatting utilities in `iggy-connector-model.ts`.
 - `CONFIGURATION_QUERY`, `UPDATE_MUTATION`: Exported GraphQL documents.
 - `getIggyConnectorConfiguration(opts)`: Fetches current connector status and active/desired modes.
 - `saveIggyConnectorConfiguration(input, opts)`: Updates connector configuration and returns restart signaling.

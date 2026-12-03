@@ -10,6 +10,7 @@
     "./register": "./src/register.ts"
   },
   "dependencies": {
+    "@rustok/iggy-connector-admin": "file:../iggy-connector",
     "@rustok/next-fluent": "github:RusTokRs/next-fluent",
     "react": "^19.2.0"
   },

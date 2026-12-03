@@ -44,6 +44,10 @@ delivery.
 
 ## Durable fanout recovery (source only)
 
+This section describes the former server fanout. The
+[independent Iggy decision](./2026-12-03-independent-iggy-event-delivery.md)
+defines the current server startup and delivery contract.
+
 The relay pins a delivery route per event before invoking any target
 or wrapper. An incompatible route refuses delivery before external I/O; review
 and drain pending/DLQ events before changing profiles or broker routing.

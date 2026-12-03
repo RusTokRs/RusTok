@@ -8,7 +8,7 @@
 
 - **Module Registration:** Registers the events module with the host admin registry via `registerAdminModule` and supplies structured navigation items (`eventsNavItems`) under the Infrastructure section with `admin` role access guards.
 - **Operational Workspace:** Exposes `EventsPage` and `EventsForm` for monitoring configured profile, pending outbox count, dead-letter count, and selecting delivery profiles (`outbox`, `outbox_iggy`).
-- **Prerequisite Validation:** Evaluates system readiness (`evaluateProfileSelection` in `events-model.ts`) when selecting `outbox_iggy`, presenting an alert modal directing administrators to configure the Iggy connector if unconfigured.
+- **Prerequisite Validation:** Selecting `outbox_iggy` displays the Iggy Connector settings panel. `canSaveProfile` gates saving on the selected connector mode being configured.
 - **Restart Signaling:** Detects profile drift (`isRestartRequired`) and informs operators when a server restart is required to apply changes (`formatSaveOutcomeKey`).
 - **GraphQL Integration:** Directly dispatches typed queries (`EVENTS_STATUS_QUERY`, `EVENT_DELIVERY_CONFIGURATION_QUERY`) and mutations (`UPDATE_EVENT_DELIVERY_CONFIGURATION_MUTATION`).
 
@@ -16,8 +16,8 @@
 
 - `eventsNavItems`: Navigation configuration for the Next.js admin sidebar under Infrastructure (`access: { role: 'admin' }`).
 - `EventsPage`: Server-rendered async container fetching status and configuration snapshots.
-- `EventsForm`: Interactive client component managing profile selection, modal confirmations, and status presentation.
-- `isRestartRequired`, `evaluateProfileSelection`, `formatSaveOutcomeKey`: Pure business logic functions for evaluating profile transitions and restart requirements.
+- `EventsForm`: Interactive client component managing profile selection, connector panel composition, and status presentation.
+- `isRestartRequired`, `canSaveProfile`, `formatSaveOutcomeKey`: Pure business logic functions for evaluating profile transitions and restart requirements.
 - `EVENTS_STATUS_QUERY`, `EVENT_DELIVERY_CONFIGURATION_QUERY`, `UPDATE_EVENT_DELIVERY_CONFIGURATION_MUTATION`: Exported GraphQL documents.
 - `getEventsStatus(opts)`: Fetches outbox queue depths and transport availability.
 - `getEventDeliveryConfiguration(opts)`: Fetches active and desired event delivery profiles.
@@ -27,10 +27,10 @@
 ## Invariants & Guarantees
 
 1. **GraphQL Contract Hygiene:** All queries and mutations match backend `rustok-events` schema definitions with exact field selection.
-2. **Iggy Connector Prerequisite:** `outbox_iggy` cannot be selected if `iggyConfigured` is false; an interactive modal intercepts the selection and guides the operator.
+2. **Iggy Connector Prerequisite:** Operators can select `outbox_iggy` to open the panel. Saving requires a ready connection for the selected mode.
 3. **Admin Guard:** Navigation and operational controls strictly require the `admin` role (`access: { role: 'admin' }`).
 4. **Zero Domain Logic in UI:** State transition logic and prerequisite checks live in framework-agnostic `events-model.ts` covered by unit tests.
-5. **Parity with Leptos Admin:** Status indicators and profile switching maintain functional parity with `crates/modules/rustok-events/admin`.
+5. **Parity with Leptos Admin:** Status indicators and profile switching maintain functional parity with `crates/modules/rustok-events-module/admin`.
 
 ## Dependencies & Boundaries
 

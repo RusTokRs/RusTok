@@ -1698,10 +1698,20 @@ tests for long chains and context-sensitive cycles are present but unrun.
   per-process ordering guarantee only; other instances still converge
   through the durable generation record.
 - The event runtime composes the cache-generation, local cache gate, and
-  artifact projection chain in `with_delivery_effects`. The independent Iggy
-  consumer can wrap the same acknowledged local delivery target. The active
-  embedded `outbox_iggy` profile still applies those effects in the relay
-  while the route cutover and consumer lifecycle are being verified.
+  artifact projection chain in `with_delivery_effects`. Local `outbox`
+  runs that chain inside the relay target. Server `outbox_iggy` runs it
+  inside the independent module consumer. The relay starts after the saved
+  Iggy transition and all topic cursors are admitted. The
+  `iggy_module_delivery` worker appears separately in runtime readiness.
+  The Iggy connection account must be able to publish, read each delivery
+  topic, and create and use persistent consumer groups and offsets.
+  Drain and stop old publishers before the first controlled start. Normal
+  restarts preserve the group's committed progress. Drain the group's
+  outstanding effects before switching to local delivery or changing the
+  broker route. A new broker route has its own persistent group.
+- Background-worker hosts check pending Outbox route bindings during event
+  runtime initialization. An incompatible checkpoint blocks startup and names
+  the event and previous route. API-only hosts do not start the relay.
 - Tenant locale generation recovery now serializes local invalidation
   messages, Redis Pub/Sub delivery and periodic reconciliation under one
   per-listener asynchronous transition gate. The shared generation tracker
@@ -2596,11 +2606,11 @@ plus any applicable CI gates before integration.
 
 The existing EventRuntime/listener bus remains the single module delivery composition. Fallible
 module dispatcher startup binds explicit typed handlers before background relay delivery. The
-`outbox` Memory target awaits required sealed handlers; `outbox_iggy` forwards the unchanged
-frame to the configured primary first, then awaits matching local handlers. Unavailable registry
-or local failure propagates, retaining Outbox retry/DLQ and original event identity; remote send
-can repeat after partial local success. Families with no matching local handler remain remotely
-consumed, but an unbound registry is never interpreted as proof that no handler is required.
+`outbox` Memory target awaits required sealed handlers and reports failure
+to the relay's retry/DLQ policy. With `outbox_iggy`, the broker accepts the
+unchanged frame and the independent consumer awaits matching handlers.
+Handler failure holds the cursor and source event for recovery. Remote-only
+families can advance after validation against the bound registry.
 Root `DomainEvent` records delivered by the Outbox relay now await every matching registered
 module handler through the same listener registry; an explicit empty registry is valid when no
 root handler matches. The generic `EventBus.publish_envelope` broadcast API remains best-effort and

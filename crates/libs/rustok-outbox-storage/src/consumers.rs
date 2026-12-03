@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sea_orm::{
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, QueryFilter, QuerySelect, QueryTrait, TransactionTrait,
+    EntityTrait, QueryFilter, QuerySelect, QueryTrait, Statement, TransactionTrait,
     sea_query::{Expr, LockBehavior, LockType, OnConflict},
 };
 use uuid::Uuid;
@@ -15,6 +15,20 @@ use crate::entity as sys_event;
 
 mod positions;
 pub use positions::ConsumerPositionScope;
+
+/// Matches a durable obligation with the route bound to the source event.
+/// SQL arguments are trusted column references, table names or placeholders.
+pub fn subscription_route_predicate(route: &str, event_id: &str, checkpoints: &str) -> String {
+    let matches = source_route_predicate(route, event_id, checkpoints);
+    format!("({route} IS NULL OR {matches})")
+}
+
+fn source_route_predicate(route: &str, event_id: &str, checkpoints: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM {checkpoints} AS consumer_checkpoint \
+         WHERE consumer_checkpoint.event_id = {event_id} AND consumer_checkpoint.route_key = {route})"
+    )
+}
 
 /// Correlated ACK time predicate for queries over sys_events and the receipt
 /// table under its canonical name. Bind the already validated SQL time.
@@ -47,6 +61,7 @@ mod subscription {
         #[sea_orm(primary_key, auto_increment = false)]
         pub consumer_key: String,
         pub created_at: DateTime<Utc>,
+        pub route_key: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -113,6 +128,28 @@ impl OutboxConsumer {
         consumer_keys: &[&str],
         event_types: &[String],
     ) -> Result<()> {
+        self.register_obligations(consumer_keys, event_types, None)
+            .await
+    }
+
+    /// Registers obligations only for sources pinned to this exact relay route.
+    pub async fn register_route_obligations(
+        &self,
+        consumer_keys: &[&str],
+        event_types: &[String],
+        route: &str,
+    ) -> Result<()> {
+        validate_consumer_key(route)?;
+        self.register_obligations(consumer_keys, event_types, Some(route))
+            .await
+    }
+
+    async fn register_obligations(
+        &self,
+        consumer_keys: &[&str],
+        event_types: &[String],
+        route: Option<&str>,
+    ) -> Result<()> {
         if consumer_keys.is_empty() {
             return Err(Error::Validation(
                 "outbox delivery must register a consumer".into(),
@@ -150,7 +187,7 @@ impl OutboxConsumer {
             );
         }
         for (&consumer_key, subscriptions) in &mut expected {
-            Self::register_on(&txn, consumer_key, &normalized, subscriptions).await?;
+            Self::register_on(&txn, consumer_key, &normalized, route, subscriptions).await?;
         }
         for (consumer_key, subscriptions) in expected {
             if Self::registry_snapshot(&txn, consumer_key).await? != subscriptions {
@@ -167,10 +204,16 @@ impl OutboxConsumer {
         txn: &DatabaseTransaction,
         consumer_key: &str,
         event_types: &BTreeSet<String>,
-        expected: &mut BTreeMap<String, chrono::DateTime<chrono::Utc>>,
+        route: Option<&str>,
+        expected: &mut BTreeMap<String, subscription::Model>,
     ) -> Result<()> {
         for event_type in event_types {
-            if expected.contains_key(event_type) {
+            if let Some(existing) = expected.get(event_type) {
+                if existing.route_key.as_deref() != route {
+                    return Err(Error::Validation(format!(
+                        "outbox consumer {consumer_key} is already registered for {event_type} with a different route scope"
+                    )));
+                }
                 continue;
             }
             // A new subscription needs the clock under the registry fence.
@@ -182,27 +225,30 @@ impl OutboxConsumer {
                 .await?;
             }
             let created_at = crate::database_now(txn).await?;
-            let affected = subscription::Entity::insert(subscription::ActiveModel {
-                event_type: Set(event_type.clone()),
-                consumer_key: Set(consumer_key.to_string()),
-                created_at: Set(created_at),
-            })
-            .on_conflict(
-                OnConflict::columns([
-                    subscription::Column::EventType,
-                    subscription::Column::ConsumerKey,
-                ])
-                .do_nothing()
-                .to_owned(),
-            )
-            .exec_without_returning(txn)
-            .await?;
+            let registration = subscription::Model {
+                event_type: event_type.clone(),
+                consumer_key: consumer_key.to_owned(),
+                created_at,
+                route_key: route.map(str::to_owned),
+            };
+            let affected =
+                subscription::Entity::insert(subscription::ActiveModel::from(registration.clone()))
+                    .on_conflict(
+                        OnConflict::columns([
+                            subscription::Column::EventType,
+                            subscription::Column::ConsumerKey,
+                        ])
+                        .do_nothing()
+                        .to_owned(),
+                    )
+                    .exec_without_returning(txn)
+                    .await?;
             if affected != 1 {
                 return Err(Error::Validation(
                     "outbox consumer registration admission mismatch".into(),
                 ));
             }
-            expected.insert(event_type.clone(), created_at);
+            expected.insert(event_type.clone(), registration);
         }
         Ok(())
     }
@@ -212,13 +258,13 @@ impl OutboxConsumer {
     async fn registry_snapshot(
         txn: &DatabaseTransaction,
         consumer_key: &str,
-    ) -> Result<BTreeMap<String, chrono::DateTime<chrono::Utc>>> {
+    ) -> Result<BTreeMap<String, subscription::Model>> {
         Ok(subscription::Entity::find()
             .filter(subscription::Column::ConsumerKey.eq(consumer_key))
             .all(txn)
             .await?
             .into_iter()
-            .map(|row| (row.event_type, row.created_at))
+            .map(|row| (row.event_type.clone(), row))
             .collect())
     }
 
@@ -280,8 +326,8 @@ impl OutboxConsumer {
     }
 
     /// Retires a consumer only after every existing event for its registered
-    /// event types has a terminal acknowledgement. Stop the worker and quiesce
-    /// producers of those event types before calling.
+    /// event types and routes has a terminal acknowledgement. Stop the worker
+    /// and quiesce producers of those event types before calling.
     pub async fn retire_if_drained(&self, consumer_key: &str) -> Result<()> {
         validate_consumer_key(consumer_key)?;
 
@@ -293,6 +339,7 @@ impl OutboxConsumer {
                 .await?;
             txn.execute_unprepared("LOCK TABLE sys_event_consumer_receipts, outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
                 .await?;
+            Self::reserve_checkpoint_read(&txn).await?;
         }
         let now = crate::database_now(&txn).await?;
         let subscriptions = subscription::Entity::find()
@@ -310,13 +357,22 @@ impl OutboxConsumer {
                 .filter(receipt::Column::EventType.eq(subscription.event_type.as_str()))
                 .filter(Expr::cust_with_values(time_sql, [time_value.clone()]))
                 .into_query();
-            let pending = sys_event::Entity::find()
+            let mut pending = sys_event::Entity::find()
                 .filter(sys_event::Column::EventType.eq(subscription.event_type))
-                .filter(sys_event::Column::Id.not_in_subquery(acknowledgements))
-                .one(&txn)
-                .await?;
+                .filter(sys_event::Column::Id.not_in_subquery(acknowledgements));
+            if let Some(route) = subscription.route_key {
+                let bind = if txn.get_database_backend() == DatabaseBackend::Postgres {
+                    "$1"
+                } else {
+                    "?"
+                };
+                pending = pending.filter(Expr::cust_with_values(
+                    source_route_predicate(bind, "sys_events.id", "outbox_delivery_checkpoints"),
+                    [route],
+                ));
+            }
 
-            if let Some(event) = pending {
+            if let Some(event) = pending.one(&txn).await? {
                 txn.rollback().await?;
                 return Err(Error::Validation(format!(
                     "cannot retire Outbox consumer {consumer_key}: event {} is not acknowledged",
@@ -675,14 +731,20 @@ impl OutboxConsumer {
                 )));
             }
             // Missing source is accepted only for a trusted backfill and only
-            // while the exact consumer/event-type subscription remains active.
+            // for an active route-independent subscription. A scoped receipt
+            // requires the source and its durable route binding as evidence.
             let mut registered_query = subscription::Entity::find()
                 .filter(subscription::Column::ConsumerKey.eq(consumer_key));
             if let Some(event_type) = expected_event_type {
                 registered_query =
                     registered_query.filter(subscription::Column::EventType.eq(event_type));
             }
-            if registered_query.one(txn).await?.is_none() {
+            if registered_query
+                .filter(subscription::Column::RouteKey.is_null())
+                .one(txn)
+                .await?
+                .is_none()
+            {
                 return Err(sea_orm::DbErr::Custom(
                     "outbox consumer is not registered for this event type".to_string(),
                 ));
@@ -724,6 +786,10 @@ impl OutboxConsumer {
                 "outbox consumer is not registered for this event type".to_string(),
             )
         })?;
+
+        if let Some(route) = &registered.route_key {
+            Self::ensure_bound_route_on(txn, event.id, route).await?;
+        }
 
         if backend == DatabaseBackend::Postgres {
             // Reserve the write-compatible table mode before the lookup so
@@ -820,6 +886,47 @@ impl OutboxConsumer {
             ));
         }
         Ok(true)
+    }
+
+    async fn reserve_checkpoint_read(
+        txn: &DatabaseTransaction,
+    ) -> std::result::Result<(), sea_orm::DbErr> {
+        if txn.get_database_backend() == DatabaseBackend::Postgres {
+            txn.execute_unprepared(
+                "LOCK TABLE outbox_delivery_checkpoints IN ACCESS SHARE MODE NOWAIT",
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn ensure_bound_route_on(
+        txn: &DatabaseTransaction,
+        event_id: Uuid,
+        route: &str,
+    ) -> std::result::Result<(), sea_orm::DbErr> {
+        Self::reserve_checkpoint_read(txn).await?;
+        let backend = txn.get_database_backend();
+        let (id_bind, route_bind) = if backend == DatabaseBackend::Postgres {
+            ("$1", "$2")
+        } else {
+            ("?", "?")
+        };
+        let predicate = source_route_predicate(route_bind, id_bind, "outbox_delivery_checkpoints");
+        if txn
+            .query_one_raw(Statement::from_sql_and_values(
+                backend,
+                format!("SELECT 1 WHERE {predicate}"),
+                [event_id.into(), route.into()],
+            ))
+            .await?
+            .is_none()
+        {
+            return Err(sea_orm::DbErr::Custom(
+                "outbox consumer acknowledgement route mismatch".into(),
+            ));
+        }
+        Ok(())
     }
 }
 

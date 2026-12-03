@@ -364,7 +364,7 @@ impl From<&IggyConfig> for ConnectorConfig {
             shutdown_timeout_ms: config.bundled.shutdown_timeout_ms,
         };
 
-        let external = ExternalConnectorConfig {
+        let mut external = ExternalConnectorConfig {
             addresses: config.external.addresses.clone(),
             protocol: config.external.protocol.clone(),
             username: config.external.username.clone(),
@@ -373,6 +373,13 @@ impl From<&IggyConfig> for ConnectorConfig {
             tls_domain: config.external.tls_domain.clone(),
             tls_ca_file: config.external.tls_ca_file.clone(),
         };
+        if mode == ConnectorMode::Bundled {
+            external.addresses = vec![format!("127.0.0.1:{}", bundled.tcp_port)];
+            external.protocol = "tcp".to_string();
+            external.tls_enabled = false;
+            external.tls_domain = None;
+            external.tls_ca_file = None;
+        }
 
         ConnectorConfig {
             mode,
@@ -560,12 +567,28 @@ mod tests {
     fn config_to_connector_config_local() {
         let iggy_config = IggyConfig {
             mode: IggyMode::Bundled,
+            bundled: BundledConfig {
+                tcp_port: 18090,
+                ..Default::default()
+            },
+            external: ExternalConfig {
+                addresses: vec!["external.example:4443".into()],
+                protocol: "quic".into(),
+                tls_enabled: true,
+                tls_domain: Some("external.example".into()),
+                ..Default::default()
+            },
             ..Default::default()
         };
 
         let connector_config: ConnectorConfig = (&iggy_config).into();
 
         assert_eq!(connector_config.mode, ConnectorMode::Bundled);
+        assert_eq!(connector_config.external.addresses, ["127.0.0.1:18090"]);
+        assert_eq!(connector_config.external.protocol, "tcp");
+        assert!(!connector_config.external.tls_enabled);
+        assert!(connector_config.external.tls_domain.is_none());
+        assert!(connector_config.external.tls_ca_file.is_none());
         assert_eq!(connector_config.stream_name, "rustok");
         assert_eq!(connector_config.partitions, 8);
         let domain = connector_config.topic_options.get("domain").unwrap();

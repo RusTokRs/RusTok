@@ -220,6 +220,8 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [ADR: Event MessagePack wire format](../DECISIONS/2026-07-23-event-messagepack-wire-format.md)
 - [ADR: Iggy bundled single-node deployment](../DECISIONS/2026-07-23-iggy-bundled-single-node-deployment.md)
 - [ADR: Global event delivery profiles](../DECISIONS/2026-07-23-global-event-delivery-profiles.md)
+- [ADR: Independent Iggy publication and module delivery](../DECISIONS/2026-12-03-independent-iggy-event-delivery.md)
+- [Proposed ADR: Separate Outbox and Iggy delivery profiles](../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
 - [ADR: User-registration event PII boundary](../DECISIONS/2026-07-23-user-registration-event-pii.md)
 
 - [`rustok-installer` contract and implementation plan](../crates/utils/rustok-installer/docs/README.md) — installer ownership, operator-selected portable instance root, browser-safe contract surface, native seed-runtime boundary, monolith/distributed topology contract and CLI/HTTP adapter boundaries

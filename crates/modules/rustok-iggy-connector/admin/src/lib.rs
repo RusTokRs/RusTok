@@ -11,7 +11,7 @@ mod model;
 mod transport;
 mod ui;
 
-pub use ui::IggyConnectorAdmin;
+pub use ui::{IggyConnectorAdmin, IggyConnectorSettings};
 
 #[cfg(test)]
 mod contract_tests;

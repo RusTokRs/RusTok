@@ -12,7 +12,7 @@ export function EventsPage({ errorMessage }: { errorMessage: string }) {
     if (!opts) throw new Error('Sign in to continue.');
     return Promise.all([getEventsStatus(opts), getEventDeliveryConfiguration(opts)]);
   }, [opts]);
-  const { result } = useAdminQuery(load);
+  const { result, reload } = useAdminQuery(load);
   if (result.status === 'loading') return <p role='status'>Loading event configuration…</p>;
   if (result.status === 'error') return <p role='alert'>{errorMessage}</p>;
   if (!opts) return null;
@@ -23,6 +23,7 @@ export function EventsPage({ errorMessage }: { errorMessage: string }) {
       status={status}
       configuration={configuration}
       opts={opts}
+      onSaved={reload}
     />
   );
 }

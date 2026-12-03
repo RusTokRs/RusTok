@@ -22,10 +22,15 @@
 - `pub struct OutboxTransport`
 - `pub async fn OutboxTransport::write_to_outbox(&DatabaseTransaction, ...)` / `write_contract_to_outbox(&DatabaseTransaction, ...)`
 - `pub struct OutboxRelay`, `pub struct RelayConfig`, `pub struct RelayMetricsSnapshot`
+- `OutboxRelay::verify_startup_route` checks whether pending work is pinned to a different route. It requires an explicit route and reads the existing source and checkpoint without modifying either.
+- `IggyCutover::prepare` records all topic boundaries under a paused deployment transition. It requires the Outbox to be clear of replayable DLQ entries and prior dispatch work. `IggyCutover::initialize` applies those exact positions and records initialization after broker readback and a second drain check.
+- `IggyCutover::ensure_initialized` coordinates the first start under producer quiescence and checks the same group's minimum committed positions on subsequent starts. `IggyCutover::verify_local_resume` blocks a switch to local delivery when prior Iggy obligations remain incomplete.
+- `IggyCutover::module_group` resolves the saved group for an admitted route or derives a dedicated group on first use. Changing routes also requires draining other routes' outstanding module obligations.
 - With feature `iggy`, `IggyRelayPublisher::publish_root` and `publish_contract` publish to the admitted broker from the current relay scope and checkpoint external acceptance. The caller retains responsibility for any local fanout obligation.
 - `IggyBrokerDelivery` is the broker-only relay target. Use its `delivery_route()` with `OutboxRelay::new_broker_only`. It checks the active route and records primary acceptance in both Iggy modes.
 - With feature `iggy`, `IggyModuleDelivery::open` registers both the module-result and cursor obligations and reconciles a bounded batch of saved positions for its persistent broker group. `process_next` validates the source, dispatches through the acknowledged module registry, and records the result with the exact broker position before committing the cursor. `reconcile` releases holds covered by stored group offsets. A failed poll must leave the group through `shutdown` before restart.
-- `IggyModuleDelivery::open_with_delivery` lets the host wrap the acknowledged module target with effects that must complete before committing the consumer result. Consumer registrations use the same event-to-topic rules as the producer.
+- After source retention, `process_next` validates a redelivery against the saved completion digest and its route position before advancing the cursor without invoking the module registry.
+- `IggyModuleDelivery::open_with_delivery` lets the host wrap the acknowledged module target with effects that must complete before committing the consumer result. Both open methods take the broker-only producer target so registration uses the same delivery route and event-to-topic rules as publication.
 - `pub struct OutboxRelayPort` and `pub async fn OutboxRelayPort::process_pending_once(...)`
 - `pub struct OutboxConsumer`
 - `OutboxConsumer::register_required_event_types(...)` / `retire_if_drained(...)`

@@ -1,10 +1,30 @@
 # rustok-outbox-storage
 
+Migration `m20261203_000003_add_outbox_consumer_routes` adds an optional route
+scope to `sys_event_consumers`. A scoped registration requires a matching
+event type and exact route in `outbox_delivery_checkpoints` for acknowledgements,
+retention and retirement. Existing registrations keep their event-type scope.
+Retirement must drain the applicable events before the scope can change.
+The schema rollback requires all route-scoped registrations to be retired.
+
 `outbox_consumer_positions` records unfinished cursor settlements. A position
 references the durable handler receipt and binds its event to one admitted route,
 topic, partition, and offset. Storage commits the cursor receipt and deletes its
 position together. The delivery worker supplies broker evidence and owns retries.
 The additive migration refuses rollback while positions remain unsettled.
+
+`outbox_consumer_completed_events` retains the normalized envelope's SHA-256
+and its first route position without retaining the envelope. Insertion requires
+the matching pending position in the handler acknowledgement transaction.
+Only the live source or this immutable evidence can authorize a duplicate
+acknowledgement. Migration `m20261203_000004_create_outbox_consumer_completions`
+refuses rollback after any completion evidence has been recorded.
+
+`outbox_iggy_cutovers` retains the paused transition plan by target route.
+The Outbox module writes the source route, consumer group, and per-topic
+boundaries before applying positions in Iggy, then records initialization
+after broker readback and a fresh drain check. Schema rollback requires this
+table to be empty so a deployed transition cannot lose its recovery record.
 
 Shared SQL storage for Outbox events and owner-operation receipts. Apply
 `SysEventsMigration` before accepting writes in an independently provisioned

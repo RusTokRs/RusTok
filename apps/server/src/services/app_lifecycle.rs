@@ -10,6 +10,9 @@ use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::event_transport_factory::{
     EventRuntime, OutboxRetentionRuntimeConfig, RelayRuntimeConfig, spawn_outbox_relay_worker,
 };
+use crate::services::iggy_module_delivery_worker::{
+    IggyModuleDeliveryConfig, IggyModuleDeliveryWorkerHandle,
+};
 use crate::services::module_transition_watchdog::ModuleTransitionWatchdogHandle;
 use crate::services::outbox_retention_worker::spawn_outbox_retention_worker;
 use crate::services::server_runtime_context::{ServerRuntimeContext, published_worker_running};
@@ -505,6 +508,16 @@ pub(crate) fn runtime_worker_snapshots(ctx: &ServerRuntimeContext) -> Vec<Runtim
                 .shared_map::<OutboxRelayWorkerHandle, _>(OutboxRelayWorkerHandle::is_finished),
         },
         RuntimeWorkerSnapshot {
+            name: "iggy_module_delivery",
+            required: local
+                && event_runtime.as_ref().is_some_and(|runtime| {
+                    runtime.delivery_profile
+                        == crate::common::settings::EventDeliveryProfile::OutboxIggy
+                }),
+            finished: ctx
+                .shared_map::<IggyModuleDeliveryWorkerHandle, _>(|worker| !worker.is_ready()),
+        },
+        RuntimeWorkerSnapshot {
             name: "outbox_retention",
             required: local
                 && event_runtime
@@ -857,7 +870,49 @@ pub async fn connect_runtime_workers_with_runtime(runtime_ctx: ServerRuntimeCont
             .ok_or_else(|| Error::Message("EventRuntime not initialized".to_string()))?;
 
         if let Some(relay_config) = event_runtime.relay_config.clone() {
-            runtime_ctx.shared_insert(spawn_relay_worker_handle(relay_config, stop_rx.clone()));
+            let iggy_worker = if event_runtime.delivery_profile
+                == crate::common::settings::EventDeliveryProfile::OutboxIggy
+                && !published_worker_running::<IggyModuleDeliveryWorkerHandle>(
+                    &runtime_ctx,
+                    "Iggy module delivery",
+                    IggyModuleDeliveryWorkerHandle::is_finished,
+                )?
+            {
+                let config = runtime_ctx
+                    .shared_get::<IggyModuleDeliveryConfig>()
+                    .ok_or_else(|| {
+                        Error::Message(
+                            "Iggy module delivery is missing from the selected event runtime".into(),
+                        )
+                    })?;
+                Some(config.start(stop_rx.clone()).await?)
+            } else {
+                None
+            };
+            let registration = DirectWorkerRegistrationLock::ensure(&runtime_ctx);
+            let worker_to_close = {
+                let _guard = registration
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !stop_handle.is_stopping() {
+                    if let Some(worker) = iggy_worker {
+                        runtime_ctx.shared_insert(worker);
+                    }
+                    runtime_ctx
+                        .shared_insert(spawn_relay_worker_handle(relay_config, stop_rx.clone()));
+                    None
+                } else {
+                    iggy_worker
+                }
+            };
+            if let Some(worker) = worker_to_close {
+                let (task, _) = worker.into_task();
+                await_runtime_worker_shutdown("Iggy module delivery", Some(task)).await;
+            }
+            if stop_handle.is_stopping() {
+                return Ok(());
+            }
         }
     }
 
@@ -1276,7 +1331,7 @@ async fn drain_runtime_workers(
     };
 
     let relay_drain = async {
-        if let Some(worker) = runtime_ctx.shared_take::<OutboxRelayWorkerHandle>() {
+        if let Some(worker) = take_direct_worker_for_shutdown::<OutboxRelayWorkerHandle>(runtime_ctx) {
             if !await_runtime_worker_shutdown("Outbox relay worker", Some(worker.into_task())).await
             {
                 failures.record("Outbox relay worker");
@@ -1290,6 +1345,19 @@ async fn drain_runtime_workers(
                 .await
             {
                 failures.record("Outbox retention worker");
+            }
+        }
+    };
+
+    let iggy_module_delivery_drain = async {
+        if let Some(worker) =
+            take_direct_worker_for_shutdown::<IggyModuleDeliveryWorkerHandle>(runtime_ctx)
+        {
+            let (task, failed) = worker.into_task();
+            if !await_runtime_worker_shutdown("Iggy module delivery", Some(task)).await
+                || failed.load(Ordering::Acquire)
+            {
+                failures.record("Iggy module delivery");
             }
         }
     };
@@ -1894,6 +1962,7 @@ async fn drain_runtime_workers(
     tokio::join!(
         rate_limit_cleanup_drain,
         relay_drain,
+        iggy_module_delivery_drain,
         retention_drain,
         auth_retention_drain,
         auth_email_drain,
@@ -1943,6 +2012,19 @@ async fn drain_runtime_workers(
     // handlers may enqueue final events while they finish, so only after
     // their join may the forwarder observe an empty queue and exit.
     event_forwarder_drain.await;
+    if let Some(iggy) = runtime_ctx.shared_take::<std::sync::Arc<rustok_iggy::IggyTransport>>() {
+        match tokio::time::timeout(timeout_duration, iggy.shutdown()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                failures.record("Iggy connector");
+                tracing::warn!(%error, "Iggy connector shutdown failed");
+            }
+            Err(_) => {
+                failures.record("Iggy connector");
+                tracing::warn!("Iggy connector shutdown timed out");
+            }
+        }
+    }
     attempt.finished = true;
     failures.result()
 }

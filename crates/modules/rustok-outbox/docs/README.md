@@ -85,15 +85,42 @@ are capped at 10000 candidates, and direct receipt pruning observes the same
 Unfenced transport ACK cannot complete a relay claim.
 
 `IggyModuleDelivery` uses separate registered handler and cursor receipts.
-After handler success it saves the first receipt with the exact Iggy position
-in one transaction. Restart before the offset commit can acknowledge a redelivery
+Both subscriptions use the exact `IggyBrokerDelivery` route, including its
+admitted broker identity. Rows completed on a prior route remain eligible for
+retention under their original obligations.
+After handler success it saves the first receipt, the exact Iggy position and
+a completion digest in one transaction. Restart before the offset commit can acknowledge a redelivery
 without calling the listeners again. Startup reconciles pending positions using
 stored offsets from the same admitted topic and group. The host should also call
 `reconcile` periodically to recover failures on other replicas. Reconciliation
 only releases holds covered by a stored offset for that partition. A route change
 with pending positions requires paused recovery. The worker owns this broker
-group exclusively, including offset writes. Production activation still requires
-initial cursor positions and proof of cache and artifact effects in the host.
+group exclusively, including offset writes. The server initializes the
+group before first publication and composes the cache and artifact effects
+inside acknowledged module delivery.
+
+The digest and its route coordinates survive source retention. After
+retention, only the verified original envelope at the saved position or at a
+later duplicate position on the same partition can advance the cursor.
+Events pruned before completion evidence existed require explicit recovery.
+
+`IggyCutover` is the paused transition API. With publishers and group workers
+quiescent, provision the target group on each event topic and call `prepare`.
+The stored plan binds the source route, target route, group, and broker
+boundaries. Failed source events and pending events with a claim, prior
+dispatch history, or a retry block preparation. Fresh unbound events can
+wait in the queue. `initialize` resumes the saved plan and records completion
+after all topic positions are verified and the Outbox drain is checked again.
+The schema rollback guard preserves existing cutover evidence. Worker
+activation runs in the server after the module listeners start. Operators
+provide cross-process quiescence for the first transition. Later starts
+check the stored boundary against the live group and leave its progress intact.
+
+The ignored `prepared_cutover_resumes_after_broker_commit_and_sql_failure`
+regression requires a dedicated Iggy endpoint in
+`RUSTOK_IGGY_EXTERNAL_TEST_ADDRESS`. It defaults to SQLite and also accepts
+a dedicated empty PostgreSQL database through
+`RUSTOK_OUTBOX_CUTOVER_TEST_DATABASE_URL`.
 
 The ignored `startup_recovers_a_real_iggy_commit` test uses a dedicated broker
 at `RUSTOK_IGGY_EXTERNAL_TEST_ADDRESS`. It injects a SQL failure after a real
@@ -371,12 +398,14 @@ spans broker I/O. This is not an exactly-once guarantee, a complete
 per-handler receipt system, or a proof that the broker retained an accepted
 message. Source regression tests are authored, not executed.
 
-A changed bound route is a terminal pre-publication validation failure:
-move directly to DLQ and release the exact claim without creating a new
-dispatch intent. Retrying cannot change the immutable route; a charged
-pending retry without an open intent violates the event-state guard.
-Preserve the original checkpoint and attempt history. Reconcile the
-deployment route before explicit DLQ replay. Regression source is unrun.
+The managed embedded and standalone relays check for a pending foreign
+checkpoint before starting. A delayed retry or an in-flight dispatch on the
+prior route blocks startup and the error identifies the event and its pinned
+route. Unbound pending events remain eligible and dispatched history does not
+block startup. Inspect pinned failed events separately before changing routes.
+If a different route appears after startup, the per-event guard still quarantines
+it without opening another intent. The startup check requires a coordinated
+transition with the previous relay quiescent.
 
 Relay route configuration is validated before acquiring any event claim or
 entering the polling loop. A wrapper cannot disable checkpointing after a

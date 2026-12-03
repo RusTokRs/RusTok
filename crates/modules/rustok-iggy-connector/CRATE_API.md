@@ -27,6 +27,8 @@ method.
 - `pub struct IggyConnectorConfigurationSnapshot`, `IggyConnectorSettingsInput`
 - `pub trait MessageSubscriber`, `pub trait ConsumerCursor`
 - `IggyConnector::committed_group_offsets` observes stored group offsets on the admitted broker connection and rejects topic-incarnation changes during the read.
+- `IggyConnector::capture_group_boundary` captures the existing paused group's partition tails as a `ConsumerGroupBoundary`. `initialize_group_boundary` uses a temporary exclusive membership and commits broker-issued checkpoints at those exact positions.
+- `IggyConnector::verify_initialized_group_boundary` checks a running group's saved identity and verifies that each initial position is covered by its stored offset.
 - `pub struct SubscriberMessage`, `SubscriberMessageMetadata`
 - `pub enum ConnectorError`
 - `migrations::ConsumerPoisonIdentity`
@@ -76,7 +78,7 @@ method.
 - `Bundled` accepts exactly one loopback TCP address matching its configured TCP port and launches the configured executable directly, without a shell.
 - `Bundled` is unavailable on Windows because upstream `iggy-server` does not support that operating system; Windows deployments use `External`.
 - Persistent consumer groups require TCP. `External` supports SDK TLS options; `Bundled` keeps broker/client loopback-only and rejects TLS bootstrap.
-- A persistent cursor commits only the exact token issued for its outstanding delivery. Redelivery at the same partition and offset issues a fresh token. Durable owner receipts continue to use the stable broker position and event identity.
+- A persistent cursor commits the SDK checkpoint associated with the exact token issued for its outstanding delivery. Redelivery at the same partition and offset issues a fresh token. Durable owner receipts continue to use the stable broker position and event identity.
 - Persisted external credentials are resolver/key references; plaintext passwords are resolved only inside server runtime.
 - Poison receipt source coordinates are unique. Reuse with another deterministic delivery UUID or exact payload fails closed as an identity conflict. The UUID itself is also globally bound to one set of source coordinates and bytes.
 - Stable error code and delivery-attempt count are first-observed diagnostics retained on initial reservation. Later decoder classification or retry-count changes do not redefine the connector delivery identity.

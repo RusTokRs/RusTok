@@ -33,6 +33,8 @@ pub mod admission;
 mod attempts;
 mod checkpoints;
 #[cfg(feature = "iggy")]
+mod iggy_cutover;
+#[cfg(feature = "iggy")]
 mod iggy_module_delivery;
 #[cfg(feature = "iggy")]
 mod iggy_publisher;
@@ -41,6 +43,8 @@ pub mod ports;
 mod relay;
 pub mod retention;
 
+#[cfg(feature = "iggy")]
+pub use iggy_cutover::IggyCutover;
 #[cfg(feature = "iggy")]
 pub use iggy_module_delivery::IggyModuleDelivery;
 #[cfg(feature = "iggy")]

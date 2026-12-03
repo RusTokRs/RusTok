@@ -1,7 +1,7 @@
 # Independent Iggy publication and module delivery
 
 - Date: 2026-12-03
-- Decision status: Proposed
+- Decision status: Accepted
 - Implementation status: In progress
 - Owners: rustok-events, rustok-outbox, rustok-iggy, rustok-core, apps/server
 - Extends: [Global event delivery profiles](./2026-07-23-global-event-delivery-profiles.md) and [Acknowledged local root-event delivery](./2026-11-18-acknowledged-root-event-delivery.md)
@@ -85,6 +85,13 @@ for the same group and admitted partition. The group is dedicated to the deliver
 worker. Group resets, topic replacement, and manual offset changes require a
 paused route and explicit reconciliation before resumption.
 
+Module completion also records a digest of the verified wire envelope with its
+group, route, topic and first broker position. This evidence survives source
+retention. Once the source has been pruned, an exact redelivery on that route
+and partition can advance the cursor at or beyond the saved offset. The consumer
+leaves the offset pending when the evidence is absent or disagrees with the
+received event.
+
 ## Context dimensions
 
 The route and consumer groups are deployment-wide. Tenant ownership,
@@ -116,7 +123,41 @@ drain boundary against complete prior delivery evidence. Old pending work and
 replayable DLQ entries must complete under their pinned prior route or be
 explicitly reconciled before the switch. Assign a distinct route identity to
 the new producer contract. Persist cutover evidence for restart and rollback.
-The existing ADRs govern executable behavior while this proposal is pending.
+The server performs the first initialization during a controlled restart after
+operators have drained and stopped the old publishers. Worker startup opens
+all topic cursors and registers their obligations before starting the
+broker-only relay. Later starts verify the saved group and its offset floor
+without recapturing the broker tail. A topic error leaves the position intact
+and marks the delivery worker unready until it can reopen the cursor.
+Moving to a different admitted broker route requires draining the existing
+groups' handler and cursor obligations. The server gives the new route its own
+group and preserves the saved group and offsets on earlier routes.
+
+Both managed relay entry points preflight pending route bindings. A mismatch
+stops startup before any delivery attempt and identifies the original route.
+The paused cutover has a stricter SQL check. It rejects failed source events
+and pending events with a claim, retry, checkpoint, or dispatch history.
+Fresh, unbound pending events may wait for the new route.
+
+Iggy captures an explicit boundary for each paused group and topic on the
+admitted route, including the partition incarnations and their tail offsets.
+After verifying old-route completion, the coordinator can apply that saved
+boundary while publishers and group workers remain paused. Offsets already at
+the target are accepted during retry, conflicting offsets stop initialization,
+and an empty partition remains without a stored offset. The initializer joins
+the group through a dedicated connection and commits the checkpoint from an
+exact broker poll. The Outbox owner stores all topic boundaries with the
+source route, target route, and group before committing the initial offsets.
+After readback on every topic it checks the Outbox drain again and commits
+the initialized state. A failure at either database commit leaves the
+existing workflow recoverable under the same paused transition. Switching to
+local delivery requires completing the existing Iggy obligations first.
+Iggy module consumers register handler and cursor obligations for the exact
+broker-only relay route. Retention, ACK admission and subscription retirement
+match that scope against each source event's durable route checkpoint.
+Completed events without that binding remain eligible for their existing
+retention policy. Existing route-independent subscriptions retain their
+original scope.
 
 ## Alternatives considered
 
@@ -126,6 +167,16 @@ atomic Outbox append creates a gap between committing business state and
 publishing its event.
 
 ## Verification
+
+The offset initialization regression passes with external and bundled Iggy
+0.10. It covers empty partitions, offset zero, stale boundaries, partial
+initialization, a conflicting cursor, and receipt of the first new event.
+
+The persisted cutover regression passes with Iggy 0.10 and both SQLite and
+PostgreSQL 18. It interrupts the SQL completion write after the cursor commit,
+resumes the saved boundary, and delivers the first new Outbox event by UUID.
+It also covers first start, preserving offsets beyond the saved boundary on
+restart, and blocking the local route while Iggy receipts remain pending.
 
 The isolated relay and consumer regression passes against external Iggy 0.10
 with PostgreSQL 18 and bundled Iggy 0.10 with SQLite. With one allowed dispatch

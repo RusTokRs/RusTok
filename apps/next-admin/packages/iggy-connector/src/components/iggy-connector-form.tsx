@@ -2,7 +2,7 @@
 
 import type { GqlOpts } from '../api/iggy-connector';
 import { useTranslations } from '@rustok/next-fluent/client';
-import { useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import { Button } from '@/shared/ui/shadcn/button';
 import {
   Card,
@@ -20,12 +20,15 @@ interface IggyConnectorFormProps {
   configuration: IggyConnectorConfiguration;
   opts: GqlOpts;
   onSaved: () => void;
+  onReadinessChange?: (ready: boolean) => void;
 }
 
 import {
   bundledInput,
   bundledState,
+  canEnableBundled,
   CONNECTOR_MODES,
+  isReadyForProfile,
   parseAddresses,
   readinessKey,
   saveOutcomeKey
@@ -34,7 +37,8 @@ import {
 export function IggyConnectorForm({
   configuration,
   opts,
-  onSaved
+  onSaved,
+  onReadinessChange
 }: IggyConnectorFormProps) {
   const t = useTranslations('iggy');
   const [isPending, startTransition] = useTransition();
@@ -59,9 +63,20 @@ export function IggyConnectorForm({
     null
   );
 
+  const [hasExternalEdits, setHasExternalEdits] = useState(false);
   const local = bundledState(configuration);
+  const ready = !isPending && isReadyForProfile(configuration, mode, hasExternalEdits);
+
+  useEffect(() => {
+    onReadinessChange?.(ready);
+  }, [onReadinessChange, ready]);
+
+  useEffect(() => {
+    return () => onReadinessChange?.(false);
+  }, [onReadinessChange]);
 
   function save(input: IggyConnectorInput) {
+    if (isPending) return;
     startTransition(async () => {
       try {
         const outcome = await saveIggyConnectorConfiguration(input, opts);
@@ -71,6 +86,7 @@ export function IggyConnectorForm({
             saveOutcomeKey(configuration.activeMode, outcome.restartRequired)
           )
         });
+        if (input.mode === 'external') setHasExternalEdits(false);
         onSaved();
       } catch (error) {
         setResult({ ok: false, message: String(error) });
@@ -145,7 +161,7 @@ export function IggyConnectorForm({
                 <p>{t('install.help')}</p>
               </details>
             )}
-            {local === 'disabled' && (
+            {canEnableBundled(configuration, local) && (
               <Button onClick={() => save(bundledInput())} disabled={isPending}>
                 {t(isPending ? 'saving' : 'enable')}
               </Button>
@@ -159,70 +175,76 @@ export function IggyConnectorForm({
           <CardHeader>
             <CardTitle>{t('mode.external')}</CardTitle>
           </CardHeader>
-          <CardContent className='grid gap-5 md:grid-cols-2'>
-            <label className='space-y-2 md:col-span-2'>
-              <span className='text-sm font-medium'>{t('addresses')}</span>
-              <textarea
-                value={addresses}
-                onChange={(event) => setAddresses(event.target.value)}
-                placeholder='iggy.example.com:8090'
-                className='min-h-24 w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm'
-              />
-              <span className='text-muted-foreground block text-xs'>
-                {t('addresses.help')}
-              </span>
-            </label>
-            <label className='space-y-2'>
-              <span className='text-sm font-medium'>{t('username')}</span>
-              <input
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-                className='w-full rounded-md border bg-transparent px-3 py-2 text-sm'
-              />
-            </label>
-            <label className='space-y-2'>
-              <span className='text-sm font-medium'>{t('resolver')}</span>
-              <select
-                value={resolver}
-                onChange={(event) => setResolver(event.target.value)}
-                className='bg-background w-full rounded-md border px-3 py-2 text-sm'
-              >
-                <option value='env'>{t('resolver.env')}</option>
-                <option value='mounted_file'>{t('resolver.file')}</option>
-              </select>
-            </label>
-            <label className='space-y-2 md:col-span-2'>
-              <span className='text-sm font-medium'>{t('password.key')}</span>
-              <input
-                value={passwordKey}
-                onChange={(event) => setPasswordKey(event.target.value)}
-                placeholder='RUSTOK_IGGY_PASSWORD'
-                className='w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm'
-              />
-              <span className='text-muted-foreground block text-xs'>
-                {t('password.key.help')}
-              </span>
-            </label>
-            <label className='flex items-center gap-3'>
-              <input
-                type='checkbox'
-                checked={tlsEnabled}
-                onChange={(event) => setTlsEnabled(event.target.checked)}
-              />
-              <span className='text-sm font-medium'>{t('tls')}</span>
-            </label>
-            {tlsEnabled && (
-              <label className='space-y-2'>
-                <span className='text-sm font-medium'>
-                  {t('tls.domain')}
+          <CardContent className='space-y-4'>
+            <fieldset
+              className='grid gap-5 md:grid-cols-2'
+              disabled={isPending}
+              onChange={() => setHasExternalEdits(true)}
+            >
+              <label className='space-y-2 md:col-span-2'>
+                <span className='text-sm font-medium'>{t('addresses')}</span>
+                <textarea
+                  value={addresses}
+                  onChange={(event) => setAddresses(event.target.value)}
+                  placeholder='iggy.example.com:8090'
+                  className='min-h-24 w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm'
+                />
+                <span className='text-muted-foreground block text-xs'>
+                  {t('addresses.help')}
                 </span>
+              </label>
+              <label className='space-y-2'>
+                <span className='text-sm font-medium'>{t('username')}</span>
                 <input
-                  value={tlsDomain}
-                  onChange={(event) => setTlsDomain(event.target.value)}
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
                   className='w-full rounded-md border bg-transparent px-3 py-2 text-sm'
                 />
               </label>
-            )}
+              <label className='space-y-2'>
+                <span className='text-sm font-medium'>{t('resolver')}</span>
+                <select
+                  value={resolver}
+                  onChange={(event) => setResolver(event.target.value)}
+                  className='bg-background w-full rounded-md border px-3 py-2 text-sm'
+                >
+                  <option value='env'>{t('resolver.env')}</option>
+                  <option value='mounted_file'>{t('resolver.file')}</option>
+                </select>
+              </label>
+              <label className='space-y-2 md:col-span-2'>
+                <span className='text-sm font-medium'>{t('password.key')}</span>
+                <input
+                  value={passwordKey}
+                  onChange={(event) => setPasswordKey(event.target.value)}
+                  placeholder='RUSTOK_IGGY_PASSWORD'
+                  className='w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm'
+                />
+                <span className='text-muted-foreground block text-xs'>
+                  {t('password.key.help')}
+                </span>
+              </label>
+              <label className='flex items-center gap-3'>
+                <input
+                  type='checkbox'
+                  checked={tlsEnabled}
+                  onChange={(event) => setTlsEnabled(event.target.checked)}
+                />
+                <span className='text-sm font-medium'>{t('tls')}</span>
+              </label>
+              {tlsEnabled && (
+                <label className='space-y-2'>
+                  <span className='text-sm font-medium'>
+                    {t('tls.domain')}
+                  </span>
+                  <input
+                    value={tlsDomain}
+                    onChange={(event) => setTlsDomain(event.target.value)}
+                    className='w-full rounded-md border bg-transparent px-3 py-2 text-sm'
+                  />
+                </label>
+              )}
+            </fieldset>
           </CardContent>
         </Card>
       )}
