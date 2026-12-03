@@ -40,6 +40,7 @@ mod m20261201_000241_verify_static_relation_revision_successors;
 mod m20261201_000242_verify_role_identity_revision_successor;
 mod m20261201_000243_guard_static_parent_identity;
 mod m20261203_000006_fence_rbac_tenant_parent_cascades;
+mod m20261203_000007_couple_permission_identity_generation;
 mod membership_revision;
 pub mod module;
 pub mod ports;
