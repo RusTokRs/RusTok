@@ -532,9 +532,13 @@ ledger insertion conflicts; revocation retries ledger lock, receipt read and
 revocation update conflicts; acceptance retries receipt insertion and account
 creation conflicts. Each attempt re-admits the credential or original signed
 invite and rechecks locked authority. No event or commit retry. Acceptance
-also fences the active tenant before issuer and invite; disabled tenants deny.
-Other statement boundaries remain uncovered. PostgreSQL re-admission and contention evidence is
-still required. Source regressions are unrun.
+fences the active tenant before issuer and invite; disabled tenants deny.
+The backend-specific auth admission lock is owned by
+`rustok_auth::tenant_admission::lock_active_auth_tenant` and is reused by
+lifecycle, invitation, admin and bootstrap identity writers rather than being
+reimplemented in the installer. Other statement boundaries remain uncovered.
+PostgreSQL re-admission and contention evidence is still required. Source
+regressions are unrun.
 
 ### Authorization-code consent generation
 

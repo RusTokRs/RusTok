@@ -1,5 +1,5 @@
 use crate::error::Error;
-use rustok_auth::{AuthRefreshRetryKey, CredentialAuthority};
+use rustok_auth::{AuthRefreshRetryKey, CredentialAuthority, lock_active_auth_tenant};
 use rustok_events::DomainEvent;
 
 use chrono::{Duration, Utc};
@@ -20,7 +20,6 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::instrument;
 
-use crate::services::auth_invite::lock_active_auth_tenant;
 use super::rbac_service::RbacService;
 
 /// Relation admission must cover the strongest session operation that the
@@ -1004,7 +1003,7 @@ impl AuthLifecycleService {
 
         rustok_auth::application_clock::admit_now(ctx.db()).await?;
         let tx = ctx.db().begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
+        if !lock_active_auth_tenant(&tx, tenant_id).await? {
             return Err(AuthLifecycleError::TenantInactive);
         }
         let user = Self::find_user_for_update_in_tx(&tx, tenant_id, user_id)
@@ -1067,7 +1066,7 @@ impl AuthLifecycleService {
             Self::prepare_new_user(email, password, name, config.min_password_length()).await?;
         rustok_auth::application_clock::admit_now(ctx.db()).await?;
         let tx = ctx.db().begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
+        if !lock_active_auth_tenant(&tx, tenant_id).await? {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::TenantInactive);
         }
@@ -1225,7 +1224,7 @@ impl AuthLifecycleService {
         };
 
         let txn = db.begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&txn, tenant_id).await? {
+        if !lock_active_auth_tenant(&txn, tenant_id).await? {
             txn.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::TenantInactive);
         }
@@ -1348,7 +1347,7 @@ impl AuthLifecycleService {
         observed_user: &users::Model,
     ) -> std::result::Result<(), AuthLifecycleError> {
         let tx = db.begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
+        if !lock_active_auth_tenant(&tx, tenant_id).await? {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::TenantInactive);
         }
@@ -1667,7 +1666,7 @@ impl AuthLifecycleService {
             return Err(AuthLifecycleError::SessionLineageMismatch);
         }
         let txn = db.begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&txn, tenant_id).await? {
+        if !lock_active_auth_tenant(&txn, tenant_id).await? {
             txn.rollback().await.map_err(AuthLifecycleError::from)?;
             Self::detect_refresh_reuse_after_tenant_deactivation(
                 db,
@@ -2252,7 +2251,7 @@ impl AuthLifecycleService {
             return Err(AuthLifecycleError::SessionExpired);
         }
         let txn = db.begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&txn, tenant_id).await? {
+        if !lock_active_auth_tenant(&txn, tenant_id).await? {
             return Err(AuthLifecycleError::TenantInactive);
         }
         let user = Self::find_user_for_update_in_tx(&txn, tenant_id, user_id)
@@ -2797,7 +2796,7 @@ impl AuthLifecycleService {
     ) -> std::result::Result<AuthTokens, AuthLifecycleError> {
         rustok_auth::application_clock::admit_now(db).await?;
         let tx = db.begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
+        if !lock_active_auth_tenant(&tx, tenant_id).await? {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::TenantInactive);
         }

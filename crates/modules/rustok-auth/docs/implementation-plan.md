@@ -181,12 +181,13 @@ See [owner contract](README.md#operational-observability).
 
 7. **Completed — keep bootstrap identity provisioning in the auth owner.**
    `AuthUserBootstrapDbWriter` provides idempotent tenant-scoped user creation
-   from an explicit database handle for installer and future standalone seed
-   composition. Email lookup is canonicalized case-insensitively, database/row
-   failures are redacted, and unsupported backends fail closed without process
-   panics. RBAC role assignment remains a separate owner boundary and installer
-   seed composition keeps identity and role assignment in one caller-owned
-   transaction.
+   for installer and standalone seed composition. It normalizes and looks up
+   email before create-only name/password validation, uses the shared
+   `lock_active_auth_tenant` admission fence, and requires a caller-owned
+   transaction so identity and RBAC assignment share one commit boundary.
+   Operator-attested privileged seed identities may be created verified;
+   ordinary bootstrap identities remain unverified. Storage failures are
+   redacted and unsupported backends fail closed.
 
 8. **Provide a lightweight owner-owned OAuth transaction regression target.**
    The current server-lib test target compiles embedded UI, storage, cloud, and
@@ -217,7 +218,9 @@ See [owner contract](README.md#operational-observability).
    database text; reset/verification responses never carry tokens. Email
    verification is enforced at login and refresh when
    `features.email_verification` is enabled, and registration sends the
-   verification email. Invitations are a complete lifecycle
+   verification email. Admin-created accounts and accepted invitations also
+   dispatch verification after commit; admin email changes send a new challenge
+   and notify the previously verified old mailbox. Invitations are a complete lifecycle
    (`issueUserInvite` / `revokeUserInvite` / `userInvites`, issuance ledger
    `auth_invites`, migration `m20261025_000004`) gated by
    `features.invites_enabled` and `features.invite_only_registration`.

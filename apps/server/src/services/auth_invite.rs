@@ -1,4 +1,5 @@
 use chrono::{DateTime, Duration, Utc};
+use rustok_auth::lock_active_auth_tenant;
 use rustok_events::DomainEvent;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
@@ -18,36 +19,6 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 /// Shared active-tenant fence for authenticated administration and invite
 /// acceptance. Acquire before app/user/ledger locks; KEY SHARE would not
 /// prevent an is_active update. SQLite must acquire its writer first.
-pub(crate) async fn lock_active_auth_tenant(
-    tx: &sea_orm::DatabaseTransaction,
-    tenant_id: uuid::Uuid,
-) -> Result<bool, sea_orm::DbErr> {
-    match tx.get_database_backend() {
-        DbBackend::Postgres => Ok(tx
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id FROM tenants WHERE id = $1 AND is_active = TRUE FOR SHARE",
-                [tenant_id.into()],
-            ))
-            .await?
-            .is_some()),
-        DbBackend::Sqlite => Ok(tenants::Entity::update_many()
-            .col_expr(
-                tenants::Column::UpdatedAt,
-                Expr::col(tenants::Column::UpdatedAt),
-            )
-            .filter(tenants::Column::Id.eq(tenant_id))
-            .filter(tenants::Column::IsActive.eq(true))
-            .exec(tx)
-            .await?
-            .rows_affected
-            == 1),
-        _ => Err(sea_orm::DbErr::Custom(
-            "unsupported auth tenant fence backend".into(),
-        )),
-    }
-}
-
 /// Identifies an issuance-ledger row whose lifecycle is being changed.
 #[derive(Clone, Copy)]
 pub(crate) enum InviteLookup<'a> {

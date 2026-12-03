@@ -1,8 +1,8 @@
-# Tenant admission fence for session credential issuance
+# Tenant admission fence for auth identity and session credential issuance
 
 - Date: 2026-11-28
 - Decision status: Accepted
-- Implementation status: In progress
+- Implementation status: Implemented; verification pending
 - Owners: Auth / Server
 - Extends: [Proof-bound direct session refresh recovery](./2026-11-26-session-refresh-retry-proof.md), [OAuth browser authorization CSRF boundary](./2026-11-25-oauth-browser-authorization-csrf.md), and [Invite static module policy binding](./2026-11-27-auth-invite-module-policy-binding.md)
 - Supersedes: None
@@ -18,9 +18,11 @@ deactivation has committed.
 
 Session registration, login, and refresh must not issue new session credentials
 after tenant deactivation wins. Failed-login lockout writes must also not mutate
-a tenant after that fence has been lost. OAuth authorization-code and refresh
-issuance, authenticated administration, and invite acceptance already use the
-shared active-tenant row fence.
+a tenant after that fence has been lost. Auth user creation (including
+installer bootstrap, invitation acceptance, and administrative creation) must
+use the same active-tenant admission fence. OAuth authorization-code and
+refresh issuance, authenticated administration, and invite acceptance already
+use that fence.
 
 Refresh replay detection has a separate security obligation: losing the
 issuance fence must not suppress revocation of a stale refresh-token lineage.
@@ -31,8 +33,9 @@ That cleanup is security-reducing and must not issue a replacement credential.
 Use the canonical persisted tenant row as the final admission fence for session
 credential issuance and failed-login state updates.
 
-- Registration, login, refresh, and failed-login lockout mutations acquire the
-  active tenant fence inside their final database transaction before taking user/session locks or inserting user/session rows.
+- Registration, login, refresh, failed-login lockout mutations, and every auth
+  identity insertion path acquire the active tenant fence inside their final
+  database transaction before taking user/session locks or inserting user/session rows.
 - The fence is held until the transaction commits. PostgreSQL uses a shared row
   lock; SQLite uses the existing no-op update lock protocol.
 - If the tenant is missing or inactive when the fence is acquired, the
@@ -73,7 +76,9 @@ semantics.
   token-family records.
 - \`AuthLifecycleService\` owns direct session issuance and refresh replay
   handling. The OAuth token service owns OAuth issuance and replay handling.
-  The shared tenant-fence helper owns the backend-specific tenant row lock.
+  \`rustok-auth::tenant_admission::lock_active_auth_tenant\` owns the
+  backend-specific tenant row lock and is shared by lifecycle, invite, admin,
+  and bootstrap identity writers.
 - Cached tenant projections and preflight session snapshots are observations,
   not authority to commit a new credential.
 

@@ -127,7 +127,9 @@ impl AuthUserBootstrapDbWriter {
         // Idempotency is about the identity, not the unused replacement
         // password/name supplied by a repeated installer invocation.
         if Self::find_user_on(db, request.tenant_id, &email).await?.is_some() {
-            if !lock_active_tenant_on(db, request.tenant_id).await? {
+            if !crate::lock_active_auth_tenant(db, request.tenant_id)
+            .await
+            .map_err(internal_bootstrap_error)? {
                 return Err(AuthLifecycleMutationError::TenantUnavailable);
             }
             return Self::find_user_on(db, request.tenant_id, &email)
@@ -182,7 +184,9 @@ impl AuthUserBootstrapDbWriter {
             }
         };
 
-        if !lock_active_tenant_on(db, request.tenant_id).await? {
+        if !crate::lock_active_auth_tenant(db, request.tenant_id)
+            .await
+            .map_err(internal_bootstrap_error)? {
             return Err(AuthLifecycleMutationError::TenantUnavailable);
         }
         if let Some(existing) = Self::find_user_on(db, request.tenant_id, &email).await? {
@@ -342,50 +346,16 @@ async fn tenant_is_active_on(
         .is_some())
 }
 
-async fn lock_active_tenant_on(
-    db: &DatabaseTransaction,
-    tenant_id: Uuid,
-) -> Result<bool, AuthLifecycleMutationError> {
-    match db.get_database_backend() {
-        DbBackend::Postgres => Ok(db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id FROM tenants WHERE id = $1 AND is_active = TRUE FOR SHARE",
-                vec![tenant_id.into()],
-            ))
-            .await
-            .map_err(internal_bootstrap_error)?
-            .is_some()),
-        DbBackend::Sqlite => {
-            let result = db
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Sqlite,
-                    "UPDATE tenants SET updated_at = updated_at WHERE id = ?1 AND is_active = 1",
-                    vec![tenant_id.into()],
-                ))
-                .await
-                .map_err(internal_bootstrap_error)?;
-            match result.rows_affected() {
-                0 => Ok(false),
-                1 => Ok(true),
-                _ => Err(AuthLifecycleMutationError::Internal(
-                    "auth tenant admission affected an unexpected number of rows".to_string(),
-                )),
-            }
-        }
-        _ => Err(AuthLifecycleMutationError::Internal(
-            "auth user bootstrap does not support this database backend".to_string(),
-        )),
-    }
-}
-
 async fn existing_after_validation_failure(
     db: &DatabaseTransaction,
     tenant_id: Uuid,
     email: &str,
     error: AuthLifecycleMutationError,
 ) -> Result<AuthUserBootstrapRecord, AuthLifecycleMutationError> {
-    if !lock_active_tenant_on(db, tenant_id).await? {
+    if !crate::lock_active_auth_tenant(db, tenant_id)
+        .await
+        .map_err(internal_bootstrap_error)?
+    {
         return Err(AuthLifecycleMutationError::TenantUnavailable);
     }
     match AuthUserBootstrapDbWriter::find_user_on(db, tenant_id, email).await? {

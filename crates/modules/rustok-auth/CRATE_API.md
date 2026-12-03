@@ -2,11 +2,12 @@
 
 ## Public Modules
 
-`admin_mutations`, `backfill`, `bootstrap`, `config`, `credentials`, `error`, `graphql`, `jwt`, `lifecycle`, `migrations`, `module`, `oauth_app_translation`, `rest`.
+`admin_mutations`, `backfill`, `bootstrap`, `config`, `credentials`, `error`, `graphql`, `jwt`, `lifecycle`, `migrations`, `module`, `oauth_app_translation`, `rest`, `tenant_admission`.
 
 ## Platform Capability Bindings
 
 - **Core Module Registration**: Exposes `AuthModule` implementing `RusToKModule` (slug `"auth"`, kind `ModuleKind::Core`) and `MigrationSource`.
+- **Tenant Admission Fence**: `lock_active_auth_tenant(&DatabaseTransaction, Uuid) -> Result<bool, DbErr>` is the single auth-owned backend-specific fence reused by bootstrap, lifecycle, invitation, and administrative identity writes. Missing, inactive, and nil tenants fail closed; PostgreSQL uses a shared row lock and SQLite uses the no-op update protocol.
 - **RS256-only JWT**: access, password-reset, email-verification and invite tokens use RSA-SHA256 exclusively. Trusted purpose and exact kid select a prepared RSA verifier; every JOSE header must declare RS256. No symmetric JWT signer, algorithm selector or fallback exists.
 - **JWT rollback witness**: `JwtAuthorityConfig::init_witness` and `recover_witness` are explicit offline operator paths. `open` and `revoke_key` require a matching independently configured witness and verified TLS; every authority mutation advances its authenticated checkpoint.
 - **Independent JWT authority**: `JwtAuthorityConfig::from_env`, `open`, `import_offline` and `revoke_key` compose a separately pinned PostgreSQL store. Production host and trusted revocation CLI require it; startup never seeds it.
@@ -42,6 +43,7 @@
 
 ## Primary Public Types and Signatures
 
+- `pub async fn lock_active_auth_tenant(tx: &DatabaseTransaction, tenant_id: Uuid) -> Result<bool, DbErr>`
 - `pub struct AuthModule`
 - `pub struct AuthConfig`
 - `pub enum AuthError`
@@ -62,6 +64,7 @@
 - Generates raw JWT tokens without checking tenant claims or expiration.
 - Uses plaintext passwords or outdated hashing instead of canonical Argon2 helpers.
 - Circumvents `UserAdminMutationPort` by updating database credential tables directly.
+- Reimplements the active-tenant lock in a host or bootstrap adapter instead of calling `rustok_auth::lock_active_auth_tenant`.
 
 ## Minimum Contract Set
 

@@ -8,6 +8,8 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+#![doc = include_str!("../CRATE_API.md")]
+
 //! # RusToK Auth Module
 //!
 //! Authentication and token lifecycle module for the RusToK platform.
@@ -35,6 +37,7 @@ pub mod module;
 pub mod oauth_app_translation;
 pub mod rest;
 pub mod retention;
+pub mod tenant_admission;
 pub mod validation;
 pub mod worker_context;
 
@@ -57,6 +60,7 @@ pub use admin_mutations::{
 };
 pub use backfill::AuthUserBackfillDbReader;
 pub use bootstrap::{AuthUserBootstrapDbWriter, AuthUserBootstrapRecord, AuthUserBootstrapRequest};
+pub use tenant_admission::lock_active_auth_tenant;
 pub use config::{
     AuthConfig, AuthSettingsOverrides, JwtKeyringPublisher, JwtLeaseReadiness,
     MAX_JWT_KEYRING_DOCUMENT_BYTES, build_auth_config_from_document, validate_auth_config,

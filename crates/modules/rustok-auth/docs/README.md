@@ -111,7 +111,7 @@ queue saturation, timeout, cancellation and worker failure; unrun.
 - publication of permission surface `users:*` via `AUTH_USER_PERMISSIONS` and `RusToKModule::permissions()`.
 - typed application boundaries `UserAdminMutationPort` and `OAuthAdminPort` for admin commands, OAuth reads and consent lifecycle without module crate dependency on host transport;
 - `AuthUserBackfillDbReader` implements a tenant-scoped identity projection with a strict `1..=500` batch bound, checked SQL-limit conversion, deterministic `created_at,id` ordering, and redacted storage/row-read errors for owner-owned profile backfill.
-- `AuthUserBootstrapDbWriter` owns tenant-scoped idempotent identity provisioning for installer workflows; email lookup is case-normalized, supported backends are `Postgres`/`Sqlite`, unsupported backends fail closed without panics, and storage/row-decoding failures are exposed only as stable owner errors. Caller-owned transactions remain supported for atomic identity+RBAC installation.
+- `AuthUserBootstrapDbWriter` owns tenant-scoped idempotent identity provisioning for installer workflows; it normalizes and looks up email before create-only name/password validation, uses the shared `lock_active_auth_tenant` fence before returning an existing identity or inserting a new one, and keeps identity+RBAC in the caller-owned transaction. The explicit `email_verified` bootstrap input is reserved for operator-attested privileged seed identities; ordinary identities remain unverified. Supported backends are `Postgres`/`Sqlite`, and unsupported backends fail closed.
 - owner-owned OAuth GraphQL query/mutation/types behind `graphql` feature; `apps/server` only implements the runtime port over the DB and connects roots into the common schema;
 - self-service email change is exposed through `AuthLifecyclePort` and Auth GraphQL; request reauthenticates the direct user with the current password, and challenge lifetime starts after the locked issuance checks and cleanup, and issuance rejects an expired proving session or challenge before commit; confirmation consumes a short-lived SHA-256-digested opaque token before atomically updating the verified address and revoking other sessions/delegated grants;
 - browser OAuth authorization is a host transport flow: cookie-authenticated GET requests are side-effect-free and always render a short-lived HMAC-CSRF confirmation form, even when prior consent exists or the app type does not require consent. Authorization codes are issued only after the CSRF-validated POST; explicit non-ambient Authorization-header requests may retain the pre-authorized fast path.
@@ -1204,7 +1204,10 @@ email-change challenge reinsertion are authored, unrun. Invite acceptance verifi
 before linking and after outbox writes, retains the original issuance
 ledger, and checks the new account against validated input and exactly one
 tenant-scoped target role. Administrative account creation shares the
-account/role settlement check. Administrative password/email/status
+account/role settlement check. Admin-created accounts and accepted invitations
+now dispatch verification after commit when email verification is enabled;
+administrative email changes dispatch a new challenge and notify the previous
+mailbox only when that mailbox was verified. Administrative password/email/status
 replacement verifies the expected credential authority after outbox writes,
 using the locked predecessor and one revision advance per compound write.
 The final check re-reads only the already locked target after any durable
@@ -1230,9 +1233,12 @@ reset/verification JWTs using the live keyring or checks the committed
 email-change validity window (inclusive creation, exclusive expiry). The earlier local latch check does not substitute
 for the final durable admission. Expired credentials,
 clock failures and invalid JWTs skip the sender and count as skipped sends.
-Old-mailbox security notifications are not credential-gated. This is a
-best-effort pre-sender check, not delivery-time validity or durable email
-recovery. Before invoking the email sender, the host re-reads the active account and
+Old-mailbox security notifications are not credential-gated. Administrative
+user creation and email replacement use the same post-commit task boundary:
+new unverified accounts receive a verification challenge, admin email changes
+challenge the new mailbox and notify the previous mailbox only when it was
+verified. This is a best-effort pre-sender check, not delivery-time validity
+or durable email recovery. Before invoking the email sender, the host re-reads the active account and
 checks the JWT's exact recipient, tenant, user and recovery revision. Reset
 also checks its password-hash MAC; already-verified accounts skip verification
 mail. Email-change dispatch reads the exact tenant/user/target/digest challenge
