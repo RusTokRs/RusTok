@@ -514,15 +514,20 @@ Compilation, regressions and remediation gate remain maintainer-run.
 
 REST and GraphQL use the same per-IP key in the shared Auth limiter, including
 one unknown-IP bucket. Trusted bearer claims cannot partition this strict budget;
-GraphQL password changes and logout now consume it as well. General API and OAuth
-key dimensions remain unchanged. Source key and shared-counter regressions are
-unrun; mounted middleware/GraphQL and Redis verification remain pending.
+GraphQL password changes and logout now consume it as well. Production security
+mode rejects `rate_limit.enabled=false`, so operators cannot accidentally ship
+Auth, OAuth and API credential surfaces without throttling. General API and OAuth
+key dimensions remain unchanged. Source key, shared-counter and production-config
+regressions are unrun; mounted middleware/GraphQL and Redis verification remain pending.
 
 ## GraphQL credential throttling remediation (source only)
 
-The credential limiter now accounts for separate aliased resolver calls, ignores
-unselected named operations, and traverses cyclic/shared fragment graphs safely
-before validation. Focused classifier regressions are authored but unrun. Run
+The credential limiter now accounts for separate aliased resolver calls, selects
+only the operation GraphQL can execute, and does not charge an ambiguous
+multi-operation document without `operationName`. It traverses cyclic/shared
+fragment graphs safely before validation. A missing shared limiter fails closed
+for credential mutations while non-credential queries remain available. Focused
+classifier and fail-closed regressions are authored but unrun. Run
 `cargo test -p rustok-auth --features graphql --lib graphql::rate_limit` and the
 host GraphQL integration checks before release. Compilation and the remediation
 gate are pending maintainer verification.
