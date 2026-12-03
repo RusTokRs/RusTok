@@ -146,9 +146,10 @@ fn map_admin_authorization_error(error: AuthAdminMutationError) -> ModuleArtifac
     }
 }
 
-/// Request-bound authorization evidence passed into the Modules owner. The
-/// owner invokes this adapter inside its transition transaction, before
-/// idempotency replay and before taking the platform release slug fence.
+/// Request-bound authorization evidence passed into the Modules owner.
+/// Identity admission runs before the platform slug fence; current module
+/// policy and RBAC role authority are revalidated after the slug and before
+/// idempotency replay.
 #[derive(Clone)]
 pub struct ServerArtifactSecurityAuthorizer {
     provider: Arc<ServerAuthAdminMutationProvider>,
@@ -199,6 +200,39 @@ impl ServerArtifactSecurityAuthorizer {
         })
     }
 
+    async fn authorize_identity(
+        &self,
+        transaction: &DatabaseTransaction,
+        command: &ModuleArtifactSecurityCommand,
+    ) -> Result<(), ModuleArtifactSecurityError> {
+        if !command_is_bound_to_operator(
+            self.actor_id,
+            self.tenant_id,
+            self.principal_kind,
+            &self.permissions,
+            command,
+        ) {
+            return Err(ModuleArtifactSecurityError::AuthorizationDenied(
+                "direct session user with modules:manage required".to_string(),
+            ));
+        }
+
+        // Lock only the tenant/app/user/session prefix here. The platform slug
+        // fence is acquired by the Modules owner before role/policy locks.
+        let deadline = self
+            .provider
+            .lock_artifact_security_identity_on(transaction, self.tenant_id, self.actor_id)
+            .await
+            .map_err(map_admin_authorization_error)?;
+        let mut admitted = self.credential_deadline.lock().map_err(|_| {
+            ModuleArtifactSecurityError::Store(
+                "artifact security credential deadline is unavailable".to_string(),
+            )
+        })?;
+        *admitted = Some(deadline);
+        Ok(())
+    }
+
     async fn authorize_command(
         &self,
         transaction: &DatabaseTransaction,
@@ -216,10 +250,32 @@ impl ServerArtifactSecurityAuthorizer {
             ));
         }
 
+        let identity_deadline = self
+            .credential_deadline
+            .lock()
+            .map_err(|_| {
+                ModuleArtifactSecurityError::Store(
+                    "artifact security credential deadline is unavailable".to_string(),
+                )
+            })?
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| {
+                ModuleArtifactSecurityError::AuthorizationDenied(
+                    "artifact security identity was not admitted".to_string(),
+                )
+            })?;
         let required = [Permission::MODULES_MANAGE];
         let authority = self
             .provider
-            .lock_rbac_control_plane(transaction, self.tenant_id, self.actor_id, None, &required)
+            .lock_rbac_control_plane_after_identity(
+                transaction,
+                self.tenant_id,
+                self.actor_id,
+                None,
+                &required,
+                identity_deadline,
+            )
             .await
             .map_err(map_admin_authorization_error)?;
 

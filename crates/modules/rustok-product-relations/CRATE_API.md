@@ -58,10 +58,17 @@ Deliberate public modules and exports:
 
 ## Concurrency and locking contract
 
-1. **Deadlock prevention**: Multi-product operations acquire exclusive row locks on catalog products
-   ordered by UUID (`left < right`).
-2. **TOCTOU mitigation**: The relation is reloaded inside the transaction after acquiring the source
-   product lock, eliminating race conditions with concurrent deletes.
+1. **Source-group serialization**: Every Relation write acquires the source Product lock before
+   reading or mutating its ordered relation group. PostgreSQL uses `FOR NO KEY UPDATE`, which
+   remains compatible with the target Product's foreign-key key-share lock; SQLite acquires its
+   transaction writer lock.
+2. **Target integrity**: Relation creation validates that the target Product exists in the caller's
+   tenant and transaction. Tenant-coupled database foreign keys enforce the persisted source and
+   target references. The target Product is not separately row-locked because Relation writes do
+   not mutate its state.
+3. **TOCTOU mitigation**: Update and delete first discover the source Product, acquire its lock,
+   then reload the Relation inside the same transaction. A concurrent delete that wins the source
+   lock is therefore observed as `NotFound`, not as a mutation of a stale row.
 
 ## Idempotency and receipts contract
 
@@ -78,7 +85,7 @@ Deliberate public modules and exports:
 
 ## Domain Collaborations
 
-- **rustok-product**: Validates existence and acquires row-level locks on source/target catalog products (`ProductId`)
+- **rustok-product**: Validates the target Product in the same tenant-scoped transaction and provides the source-Product serialization lock; tenant-coupled foreign keys enforce persisted source/target integrity.
 
 ## Minimum Contract Set
 
@@ -90,7 +97,7 @@ Deliberate public modules and exports:
 ### Domain Invariants
 - Self-relations (`product_id == related_product_id`) are rejected.
 - Relation positions within a `(tenant_id, product_id, relation_type)` group remain zero-based contiguous integers (`0..N`).
-- Concurrent multi-product mutations acquire pessimistic locks on catalog products ordered by UUID to eliminate deadlocks.
+- Relation mutations serialize on the source Product before changing its ordered group; target Product existence is checked in-transaction and tenant-coupled foreign keys enforce target integrity without a second target-row lock.
 - Target products must exist within the caller tenant scope; cross-tenant references are strictly forbidden.
 
 ### Events / Outbox Side Effects

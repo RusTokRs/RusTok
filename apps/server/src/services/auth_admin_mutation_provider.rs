@@ -695,27 +695,25 @@ impl ServerAuthAdminMutationProvider {
             .await
     }
 
-    pub(crate) async fn lock_rbac_control_plane(
+    /// Acquire the tenant, OAuth-app, user and direct-session prefix before
+    /// any platform module-slug lock. Role/policy fences are deliberately
+    /// acquired by `lock_rbac_control_plane_after_identity` only after the
+    /// caller has reserved the module composition/slug fence.
+    pub(crate) async fn lock_artifact_security_identity_on(
         &self,
         tx: &sea_orm::DatabaseTransaction,
         tenant_id: Uuid,
         actor_id: Uuid,
-        target_role_id: Option<Uuid>,
-        required: &[Permission],
-    ) -> Result<rustok_rbac::graphql::RbacLockedMutationAuthority, AuthAdminMutationError> {
+    ) -> Result<chrono::DateTime<chrono::Utc>, AuthAdminMutationError> {
         let context = bind_admin_context(tenant_id, actor_id, AuthPrincipalKind::DirectUser, None)?;
         let evidence =
             credential_for_admin(&context)?.ok_or(AuthAdminMutationError::Unauthorized)?;
-        let request = self.request_permissions(&context)?;
-        if !required
-            .iter()
-            .any(|p| has_effective_permission(&request, p))
-        {
-            return Err(AuthAdminMutationError::Forbidden(
-                "RBAC request authority required".into(),
-            ));
+        if evidence.principal_kind != AuthPrincipalKind::DirectUser {
+            return Err(AuthAdminMutationError::Unauthorized);
         }
-        // Shared tenant fence precedes users, credentials, policy and roles.
+
+        // Canonical prefix: active tenant -> ordered app set -> user -> exact
+        // session. No module slug or RBAC role row may be acquired before it.
         self.lock_admin_oauth_apps(tx, &context, None).await?;
         let actor = AuthLifecycleService::lock_user_for_mutation(tx, tenant_id, actor_id)
             .await
@@ -727,6 +725,39 @@ impl ServerAuthAdminMutationProvider {
             .await?
             .ok_or(AuthAdminMutationError::Unauthorized)?
             .min(evidence.expires_at);
+        self.ensure_user_admin_credential_deadline(tx, Some(deadline))
+            .await?;
+        Ok(deadline)
+    }
+
+    /// Lock module policy and persisted role authority after the caller has
+    /// acquired the platform slug/composition fence. Identity rows are already
+    /// held by the same transaction and are not reacquired in this phase.
+    pub(crate) async fn lock_rbac_control_plane_after_identity(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        target_role_id: Option<Uuid>,
+        required: &[Permission],
+        identity_deadline: chrono::DateTime<chrono::Utc>,
+    ) -> Result<rustok_rbac::graphql::RbacLockedMutationAuthority, AuthAdminMutationError> {
+        let context = bind_admin_context(tenant_id, actor_id, AuthPrincipalKind::DirectUser, None)?;
+        let evidence =
+            credential_for_admin(&context)?.ok_or(AuthAdminMutationError::Unauthorized)?;
+        if evidence.principal_kind != AuthPrincipalKind::DirectUser {
+            return Err(AuthAdminMutationError::Unauthorized);
+        }
+        let request = self.request_permissions(&context)?;
+        if !required
+            .iter()
+            .any(|p| has_effective_permission(&request, p))
+        {
+            return Err(AuthAdminMutationError::Forbidden(
+                "RBAC request authority required".into(),
+            ));
+        }
+        let deadline = identity_deadline.min(evidence.expires_at);
         let (_, availability) =
             crate::services::rbac_module_availability::lock_invite_module_policy(
                 &self.db,
@@ -766,6 +797,30 @@ impl ServerAuthAdminMutationProvider {
             ));
         }
         Ok(authority)
+    }
+
+    /// Convenience path for callers that do not need an intervening
+    /// platform-slug/composition fence.
+    pub(crate) async fn lock_rbac_control_plane(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        target_role_id: Option<Uuid>,
+        required: &[Permission],
+    ) -> Result<rustok_rbac::graphql::RbacLockedMutationAuthority, AuthAdminMutationError> {
+        let deadline = self
+            .lock_artifact_security_identity_on(tx, tenant_id, actor_id)
+            .await?;
+        self.lock_rbac_control_plane_after_identity(
+            tx,
+            tenant_id,
+            actor_id,
+            target_role_id,
+            required,
+            deadline,
+        )
+        .await
     }
 }
 

@@ -56,10 +56,18 @@ SQLSTATE 55P03. Privileged DDL, disabled triggers, superuser writes, and
 database restore remain outside this DML contract. SQLite retains its
 serialized-writer contract.
 
-The security-operation order remains platform slug -> security epoch ->
-operation receipt -> security state. New quarantine/revoke operations reserve
-the exclusive epoch before receipt reservation or state writes; exact replay
-does not advance the epoch.
+For tenant-bound direct-session security commands, the complete host
+transaction order is tenant/app/user/session identity -> platform slug and
+activation fence -> current module policy/RBAC role authority -> security
+epoch -> operation receipt -> security state -> Outbox. The host authorizer
+acquires the tenant/credential prefix first, the Modules owner acquires the
+platform slug, and current RBAC role authority is then revalidated before the
+security epoch or receipt. New quarantine/revoke operations reserve the
+exclusive epoch before receipt reservation or state writes; exact replay still
+requires current identity and RBAC authority but does not advance the epoch.
+Registry release mutations without this tenant-bound host command retain the
+separate platform slug -> activation -> release witness -> request -> release
+order above.
 
 RBAC remains independent: membership/grant parent locks and authorization
 continuity fences precede the durable RBAC invalidation watermark, which is a

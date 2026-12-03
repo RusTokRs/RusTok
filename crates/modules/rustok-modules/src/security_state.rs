@@ -215,6 +215,15 @@ pub struct ModuleArtifactSecurityReceipt {
 
 #[async_trait]
 pub trait ModuleArtifactSecurityAuthorizer: Send + Sync {
+    /// Acquire tenant and direct-credential identity fences before the
+    /// platform slug/composition fence. Host adapters must implement this
+    /// phase explicitly; test adapters may provide an intentional no-op.
+    async fn authorize_identity(
+        &self,
+        transaction: &DatabaseTransaction,
+        command: &ModuleArtifactSecurityCommand,
+    ) -> Result<(), ModuleArtifactSecurityError>;
+
     async fn authorize_quarantine(
         &self,
         transaction: &DatabaseTransaction,
@@ -395,9 +404,23 @@ where
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(store_error)?;
-        // Authorization runs before idempotency replay and before the platform
-        // slug lock. The host can acquire credential/RBAC row fences first and
-        // retain them through the durable state, receipt and outbox commit.
+        // Global order: tenant/app/user/session identity -> platform slug and
+        // activation fence -> module policy/RBAC roles -> security epoch ->
+        // operation receipt -> security state -> Outbox. The identity phase
+        // deliberately cannot acquire RBAC roles or a module slug.
+        self.authorizer
+            .authorize_identity(&transaction, &command)
+            .await?;
+        crate::installation::acquire_artifact_activation_lock(
+            &transaction,
+            &crate::ModuleInstallationScope::Platform,
+            &command.release.slug,
+        )
+        .await
+        .map_err(store_error)?;
+
+        // Current role authority is checked after the composition fence but
+        // still before replay, epoch advancement, receipt or state mutation.
         match action {
             SecurityAction::Quarantine => {
                 self.authorizer
@@ -786,26 +809,19 @@ fn snapshot_from_row(
     })
 }
 
-/// Admit a new security operation in the same order as governed transition
-/// finalization: platform slug -> security epoch -> receipt -> state.
-/// Read completed receipts without reserving a new receipt or advancing the
-/// epoch; the caller still performs its transaction-bound authorization.
+/// Admit a new security operation after the caller has acquired the
+/// tenant/credential prefix, platform slug and current RBAC authority.
+/// New mutations then reserve security epoch -> receipt -> state. Exact
+/// replay does not advance the epoch or reserve a new receipt.
 async fn admit_security_operation(
     transaction: &DatabaseTransaction,
     command: &ModuleArtifactSecurityCommand,
     action: SecurityAction,
     request_digest: &str,
 ) -> Result<Option<ModuleArtifactSecurityReceipt>, ModuleArtifactSecurityError> {
-    crate::installation::acquire_artifact_activation_lock(
-        transaction,
-        &crate::ModuleInstallationScope::Platform,
-        &command.release.slug,
-    )
-    .await
-    .map_err(store_error)?;
     // Even the replay lookup must not wait for a conflicting relation lock
-    // while holding the slug. The stronger write mode is acquired only
-    // after the epoch for a new operation.
+    // while holding the earlier identity and slug fences. The stronger write
+    // mode is acquired only after the epoch for a new operation.
     if transaction.get_database_backend() == sea_orm::DbBackend::Postgres {
         transaction
             .execute_unprepared(
@@ -1009,10 +1025,98 @@ mod tests {
         ArtifactReleaseRef, ControlPlaneInfrastructure, ModuleCommandContext, ModulesModule,
     };
 
+    struct LockOrderSecurityTransitions;
+
+    async fn assert_platform_slug_fence(
+        transaction: &sea_orm::DatabaseTransaction,
+        command: &ModuleArtifactSecurityCommand,
+        expected: i64,
+    ) -> Result<(), ModuleArtifactSecurityError> {
+        let row = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT COUNT(*) AS count FROM module_artifact_activation_locks
+                 WHERE scope_kind = ?1 AND scope_tenant_key = ?2 AND slug = ?3",
+                vec![
+                    "platform".into(),
+                    "platform".into(),
+                    command.release.slug.clone().into(),
+                ],
+            ))
+            .await
+            .map_err(|error| ModuleArtifactSecurityError::Store(error.to_string()))?
+            .ok_or_else(|| {
+                ModuleArtifactSecurityError::Store("activation fence count missing".into())
+            })?;
+        let count = row
+            .try_get::<i64>("", "count")
+            .map_err(|error| ModuleArtifactSecurityError::Store(error.to_string()))?;
+        if count != expected {
+            return Err(ModuleArtifactSecurityError::Store(format!(
+                "platform slug fence order mismatch: expected {expected}, found {count}"
+            )));
+        }
+        Ok(())
+    }
+
+    #[async_trait]
+    impl ModuleArtifactSecurityAuthorizer for LockOrderSecurityTransitions {
+        async fn authorize_identity(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            // A fresh slug must not be reserved before tenant/credential
+            // identity admission completes.
+            assert_platform_slug_fence(transaction, command, 0).await
+        }
+
+        async fn authorize_quarantine(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            // RBAC authority is evaluated only after the platform slug fence.
+            assert_platform_slug_fence(transaction, command, 1).await
+        }
+
+        async fn authorize_clear_quarantine(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            assert_platform_slug_fence(transaction, command, 1).await
+        }
+
+        async fn authorize_revoke(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            assert_platform_slug_fence(transaction, command, 1).await
+        }
+
+        async fn ensure_authority_at_commit(
+            &self,
+            transaction: &sea_orm::DatabaseTransaction,
+            command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            assert_platform_slug_fence(transaction, command, 1).await
+        }
+    }
+
     struct AllowSecurityTransitions;
 
     #[async_trait]
     impl ModuleArtifactSecurityAuthorizer for AllowSecurityTransitions {
+        async fn authorize_identity(
+            &self,
+            _transaction: &sea_orm::DatabaseTransaction,
+            _command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            Ok(())
+        }
+
         async fn authorize_quarantine(
             &self,
             _transaction: &sea_orm::DatabaseTransaction,
@@ -1050,6 +1154,14 @@ mod tests {
 
     #[async_trait]
     impl ModuleArtifactSecurityAuthorizer for DenySecurityTransitions {
+        async fn authorize_identity(
+            &self,
+            _transaction: &sea_orm::DatabaseTransaction,
+            _command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            Ok(())
+        }
+
         async fn authorize_quarantine(
             &self,
             _transaction: &sea_orm::DatabaseTransaction,
@@ -1095,6 +1207,14 @@ mod tests {
 
     #[async_trait]
     impl ModuleArtifactSecurityAuthorizer for DenyCommitSecurityTransitions {
+        async fn authorize_identity(
+            &self,
+            _transaction: &sea_orm::DatabaseTransaction,
+            _command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            Ok(())
+        }
+
         async fn authorize_quarantine(
             &self,
             _transaction: &sea_orm::DatabaseTransaction,
@@ -1149,6 +1269,36 @@ mod tests {
                 idempotency_key: Uuid::new_v4(),
             },
         }
+    }
+
+    #[tokio::test]
+    async fn security_authority_phases_straddle_the_platform_slug_fence() {
+        let database = Database::connect("sqlite::memory:")
+            .await
+            .expect("sqlite database");
+        rustok_outbox::SysEventsMigration
+            .up(&SchemaManager::new(&database))
+            .await
+            .expect("outbox migration");
+        for migration in ModulesModule.migrations() {
+            migration
+                .up(&SchemaManager::new(&database))
+                .await
+                .expect("module migration");
+        }
+        let service = SeaOrmModuleArtifactSecurityService::with_infrastructure(
+            database.clone(),
+            LockOrderSecurityTransitions,
+            ControlPlaneInfrastructure::for_database(database.clone()),
+        );
+        let mut command = command();
+        command.release.slug = "lock_order_probe".to_string();
+
+        let receipt = service
+            .quarantine(command)
+            .await
+            .expect("identity admission, slug fence, then RBAC authority");
+        assert!(receipt.created);
     }
 
     #[tokio::test]
@@ -1671,12 +1821,22 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 pid_tx.send(row.try_get::<i32>("", "pid").unwrap()).unwrap();
-                let result = admit_security_operation(
-                    &tx,
-                    &worker_command,
-                    SecurityAction::Quarantine,
-                    &worker_digest,
-                )
+                let result = async {
+                    crate::installation::acquire_artifact_activation_lock(
+                        &tx,
+                        &crate::ModuleInstallationScope::Platform,
+                        &worker_command.release.slug,
+                    )
+                    .await
+                    .map_err(store_error)?;
+                    admit_security_operation(
+                        &tx,
+                        &worker_command,
+                        SecurityAction::Quarantine,
+                        &worker_digest,
+                    )
+                    .await
+                }
                 .await;
                 tx.rollback().await.unwrap();
                 result

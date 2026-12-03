@@ -514,15 +514,20 @@ Compilation, regressions and remediation gate remain maintainer-run.
 
 REST and GraphQL use the same per-IP key in the shared Auth limiter, including
 one unknown-IP bucket. Trusted bearer claims cannot partition this strict budget;
-GraphQL password changes and logout now consume it as well. General API and OAuth
-key dimensions remain unchanged. Source key and shared-counter regressions are
-unrun; mounted middleware/GraphQL and Redis verification remain pending.
+GraphQL password changes and logout now consume it as well. Production security
+mode rejects `rate_limit.enabled=false`, so operators cannot accidentally ship
+Auth, OAuth and API credential surfaces without throttling. General API and OAuth
+key dimensions remain unchanged. Source key, shared-counter and production-config
+regressions are unrun; mounted middleware/GraphQL and Redis verification remain pending.
 
 ## GraphQL credential throttling remediation (source only)
 
-The credential limiter now accounts for separate aliased resolver calls, ignores
-unselected named operations, and traverses cyclic/shared fragment graphs safely
-before validation. Focused classifier regressions are authored but unrun. Run
+The credential limiter now accounts for separate aliased resolver calls, selects
+only the operation GraphQL can execute, and does not charge an ambiguous
+multi-operation document without `operationName`. It traverses cyclic/shared
+fragment graphs safely before validation. A missing shared limiter fails closed
+for credential mutations while non-credential queries remain available. Focused
+classifier and fail-closed regressions are authored but unrun. Run
 `cargo test -p rustok-auth --features graphql --lib graphql::rate_limit` and the
 host GraphQL integration checks before release. Compilation and the remediation
 gate are pending maintainer verification.
@@ -985,8 +990,39 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   OAuth apps and sessions reserves exact Auth-child relation/row locks with
   NOWAIT, including nested session history. Active child RLS fails closed.
   Existing FK actions and witnesses remain authoritative; unrelated rows and
-  service credentials survive user deletion. Source regression covers busy
-  child rows/tables, rollback, retry, SET NULL and deferred family cascade;
-  compilation and migration/runtime checks unrun. Tenant-wide and non-Auth
-  cascades (including RBAC), outer parent lock admission and event coupling
-  remain open. No readiness promotion.
+  service credentials survive user deletion. The original child-row/table,
+  rollback, retry, SET NULL and deferred family regressions remain source-only.
+
+- Tenant-wide Auth parent cascade admission: migration
+  `m20261203_000005_fence_auth_tenant_parent_cascade` reserves all Auth child
+  relation modes and locks OAuth apps -> users -> sessions/history -> invite,
+  email and OAuth child rows before native tenant FK actions. Exact rows are
+  tenant-scoped and locked with NOWAIT; active RLS fails closed. The Auth
+  owner remains the only cascade writer. SQLite relies on serialized writers.
+  PostgreSQL busy-child and unrelated-tenant isolation regressions are authored,
+  ignored; compilation and migration/runtime checks remain unrun.
+
+- Tenant-wide RBAC parent cascade admission: migration
+  `m20261203_000006_fence_rbac_tenant_parent_cascades` locks users -> roles ->
+  permissions -> memberships -> role grants -> artifact grants with NOWAIT.
+  RBAC removes static membership/grant rows only after full admission so the
+  existing revision and deferred permission-generation triggers observe the
+  cascade. Active artifact-role grants block role/tenant hard deletion until
+  explicit revocation; operation receipts and permanent witnesses are retained.
+  The reserved `super_admin` identity still blocks tenant hard deletion.
+  PostgreSQL contention/isolation and SQLite teardown regressions are authored,
+  ignored; compilation and migration/runtime checks remain unrun.
+
+- Modules security authorization lock order: the server now admits tenant/app/
+  user/direct-session identity before the platform slug, then revalidates
+  module policy and RBAC role authority after the slug and before security
+  epoch -> operation receipt -> security state -> Outbox. The authorizer trait
+  requires an explicit identity phase; a SQLite regression checks that the
+  activation fence is absent in identity admission and present before role
+  authorization. PostgreSQL contention/runtime verification remains pending.
+
+- Remaining boundary: tenant hard deletion still has no tenant-owned command
+  or event-coupled service. These migrations provide DB-level admission, not a
+  new delete API or TenantDeleted event. A future command must flush deferred
+  RBAC generation before its Outbox write. Other owner-specific parent cascades
+  and a repository-wide deadlock proof remain open. No readiness promotion.

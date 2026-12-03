@@ -219,10 +219,16 @@ rows together, fencing already-issued access JWTs before their signed TTL.
 Delegated rows also capture the consent epoch so revoke/re-grant cannot resurrect
 older credentials.
 
-The current inline `oauth_apps.name` and `oauth_apps.description` fields do not yet
-satisfy the platform multilingual storage contract. Their translation-table cutover
-is an explicit release-plan priority in this module's implementation plan; transports
-must not introduce a competing JSON or request-local fallback in the meantime.
+OAuth application presentation copy is canonical in
+`oauth_app_translations`, keyed by tenant, application and locale. The legacy
+`oauth_apps.name` and `oauth_apps.description` columns are migration/backfill
+compatibility fields, not runtime authority; the server's OAuth app owner wrapper
+maps create, update and manifest-sync writes into translation rows and returns a
+locale-scoped projection in the same transaction. Translation change-journal
+updates are committed with the copy change. Readers must resolve copy through the
+owner translation API, while credential validation must use security-only app
+lookups and must not depend on presentation hydration. Transports must not add a
+competing JSON or request-local fallback.
 
 ## Purpose-separated host MACs
 
@@ -1810,6 +1816,25 @@ fails closed rather than assuming the visible subset covers the FK action.
 Contention aborts the transaction with 55P03; retry at the owning transaction
 boundary only. SQLite keeps its serialized writer. The trigger is a locking
 guard, not a new lifecycle writer: it does not emit events or alter deletion
-semantics. Tenant-wide cascades, RBAC and other owners' children, parent row
-acquisition, privileged TRUNCATE and full cross-owner lock order are not
-certified. PostgreSQL concurrency regression source added, unrun.
+semantics. Migration source regressions are authored; PostgreSQL execution
+remains pending.
+
+### Tenant parent cascade admission
+
+Migration `m20261203_000005_fence_auth_tenant_parent_cascade` adds the missing
+outer Auth fence to PostgreSQL `BEFORE DELETE ON tenants`. It reserves all
+Auth child relation write modes with NOWAIT, then locks OAuth applications,
+users, sessions and nested refresh history, invitation/consumption rows,
+email-change requests, OAuth tokens/codes/consents and app translations in
+stable identity order. The app-before-user prefix matches delegated OAuth and
+admin mutation order; session/history and receipt children remain after their
+parents. Complete RLS visibility is mandatory. A busy or partially visible
+child aborts the entire tenant delete with 55P03, before native FK actions can
+wait on that Auth graph. Rows in other tenants are not locked.
+
+Native FK actions remain the only writers of Auth parent/child deletion. The
+trigger does not emit per-user events or invent a tenant lifecycle event.
+SQLite keeps its serialized-writer model. Tenant hard deletion still has no
+tenant-owned command or event-coupled service; this migration is a database
+admission fence, not a new public deletion API. PostgreSQL migration/lock
+regressions are authored and ignored pending the configured test database.
