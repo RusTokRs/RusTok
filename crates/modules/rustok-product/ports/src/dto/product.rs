@@ -358,6 +358,13 @@ pub struct UpdateProductImageInput {
     pub locale: Option<String>,
 }
 
+impl UpdateProductImageInput {
+    /// Locale selects the translation to read/write; it is not a mutation by itself.
+    pub fn has_changes(&self) -> bool {
+        self.position.is_some() || self.alt_text.is_some()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PriceResponse {
     pub currency_code: String,
@@ -371,7 +378,7 @@ mod tests {
     use super::{
         CreateProductInput, CreateVariantInput, ProductAttributeValueBatch,
         ProductAttributeValuePatch, ProductAttributeValuePatchValue, ProductTranslationInput,
-        UpdateProductInput, VariantAxisInput,
+        UpdateProductImageInput, UpdateProductInput, VariantAxisInput,
     };
     use crate::dto::{MAX_PRODUCT_VARIANTS, MAX_VARIANT_AXES};
     use serde_json::json;
@@ -505,6 +512,30 @@ mod tests {
         };
         assert!(changed.changes_document());
         assert!(changed.missing_expected_revision());
+    }
+
+    #[test]
+    fn image_locale_alone_is_not_a_product_image_mutation() {
+        let locale_only = UpdateProductImageInput {
+            position: None,
+            alt_text: None,
+            locale: Some("en".to_owned()),
+        };
+        assert!(!locale_only.has_changes());
+
+        let position_change = UpdateProductImageInput {
+            position: Some(0),
+            alt_text: None,
+            locale: None,
+        };
+        assert!(position_change.has_changes());
+
+        let alt_text_change = UpdateProductImageInput {
+            position: None,
+            alt_text: Some("Front view".to_owned()),
+            locale: Some("en".to_owned()),
+        };
+        assert!(alt_text_change.has_changes());
     }
 
     #[test]
