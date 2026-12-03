@@ -11,6 +11,8 @@ use lazy_static::lazy_static;
 use prometheus::{
     GaugeVec, HistogramVec, IntCounter, IntCounterVec, IntGauge, IntGaugeVec, Registry,
 };
+use std::future::Future;
+use std::time::Instant;
 
 // ============================================================================
 // EventBus Metrics
@@ -43,6 +45,8 @@ lazy_static! {
 
     /// End-to-end dispatch latency in milliseconds
     pub static ref EVENT_DISPATCH_LATENCY_MS: HistogramVec = create_histogram_vec("rustok_event_dispatch_latency_ms", "End-to-end event dispatch latency in milliseconds", vec![1.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0], &["consumer", "event_type"]);
+
+    static ref OUTBOX_IGGY_STAGE_DURATION_SECONDS: HistogramVec = create_histogram_vec("rustok_outbox_iggy_stage_duration_seconds", "Wall time spent in an Outbox-to-Iggy delivery stage", vec![0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0], &["stage", "outcome"]);
 }
 
 // ============================================================================
@@ -323,6 +327,7 @@ pub fn register_all(registry: &Registry) -> Result<(), prometheus::Error> {
     registry.register(Box::new(EVENT_CONSUMER_LAGGED_TOTAL.clone()))?;
     registry.register(Box::new(EVENT_CONSUMER_RESTARTED_TOTAL.clone()))?;
     registry.register(Box::new(EVENT_DISPATCH_LATENCY_MS.clone()))?;
+    registry.register(Box::new(OUTBOX_IGGY_STAGE_DURATION_SECONDS.clone()))?;
 
     // Circuit Breaker
     registry.register(Box::new(CIRCUIT_BREAKER_STATE.clone()))?;
@@ -476,6 +481,53 @@ pub fn record_event_dispatch_latency_ms(consumer: &str, event_type: &str, latenc
     EVENT_DISPATCH_LATENCY_MS
         .with_label_values(&[consumer, event_type])
         .observe(latency_ms);
+}
+
+#[derive(Clone, Copy)]
+pub enum OutboxIggyStage {
+    Primary,
+    BrokerPublish,
+    LocalDelivery,
+}
+
+impl OutboxIggyStage {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::BrokerPublish => "broker_publish",
+            Self::LocalDelivery => "local_delivery",
+        }
+    }
+}
+
+struct OutboxIggyObservation {
+    stage: OutboxIggyStage,
+    started: Instant,
+    outcome: &'static str,
+}
+
+impl Drop for OutboxIggyObservation {
+    fn drop(&mut self) {
+        OUTBOX_IGGY_STAGE_DURATION_SECONDS
+            .with_label_values(&[self.stage.label(), self.outcome])
+            .observe(self.started.elapsed().as_secs_f64());
+    }
+}
+
+/// Measures an attempted stage, including cancellation while pending. An unpolled
+/// stage records nothing, including when a durable checkpoint skips a broker send.
+pub async fn measure_outbox_iggy_stage<T, E>(
+    stage: OutboxIggyStage,
+    operation: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    let mut observation = OutboxIggyObservation {
+        stage,
+        started: Instant::now(),
+        outcome: "interrupted",
+    };
+    let result = operation.await;
+    observation.outcome = if result.is_ok() { "ok" } else { "error" };
+    result
 }
 
 /// Record delivered outbox events removed by one bounded retention prune.

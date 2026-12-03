@@ -28,7 +28,21 @@ is empty and all live registered static grants match the exact key metadata;
 an outstanding anonymous lease prevents a static grant until expiry. Standalone fixed AuthConfig constructors remain unmanaged for
 embedders; they are not the HTTP host composition path.
 
-## Authority and concurrency
+## Sources of truth and ownership
+
+Auth's singleton is the authority for lease horizons, drain and generation. Each host holds a
+bounded local view.
+
+## Invariants
+
+Crypto checks the lease before and after the operation. A drain forbids new old-generation
+grants.
+
+## Non-goals
+
+The lease does not prove zero-downtime rotation or instantaneous replica-wide revocation.
+
+## Data, transaction, and concurrency boundary
 
 The singleton row also holds the maximum granted database-clock lease
 deadline and a bounded drain deadline. Lease renewal and generation
@@ -56,7 +70,16 @@ not a proof against arbitrary clock or infrastructure failure. Use
 disciplined clocks and no suspended hosts. The trusted database primary
 must serialize all writes; read replicas cannot serve this authority.
 
-## Failure and recovery
+## Context dimensions
+
+Bind the admitted generation, database deadline and local lease receipt. Static generation zero
+follows the same fence.
+
+## Events and projections
+
+Readiness is derived from current admission, not the presence of candidate key files.
+
+## Failure semantics
 
 The supervisor retries a draining candidate even when the source bytes
 are unchanged. A stale host with an unchanged or absent file loses crypto
@@ -73,7 +96,7 @@ the critical JWT lease check is sampled after awaited dependencies and
 reports HTTP 503 when the same crypto gate is closed. Already-authorized
 async business IO is not cancelled by a crypto lease expiry.
 
-## Cutover and non-goals
+## Migration and cutover
 
 Apply the additional Auth migration, stop all older/unmanaged host writers,
 and then start upgraded replicas. Do not mix versions that ignore the
@@ -84,9 +107,19 @@ A distributed emergency revocation policy remains follow-up work. No protection 
 restore, hostile administrator, root compromise or arbitrary clock jumps.
 No new dependencies or event infrastructure.
 
+## Alternatives considered
+
+A file watcher or background generation poll cannot fence a paused or disconnected request
+thread.
+
 ## Verification
 
 Source regressions cover old lease drain, renewal refusal, expired lease
 crypto refusal before and after an operation, canonical catch-up,
 generation-zero/static enrollment, drain expiry and critical readiness. Run scoped Auth/host checks and real independent-pool PostgreSQL
 contention, network partition, restart and timing tests before deployment.
+
+## Consequences
+
+Compatible serving still depends on authority renewal. Planned incompatible transitions can
+interrupt traffic.

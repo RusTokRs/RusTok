@@ -21,8 +21,8 @@ pub use payment::PaymentService;
 pub use provider_event::{
     CheckpointProviderEvent, CompleteProviderEvent, FailProviderEvent, PROVIDER_EVENT_DEAD_LETTER,
     PROVIDER_EVENT_FAILED, PROVIDER_EVENT_PROCESSED, PROVIDER_EVENT_PROCESSING,
-    PROVIDER_EVENT_RECEIVED, PaymentProviderEventJournal, ReceiveProviderEvent,
-    VerifiedProviderEvent,
+    PROVIDER_EVENT_RECEIVED, PaymentProviderEventJournal, PaymentProviderEventSnapshot,
+    ReceiveProviderEvent, VerifiedProviderEvent,
 };
 pub use provider_event_chargeback::ChargebackLifecycleEventApplier;
 pub use provider_event_domain::PaymentDomainEventApplier;
@@ -45,6 +45,7 @@ pub use provider_operation::{
     BeginProviderOperation, PROVIDER_OPERATION_COMMITTED, PROVIDER_OPERATION_ERROR,
     PROVIDER_OPERATION_EXECUTING, PROVIDER_OPERATION_PENDING,
     PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PROVIDER_OPERATION_SUCCEEDED,
-    PaymentProviderOperationJournal, execution_admission_refusal_error,
+    PaymentProviderOperationJournal, PaymentProviderOperationSnapshot,
+    execution_admission_refusal_error,
 };
 pub use refund_creation::PaymentRefundCreationService;

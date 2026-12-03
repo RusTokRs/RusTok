@@ -431,6 +431,14 @@ impl SocialGraphIndexConsumer {
         &self.projector
     }
 
+    /// Leaves the broker group without acknowledging the outstanding delivery.
+    pub async fn shutdown(&self) -> Result<(), SocialGraphIndexConsumerError> {
+        self.group
+            .shutdown()
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))
+    }
+
     /// Receives either a validated contract event or an exact-byte decode failure.
     /// Neither variant is acknowledged by this operation.
     pub async fn receive_delivery(

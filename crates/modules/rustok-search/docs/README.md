@@ -101,6 +101,7 @@ removing query-time SQL access to those projections is an isolation prerequisite
 
 ## Verification
 
+- The PostgreSQL Blog projection fixture uses the embedded Blog-to-Taxonomy adapter and applies Taxonomy's migrations. It checks category labels and exact tag keys alongside publication, removal, and rebuild behavior.
 - `npm run verify:search:audience`
 - `cargo xtask module validate search`
 - `cargo xtask module test search`

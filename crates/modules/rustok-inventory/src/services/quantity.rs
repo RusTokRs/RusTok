@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 
 use chrono::Utc;
 use rustok_api::{PortError, PortErrorKind};
-use rustok_commerce_foundation::entities::{product, product_variant};
 use rustok_core::error::Error as CoreError;
+use rustok_product::services::catalog_references::{
+    VariantLockLookup, lock_variant_reference_with_parent_proof_in_tx,
+};
 use rustok_events::{DomainEvent, ValidateEvent};
 use rustok_outbox::TransactionalEventBus;
 use sea_orm::{
@@ -274,38 +276,19 @@ pub(super) async fn sync_variant_sku(
     validate_request(tenant_id, actor_id, variant_id)?;
     require_current_snapshot(txn).await?;
 
-    let (saved_variant_id, product_id, product_sku) = current_read(
-        txn,
-        product_variant::Entity::find_by_id(variant_id)
-            .select_only()
-            .column(product_variant::Column::Id)
-            .column(product_variant::Column::ProductId)
-            .column(product_variant::Column::Sku)
-            .filter(product_variant::Column::TenantId.eq(tenant_id)),
-    )
-    .into_tuple::<(Uuid, Uuid, Option<String>)>()
-    .one(txn)
-    .await?
-    .ok_or(QuantityWriteError::VariantNotFound(variant_id))?;
-    if saved_variant_id.is_nil() || product_id.is_nil() {
-        return Err(QuantityWriteBlocker::IdentityUnavailable.into());
-    }
-    let sku = match crate::product_port::verify_variant_sku_snapshot(sku, product_sku) {
+    let variant = match lock_variant_reference_with_parent_proof_in_tx(txn, tenant_id, variant_id)
+        .await?
+    {
+        VariantLockLookup::Found(variant) => variant,
+        VariantLockLookup::NotFound => return Err(QuantityWriteError::VariantNotFound(variant_id)),
+        VariantLockLookup::ParentUnverified => {
+            return Err(QuantityWriteBlocker::IdentityUnavailable.into());
+        }
+    };
+    let sku = match crate::product_port::verify_variant_sku_snapshot(sku, variant.sku) {
         Ok(sku) => sku,
         Err(()) => return Err(QuantityWriteBlocker::IdentityUnavailable.into()),
     };
-
-    // INVARIANT: prove the parent tenant before touching tenant-less inventory_items.
-    let parent_id = product::Entity::find_by_id(product_id)
-        .select_only()
-        .column(product::Column::Id)
-        .filter(product::Column::TenantId.eq(tenant_id))
-        .into_tuple::<Uuid>()
-        .one(txn)
-        .await?;
-    if parent_id != Some(product_id) {
-        return Err(QuantityWriteBlocker::IdentityUnavailable.into());
-    }
 
     let items = inventory_item_write_query(txn, variant_id)
         .limit(2)
@@ -415,28 +398,17 @@ impl QuantityPlan {
         change: Change,
         expected_quantity: Option<i32>,
     ) -> WriteResult<Self> {
-        let variant = current_read(
-            txn,
-            product_variant::Entity::find_by_id(variant_id)
-                .filter(product_variant::Column::TenantId.eq(tenant_id)),
-        )
-        .one(txn)
-        .await?
-        .ok_or(QuantityWriteError::VariantNotFound(variant_id))?;
-        if variant.product_id.is_nil() {
-            return Err(QuantityWriteBlocker::IdentityUnavailable.into());
-        }
-        // A nonlocking parent proof preserves Product's parent-before-variant lock order.
-        let parent = product::Entity::find_by_id(variant.product_id)
-            .select_only()
-            .column(product::Column::Id)
-            .filter(product::Column::TenantId.eq(tenant_id))
-            .into_tuple::<Uuid>()
-            .one(txn)
-            .await?;
-        if parent != Some(variant.product_id) {
-            return Err(QuantityWriteBlocker::IdentityUnavailable.into());
-        }
+        let variant =
+            match lock_variant_reference_with_parent_proof_in_tx(txn, tenant_id, variant_id).await?
+            {
+                VariantLockLookup::Found(variant) => variant,
+                VariantLockLookup::NotFound => {
+                    return Err(QuantityWriteError::VariantNotFound(variant_id));
+                }
+                VariantLockLookup::ParentUnverified => {
+                    return Err(QuantityWriteBlocker::IdentityUnavailable.into());
+                }
+            };
         // INVARIANT: Variant/parent tenant identity precedes every tenant-less item query.
         let items = inventory_item_write_query(txn, variant_id)
             .limit(2)

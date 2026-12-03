@@ -8,6 +8,11 @@
 - Supersedes: None
 - Superseded by: None
 
+## Context
+
+Removing and restoring a static role grant can revive recorded security authority when the
+resulting permission set has the same digest.
+
 ## Decision
 
 A nonnegative signed 64-bit epoch on roles advances in the same transaction
@@ -241,7 +246,6 @@ Migration `m20261201_000241_verify_static_relation_revision_successors` replaces
 
 Migration `m20261201_000242_verify_role_identity_revision_successor` binds each actual change of role tenant, slug or system flag to exactly OLD.grant_revision + 1. Identity mutation must not supply a separate revision change; presentation updates and exact identity replays do not advance it. PostgreSQL retains the same-row BEFORE guard, validates the final row and revision in an AFTER trigger, and rejects incomplete RLS visibility. SQLite reuses the 000241 revision-step command view for the checked nested write. Overflow, suppression of the nested update, or detected rewritten revision rolls back the identity change and associated generation effect. Direct monotonic revision-only maintenance remains separate. No extra durable counter, no new lock rank; quiesce role writers at cutover. This is not a DDL/restore boundary or proof of arbitrary custom-trigger ordering. SQLite and opt-in PostgreSQL regression sources are unrun.
 
-
 ## Direct SQL parent identity and role lifecycle (2026-12-01)
 
 Ordinary DML must preserve the same role lifecycle invariants as the RBAC
@@ -264,3 +268,58 @@ revision and generation triggers. The PostgreSQL role-delete guard runs after
 the static parent-cascade fence so it observes the locked membership set.
 SQLite and opt-in PostgreSQL regression sources are authored; execution is
 pending.
+
+## Sources of truth and ownership
+
+RBAC owns the role epoch and exact role-permission relations. Auth and artifact operators
+consume the epoch as authority evidence.
+
+## Invariants
+
+An actual grant identity change advances the affected role exactly once. Metadata-only updates
+and exact repeats leave the epoch unchanged.
+
+## Non-goals
+
+This is static role grant history. Request-time availability and artifact installation authority
+retain their owner checks.
+
+## Data, transaction, and concurrency boundary
+
+The permission mutation and exact epoch advancement share its transaction. The owner validates
+the committed successor. Direct ordinary writes cannot publish an independent revision.
+
+## Context dimensions
+
+Bind tenant, role and exact grant identity. Human request authority also requires the captured
+session and membership history.
+
+## Events and projections
+
+Existing invalidation generation remains the cache fence. Per-role epochs are durable inputs and
+outlive cached grant views.
+
+## Failure semantics
+
+A mismatch, overflow or refused write aborts the relation mutation. Auth rejects a credential
+bound to older grant evidence.
+
+## Migration and cutover
+
+Drain previous writers, apply the owner migration and deploy readers that require the new
+witness before relying on it.
+
+## Alternatives considered
+
+A hash of current grants cannot distinguish remove-and-restore. A global cache generation does
+not identify the affected role.
+
+## Verification
+
+Exercise exact add, remove, cascade and transfer on PostgreSQL and SQLite, stale human
+snapshots, and blocked or suppressed successor writes.
+
+## Consequences
+
+Callers can distinguish grant history even after the visible permission set returns to the same
+state.

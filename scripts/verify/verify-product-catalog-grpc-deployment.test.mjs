@@ -61,15 +61,27 @@ function fixture(options = {}) {
     "apps/server/src/services/product_catalog_deployment.rs",
     `const PROVIDER_ENV: &str = "RUSTOK_PRODUCT_CATALOG_PROVIDER"; const GRPC_ENDPOINT_ENV: &str = "RUSTOK_PRODUCT_CATALOG_GRPC_ENDPOINT"; ${authentication} const TLS_DOMAIN_ENV: &str = "RUSTOK_PRODUCT_CATALOG_GRPC_TLS_DOMAIN"; "RUSTOK_PRODUCT_CATALOG_GRPC_CONNECT_TIMEOUT_MS" "RUSTOK_PRODUCT_CATALOG_GRPC_ALLOW_INSECURE_LOOPBACK" uses_grpc(deployment, DEPLOYMENT_ENV)?.unwrap_or(false) mode.eq_ignore_ascii_case("grpc") GrpcProductCatalogReadConnectionConfig::new(remote.endpoint) .with_tls_domain(remote.tls_domain) .with_connect_timeout(Duration::from_millis(remote.connect_timeout_ms)) .allow_insecure_loopback(remote.allow_insecure_loopback) .connect() let provider = Arc::new(provider); ProductCatalogReadRuntime::external(provider.clone()) ${options.missingIdentity ? "" : ".with_variant_identity_read_port(provider.clone())"} ctx.shared_insert(runtime); remote Product catalog provider initialization failed remote Product catalog variables require a grpc provider is required for the selected grpc provider must be either embedded or grpc ${fallback}`,
   );
-  const configure = "configure_product_catalog_deployment(&runtime_ctx).await?;";
-  const appBootstrap =
-    "bootstrap_app_runtime(runtime_ctx.clone(), auth_config.clone()).await?;";
   write(
     root,
     "apps/server/src/services/server_bootstrap.rs",
-    options.bootstrapAfter
-      ? `${appBootstrap} ${configure}`
-      : `${configure} ${appBootstrap}`,
+    "let runtime = bootstrap_app_runtime_inner(runtime_ctx.clone(), auth_config.clone()).await?;",
+  );
+  const configure = `
+    let Some(product_catalog_result) =
+      await_worker_startup_or_stop(&stop, configure_product_catalog_deployment(&runtime_ctx)).await
+    else { return Err(stopping); };
+    ${options.ignoreConfigurationError ? "drop(product_catalog_result);" : "product_catalog_result?;"}
+  `;
+  const compose = "let providers = build_shared_runtime_extensions_with_host_providers();";
+  write(
+    root,
+    "apps/server/src/services/app_runtime.rs",
+    `pub async fn bootstrap_app_runtime() {
+      let runtime = bootstrap_app_runtime_inner(runtime_ctx, auth_config).await?;
+    }
+    pub(super) async fn bootstrap_app_runtime_inner() {
+      ${options.bootstrapAfter ? `${compose} ${configure}` : `${configure} ${compose}`}
+    }`,
   );
   write(
     root,
@@ -165,6 +177,10 @@ test("deployment guard rejects silent embedded fallback", () => {
 
 test("deployment guard rejects configuration after app bootstrap", () => {
   reject({ bootstrapAfter: true }, /before app runtime composition/);
+});
+
+test("deployment guard rejects continuing after Product configuration fails", () => {
+  reject({ ignoreConfigurationError: true }, /before app runtime composition/);
 });
 
 test("deployment guard rejects stale registry status", () => {

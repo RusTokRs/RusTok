@@ -28,6 +28,10 @@ implements `EventTransport` and holds transport-level abstractions over
 - exposes `PersistentConsumerGroup`, which retains the same remote cursor for
   receive and offset acknowledgement; callers must acknowledge a delivery
   before receiving another one;
+- callers of `PersistentConsumerGroup` and `PersistentContractConsumerGroup`
+  await the group's `shutdown()` on worker exit before closing the shared
+  `IggyTransport`. The broker can reassign the partition without advancing past
+  an unacknowledged delivery;
 - exposes typed root poison delivery through `receive_delivery`, preserving
   exact bytes and source cursor metadata for owner-directed DLQ publication;
 - typed contract schema-validation failures may retain candidate envelope
@@ -43,6 +47,8 @@ implements `EventTransport` and holds transport-level abstractions over
 
 - targeted compile/tests for transport configuration, serialization/deserialization, consumer consume path, topology and DLQ abstractions;
 - integration tests are needed when changing the real Iggy SDK path;
+- integration fixtures inherit both persisted durability defaults from `TopologyConfig::default()`.
+  Set a different value explicitly when the test exercises that durability mode;
 - structural verification for local docs and connector/transport boundary.
 
 ## Related documents

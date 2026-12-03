@@ -347,6 +347,51 @@ During recovery correct independent clocks first and allow at least the
 conservative lease window to elapse on a reliable external clock before
 restarting an affected cluster. The [independent JWT authority](2026-11-25-jwt-independent-authority.md) removes the application DB from the production JWT authority path. Rollback of that independent store remains separate.
 
+## Sources of truth and ownership
+
+Auth owns the application clock and the independent authority clock evidence. Request paths
+consume admitted observations. They do not substitute local wall time for owner state.
+
+## Invariants
+
+A lease is current only while every required deadline admits the operation. Once faulted,
+authority requires the documented fresh admission.
+
+## Non-goals
+
+No process or database clock proof can establish trusted elapsed time after privileged
+coordinated rollback of all authorities.
+
+## Data, transaction, and concurrency boundary
+
+Persist the clock observation at the specified independent commit boundary. A failed credential
+transaction must not erase observed regression evidence.
+
+## Context dimensions
+
+Bind local monotonic and wall time, database time, and the credential admission scope. Ordinary
+locale and display timezones do not participate.
+
+## Events and projections
+
+Readiness and fault gauges project clock admission. They do not authorize an operation whose
+deadline or durable observation failed.
+
+## Failure semantics
+
+Clock error or observation regression refuses crypto or credential effects and preserves the
+fault for reconciliation.
+
+## Migration and cutover
+
+Install the documented durable clock migrations and compatible writers before enabling the
+stronger clock checks.
+
+## Alternatives considered
+
+Polling only on a supervisor tick leaves resumed threads unguarded. A clock check inside a
+rolled-back effects transaction can lose the preceding observation.
+
 ## Verification
 
 Source regressions cover forward/backward DB skew, excessive query interval,
@@ -354,3 +399,8 @@ host wall rollback, stopped monotonic time, sticky fault after normalization,
 both lease deadlines, post-crypto fencing and refusal of subsequent
 installation. Run scoped Auth/server checks, promtool and independent-pool
 PostgreSQL/VM clock/suspend fault-injection tests before deployment.
+
+## Consequences
+
+Deliberately discontinuous clocks can interrupt service while operators reconcile trusted time
+and admitted authority.

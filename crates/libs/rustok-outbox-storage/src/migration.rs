@@ -58,10 +58,12 @@ impl MigrationTrait for SysEventsMigration {
         create_outbox_receipt_and_admission_clock_fence(manager).await?;
         create_outbox_event_clock_fence(manager).await?;
         create_outbox_replay_audit_obligation(manager).await?;
+        create_outbox_consumer_positions(manager).await?;
         txn.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_consumer_positions(manager).await?;
         drop_outbox_replay_audit_obligation(manager).await?;
         drop_outbox_event_clock_fence(manager).await?;
         drop_outbox_receipt_and_admission_clock_fence(manager).await?;
@@ -3013,6 +3015,81 @@ impl MigrationTrait for OutboxDeliveryCheckpointsMigration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         drop_outbox_delivery_checkpoints(manager).await
+    }
+}
+
+pub async fn create_outbox_consumer_positions(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .get_connection()
+        .execute_unprepared(
+            "CREATE TABLE IF NOT EXISTS outbox_consumer_positions (
+            cursor_key VARCHAR(128) NOT NULL,
+            outbox_event_id UUID NOT NULL,
+            handler_key VARCHAR(128) NOT NULL CHECK (handler_key <> cursor_key),
+            route VARCHAR(128) NOT NULL,
+            topic VARCHAR(128) NOT NULL,
+            partition BIGINT NOT NULL CHECK (partition BETWEEN 1 AND 4294967295),
+            broker_offset BIGINT NOT NULL CHECK (broker_offset >= 0),
+            PRIMARY KEY (cursor_key, outbox_event_id),
+            UNIQUE (cursor_key, topic, route, partition, broker_offset),
+            FOREIGN KEY (outbox_event_id, handler_key)
+                REFERENCES sys_event_consumer_receipts(outbox_event_id, consumer_key)
+        )",
+        )
+        .await?;
+    manager
+        .get_connection()
+        .execute_unprepared(
+            "CREATE INDEX IF NOT EXISTS idx_outbox_consumer_positions_handler
+         ON outbox_consumer_positions (outbox_event_id, handler_key)",
+        )
+        .await?;
+    Ok(())
+}
+
+pub async fn drop_outbox_consumer_positions(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let txn = manager.get_connection().begin().await?;
+    let manager = SchemaManager::new(&txn);
+    let db = &txn;
+    if manager.has_table("outbox_consumer_positions").await? {
+        match db.get_database_backend() {
+            DbBackend::Postgres => db.execute_unprepared("LOCK TABLE outbox_consumer_positions IN ACCESS EXCLUSIVE MODE NOWAIT").await?,
+            DbBackend::Sqlite => db.execute_unprepared("UPDATE outbox_consumer_positions SET broker_offset = broker_offset WHERE 1 = 0").await?,
+            _ => return Err(DbErr::Migration("unsupported outbox consumer position backend".into())),
+        };
+        if db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT 1 FROM outbox_consumer_positions LIMIT 1",
+            ))
+            .await?
+            .is_some()
+        {
+            return Err(DbErr::Migration(
+                "unsettled Outbox consumer positions prevent rollback".into(),
+            ));
+        }
+        db.execute_unprepared("DROP TABLE outbox_consumer_positions")
+            .await?;
+    }
+    txn.commit().await
+}
+
+#[derive(DeriveMigrationName)]
+pub struct OutboxConsumerPositionsMigration;
+
+#[async_trait::async_trait]
+impl MigrationTrait for OutboxConsumerPositionsMigration {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create_outbox_consumer_positions(manager).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_outbox_consumer_positions(manager).await
     }
 }
 

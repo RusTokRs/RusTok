@@ -80,8 +80,11 @@ async fn install_category_guard(
                     AND reply.status = 'approved' AND reply.deleted_at IS NULL
                     AND topic.deleted_at IS NULL {archive_filter})"
             );
-            db.execute_unprepared("DROP TRIGGER forum_categories_public_reply_count_update")
-                .await?;
+            // The Taxonomy cutover rebuilt the SQLite category table and could leave no prior guard.
+            db.execute_unprepared(
+                "DROP TRIGGER IF EXISTS forum_categories_public_reply_count_update",
+            )
+            .await?;
             db.execute_unprepared(&format!(
                 "CREATE TRIGGER forum_categories_public_reply_count_update
                  AFTER UPDATE OF topic_count, reply_count ON forum_categories

@@ -5,8 +5,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use rustok_channel::entities::channel;
-use rustok_commerce_foundation::entities::product_variant;
+use rustok_channel::{ChannelError, ChannelIdentity, ChannelService};
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
 
 use super::resolution::{self, ResolutionError};
@@ -45,65 +44,20 @@ pub(super) async fn resolve_channel_identity<C: ConnectionTrait>(
     tenant_id: Uuid,
     channel_id: Option<Uuid>,
     channel_slug: Option<&str>,
-) -> CommerceResult<Option<channel::Model>> {
-    if tenant_id.is_nil() {
-        return Err(CommerceError::Validation(
-            "tenant_id must not be a nil UUID".to_string(),
-        ));
-    }
-    if let Some(channel_id) = channel_id
-        && channel_id.is_nil()
-    {
-        return Err(CommerceError::Validation(
-            "channel_id must not be a nil UUID".to_string(),
-        ));
-    }
-
+) -> CommerceResult<Option<ChannelIdentity>> {
     let normalized_slug = normalize_channel_slug(channel_slug);
-    match channel_id {
-        Some(channel_id) => {
-            let model = channel::Entity::find_by_id(channel_id)
-                .filter(channel::Column::TenantId.eq(tenant_id))
-                .one(conn)
-                .await?
-                .ok_or_else(|| {
-                    CommerceError::Validation(
-                        "channel_id must reference a channel owned by the price-list tenant"
-                            .to_string(),
-                    )
-                })?;
-            if let Some(slug) = normalized_slug.as_deref()
-                && slug
-                    != normalize_channel_slug(Some(model.slug.as_str()))
-                        .as_deref()
-                        .unwrap_or_default()
-            {
-                return Err(CommerceError::Validation(
-                    "channel_id and channel_slug must reference the same tenant channel"
-                        .to_string(),
-                ));
-            }
-            Ok(Some(model))
-        }
-        None => {
-            if let Some(slug) = normalized_slug {
-                let model = channel::Entity::find()
-                    .filter(channel::Column::TenantId.eq(tenant_id))
-                    .filter(channel::Column::Slug.eq(slug))
-                    .one(conn)
-                    .await?
-                    .ok_or_else(|| {
-                        CommerceError::Validation(
-                            "channel_slug must reference a channel owned by the price-list tenant"
-                                .to_string(),
-                        )
-                    })?;
-                Ok(Some(model))
-            } else {
-                Ok(None)
-            }
-        }
-    }
+    ChannelService::resolve_channel_identity_in_conn(
+        conn,
+        tenant_id,
+        channel_id,
+        normalized_slug.as_deref(),
+    )
+    .await
+    .map_err(|error| match error {
+        ChannelError::Validation(message) => CommerceError::Validation(message),
+        ChannelError::Database(db_error) => CommerceError::Database(db_error),
+        other => CommerceError::Validation(other.to_string()),
+    })
 }
 
 pub(crate) async fn validate_channel_scope_in_tx(
@@ -121,30 +75,17 @@ pub(crate) async fn load_variant_for_update_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     variant_id: Uuid,
-) -> CommerceResult<product_variant::Model> {
+) -> CommerceResult<Uuid> {
     if tenant_id.is_nil() || variant_id.is_nil() {
         return Err(CommerceError::Validation(
             "tenant_id and variant_id must not be nil UUIDs".to_string(),
         ));
     }
-    let query = product_variant::Entity::find_by_id(variant_id)
-        .filter(product_variant::Column::TenantId.eq(tenant_id));
-    let variant = match txn.get_database_backend() {
-        DatabaseBackend::Postgres | DatabaseBackend::MySql => {
-            query.lock_exclusive().one(txn).await?
-        }
-        DatabaseBackend::Sqlite => {
-            let statement = Statement::from_sql_and_values(
-                DatabaseBackend::Sqlite,
-                "UPDATE product_variants SET updated_at = updated_at WHERE tenant_id = ?1 AND id = ?2",
-                [tenant_id.into(), variant_id.into()],
-            );
-            txn.execute_raw(statement).await?;
-            query.one(txn).await?
-        }
-        _ => query.one(txn).await?,
-    };
-    variant.ok_or(CommerceError::VariantNotFound(variant_id))
+    rustok_product::services::catalog_references::lock_variant_reference_in_tx(
+        txn, tenant_id, variant_id,
+    )
+    .await?
+    .ok_or(CommerceError::VariantNotFound(variant_id))
 }
 
 pub(crate) async fn resolve_active_price_list(

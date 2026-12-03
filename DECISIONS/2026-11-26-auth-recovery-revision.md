@@ -107,7 +107,40 @@ invitation issuer's RBAC delegation history. Membership, role-grant and
 module-policy ABA need owner-defined authority epochs separately. Existing
 credential revocation and email-change request cleanup remain authoritative.
 
-## Rollout and verification
+## Sources of truth and ownership
+
+The platform user row owns the durable recovery epoch. Auth issues proof claims and compares
+them to that epoch at credential use.
+
+## Invariants
+
+A covered identity or credential change advances the epoch in the owner write. A caller cannot
+turn an old proof into a current one by restoring a prior value.
+
+## Non-goals
+
+This fence does not substitute for JWT verification, session revocation or mailbox proof.
+
+## Data, transaction, and concurrency boundary
+
+Lock the subject while verifying the captured epoch and applying the guarded credential
+mutation. The user-row trigger shares that transaction.
+
+## Context dimensions
+
+Bind tenant, user and the closed credential purpose. Email changes retain their separate mailbox
+and request identity checks.
+
+## Events and projections
+
+The epoch is stored authority. Read models and cached user values may not authorize password
+reset or email verification.
+
+## Failure semantics
+
+An old or absent epoch rejects the proof. Reissue credentials using the current user state.
+
+## Migration and cutover
 
 Stop old Auth binaries, apply the platform and Auth migrations, then deploy the new
 reader and issuer together. Outstanding pre-cutover links require a fresh
@@ -126,3 +159,18 @@ SET NULL cascades do not discover a new parent; no recovery revision is
 advanced by a pure FK fence. Existing recovery and invitation authority
 checks remain mandatory. Contention requires a fresh transaction. Source
 regression authored; runtime and other cross-owner ordering remain open.
+
+## Alternatives considered
+
+Comparing only the current email or password digest admits a restored value. An Auth-local
+shadow counter would miss platform user writers.
+
+## Verification
+
+Check covered writes, no-op updates, restored email/address values, and stale proof refusal
+under the lock on both supported backends.
+
+## Consequences
+
+Security-sensitive user changes invalidate older outstanding links even when the visible account
+data later matches.

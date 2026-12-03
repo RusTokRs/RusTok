@@ -9,6 +9,7 @@ export interface GqlOpts {
 export interface IggyConnectorConfiguration {
   activeMode: string;
   desiredMode: string;
+  bundledSupported: boolean;
   bundledAvailable: boolean;
   externalAddresses: string[];
   externalUsername: string;
@@ -35,7 +36,7 @@ export interface IggyConnectorInput {
 export const CONFIGURATION_QUERY = `
 query IggyConnectorConfiguration {
   iggyConnectorConfiguration {
-    activeMode desiredMode bundledAvailable externalAddresses externalUsername
+    activeMode desiredMode bundledSupported bundledAvailable externalAddresses externalUsername
     passwordResolver passwordKey passwordConfigured tlsEnabled tlsDomain
     configured configurationError restartRequired
   }

@@ -55,7 +55,7 @@
 //!       domain_partitions: 8
 //!     bundled:
 //!       executable: iggy-server
-//!       data_dir: ./data/iggy
+//!       data_dir: ./data/iggy-v010
 //!       tcp_port: 8090
 //! ```
 

@@ -32,11 +32,19 @@
 pub mod admission;
 mod attempts;
 mod checkpoints;
+#[cfg(feature = "iggy")]
+mod iggy_module_delivery;
+#[cfg(feature = "iggy")]
+mod iggy_publisher;
 pub mod module;
 pub mod ports;
 mod relay;
 pub mod retention;
 
+#[cfg(feature = "iggy")]
+pub use iggy_module_delivery::IggyModuleDelivery;
+#[cfg(feature = "iggy")]
+pub use iggy_publisher::{IggyBrokerDelivery, IggyRelayPublisher};
 pub use module::OutboxModule;
 pub use ports::{
     OutboxRelayPort, OutboxRelayRunOnceProjection, OutboxRelayRunOnceRequest,

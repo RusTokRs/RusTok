@@ -13,8 +13,9 @@ use rustok_product::{
     },
 };
 use rustok_product_ports::{
-    LegacyStorefrontHttpProductsRequest, LegacyStorefrontProductsRequest,
-    ProductAttachedValuesWritePort, ProductCatalogReadPort, ProductStorefrontHttpReadPort,
+    FilteredPublishedProductsRequest, LegacyStorefrontHttpProductsRequest,
+    LegacyStorefrontProductsRequest, ProductAttachedValuesWritePort, ProductCatalogReadPort,
+    ProductStorefrontHttpReadPort, StorefrontProductListQuery,
     grpc::{
         GrpcProductCatalogCommandProvider, GrpcProductCatalogReadProvider,
         ProductCatalogGrpcBearerToken,
@@ -284,8 +285,13 @@ async fn verify_standalone_refresh(
     manager
         .create_table(schema.create_table_from_entity(product_image::Entity))
         .await?;
+    // The current Variant entity includes the column created by the historical migration.
+    // Set up its predecessor schema so the migration can install the index revision trigger.
     target
-        .execute_unprepared("CREATE UNIQUE INDEX uq_products_tenant_id ON products (tenant_id, id)")
+        .execute_unprepared(
+            "CREATE UNIQUE INDEX uq_products_tenant_id ON products (tenant_id, id);
+             ALTER TABLE product_variants DROP COLUMN index_revision;",
+        )
         .await?;
     ValuesMigration.up(&manager).await?;
     rustok_outbox_storage::SysEventsMigration
@@ -293,6 +299,7 @@ async fn verify_standalone_refresh(
         .await?;
     let migrations = rustok_product::migrations::migrations();
     for name in [
+        "m20260711_000004_normalize_product_channel_visibility",
         "m20260730_000001_add_product_index_revision",
         "m20260730_000002_add_product_variant_index_revision",
         "m20260731_000004_add_product_index_tombstones",
@@ -303,6 +310,7 @@ async fn verify_standalone_refresh(
         "m20260908_000023_add_product_variant_translation_change_journal",
         "m20260909_000025_add_product_image_translation_change_journal",
         "m20261116_000043_order_product_index_refresh_ledger_commits",
+        "m20261202_000050_enforce_product_channel_visibility",
     ] {
         migrations
             .iter()
@@ -475,10 +483,19 @@ async fn verify_standalone_refresh(
     .with_attached_values_authentication(auth);
     assert_eq!(
         reopened
-            .update_attached_values(write_context, remote_product, patch.clone())
+            .update_attached_values(write_context.clone(), remote_product, patch.clone())
             .await?,
         patch
     );
+    let changed_retry = reopened
+        .update_attached_values(
+            write_context,
+            remote_product,
+            Some(serde_json::json!({"badge": "silver"})),
+        )
+        .await
+        .expect_err("A receipt key cannot be reused for a different attached value");
+    assert_eq!(changed_retry.kind, PortErrorKind::Conflict);
     if let Some(mut taxonomy) = taxonomy {
         let provider = GrpcProductCatalogReadProvider::connect(catalog_endpoint)
             .await?
@@ -658,7 +675,17 @@ impl TaggedStorefrontLists {
     ) -> Result<(), Box<dyn std::error::Error>> {
         use tokio::io::AsyncReadExt;
 
-        let mut child = service_command(host)
+        let mut command = service_command(host);
+        let browser_probe = std::env::var_os("RUSTOK_PRODUCT_TEST_STOREFRONT_PROBE");
+        if let Some(probe) = &browser_probe {
+            command.env("RUSTOK_PRODUCT_TEST_STOREFRONT_PROBE", probe);
+        }
+        let timeout = if browser_probe.is_some() && taxonomy_available {
+            230
+        } else {
+            100
+        };
+        let mut child = command
             .args([
                 "--ignored",
                 "--exact",
@@ -692,13 +719,13 @@ impl TaggedStorefrontLists {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let (status, out_result, err_result) = tokio::join!(
             async {
-                match tokio::time::timeout(Duration::from_secs(100), child.wait()).await {
+                match tokio::time::timeout(Duration::from_secs(timeout), child.wait()).await {
                     Ok(status) => status,
                     Err(_) => {
                         child.kill().await?;
-                        Err(std::io::Error::other(
-                            "mounted storefront fixture exceeded 100 seconds",
-                        ))
+                        Err(std::io::Error::other(format!(
+                            "mounted storefront fixture exceeded {timeout} seconds"
+                        )))
                     }
                 }
             },
@@ -722,6 +749,9 @@ impl TaggedStorefrontLists {
             println!(
                 "Mounted Commerce storefront verified with Taxonomy available={taxonomy_available}"
             );
+            if browser_probe.is_some() && taxonomy_available {
+                println!("Mounted storefront browser probe passed");
+            }
         }
         Ok(())
     }
@@ -811,6 +841,29 @@ async fn verify_standalone_storefront_lists(
     let remote = GrpcProductCatalogReadProvider::connect(endpoint.clone())
         .await?
         .with_bearer_token("catalog-fixture")?;
+    for (search, expected) in [("Published", 2), ("no-fixture-match-451e", 0)] {
+        let page = remote
+            .list_filtered_published_products(
+                context.clone(),
+                FilteredPublishedProductsRequest {
+                    locale: Some("en".into()),
+                    fallback_locale: Some("en".into()),
+                    public_channel_slug: Some("web".into()),
+                    query: StorefrontProductListQuery {
+                        search: Some(search.into()),
+                        ..Default::default()
+                    },
+                },
+            )
+            .await?;
+        assert_eq!(page.total, expected);
+        assert_eq!(page.items.len(), expected as usize);
+        assert!(
+            page.items
+                .iter()
+                .all(|product| visible.contains(&product.id))
+        );
+    }
     let http = remote
         .list_legacy_storefront_http_products(context.clone(), http_request.clone())
         .await?;

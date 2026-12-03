@@ -15,7 +15,8 @@ published catalog discovery.
 ## Responsibilities
 
 - Render the public catalog rail and selected product detail for the current
-  tenant.
+  tenant. A selected-product read failure is shown in the detail pane while the
+  catalog rail continues to show the published results from the selected transport.
 - Keep storefront route/query state normalization, selected-product view-model
   composition, pricing/seller formatting, pricing-context sanitization/defaulting,
   and pricing deep-link construction in framework-agnostic `src/core.rs`, so

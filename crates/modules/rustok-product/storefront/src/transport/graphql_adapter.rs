@@ -2,10 +2,9 @@
 
 use super::native_server_adapter::ApiError;
 use crate::catalog_controls::CatalogListInput;
-use crate::core::FetchRequest;
 use crate::model::{
     ProductCatalogFacet, ProductCatalogSearchOptions, ProductDetail, ProductList,
-    ProductPricingDetail, StorefrontProductsData,
+    ProductPricingDetail,
 };
 use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
@@ -129,24 +128,6 @@ where
     .map_err(ApiError::from)
 }
 
-pub async fn fetch_products(
-    request: FetchRequest,
-    controls: CatalogListInput,
-) -> Result<StorefrontProductsData, ApiError> {
-    fetch_storefront_products(
-        request.selected_handle,
-        request.locale,
-        request.currency_code,
-        request.region_id,
-        request.price_list_id,
-        request.channel_id,
-        request.channel_slug,
-        request.quantity,
-        controls,
-    )
-    .await
-}
-
 pub async fn fetch_catalog_search_options(
     locale: String,
 ) -> Result<ProductCatalogSearchOptions, ApiError> {
@@ -190,28 +171,21 @@ pub async fn fetch_catalog_facets(
     Ok(response.facets)
 }
 
-async fn fetch_storefront_products(
-    selected_handle: Option<String>,
+pub(super) async fn fetch_products(
     locale: Option<String>,
-    currency_code: Option<String>,
-    region_id: Option<String>,
-    price_list_id: Option<String>,
-    channel_id: Option<String>,
-    channel_slug: Option<String>,
-    quantity: Option<i32>,
     controls: CatalogListInput,
-) -> Result<StorefrontProductsData, ApiError> {
+) -> Result<ProductList, ApiError> {
     let products_response: StorefrontProductsResponse = request(
         STOREFRONT_PRODUCTS_QUERY,
         StorefrontProductsVariables {
-            locale: locale.clone(),
+            locale,
             filter: StorefrontProductsFilter {
                 search: controls.search,
                 category_id: controls.category_id,
                 sort_by: controls.sort_by,
                 sort_direction: controls.sort_direction,
                 attribute_filters: controls.attribute_filters,
-                currency_code: controls.currency_code.clone(),
+                currency_code: controls.currency_code,
                 page: Some(1),
                 per_page: Some(12),
             },
@@ -219,43 +193,19 @@ async fn fetch_storefront_products(
     )
     .await?;
 
-    let resolved_handle = selected_handle.or_else(|| {
-        products_response
-            .storefront_product_catalog
-            .items
-            .first()
-            .map(|item| item.handle.clone())
-            .filter(|handle| !handle.is_empty())
-    });
+    Ok(products_response.storefront_product_catalog)
+}
 
-    let selected_product = if let Some(handle) = resolved_handle.clone() {
-        let response: StorefrontProductResponse = request(
-            STOREFRONT_PRODUCT_QUERY,
-            StorefrontProductVariables {
-                locale: locale.clone(),
-                handle,
-            },
-        )
-        .await?;
-        response.storefront_product
-    } else {
-        None
-    };
-
-    // Catalog availability is independent from the optional buyer quote request.
-    let _ = (
-        currency_code,
-        region_id,
-        price_list_id,
-        channel_id,
-        channel_slug,
-        quantity,
-    );
-    Ok(StorefrontProductsData {
-        products: products_response.storefront_product_catalog,
-        selected_product,
-        selected_handle: resolved_handle,
-    })
+pub(super) async fn fetch_product_detail(
+    handle: String,
+    locale: Option<String>,
+) -> Result<Option<ProductDetail>, ApiError> {
+    let response: StorefrontProductResponse = request(
+        STOREFRONT_PRODUCT_QUERY,
+        StorefrontProductVariables { locale, handle },
+    )
+    .await?;
+    Ok(response.storefront_product)
 }
 
 pub(super) async fn fetch_buyer_quote(

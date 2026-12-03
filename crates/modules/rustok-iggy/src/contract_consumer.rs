@@ -53,6 +53,16 @@ impl PersistentContractConsumerGroup {
         }
     }
 
+    /// Leaves the broker group without acknowledging the outstanding delivery.
+    pub async fn shutdown(&self) -> Result<()> {
+        self.cursor
+            .lock()
+            .await
+            .shutdown()
+            .await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))
+    }
+
     /// Receives one raw contract delivery without committing the broker offset.
     ///
     /// Connector metadata mismatches remain transport failures. Deserialization and

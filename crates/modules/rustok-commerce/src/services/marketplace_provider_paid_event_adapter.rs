@@ -3,7 +3,7 @@ use std::{str::FromStr, sync::Arc};
 use rust_decimal::Decimal;
 use rustok_marketplace_balance::MarketplaceLedgerCommandPort;
 use rustok_outbox::TransactionalEventBus;
-use rustok_payment::{PROVIDER_EVENT_PROCESSED, PaymentService, entities::provider_event};
+use rustok_payment::{PROVIDER_EVENT_PROCESSED, PaymentProviderEventSnapshot, PaymentService};
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use thiserror::Error;
@@ -52,7 +52,7 @@ impl MarketplaceProviderPaidEventAdapter {
     /// events fail closed before the commerce inbox is touched.
     pub async fn ingest_provider_event(
         &self,
-        event: &provider_event::Model,
+        event: &PaymentProviderEventSnapshot,
     ) -> MarketplaceProviderPaidEventAdapterResult<
         Option<crate::entities::marketplace_paid_event_inbox::Model>,
     > {

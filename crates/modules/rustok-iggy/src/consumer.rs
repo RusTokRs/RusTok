@@ -213,6 +213,16 @@ impl PersistentConsumerGroup {
         }
     }
 
+    /// Leaves the broker group without acknowledging the outstanding delivery.
+    pub async fn shutdown(&self) -> Result<()> {
+        self.cursor
+            .lock()
+            .await
+            .shutdown()
+            .await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))
+    }
+
     /// Receives one root event without committing the broker offset.
     ///
     /// This compatibility path returns a bounded error for poison messages.
@@ -665,6 +675,12 @@ mod tests {
 
     #[async_trait]
     impl ConsumerCursor for FakeCursor {
+        async fn shutdown(&mut self) -> std::result::Result<(), ConnectorError> {
+            self.pending = None;
+            self.messages.clear();
+            Ok(())
+        }
+
         async fn receive(
             &mut self,
         ) -> std::result::Result<Option<SubscriberMessage>, ConnectorError> {

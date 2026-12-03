@@ -1,13 +1,8 @@
 use std::{env, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, anyhow, bail};
-use rustok_core::events::{EventTransport, ReliabilityLevel};
-use rustok_events::{ContractEventEnvelope, EventEnvelope};
 use rustok_iggy::{IggyConfig, IggyMode, IggyTransport};
-use rustok_outbox::{
-    BrokerOnlyRecoveryTransport, OutboxRelay, RelayConfig, SysEvents, entity,
-    publish_primary_with_checkpoint,
-};
+use rustok_outbox::{IggyBrokerDelivery, OutboxRelay, RelayConfig, SysEvents, entity};
 use rustok_telemetry::{LogFormat, TelemetryConfig};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection, EntityTrait, QuerySelect};
 use url::Url;
@@ -15,59 +10,6 @@ use url::Url;
 const DATABASE_ENV: &str = "RUSTOK_OUTBOX_DATABASE_URL";
 const IGGY_CONFIG_ENV: &str = "RUSTOK_OUTBOX_IGGY_CONFIG_PATH";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// Broker-only delivery uses the same durable acceptance authority as
-/// embedded fanout, but has no process-local delivery obligation.
-struct StandaloneIggyDelivery {
-    broker: Arc<IggyTransport>,
-}
-
-#[async_trait::async_trait]
-impl EventTransport for StandaloneIggyDelivery {
-    async fn publish(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
-        // Required even when durable acceptance skips the actual send.
-        self.broker.verify_admitted_route().await?;
-        publish_primary_with_checkpoint(envelope.id, false, true, self.broker.publish(envelope))
-            .await
-    }
-
-    async fn publish_contract(&self, envelope: ContractEventEnvelope) -> rustok_core::Result<()> {
-        self.broker.verify_admitted_route().await?;
-        publish_primary_with_checkpoint(
-            envelope.id(),
-            false,
-            true,
-            self.broker.publish_contract(envelope),
-        )
-        .await
-    }
-
-    fn reliability_level(&self) -> ReliabilityLevel {
-        self.broker.reliability_level()
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-}
-
-#[async_trait::async_trait]
-impl BrokerOnlyRecoveryTransport for StandaloneIggyDelivery {
-    async fn verify_recovery_route(&self, route: &str) -> rustok_core::Result<()> {
-        if route
-            != format!(
-                "standalone-iggy:{}",
-                self.broker.admitted_route_fingerprint()
-            )
-        {
-            return Err(rustok_core::Error::Validation(
-                "outbox broker recovery route mismatch".into(),
-            ));
-        }
-        self.broker.verify_admitted_route().await?;
-        Ok(())
-    }
-}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -97,15 +39,18 @@ async fn main() -> Result<()> {
                 anyhow!("Outbox could not initialize the configured Iggy transport")
             })?,
     );
-    let delivery_route = format!("standalone-iggy:{}", broker.admitted_route_fingerprint());
-    let target = Arc::new(StandaloneIggyDelivery {
-        broker: broker.clone(),
-    });
+    let target = Arc::new(IggyBrokerDelivery::new(broker.clone(), "standalone-iggy"));
+    let delivery_route = target.delivery_route().to_owned();
     let relay = OutboxRelay::new_broker_only(database, target)
         .with_config(relay_config)
         .with_delivery_route(delivery_route);
-    tracing::info!("Outbox relay started");
-    let result = run_until_shutdown(&relay).await;
+    let result = async {
+        tokio::time::timeout(CONNECT_TIMEOUT, relay.verify_startup_route())
+            .await
+            .context("Outbox route preflight timed out")??;
+        tracing::info!("Outbox relay started");
+        run_until_shutdown(&relay).await
+    }.await;
     let shutdown = tokio::time::timeout(CONNECT_TIMEOUT, broker.shutdown())
         .await
         .map_err(|_| anyhow!("Outbox Iggy shutdown timed out"))

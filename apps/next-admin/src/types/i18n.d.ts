@@ -786,6 +786,72 @@ export type AppMessageKey =
   | 'events.transport.outboxIggy'
   | 'events-transport-restartRequired'
   | 'events.transport.restartRequired'
+  | 'iggy-active-mode'
+  | 'iggy.active.mode'
+  | 'iggy-addresses'
+  | 'iggy.addresses'
+  | 'iggy-addresses-help'
+  | 'iggy.addresses.help'
+  | 'iggy-bundled-disabled'
+  | 'iggy.bundled.disabled'
+  | 'iggy-bundled-enabled'
+  | 'iggy.bundled.enabled'
+  | 'iggy-bundled-missing'
+  | 'iggy.bundled.missing'
+  | 'iggy-bundled-pending'
+  | 'iggy.bundled.pending'
+  | 'iggy-bundled-unsupported'
+  | 'iggy.bundled.unsupported'
+  | 'iggy-check-and-save'
+  | 'iggy.check.and.save'
+  | 'iggy-configuration-required'
+  | 'iggy.configuration.required'
+  | 'iggy-connection-mode'
+  | 'iggy.connection.mode'
+  | 'iggy-desired-mode'
+  | 'iggy.desired.mode'
+  | 'iggy-enable'
+  | 'iggy.enable'
+  | 'iggy-inactive'
+  | 'iggy.inactive'
+  | 'iggy-install'
+  | 'iggy.install'
+  | 'iggy-install-help'
+  | 'iggy.install.help'
+  | 'iggy-mode-bundled'
+  | 'iggy.mode.bundled'
+  | 'iggy-mode-external'
+  | 'iggy.mode.external'
+  | 'iggy-password-key'
+  | 'iggy.password.key'
+  | 'iggy-password-key-help'
+  | 'iggy.password.key.help'
+  | 'iggy-ready'
+  | 'iggy.ready'
+  | 'iggy-resolver'
+  | 'iggy.resolver'
+  | 'iggy-resolver-env'
+  | 'iggy.resolver.env'
+  | 'iggy-resolver-file'
+  | 'iggy.resolver.file'
+  | 'iggy-restart-required'
+  | 'iggy.restart.required'
+  | 'iggy-saved'
+  | 'iggy.saved'
+  | 'iggy-saved-inactive'
+  | 'iggy.saved.inactive'
+  | 'iggy-saved-restart'
+  | 'iggy.saved.restart'
+  | 'iggy-saving'
+  | 'iggy.saving'
+  | 'iggy-status'
+  | 'iggy.status'
+  | 'iggy-tls'
+  | 'iggy.tls'
+  | 'iggy-tls-domain'
+  | 'iggy.tls.domain'
+  | 'iggy-username'
+  | 'iggy.username'
   | 'modules-always_active'
   | 'modules.always_active'
   | 'modules-always_on'
@@ -3336,6 +3402,72 @@ export interface AppMessageArgs {
   'events-transport-outboxIggy'?: Record<string, never>;
   'events.transport.restartRequired'?: Record<string, never>;
   'events-transport-restartRequired'?: Record<string, never>;
+  'iggy-active-mode'?: Record<string, never>;
+  'iggy-addresses'?: Record<string, never>;
+  'iggy-addresses-help'?: Record<string, never>;
+  'iggy-bundled-disabled'?: Record<string, never>;
+  'iggy-bundled-enabled'?: Record<string, never>;
+  'iggy-bundled-missing'?: Record<string, never>;
+  'iggy-bundled-pending'?: Record<string, never>;
+  'iggy-bundled-unsupported'?: Record<string, never>;
+  'iggy-check-and-save'?: Record<string, never>;
+  'iggy-configuration-required'?: Record<string, never>;
+  'iggy-connection-mode'?: Record<string, never>;
+  'iggy-desired-mode'?: Record<string, never>;
+  'iggy-enable'?: Record<string, never>;
+  'iggy-inactive'?: Record<string, never>;
+  'iggy-install'?: Record<string, never>;
+  'iggy-install-help'?: Record<string, never>;
+  'iggy-mode-bundled'?: Record<string, never>;
+  'iggy-mode-external'?: Record<string, never>;
+  'iggy-password-key'?: Record<string, never>;
+  'iggy-password-key-help'?: Record<string, never>;
+  'iggy-ready'?: Record<string, never>;
+  'iggy-resolver'?: Record<string, never>;
+  'iggy-resolver-env'?: Record<string, never>;
+  'iggy-resolver-file'?: Record<string, never>;
+  'iggy-restart-required'?: Record<string, never>;
+  'iggy-saved'?: Record<string, never>;
+  'iggy-saved-inactive'?: Record<string, never>;
+  'iggy-saved-restart'?: Record<string, never>;
+  'iggy-saving'?: Record<string, never>;
+  'iggy-status'?: Record<string, never>;
+  'iggy-tls'?: Record<string, never>;
+  'iggy-tls-domain'?: Record<string, never>;
+  'iggy-username'?: Record<string, never>;
+  'iggy.active.mode'?: Record<string, never>;
+  'iggy.addresses'?: Record<string, never>;
+  'iggy.addresses.help'?: Record<string, never>;
+  'iggy.bundled.disabled'?: Record<string, never>;
+  'iggy.bundled.enabled'?: Record<string, never>;
+  'iggy.bundled.missing'?: Record<string, never>;
+  'iggy.bundled.pending'?: Record<string, never>;
+  'iggy.bundled.unsupported'?: Record<string, never>;
+  'iggy.check.and.save'?: Record<string, never>;
+  'iggy.configuration.required'?: Record<string, never>;
+  'iggy.connection.mode'?: Record<string, never>;
+  'iggy.desired.mode'?: Record<string, never>;
+  'iggy.enable'?: Record<string, never>;
+  'iggy.inactive'?: Record<string, never>;
+  'iggy.install'?: Record<string, never>;
+  'iggy.install.help'?: Record<string, never>;
+  'iggy.mode.bundled'?: Record<string, never>;
+  'iggy.mode.external'?: Record<string, never>;
+  'iggy.password.key'?: Record<string, never>;
+  'iggy.password.key.help'?: Record<string, never>;
+  'iggy.ready'?: Record<string, never>;
+  'iggy.resolver'?: Record<string, never>;
+  'iggy.resolver.env'?: Record<string, never>;
+  'iggy.resolver.file'?: Record<string, never>;
+  'iggy.restart.required'?: Record<string, never>;
+  'iggy.saved'?: Record<string, never>;
+  'iggy.saved.inactive'?: Record<string, never>;
+  'iggy.saved.restart'?: Record<string, never>;
+  'iggy.saving'?: Record<string, never>;
+  'iggy.status'?: Record<string, never>;
+  'iggy.tls'?: Record<string, never>;
+  'iggy.tls.domain'?: Record<string, never>;
+  'iggy.username'?: Record<string, never>;
   'modules.always_active'?: Record<string, never>;
   'modules-always_active'?: Record<string, never>;
   'modules.always_on'?: Record<string, never>;

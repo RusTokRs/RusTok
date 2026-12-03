@@ -13,14 +13,42 @@ import assert from "node:assert/strict";
 import {
   fetchStorefrontProducts,
   fetchStorefrontProduct,
-  fetchCatalogSearchOptions,
-  fetchStorefrontCatalogFacets,
+  loadStorefrontCatalog,
 } from "./api/products.ts";
 import {
   buildProductSpecificationLabels,
   buildProductSpecifications,
   formatSpecificationValue,
 } from "./catalog/specifications.ts";
+
+test("published rows survive unavailable catalog search options", async () => {
+  const page = { items: [{ id: "remote-product" }], total: 1, page: 1, perPage: 12, hasNext: false };
+  const result = await loadStorefrontCatalog(
+    async ({ query }) => query.includes("query StorefrontProductCatalog(")
+      ? { data: { storefrontProductCatalog: page } }
+      : { errors: [{ message: "Product schema provider unavailable" }] },
+    "en",
+    { page: 1 },
+    "fixture",
+  );
+  assert.deepEqual(result.products, { status: "fulfilled", value: page });
+  assert.equal(result.searchOptions.status, "rejected");
+});
+
+test("available search options do not turn a catalog read failure into an empty list", async () => {
+  const options = { categoryOptions: [], attributeOptions: [] };
+  const result = await loadStorefrontCatalog(
+    async ({ query }) => query.includes("query StorefrontCatalogSearchOptions(")
+      ? { data: { storefrontCatalogSearchOptions: options } }
+      : { errors: [{ message: "Product catalog provider unavailable" }] },
+    "en",
+    { page: 1 },
+    "fixture",
+  );
+  assert.equal(result.products.status, "rejected");
+  assert.equal(result.products.reason.message, "Product catalog provider unavailable");
+  assert.deepEqual(result.searchOptions, { status: "fulfilled", value: options });
+});
 
 test("specifications localizes boolean values and formats attributes correctly", () => {
   const enLabels = buildProductSpecificationLabels("en");

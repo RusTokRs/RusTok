@@ -697,11 +697,9 @@ mod tests {
     use rustok_api::AuthContext;
     use rustok_api::Permission;
     use rustok_seo::{SeoIndexRepairReplayInput, SeoModuleSettings};
-    use rustok_tenant::entities::tenant_module;
     use sea_orm::prelude::Uuid;
     use sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectOptions, ConnectionTrait, Database,
-        DatabaseConnection, DbBackend, EntityTrait, QueryFilter, Statement,
+        ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
     };
     use serde_json::json;
 
@@ -744,16 +742,21 @@ mod tests {
         settings: serde_json::Value,
     ) {
         let now = chrono::Utc::now();
-        tenant_module::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            tenant_id: Set(tenant_id),
-            module_slug: Set(MODULE_SLUG.to_string()),
-            enabled: Set(Some(enabled)),
-            settings: Set(settings),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        }
-        .insert(db)
+        let settings_json = serde_json::to_string(&settings).expect("serialize settings");
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                Uuid::new_v4().into(),
+                tenant_id.into(),
+                MODULE_SLUG.into(),
+                enabled.into(),
+                settings_json.into(),
+                now.into(),
+                now.into(),
+            ],
+        ))
         .await
         .expect("insert tenant module");
     }
@@ -866,15 +869,21 @@ mod tests {
         assert_eq!(stored.allowed_canonical_hosts, vec!["blog.example.com"]);
         assert_eq!(stored.x_default_locale.as_deref(), Some("en-US"));
 
-        let persisted = tenant_module::Entity::find()
-            .filter(tenant_module::Column::TenantId.eq(tenant_id))
-            .filter(tenant_module::Column::ModuleSlug.eq(MODULE_SLUG))
-            .one(&db)
+        let persisted_row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT settings FROM tenant_modules WHERE tenant_id = ? AND module_slug = ?",
+                [tenant_id.into(), MODULE_SLUG.into()],
+            ))
             .await
             .expect("load tenant module row")
             .expect("seo module row");
-        let persisted_settings = serde_json::from_value::<SeoModuleSettings>(persisted.settings)
-            .expect("deserialize persisted settings");
+        let persisted_settings_raw: String = persisted_row
+            .try_get("", "settings")
+            .expect("read settings column");
+        let persisted_settings =
+            serde_json::from_str::<SeoModuleSettings>(&persisted_settings_raw)
+                .expect("deserialize persisted settings");
 
         assert_eq!(persisted_settings.default_robots, vec!["index", "follow"]);
         assert!(!persisted_settings.sitemap_enabled);

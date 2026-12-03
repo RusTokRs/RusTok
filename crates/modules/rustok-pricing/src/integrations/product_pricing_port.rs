@@ -166,14 +166,15 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
         let mut identities = HashSet::new();
         for price in &mut prices {
             if !variant_products.contains_key(&price.variant_id) {
-                let variant = crate::services::pricing::scope::load_variant_for_update_in_tx(
-                    txn,
-                    tenant_id,
-                    price.variant_id,
-                )
-                .await
-                .map_err(map_catalog_scope_error)?;
-                variant_products.insert(price.variant_id, variant.product_id);
+                let variant_product_id =
+                    crate::services::pricing::scope::load_variant_for_update_in_tx(
+                        txn,
+                        tenant_id,
+                        price.variant_id,
+                    )
+                    .await
+                    .map_err(map_catalog_scope_error)?;
+                variant_products.insert(price.variant_id, variant_product_id);
             }
             let channel_scope = crate::services::pricing::scope::resolve_channel_scope_in_tx(
                 txn,
@@ -300,7 +301,7 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
         variant_id: Uuid,
         prices: Vec<InitialPrice>,
     ) -> Result<(), ProductError> {
-        let variant = crate::services::pricing::scope::load_variant_for_update_in_tx(
+        let variant_product_id = crate::services::pricing::scope::load_variant_for_update_in_tx(
             txn, tenant_id, variant_id,
         )
         .await
@@ -373,7 +374,7 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
                 tenant_id,
                 actor_id,
                 variant_id,
-                variant.product_id,
+                variant_product_id,
                 currency,
                 old_amount,
                 new_amount,

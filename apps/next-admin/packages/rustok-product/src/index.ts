@@ -470,6 +470,8 @@ export async function listAdminCatalogFacets(
 export { ProductRelations } from './pages/product-relations';
 export { ProductCatalog } from './pages/product-catalog';
 export { ProductEditorWorkspace } from './pages/product-editor-workspace';
+export type { ProductSession } from './transport/editor-commands';
+export type { ProductMediaLibraryItem } from './components/products/product-media-card';
 
 export type CreateProductPayload = {
   variantAxes?: import('./api/types').VariantAxisDraftInput[];

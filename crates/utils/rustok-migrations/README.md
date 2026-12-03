@@ -71,6 +71,9 @@ tests that exercise portable service behavior on SQLite. It excludes the
 explicitly PostgreSQL-native migrations that depend on PostgreSQL functions,
 triggers, enum semantics, or constraints; those migrations remain covered by
 PostgreSQL integration tests.
+Register new PostgreSQL-only owner steps in the SQLite exclusion list in the
+same change. The portable-schema test applies the plan to an empty SQLite
+database and checks the migration journal against the selected inventory.
 
 Narrow SQLite component fixtures must use
 `sqlite_test_migration_is_compatible` when selecting their own migration

@@ -206,7 +206,7 @@ for (const marker of [
   "received.message.payload.as_ref(), payload.as_slice()",
   "received.message.header.offset",
   "Some(received.partition_id)",
-  "drop(probe);",
+  "probe.shutdown().await?;",
   "client.shutdown().await?;",
   "transport.shutdown().await?;",
   "(message_id.as_u128() % u128::from(partitions)) as u32 + 1",
@@ -229,7 +229,7 @@ requireOrdered("physical header publication and observation", test, [
   "connector_partition_number(received.partition_id)",
   "assert_eq!(received.message.payload.as_ref(), payload.as_slice());",
   ".store_offset(",
-  "drop(probe);",
+  "probe.shutdown().await?;",
   "client.shutdown().await?;",
   "transport.shutdown().await?;",
 ]);

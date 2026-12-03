@@ -1697,6 +1697,11 @@ tests for long chains and context-sensitive cycles are present but unrun.
   repeatedly advancing the same local cache generation. This is a
   per-process ordering guarantee only; other instances still converge
   through the durable generation record.
+- The event runtime composes the cache-generation, local cache gate, and
+  artifact projection chain in `with_delivery_effects`. The independent Iggy
+  consumer can wrap the same acknowledged local delivery target. The active
+  embedded `outbox_iggy` profile still applies those effects in the relay
+  while the route cutover and consumer lifecycle are being verified.
 - Tenant locale generation recovery now serializes local invalidation
   messages, Redis Pub/Sub delivery and periodic reconciliation under one
   per-listener asynchronous transition gate. The shared generation tracker

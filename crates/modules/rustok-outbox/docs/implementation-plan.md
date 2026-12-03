@@ -84,8 +84,12 @@ incident runbooks remain separate release work.
   `crates/modules/rustok-outbox/contracts/evidence/blog-comments-audit-relay-postgres-source.json`.
   Its outbox-owned harness covers retry, relay-owner reconstruction, delivery
   acknowledgement ordering and attempt-budget DLQ transition for the exact
-  write-once envelope identity. The packet is source-ready and unexecuted; it
-  does not promote FFA/FBA or close the broader durable consumer-completion gap.
+  write-once envelope identity. The maintainer evidence packet is source-ready and unexecuted.
+  It does not promote FFA/FBA or close the broader durable consumer-completion gap.
+  Both scenarios passed locally against isolated PostgreSQL 18.6 on 2026-12-02
+  with the canonical relay and a recording target. The replacement relay waited
+  for the scheduled retry, then either dispatched the original envelope or
+  recorded the exhausted attempt in the DLQ.
 
 ## Open results
 

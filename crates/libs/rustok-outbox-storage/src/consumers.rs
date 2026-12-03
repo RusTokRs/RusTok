@@ -13,6 +13,9 @@ use rustok_events::ContractEventEnvelope;
 
 use crate::entity as sys_event;
 
+mod positions;
+pub use positions::ConsumerPositionScope;
+
 /// Correlated ACK time predicate for queries over sys_events and the receipt
 /// table under its canonical name. Bind the already validated SQL time.
 pub fn receipt_time_predicate(
@@ -80,6 +83,13 @@ pub struct OutboxConsumer {
     db: DatabaseConnection,
 }
 
+#[derive(Clone, Copy)]
+enum ReceiptAction {
+    Inspect,
+    Record,
+    Backfill,
+}
+
 impl OutboxConsumer {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
@@ -92,8 +102,25 @@ impl OutboxConsumer {
         consumer_key: &str,
         event_types: &[String],
     ) -> Result<()> {
-        validate_consumer_key(consumer_key)?;
+        self.register_delivery_obligations(&[consumer_key], event_types)
+            .await
+    }
 
+    /// Registers all obligations for the same event set atomically. This lets a
+    /// broker consumer retain the source independently of its result receipt.
+    pub async fn register_delivery_obligations(
+        &self,
+        consumer_keys: &[&str],
+        event_types: &[String],
+    ) -> Result<()> {
+        if consumer_keys.is_empty() {
+            return Err(Error::Validation(
+                "outbox delivery must register a consumer".into(),
+            ));
+        }
+        for &consumer_key in consumer_keys {
+            validate_consumer_key(consumer_key)?;
+        }
         let mut normalized = BTreeSet::new();
         for event_type in event_types {
             if event_type.contains('\0')
@@ -115,9 +142,35 @@ impl OutboxConsumer {
         }
 
         let txn = self.begin_registry_write().await?;
-        let mut expected = Self::registry_snapshot(&txn, consumer_key).await?;
-        for event_type in normalized {
-            if expected.contains_key(&event_type) {
+        let mut expected = BTreeMap::new();
+        for &consumer_key in consumer_keys {
+            expected.insert(
+                consumer_key,
+                Self::registry_snapshot(&txn, consumer_key).await?,
+            );
+        }
+        for (&consumer_key, subscriptions) in &mut expected {
+            Self::register_on(&txn, consumer_key, &normalized, subscriptions).await?;
+        }
+        for (consumer_key, subscriptions) in expected {
+            if Self::registry_snapshot(&txn, consumer_key).await? != subscriptions {
+                return Err(Error::Validation(
+                    "outbox consumer registration readback mismatch".into(),
+                ));
+            }
+        }
+        txn.commit().await?;
+        Ok(())
+    }
+
+    async fn register_on(
+        txn: &DatabaseTransaction,
+        consumer_key: &str,
+        event_types: &BTreeSet<String>,
+        expected: &mut BTreeMap<String, chrono::DateTime<chrono::Utc>>,
+    ) -> Result<()> {
+        for event_type in event_types {
+            if expected.contains_key(event_type) {
                 continue;
             }
             // A new subscription needs the clock under the registry fence.
@@ -128,7 +181,7 @@ impl OutboxConsumer {
                 )
                 .await?;
             }
-            let created_at = crate::database_now(&txn).await?;
+            let created_at = crate::database_now(txn).await?;
             let affected = subscription::Entity::insert(subscription::ActiveModel {
                 event_type: Set(event_type.clone()),
                 consumer_key: Set(consumer_key.to_string()),
@@ -142,21 +195,15 @@ impl OutboxConsumer {
                 .do_nothing()
                 .to_owned(),
             )
-            .exec_without_returning(&txn)
+            .exec_without_returning(txn)
             .await?;
             if affected != 1 {
                 return Err(Error::Validation(
                     "outbox consumer registration admission mismatch".into(),
                 ));
             }
-            expected.insert(event_type, created_at);
+            expected.insert(event_type.clone(), created_at);
         }
-        if Self::registry_snapshot(&txn, consumer_key).await? != expected {
-            return Err(Error::Validation(
-                "outbox consumer registration readback mismatch".into(),
-            ));
-        }
-        txn.commit().await?;
         Ok(())
     }
 
@@ -218,7 +265,16 @@ impl OutboxConsumer {
         }
 
         let txn = self.db.begin().await?;
-        Self::acknowledge_on(&txn, consumer_key, outbox_event_id, None, None, None, true).await?;
+        Self::acknowledge_on(
+            &txn,
+            consumer_key,
+            outbox_event_id,
+            None,
+            None,
+            None,
+            ReceiptAction::Backfill,
+        )
+        .await?;
         txn.commit().await?;
         Ok(())
     }
@@ -361,7 +417,7 @@ impl OutboxConsumer {
             Some(event_type),
             Some(tenant_id),
             Some(payload),
-            false,
+            ReceiptAction::Record,
         )
         .await
         .map(|_| ())
@@ -401,7 +457,7 @@ impl OutboxConsumer {
             Some(event_type),
             Some(tenant_id),
             None,
-            true,
+            ReceiptAction::Backfill,
         )
         .await;
         match result {
@@ -449,7 +505,7 @@ impl OutboxConsumer {
             Some(event_type),
             Some(tenant_id),
             Some(payload),
-            true,
+            ReceiptAction::Backfill,
         )
         .await;
         match result {
@@ -517,7 +573,40 @@ impl OutboxConsumer {
             Some(event_type),
             None,
             None,
-            false,
+            ReceiptAction::Record,
+        )
+        .await
+    }
+
+    /// Checks the registered consumer's receipt against the exact validated
+    /// source snapshot without releasing its retention hold.
+    pub async fn delivery_needs_ack(
+        &self,
+        consumer_key: &str,
+        source: &sys_event::Model,
+    ) -> Result<bool> {
+        validate_consumer_key(consumer_key)?;
+        let txn = self.db.begin().await?;
+        let pending =
+            Self::acknowledge_source_on(&txn, consumer_key, source, ReceiptAction::Inspect).await?;
+        txn.commit().await?;
+        Ok(pending)
+    }
+
+    async fn acknowledge_source_on(
+        txn: &DatabaseTransaction,
+        consumer_key: &str,
+        source: &sys_event::Model,
+        action: ReceiptAction,
+    ) -> std::result::Result<bool, sea_orm::DbErr> {
+        Self::acknowledge_on(
+            txn,
+            consumer_key,
+            source.id,
+            Some(&source.event_type),
+            Some(source.tenant_id.unwrap_or(Uuid::nil())),
+            Some(&source.payload),
+            action,
         )
         .await
     }
@@ -531,8 +620,9 @@ impl OutboxConsumer {
         expected_event_type: Option<&str>,
         expected_tenant_id: Option<Uuid>,
         expected_payload: Option<&serde_json::Value>,
-        allow_missing_source: bool,
+        action: ReceiptAction,
     ) -> std::result::Result<bool, sea_orm::DbErr> {
+        let allow_missing_source = matches!(action, ReceiptAction::Backfill);
         let backend = txn.get_database_backend();
         match backend {
             DatabaseBackend::Postgres => {
@@ -605,7 +695,9 @@ impl OutboxConsumer {
                 "outbox consumer acknowledgement event type mismatch".to_string(),
             ));
         }
-        if expected_tenant_id.is_some_and(|expected| event.tenant_id != Some(expected)) {
+        if expected_tenant_id
+            .is_some_and(|expected| event.tenant_id != (!expected.is_nil()).then_some(expected))
+        {
             return Err(sea_orm::DbErr::Custom(
                 "outbox consumer acknowledgement tenant mismatch".to_string(),
             ));
@@ -675,6 +767,9 @@ impl OutboxConsumer {
             return Err(sea_orm::DbErr::Custom(
                 "outbox consumer acknowledgement precedes source creation".into(),
             ));
+        }
+        if matches!(action, ReceiptAction::Inspect) {
+            return Ok(true);
         }
         let affected = receipt::Entity::insert(receipt::ActiveModel {
             outbox_event_id: Set(outbox_event_id),
@@ -762,6 +857,38 @@ mod tests {
             .await
             .expect("outbox schema");
         db
+    }
+
+    #[tokio::test]
+    async fn paired_delivery_registration_rolls_back_if_the_second_hold_fails() {
+        let db = test_db().await;
+        let consumer = OutboxConsumer::new(db.clone());
+        db.execute_unprepared(
+            "CREATE TRIGGER fail_handler_registration BEFORE INSERT ON sys_event_consumers
+             WHEN NEW.consumer_key = 'modules.handlers'
+             BEGIN SELECT RAISE(ABORT, 'handler registration failed'); END",
+        )
+        .await
+        .unwrap();
+        assert!(
+            consumer
+                .register_delivery_obligations(
+                    &["modules.cursor", "modules.handlers"],
+                    &["tenant.updated".into()]
+                )
+                .await
+                .is_err()
+        );
+        let txn = db.begin().await.unwrap();
+        for key in ["modules.cursor", "modules.handlers"] {
+            assert!(
+                OutboxConsumer::registry_snapshot(&txn, key)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        txn.commit().await.unwrap();
     }
 
     #[tokio::test]

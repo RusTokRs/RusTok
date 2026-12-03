@@ -25,8 +25,10 @@ use rustok_profiles::api::{
     ProfileSummaryVisibility,
 };
 use rustok_search::{SearchIngestionHandler, SearchModule, SearchProjectionSource};
+use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    TransactionTrait,
 };
 use sea_orm_migration::SchemaManager;
 use serde_json::Value as JsonValue;
@@ -55,6 +57,16 @@ impl PostgresSearchTestDb {
         };
 
         let control = connect(&database_url).await?;
+        // pg_trgm is database-wide. Install it in the shared search path before
+        // concurrent fixtures apply Search migrations in their private schemas.
+        let extension_setup = control.begin().await?;
+        extension_setup
+            .execute_unprepared("SELECT pg_advisory_xact_lock(hashtext('rustok.search.fixture.pg_trgm'))")
+            .await?;
+        extension_setup
+            .execute_unprepared("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public")
+            .await?;
+        extension_setup.commit().await?;
         let schema_name = format!(
             "rustok_search_{}_{}",
             sanitize_identifier(prefix),
@@ -69,7 +81,11 @@ impl PostgresSearchTestDb {
 
         let setup_result = async {
             let manager = SchemaManager::new(&db);
-            for migration in SearchModule.migrations() {
+            for migration in SearchModule
+                .migrations()
+                .into_iter()
+                .chain(TaxonomyModule.migrations())
+            {
                 migration.up(&manager).await?;
             }
             create_blog_projection_source_tables(&db).await
@@ -216,7 +232,7 @@ fn blog_handler(db: &DatabaseConnection, profiles: Option<StubProfiles>) -> Sear
     let source: Arc<dyn SearchProjectionSource> = Arc::new(BlogSearchProjectionSource::new(
         db.clone(),
         profiles_reader,
-        Arc::new(rustok_blog::NoopBlogTaxonomyPort),
+        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     ));
     SearchIngestionHandler::with_all_projection_sources(db.clone(), Some(source), None, None, None)
 }
@@ -882,10 +898,7 @@ fn envelope(
 async fn create_blog_projection_source_tables(
     db: &DatabaseConnection,
 ) -> Result<(), sea_orm::DbErr> {
-    // The shape mirrors the Blog and Taxonomy owners' entities, because the projection
-    // now runs the owners' own queries instead of Search-side SQL. A column added to an
-    // owner entity must be added here as well, which is exactly the coupling a neutral
-    // driver cannot hide: Search stores documents, the owners read their own tables.
+    // The fixture seeds the Blog rows read by the owner projection. Taxonomy uses its migrations.
     db.execute_unprepared(
         r#"
         CREATE TABLE users (
@@ -935,31 +948,6 @@ async fn create_blog_projection_source_tables(
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
 
-        CREATE TABLE taxonomy_terms (
-            id UUID PRIMARY KEY,
-            tenant_id UUID NOT NULL,
-            kind TEXT NOT NULL,
-            scope_type TEXT NOT NULL,
-            scope_value TEXT NOT NULL,
-            canonical_key TEXT NOT NULL,
-            revision BIGINT NOT NULL DEFAULT 1,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-
-        CREATE TABLE taxonomy_term_translations (
-            id UUID PRIMARY KEY,
-            term_id UUID NOT NULL,
-            tenant_id UUID NOT NULL,
-            locale TEXT NOT NULL,
-            name TEXT NOT NULL,
-            slug TEXT NOT NULL,
-            description TEXT NULL,
-            revision BIGINT NOT NULL DEFAULT 1,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-
         CREATE TABLE blog_post_tags (
             post_id UUID NOT NULL,
             tag_id UUID NOT NULL,
@@ -984,12 +972,12 @@ async fn insert_blog_post(
 ) -> Result<(), sea_orm::DbErr> {
     let translation_id = Uuid::new_v4();
     let channel_visibility_id = Uuid::new_v4();
-    let category_id = Uuid::new_v4();
-    let category_translation_id = Uuid::new_v4();
-    let rust_tag_id = Uuid::new_v4();
-    let rust_translation_id = Uuid::new_v4();
-    let cms_tag_id = Uuid::new_v4();
-    let cms_translation_id = Uuid::new_v4();
+    let category_id = Uuid::new_v5(&tenant_id, b"blog-category");
+    let category_translation_id = Uuid::new_v5(&category_id, b"en");
+    let rust_tag_id = Uuid::new_v5(&tenant_id, b"rust");
+    let rust_translation_id = Uuid::new_v5(&rust_tag_id, b"en");
+    let cms_tag_id = Uuid::new_v5(&tenant_id, b"cms");
+    let cms_translation_id = Uuid::new_v5(&cms_tag_id, b"en");
     db.execute_unprepared(&format!(
         r#"
         INSERT INTO users (id, tenant_id, name)
@@ -1023,16 +1011,19 @@ async fn insert_blog_post(
         VALUES
             ('{category_id}', '{tenant_id}', 'category', 'module', 'blog', 'blog-category'),
             ('{rust_tag_id}', '{tenant_id}', 'tag', 'global', '', 'rust'),
-            ('{cms_tag_id}', '{tenant_id}', 'tag', 'global', '', 'cms');
+            ('{cms_tag_id}', '{tenant_id}', 'tag', 'global', '', 'cms')
+        ON CONFLICT (id) DO NOTHING;
+
+        INSERT INTO taxonomy_category_hierarchy (tenant_id, term_id, position)
+        VALUES ('{tenant_id}', '{category_id}', 0)
+        ON CONFLICT (tenant_id, term_id) DO NOTHING;
 
         INSERT INTO taxonomy_term_translations (id, term_id, tenant_id, locale, name, slug)
         VALUES
-            ('{category_translation_id}', '{category_id}', '{tenant_id}', 'en', 'Search Category', 'search-category');
-
-        INSERT INTO taxonomy_term_translations (id, term_id, tenant_id, locale, name, slug)
-        VALUES
+            ('{category_translation_id}', '{category_id}', '{tenant_id}', 'en', 'Search Category', 'search-category'),
             ('{rust_translation_id}', '{rust_tag_id}', '{tenant_id}', 'en', 'rust', 'rust'),
-            ('{cms_translation_id}', '{cms_tag_id}', '{tenant_id}', 'en', 'cms', 'cms');
+            ('{cms_translation_id}', '{cms_tag_id}', '{tenant_id}', 'en', 'cms', 'cms')
+        ON CONFLICT (id) DO NOTHING;
 
         INSERT INTO blog_post_tags (post_id, tag_id, tenant_id, created_at)
         VALUES

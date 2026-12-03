@@ -417,6 +417,7 @@ fn external_iggy_config(address_env: &'static str, scope: &str) -> TestResult<Op
             stream_name: unique_name(scope),
             domain_partitions: 1,
             replication_factor: 1,
+            ..TopologyConfig::default()
         },
         ..IggyConfig::default()
     }))

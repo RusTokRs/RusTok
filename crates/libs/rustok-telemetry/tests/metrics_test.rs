@@ -76,6 +76,60 @@ fn test_event_bus_metrics() {
     // Metrics should be recorded (no assertions, just ensuring no panics)
 }
 
+#[tokio::test]
+async fn outbox_iggy_stage_distinguishes_completed_failed_and_interrupted_work() {
+    use metrics::{OutboxIggyStage, measure_outbox_iggy_stage};
+    use std::future::{Future, pending, ready};
+    use std::task::{Context, Poll, Waker};
+
+    let registry = Registry::new();
+    metrics::register_all(&registry).unwrap();
+    let count = |stage: &str, outcome: &str| -> u64 {
+        registry
+            .gather()
+            .iter()
+            .filter(|family| family.name() == "rustok_outbox_iggy_stage_duration_seconds")
+            .flat_map(|family| family.get_metric())
+            .filter(|sample| {
+                sample
+                    .get_label()
+                    .iter()
+                    .any(|label| label.name() == "stage" && label.value() == stage)
+                    && sample
+                        .get_label()
+                        .iter()
+                        .any(|label| label.name() == "outcome" && label.value() == outcome)
+            })
+            .map(|sample| sample.get_histogram().sample_count())
+            .sum()
+    };
+
+    let before = count("broker_publish", "ok");
+    let skipped = measure_outbox_iggy_stage(OutboxIggyStage::BrokerPublish, ready(Ok::<_, ()>(())));
+    drop(skipped);
+    assert_eq!(count("broker_publish", "ok"), before);
+    measure_outbox_iggy_stage(OutboxIggyStage::BrokerPublish, ready(Ok::<_, ()>(())))
+        .await
+        .unwrap();
+    assert_eq!(count("broker_publish", "ok"), before + 1);
+
+    let before = count("primary", "error");
+    let failure =
+        measure_outbox_iggy_stage(OutboxIggyStage::Primary, ready(Err::<(), _>(42))).await;
+    assert_eq!(failure, Err(42));
+    assert_eq!(count("primary", "error"), before + 1);
+
+    let before = count("local_delivery", "interrupted");
+    let mut delivery = Box::pin(measure_outbox_iggy_stage(
+        OutboxIggyStage::LocalDelivery,
+        pending::<Result<(), ()>>(),
+    ));
+    let mut context = Context::from_waker(Waker::noop());
+    assert_eq!(delivery.as_mut().poll(&mut context), Poll::Pending);
+    drop(delivery);
+    assert_eq!(count("local_delivery", "interrupted"), before + 1);
+}
+
 #[test]
 fn test_circuit_breaker_metrics() {
     // Update state

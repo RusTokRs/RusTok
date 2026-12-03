@@ -1,9 +1,12 @@
-use rustok_fulfillment::entities::{fulfillment, provider_operation};
+use std::collections::HashMap;
+
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
-use rustok_fulfillment::{PROVIDER_OPERATION_ERROR, PROVIDER_OPERATION_PENDING};
-use sea_orm::{
-    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
+use rustok_fulfillment::{
+    FulfillmentError, FulfillmentProviderOperationJournal, PendingCreateLabelSweepEntry,
 };
+use rustok_order::{OrderError, OrderService};
+use sea_orm::DatabaseConnection;
+use uuid::Uuid;
 
 use super::FulfillmentCreateLabelRecoveryService;
 
@@ -44,77 +47,99 @@ impl PaidOrderCreateLabelSweepService {
             limit,
             "processing pending paid order create label operations"
         );
-        let paid_order_ids = rustok_order::entities::order::Entity::find()
-            .select_only()
-            .column(rustok_order::entities::order::Column::Id)
-            .filter(rustok_order::entities::order::Column::Status.eq("paid"))
-            .into_query();
-        let paid_fulfillment_ids = fulfillment::Entity::find()
-            .select_only()
-            .column(fulfillment::Column::Id)
-            .filter(fulfillment::Column::OrderId.in_subquery(paid_order_ids))
-            .into_query();
-        let operations = provider_operation::Entity::find()
-            .filter(provider_operation::Column::Operation.eq("create_label"))
-            .filter(provider_operation::Column::Status.is_in([
-                PROVIDER_OPERATION_PENDING.to_string(),
-                PROVIDER_OPERATION_ERROR.to_string(),
-            ]))
-            .filter(provider_operation::Column::FulfillmentId.in_subquery(paid_fulfillment_ids))
-            .order_by_asc(provider_operation::Column::CreatedAt)
-            .limit(limit.clamp(1, 500))
-            .all(&self.db)
-            .await?;
-
-        let mut report = PaidOrderCreateLabelSweepReport {
-            examined: operations.len() as u64,
-            ..PaidOrderCreateLabelSweepReport::default()
-        };
+        let limit = limit.clamp(1, 500);
+        let journal = FulfillmentProviderOperationJournal::new(self.db.clone());
         let recovery = FulfillmentCreateLabelRecoveryService::new(self.db.clone())
             .with_provider_registry(self.fulfillment_provider_registry.clone());
 
-        for operation in operations {
-            let parent = fulfillment::Entity::find_by_id(operation.fulfillment_id)
-                .filter(fulfillment::Column::TenantId.eq(operation.tenant_id))
-                .one(&self.db)
-                .await?;
-            let Some(parent) = parent else {
-                report.failed += 1;
-                tracing::error!(
-                    tenant_id = %operation.tenant_id,
-                    fulfillment_id = %operation.fulfillment_id,
-                    operation_id = %operation.id,
-                    "Create-label operation references a missing tenant-scoped fulfillment"
-                );
-                continue;
-            };
+        let mut report = PaidOrderCreateLabelSweepReport::default();
+        let mut cursor = None;
 
-            let paid = rustok_order::entities::order::Entity::find_by_id(parent.order_id)
-                .filter(rustok_order::entities::order::Column::TenantId.eq(operation.tenant_id))
-                .filter(rustok_order::entities::order::Column::Status.eq("paid"))
-                .one(&self.db)
-                .await?
-                .is_some();
-            if !paid {
-                report.skipped_unpaid += 1;
-                continue;
+        while report.dispatched + report.failed < limit {
+            let page = journal
+                .list_pending_create_label_operations(cursor, 500)
+                .await
+                .map_err(|error| match error {
+                    FulfillmentError::Database(db_error) => db_error,
+                    other => sea_orm::DbErr::Custom(other.to_string()),
+                })?;
+            if page.entries.is_empty() {
+                break;
             }
 
-            match recovery.retry(operation.tenant_id, operation.id).await {
-                Ok(_) => report.dispatched += 1,
-                Err(error) => {
-                    report.failed += 1;
-                    tracing::warn!(
-                        tenant_id = %operation.tenant_id,
-                        order_id = %parent.order_id,
-                        fulfillment_id = %operation.fulfillment_id,
-                        operation_id = %operation.id,
-                        provider_id = %operation.provider_id,
-                        error = %error,
-                        "Paid-order create-label recovery sweep could not dispatch operation"
-                    );
+            let mut order_ids_by_tenant: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+            for entry in &page.entries {
+                if let PendingCreateLabelSweepEntry::Ready(operation) = entry {
+                    order_ids_by_tenant
+                        .entry(operation.tenant_id)
+                        .or_default()
+                        .push(operation.order_id);
                 }
             }
+
+            let mut paid_orders_by_tenant = HashMap::with_capacity(order_ids_by_tenant.len());
+            for (tenant_id, order_ids) in order_ids_by_tenant {
+                let paid_ids =
+                    OrderService::filter_paid_order_ids_with_db(&self.db, tenant_id, &order_ids)
+                        .await
+                        .map_err(|error| match error {
+                            OrderError::Database(db_error) => db_error,
+                            other => sea_orm::DbErr::Custom(other.to_string()),
+                        })?;
+                paid_orders_by_tenant.insert(tenant_id, paid_ids);
+            }
+
+            for entry in page.entries {
+                if report.dispatched + report.failed >= limit {
+                    break;
+                }
+                report.examined += 1;
+                let operation = match entry {
+                    PendingCreateLabelSweepEntry::Orphan {
+                        id,
+                        tenant_id,
+                        fulfillment_id,
+                    } => {
+                        report.failed += 1;
+                        tracing::error!(
+                            tenant_id = %tenant_id,
+                            fulfillment_id = %fulfillment_id,
+                            operation_id = %id,
+                            "Create-label operation references a missing tenant-scoped fulfillment"
+                        );
+                        continue;
+                    }
+                    PendingCreateLabelSweepEntry::Ready(operation) => operation,
+                };
+                let is_paid = paid_orders_by_tenant
+                    .get(&operation.tenant_id)
+                    .is_some_and(|paid_ids| paid_ids.contains(&operation.order_id));
+                if !is_paid {
+                    report.skipped_unpaid += 1;
+                    continue;
+                }
+
+                match recovery.retry(operation.tenant_id, operation.id).await {
+                    Ok(_) => report.dispatched += 1,
+                    Err(error) => {
+                        report.failed += 1;
+                        tracing::warn!(
+                            tenant_id = %operation.tenant_id,
+                            order_id = %operation.order_id,
+                            fulfillment_id = %operation.fulfillment_id,
+                            operation_id = %operation.id,
+                            provider_id = %operation.provider_id,
+                            error = %error,
+                            "Paid-order create-label recovery sweep could not dispatch operation"
+                        );
+                    }
+                }
+            }
+
+            let Some(next_cursor) = page.next_cursor else {
+                break;
+            };
+            cursor = Some(next_cursor);
         }
 
         Ok(report)

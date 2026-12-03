@@ -210,11 +210,11 @@ impl SocialGraphIndexDlqReceiptStore {
             }
         })?;
         let (sql, values) = match (backend, after) {
-            (DatabaseBackend::Postgres, None) => (
+            (DbBackend::Postgres, None) => (
                 "SELECT tenant_id, event_id FROM social_graph_index_dlq_receipts WHERE consumer_group = $1 AND state IN ('published', 'acknowledged') ORDER BY tenant_id, event_id LIMIT $2",
                 vec![consumer_group.to_owned().into(), limit.into()],
             ),
-            (DatabaseBackend::Postgres, Some((tenant_id, event_id))) => (
+            (DbBackend::Postgres, Some((tenant_id, event_id))) => (
                 "SELECT tenant_id, event_id FROM social_graph_index_dlq_receipts WHERE consumer_group = $1 AND state IN ('published', 'acknowledged') AND (tenant_id > $2 OR (tenant_id = $2 AND event_id > $3)) ORDER BY tenant_id, event_id LIMIT $4",
                 vec![
                     consumer_group.to_owned().into(),
@@ -223,11 +223,11 @@ impl SocialGraphIndexDlqReceiptStore {
                     limit.into(),
                 ],
             ),
-            (DatabaseBackend::Sqlite, None) => (
+            (DbBackend::Sqlite, None) => (
                 "SELECT tenant_id, event_id FROM social_graph_index_dlq_receipts WHERE consumer_group = ?1 AND state IN ('published', 'acknowledged') ORDER BY tenant_id, event_id LIMIT ?2",
                 vec![consumer_group.to_owned().into(), limit.into()],
             ),
-            (DatabaseBackend::Sqlite, Some((tenant_id, event_id))) => (
+            (DbBackend::Sqlite, Some((tenant_id, event_id))) => (
                 "SELECT tenant_id, event_id FROM social_graph_index_dlq_receipts WHERE consumer_group = ?1 AND state IN ('published', 'acknowledged') AND (tenant_id > ?2 OR (tenant_id = ?2 AND event_id > ?3)) ORDER BY tenant_id, event_id LIMIT ?4",
                 vec![
                     consumer_group.to_owned().into(),

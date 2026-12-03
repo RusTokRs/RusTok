@@ -220,7 +220,7 @@ async fn blog_audit_relay_restarts_and_acknowledges_only_after_delivery() -> Tes
     let restarted_target: Arc<dyn EventTransport> = target.clone();
     let restarted_relay = OutboxRelay::new(db.clone(), restarted_target)
         .with_config(relay_config("blog-audit-relay-after-restart", 3));
-    assert_eq!(restarted_relay.process_pending_once(Some(1)).await?, 1);
+    process_scheduled_retry(&restarted_relay).await?;
 
     let dispatched = SysEvents::find_by_id(request_id)
         .one(&db)
@@ -285,7 +285,7 @@ async fn blog_audit_relay_retries_then_moves_exact_envelope_to_dlq() -> TestResu
     let second_target: Arc<dyn EventTransport> = target.clone();
     let restarted_relay = OutboxRelay::new(db.clone(), second_target)
         .with_config(relay_config("blog-audit-dlq-after-restart", 2));
-    assert_eq!(restarted_relay.process_pending_once(Some(1)).await?, 1);
+    process_scheduled_retry(&restarted_relay).await?;
 
     let failed = SysEvents::find_by_id(request_id)
         .one(&db)
@@ -355,10 +355,19 @@ fn relay_config(worker_id: &str, max_attempts: i32) -> RelayConfig {
         backoff_base: Duration::from_millis(1),
         backoff_max: Duration::from_millis(1),
         max_concurrency: 1,
-        claim_ttl: Duration::from_millis(1),
-        publish_timeout: Duration::from_micros(500),
         worker_id: worker_id.to_string(),
+        ..RelayConfig::default()
     }
+}
+
+async fn process_scheduled_retry(relay: &OutboxRelay) -> TestResult<()> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while relay.process_pending_once(Some(1)).await? == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Ok(())
+    })
+    .await?
 }
 
 fn database_url() -> Option<String> {

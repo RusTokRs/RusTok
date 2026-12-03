@@ -15,7 +15,7 @@ artifact may attempt capability calls after the original session, role grant,
 installation, readiness or capability policy changes. Worker callbacks may run
 outside the original task-local request scope.
 
-## Decision and ownership
+## Decision
 
 The server's composed artifact executor registers a non-renewable host-only
 lease for each host-generated execution ID. It binds the complete sandbox
@@ -31,7 +31,13 @@ event/schedule/hook and owner lifecycle/data-upgrade dispatch retain their
 own admission contracts; actor attribution cannot become user authorization.
 No bearer token, session evidence, or host lease is sent to guest or worker.
 
-## Invariants and concurrency
+## Sources of truth and ownership
+
+The host owns the live execution lease. Modules owns installation, grant, effective-policy and
+readiness evidence. Auth and RBAC own session and actor authority. A successful lease check
+permits only the declared owner call.
+
+## Invariants
 
 Before a capability reaches its owner, require a matching active lease, declared
 binding capability, current exact installation/grant, tenant policy/readiness
@@ -178,7 +184,12 @@ cached operator projections are not wired to this durable gate in this step.
 Drain old serving nodes and leases before relying on migration 000097;
 downgrade is denied. Direct administrative SQL is not an authorized writer.
 
-## Cross-owner transaction lock order (first integration)
+## Non-goals
+
+The lease provides no cancellation guarantee for an owner operation that already passed
+admission. It does not authorize raw host resources or grant automatic guest replay.
+
+## Data, transaction, and concurrency boundary
 
 For the Auth/RBAC and artifact serving/security/lifecycle seams examined here,
 the canonical order, omitting gates not required by a particular operation, is:
@@ -276,7 +287,7 @@ PostgreSQL contention regressions are authored but not executed.
 Coordinate reconciliation and installation writer rollout; do not infer
 production deadlock freedom from the authored tests.
 
-## Context, events and migration
+## Context dimensions
 
 Tenant, actor, phase, binding, release/installation, capability, execution ID,
 trace and idempotency identity remain bound. Non-HTTP channel policy inputs and the maintenance operator transport still require owner wiring. Locale, currency and timezone do not
@@ -296,7 +307,12 @@ not advance the counter. Downgrade is denied. No RPC schema change is needed.
 Non-server compositions retain their explicit owner
 contracts and are not claimed covered by this lease.
 
-## Failure semantics and non-goals
+## Events and projections
+
+Execution and capability audit evidence is correlated by the host execution identity. The lease
+is live state and is not restored from status or audit projections.
+
+## Failure semantics
 
 A pre-launch denial prevents execution. A post-launch denial may follow already
 committed guest effects; it is an ambiguous outcome, not authorization to
@@ -304,6 +320,18 @@ auto-replay. This decision does not promise cancellation of already-admitted
 external calls, atomic domain effect authorization, durable lease recovery,
 or immediate interruption of capability-free computation. The next boundary
 is owner-transaction effect fencing, including independent service transports.
+
+## Migration and cutover
+
+Enable only the reviewed bindings after the applicable authority generations and owner adapters
+are installed. Restart abandons volatile leases. Durable installation and audit evidence keeps
+its existing owner.
+
+## Alternatives considered
+
+Checking authority only at launch leaves long-running callbacks admissible after revocation.
+Reusing a process-wide guest credential cannot bind a call to a specific execution and
+capability.
 
 ## Verification
 
@@ -380,3 +408,8 @@ The existing exact-successor, exhaustion and slug-before-epoch contracts remain;
 ordinary epoch row serialization is intentionally blocking. No migration or
 new counter. PostgreSQL isolation/RLS and SQLite corrupt-storage regression
 sources are unrun; the RLS test requires role creation privileges.
+
+## Consequences
+
+Every owner call receives fresh authority checks. When the decision is uncertain after launch,
+operators must reconcile the original execution and its effects before issuing a new command.

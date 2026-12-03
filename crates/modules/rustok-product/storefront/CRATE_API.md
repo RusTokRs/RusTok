@@ -18,9 +18,9 @@
 - **Dual Transport Integration**: Operates over native Leptos `#[server]` functions backed by `CatalogService` with parallel GraphQL fallback.
 
 ## Domain Collaborations
+- **`rustok-channel`**: Tenant and channel module admission for storefront catalog requests.
 - **`rustok-product`**: Core module providing published product data, options, variant combinations, and inventory state.
 - **`rustok-pricing`**: Resolves customer-facing pricing tiers and deep-links directly to pricing inspection.
-- **`rustok-commerce-foundation`**: Cart additions and order initialization handoff.
 
 ## Minimum Contract Set
 
@@ -39,6 +39,7 @@
 
 ### Errors / Failure Codes
 - `ProductTransportError`: typed transport error retaining failure evidence across native and GraphQL paths.
+- `StorefrontProductsData` retains the published list and the independent selected-product result.
 - DOM error evidence attributes (`data-product-transport-*`) for headless observability.
 
 

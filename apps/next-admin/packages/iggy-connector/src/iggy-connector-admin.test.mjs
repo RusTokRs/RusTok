@@ -16,9 +16,12 @@ import { compileFunction } from 'node:vm';
 
 import {
   CONNECTOR_MODES,
+  bundledInput,
+  bundledState,
   isKnownMode,
   parseAddresses,
-  formatSaveOutcome
+  readinessKey,
+  saveOutcomeKey
 } from './components/iggy-connector-model.ts';
 
 // Load api/iggy-connector.ts with mock graphqlRequest
@@ -70,9 +73,7 @@ test('iggyConnectorNavItems specifies admin access and dashboard iggy-connector 
 });
 
 test('CONNECTOR_MODES contains bundled and external modes', () => {
-  assert.equal(CONNECTOR_MODES.length, 2);
-  assert.equal(CONNECTOR_MODES[0].mode, 'bundled');
-  assert.equal(CONNECTOR_MODES[1].mode, 'external');
+  assert.deepEqual(CONNECTOR_MODES, ['bundled', 'external']);
 });
 
 test('isKnownMode identifies valid modes', () => {
@@ -96,15 +97,30 @@ test('parseAddresses handles empty strings, commas, newlines, and whitespace', (
   );
 });
 
-test('formatSaveOutcome formats user-facing message based on restartRequired', () => {
-  assert.equal(
-    formatSaveOutcome(true),
-    'Saved. Restart the server to activate this connector mode.'
-  );
-  assert.equal(
-    formatSaveOutcome(false),
-    'Saved. This connector mode is already active.'
-  );
+test('configured settings only report readiness after runtime activation', () => {
+  const configured = { configured: true, activeMode: 'inactive', restartRequired: false };
+  assert.equal(readinessKey(configured), 'inactive');
+  assert.equal(readinessKey({ ...configured, activeMode: 'bundled' }), 'ready');
+  assert.equal(readinessKey({ ...configured, activeMode: 'external', restartRequired: true }), 'restart.required');
+  assert.equal(saveOutcomeKey('inactive', false), 'saved.inactive');
+  assert.equal(saveOutcomeKey('external', true), 'saved.restart');
+});
+
+test('local broker distinguishes a missing artifact, disabled runtime and activation', () => {
+  const configuration = {
+    bundledSupported: true,
+    bundledAvailable: true,
+    activeMode: 'inactive',
+    desiredMode: 'bundled',
+    restartRequired: false
+  };
+  assert.equal(bundledState({ ...configuration, bundledSupported: false }), 'unsupported');
+  assert.equal(bundledState({ ...configuration, bundledAvailable: false }), 'missing');
+  assert.equal(bundledState(configuration), 'disabled');
+  assert.equal(bundledState({ ...configuration, activeMode: 'external', restartRequired: true }), 'pending');
+  assert.equal(bundledState({ ...configuration, activeMode: 'bundled' }), 'enabled');
+  assert.equal(bundledInput().mode, 'bundled');
+  assert.equal(bundledInput().passwordKey, '');
 });
 
 test('getIggyConnectorConfiguration executes CONFIGURATION_QUERY with session scope and tenantSlug', async () => {
@@ -121,6 +137,7 @@ test('getIggyConnectorConfiguration executes CONFIGURATION_QUERY with session sc
       iggyConnectorConfiguration: {
         activeMode: 'bundled',
         desiredMode: 'bundled',
+        bundledSupported: true,
         bundledAvailable: true,
         externalAddresses: ['127.0.0.1:8090'],
         externalUsername: 'iggy',

@@ -510,8 +510,12 @@ already admitted topic in the same connector. Bundled delegates to external.
 IggyTransport binds its route fingerprint to the configuration and observed
 incarnations; embedded and standalone Outbox use distinct canonical route
 keys. Embedded fanout verifies the admitted topology even when primary
-publication is skipped on a committed checkpoint. An incompatible bound
-route is quarantined, not silently rewritten or resolved by ordinary DLQ replay.
+publication is skipped on a committed checkpoint. Before starting a managed
+relay, the host checks for pending events already pinned to another route and
+refuses startup while any exist. A conflict discovered after startup is still
+quarantined with its original checkpoint. Ordinary DLQ replay preserves the
+route. The startup check is a point-in-time observation under coordinated
+operator quiescence, and does not grant a distributed route lease.
 Broker credentials, message counts and offsets are not part of the fingerprint.
 
 Metadata is an observed incarnation, not a cryptographic cluster identity,

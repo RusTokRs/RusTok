@@ -41,7 +41,12 @@ deadline; expired entries are removed before any new admission. Clones share
 state. Timestamp sampling and mutation are serialized; no await occurs
 inside the critical section. Retained identity size is fixed.
 
-## Data, transaction and concurrency boundary
+## Non-goals
+
+Restart durability for the memory backend, Redis failover guarantees, and atomic charging across
+multiple identity keys belong to separate contracts.
+
+## Data, transaction, and concurrency boundary
 
 No persisted schema changes. The memory backend uses one async mutex per
 limiter; each expiry record is inserted and removed once. A large expiry

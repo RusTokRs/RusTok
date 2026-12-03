@@ -73,15 +73,16 @@ pub struct BundledConfig {
 
 impl Default for BundledConfig {
     fn default() -> Self {
+        let connector = BundledConnectorConfig::default();
         Self {
-            executable: default_local_executable(),
-            arguments: Vec::new(),
-            environment: std::collections::BTreeMap::new(),
-            data_dir: "./data/iggy".to_string(),
-            tcp_port: 8090,
-            http_port: 3000,
-            startup_timeout_ms: default_startup_timeout_ms(),
-            shutdown_timeout_ms: default_shutdown_timeout_ms(),
+            executable: connector.executable,
+            arguments: connector.arguments,
+            environment: connector.environment,
+            data_dir: connector.data_dir,
+            tcp_port: connector.tcp_port,
+            http_port: connector.http_port,
+            startup_timeout_ms: connector.startup_timeout_ms,
+            shutdown_timeout_ms: connector.shutdown_timeout_ms,
         }
     }
 }
@@ -98,7 +99,7 @@ const fn default_shutdown_timeout_ms() -> u64 {
     10_000
 }
 
-#[derive(Deserialize, Serialize, Clone)]
+#[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub struct ExternalConfig {
     pub addresses: Vec<String>,
     pub protocol: String,
@@ -508,7 +509,7 @@ mod tests {
         let config = BundledConfig::default();
 
         assert_eq!(config.executable, "iggy-server");
-        assert_eq!(config.data_dir, "./data/iggy");
+        assert_eq!(config.data_dir, "./data/iggy-v010");
         assert_eq!(config.tcp_port, 8090);
         assert_eq!(config.http_port, 3000);
     }

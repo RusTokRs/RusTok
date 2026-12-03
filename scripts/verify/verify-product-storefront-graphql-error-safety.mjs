@@ -51,9 +51,10 @@ for (const [value, label] of [
     "GraphqlCallContext::fetch_catalog_search_options(&locale)",
     "search-options operation context",
   ],
-  [".map_err(|error| context.map_error(error))", "facade error mapping"],
+  [".map_err(|error| list_context.map_error(error))", "catalog error mapping"],
+  [".map_err(|error| preview_context.map_error(error))", "preview error mapping"],
   [
-    "catalog_list_native::fetch_products(native_request, native_controls)",
+    "catalog_list_native::fetch_products(native_locale, native_controls)",
     "native catalog path preservation",
   ],
   [
@@ -70,11 +71,11 @@ for (const [value, label] of [
   requireText(transport, value, label);
 
 if (
-  (transport.match(/\.map_err\(\|error\| context\.map_error\(error\)\)/g) || [])
-    .length !== 4
+  (transport.match(/\.map_err\(\|error\| \w*context\.map_error\(error\)\)/g) || [])
+    .length !== 5
 ) {
   failures.push(
-    `${transportPath}: expected exactly four GraphQL context mappings`,
+    `${transportPath}: expected exactly five GraphQL context mappings`,
   );
 }
 

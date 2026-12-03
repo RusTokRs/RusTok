@@ -62,9 +62,9 @@ pub const fn bundled_runtime_supported() -> bool {
 use futures_util::StreamExt;
 #[cfg(feature = "iggy")]
 use iggy::prelude::{
-    Client, Durability, IggyClient, IggyConsumer, IggyError, IggyExpiry, Identifier,
-    MaxTopicSize, StreamClient, StreamCreateOptions, TopicClient, TopicCreateOptions,
-    TopicUpdateOptions,
+    Client, CommitPolicy, Consumer, ConsumerKind, ConsumerOffsetClient, Durability, Identifier,
+    IggyClient, IggyConsumer, IggyError, IggyExpiry, MaxTopicSize, PollOptions, StreamClient,
+    StreamCreateOptions, TopicClient, TopicCreateOptions, TopicUpdateOptions,
 };
 
 /// Connection mode for Iggy connector
@@ -140,7 +140,7 @@ impl Default for BundledConnectorConfig {
             executable: "iggy-server".to_string(),
             arguments: Vec::new(),
             environment: BTreeMap::new(),
-            data_dir: "./data/iggy".to_string(),
+            data_dir: "./data/iggy-v010".to_string(),
             tcp_port: 8090,
             http_port: 3000,
             startup_timeout_ms: default_startup_timeout_ms(),
@@ -501,6 +501,19 @@ pub trait IggyConnector: Send + Sync + 'static {
         ))
     }
 
+    /// Reads stored offsets using this connection's admitted topic incarnation.
+    /// The keys are one-based connector partition numbers. An absent offset is omitted.
+    async fn committed_group_offsets(
+        &self,
+        stream: &str,
+        topic: &str,
+        group: &str,
+    ) -> Result<BTreeMap<u32, u64>, ConnectorError> {
+        Err(ConnectorError::Config(format!(
+            "committed group offsets are unavailable for {stream}/{topic} ({group})"
+        )))
+    }
+
     /// Graceful shutdown
     async fn shutdown(&self) -> Result<(), ConnectorError>;
 }
@@ -517,6 +530,9 @@ pub trait ConsumerCursor: Send {
 
     /// Commits the opaque token from the most recently received message.
     async fn acknowledge(&mut self, ack_token: &str) -> Result<(), ConnectorError>;
+
+    /// Leaves the broker group without committing an outstanding delivery.
+    async fn shutdown(&mut self) -> Result<(), ConnectorError>;
 }
 
 /// Metadata attached to a consumed connector message.
@@ -640,14 +656,14 @@ pub enum ConnectorAckToken {
     },
     /// Canonical real Iggy SDK cursor token.
     ///
-    /// The consumer id is intentionally opaque connector state; higher layers must
-    /// not inspect it for retry/DLQ/replay policy decisions.
+    /// The nonce identifies one delivery from one live cursor. Redelivery of
+    /// the same broker position issues a fresh nonce.
     IggySdk {
         stream: String,
         topic: String,
         partition: u32,
         offset: u64,
-        consumer_id: String,
+        delivery_nonce: uuid::Uuid,
     },
 }
 
@@ -673,14 +689,13 @@ impl std::fmt::Debug for ConnectorAckToken {
                 topic,
                 partition,
                 offset,
-                consumer_id,
+                delivery_nonce: _,
             } => f
                 .debug_struct("ConnectorAckToken::IggySdk")
                 .field("stream", stream)
                 .field("topic", topic)
                 .field("partition", partition)
                 .field("offset", offset)
-                .field("consumer_id_configured", &!consumer_id.is_empty())
                 .finish(),
         }
     }
@@ -705,14 +720,14 @@ impl ConnectorAckToken {
         topic: &str,
         partition: u32,
         offset: u64,
-        consumer_id: &str,
+        delivery_nonce: uuid::Uuid,
     ) -> Self {
         Self::IggySdk {
             stream: stream.to_string(),
             topic: topic.to_string(),
             partition,
             offset,
-            consumer_id: consumer_id.to_string(),
+            delivery_nonce,
         }
     }
 
@@ -735,10 +750,10 @@ impl ConnectorAckToken {
                 topic,
                 partition,
                 offset,
-                consumer_id,
+                delivery_nonce,
             } => {
                 format!(
-                    "{}:{stream}:{topic}:{partition}:{offset}:{consumer_id}",
+                    "{}:{stream}:{topic}:{partition}:{offset}:{delivery_nonce}",
                     Self::IGGY_SDK_PREFIX
                 )
             }
@@ -772,7 +787,7 @@ impl ConnectorAckToken {
                 topic,
                 partition,
                 offset,
-                consumer_id,
+                delivery_nonce,
             ] => Ok(Self::iggy_sdk(
                 stream,
                 topic,
@@ -782,7 +797,9 @@ impl ConnectorAckToken {
                 offset
                     .parse()
                     .map_err(|_| ConnectorError::Config("invalid SDK ack offset".to_string()))?,
-                consumer_id,
+                delivery_nonce.parse().map_err(|_| {
+                    ConnectorError::Config("invalid SDK ack delivery nonce".to_string())
+                })?,
             )),
             _ => Err(ConnectorError::Config(
                 "unsupported connector ack token".to_string(),
@@ -1469,6 +1486,10 @@ impl IggyConnector for ExternalConnector {
             let mut consumer = client
                 .consumer_group(group_name, stream, topic)
                 .map_err(|error: IggyError| ConnectorError::Subscribe(error.to_string()))?
+                .poll_options(PollOptions {
+                    commit: CommitPolicy::Manual,
+                    ..PollOptions::default()
+                })
                 .build();
             consumer
                 .init()
@@ -1484,7 +1505,7 @@ impl IggyConnector for ExternalConnector {
             );
 
             return Ok(Box::new(ExternalConsumerGroupCursor::new(
-                consumer, stream, topic, group_name,
+                consumer, stream, topic,
             )));
         }
 
@@ -1603,6 +1624,69 @@ impl IggyConnector for ExternalConnector {
         ))
     }
 
+    #[cfg(feature = "iggy")]
+    async fn committed_group_offsets(
+        &self,
+        stream: &str,
+        topic: &str,
+        group: &str,
+    ) -> Result<BTreeMap<u32, u64>, ConnectorError> {
+        let client = self.client.read().await;
+        let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
+        let expected = self
+            .admitted_topics
+            .read()
+            .await
+            .get(&(stream.to_owned(), topic.to_owned()))
+            .cloned()
+            .ok_or_else(|| {
+                ConnectorError::Topology("Iggy consumer topic has not been admitted".into())
+            })?;
+        let partitions = *self.partitions.read().await;
+        if Self::observe_topic(client, stream, topic, partitions).await? != expected {
+            return Err(ConnectorError::Topology(
+                "Iggy consumer topic incarnation changed".into(),
+            ));
+        }
+        let identifier = |name: &str| {
+            Identifier::try_from(name.to_owned())
+                .map_err(|error| ConnectorError::Config(error.to_string()))
+        };
+        let stream_id = identifier(stream)?;
+        let topic_id = identifier(topic)?;
+        let consumer = Consumer {
+            kind: ConsumerKind::ConsumerGroup,
+            id: identifier(group)?,
+        };
+        let mut offsets = BTreeMap::new();
+        for &(partition, _) in &expected.partitions {
+            let Some(position) = client
+                .get_consumer_offset(&consumer, &stream_id, &topic_id, Some(partition))
+                .await
+                .map_err(|error| ConnectorError::Receive(error.to_string()))?
+            else {
+                continue;
+            };
+            if position.partition_id != partition
+                || position.stored_offset > position.current_offset
+            {
+                return Err(ConnectorError::Receive(
+                    "incoherent Iggy group position".into(),
+                ));
+            }
+            let number = connector_partition_number(partition).ok_or_else(|| {
+                ConnectorError::Receive("invalid Iggy broker partition ID".into())
+            })?;
+            offsets.insert(number, position.stored_offset);
+        }
+        if Self::observe_topic(client, stream, topic, partitions).await? != expected {
+            return Err(ConnectorError::Topology(
+                "Iggy consumer topic changed during offset observation".into(),
+            ));
+        }
+        Ok(offsets)
+    }
+
     async fn shutdown(&self) -> Result<(), ConnectorError> {
         #[cfg(feature = "iggy")]
         {
@@ -1623,20 +1707,48 @@ pub struct ExternalConsumerGroupCursor {
     consumer: IggyConsumer,
     stream: String,
     topic: String,
-    group_name: String,
-    pending: Option<(u32, u64)>,
+    pending: Option<PendingIggyDelivery>,
 }
 
 #[cfg(feature = "iggy")]
 impl ExternalConsumerGroupCursor {
-    fn new(consumer: IggyConsumer, stream: &str, topic: &str, group_name: &str) -> Self {
+    fn new(consumer: IggyConsumer, stream: &str, topic: &str) -> Self {
         Self {
             consumer,
             stream: stream.to_string(),
             topic: topic.to_string(),
-            group_name: group_name.to_string(),
             pending: None,
         }
+    }
+}
+
+#[cfg(feature = "iggy")]
+struct PendingIggyDelivery {
+    partition: u32,
+    offset: u64,
+    ack_token: String,
+}
+
+#[cfg(feature = "iggy")]
+impl PendingIggyDelivery {
+    fn new(stream: &str, topic: &str, partition: u32, offset: u64) -> Self {
+        let ack_token =
+            ConnectorAckToken::iggy_sdk(stream, topic, partition, offset, uuid::Uuid::new_v4())
+                .encode();
+        Self {
+            partition,
+            offset,
+            ack_token,
+        }
+    }
+
+    fn acknowledged_position(&self, ack_token: &str) -> Result<(u32, u64), ConnectorError> {
+        if ack_token != self.ack_token {
+            return Err(ConnectorError::Config(
+                "ack token does not match the outstanding Iggy consumer-group delivery".to_string(),
+            ));
+        }
+        Ok((self.partition, self.offset))
     }
 }
 
@@ -1663,53 +1775,22 @@ impl ConsumerCursor for ExternalConsumerGroupCursor {
         let partition = connector_partition_number(received.partition_id).ok_or_else(|| {
             ConnectorError::Receive("invalid Iggy broker partition ID".to_owned())
         })?;
-        self.pending = Some((partition, offset));
-        let ack_token = ConnectorAckToken::iggy_sdk(
-            &self.stream,
-            &self.topic,
-            partition,
-            offset,
-            &self.group_name,
-        )
-        .encode();
-
-        Ok(Some(SubscriberMessage::new(
+        let pending = PendingIggyDelivery::new(&self.stream, &self.topic, partition, offset);
+        let message = SubscriberMessage::new(
             received.message.payload.to_vec(),
             SubscriberMessageMetadata::new(&self.stream, &self.topic, partition)
                 .with_offset(offset)
-                .with_ack_token(ack_token),
-        )))
+                .with_ack_token(pending.ack_token.clone()),
+        );
+        self.pending = Some(pending);
+        Ok(Some(message))
     }
 
     async fn acknowledge(&mut self, ack_token: &str) -> Result<(), ConnectorError> {
-        let token = ConnectorAckToken::decode(ack_token)?;
-        let (partition, offset) = self.pending.ok_or_else(|| {
+        let pending = self.pending.as_ref().ok_or_else(|| {
             ConnectorError::Config("consumer-group cursor has no outstanding delivery".to_string())
         })?;
-        let ConnectorAckToken::IggySdk {
-            stream,
-            topic,
-            partition: token_partition,
-            offset: token_offset,
-            consumer_id,
-        } = token
-        else {
-            return Err(ConnectorError::Config(
-                "real Iggy cursor requires an Iggy SDK acknowledgement token".to_string(),
-            ));
-        };
-
-        if stream != self.stream
-            || topic != self.topic
-            || token_partition != partition
-            || token_offset != offset
-            || consumer_id != self.group_name
-        {
-            return Err(ConnectorError::Config(
-                "ack token does not match the outstanding Iggy consumer-group delivery".to_string(),
-            ));
-        }
-
+        let (partition, offset) = pending.acknowledged_position(ack_token)?;
         let broker_partition = broker_partition_id(partition).ok_or_else(|| {
             ConnectorError::Receive("invalid connector partition number".to_owned())
         })?;
@@ -1719,6 +1800,11 @@ impl ConsumerCursor for ExternalConsumerGroupCursor {
             .map_err(|error: IggyError| ConnectorError::Receive(error.to_string()))?;
         self.pending = None;
         Ok(())
+    }
+
+    async fn shutdown(&mut self) -> Result<(), ConnectorError> {
+        self.pending = None;
+        self.consumer.shutdown().await.map_err(ConnectorError::from)
     }
 }
 
@@ -1877,7 +1963,8 @@ impl BundledConnector {
             .current_dir(&data_dir)
             .kill_on_drop(true)
             .envs(&config.bundled.environment)
-            .env("IGGY_SYSTEM_PATH", &data_dir)
+            .env_remove("IGGY_SYSTEM_PATH")
+            .env("IGGY_PATH", &data_dir)
             .env("IGGY_TCP_ENABLED", "true")
             .env(
                 "IGGY_TCP_ADDRESS",
@@ -2089,6 +2176,17 @@ impl IggyConnector for BundledConnector {
         self.external.verify_topology_identity().await
     }
 
+    async fn committed_group_offsets(
+        &self,
+        stream: &str,
+        topic: &str,
+        group: &str,
+    ) -> Result<BTreeMap<u32, u64>, ConnectorError> {
+        self.external
+            .committed_group_offsets(stream, topic, group)
+            .await
+    }
+
     async fn shutdown(&self) -> Result<(), ConnectorError> {
         let remote_result = self.external.shutdown().await;
         let shutdown_timeout_ms = self
@@ -2204,15 +2302,16 @@ mod tests {
         let metadata_debug = format!("{metadata:?}");
         assert!(!metadata_debug.contains("opaque-ack-secret"));
 
+        let delivery_nonce = uuid::Uuid::new_v4();
         let token = ConnectorAckToken::IggySdk {
             stream: "stream".to_string(),
             topic: "topic".to_string(),
             partition: 1,
             offset: 42,
-            consumer_id: "consumer-id-secret".to_string(),
+            delivery_nonce,
         };
         let token_debug = format!("{token:?}");
-        assert!(!token_debug.contains("consumer-id-secret"));
+        assert!(!token_debug.contains(&delivery_nonce.to_string()));
     }
 
     #[test]
@@ -2602,11 +2701,27 @@ mod tests {
         assert!(simulated.matches_scope("stream1", "topic1", 3));
         assert!(!simulated.matches_scope("stream2", "topic1", 3));
 
-        let sdk = ConnectorAckToken::iggy_sdk("stream1", "topic1", 3, 100, "consumer-a");
+        let nonce = uuid::Uuid::from_u128(42);
+        let sdk = ConnectorAckToken::iggy_sdk("stream1", "topic1", 3, 100, nonce);
         let sdk_encoded = sdk.encode();
-        assert_eq!(sdk_encoded, "iggy-sdk:stream1:topic1:3:100:consumer-a");
+        assert_eq!(
+            sdk_encoded,
+            format!("iggy-sdk:stream1:topic1:3:100:{nonce}")
+        );
         assert_eq!(ConnectorAckToken::decode(&sdk_encoded).unwrap(), sdk);
         assert!(sdk.matches_scope("stream1", "topic1", 3));
+    }
+
+    #[cfg(feature = "iggy")]
+    #[test]
+    fn consumer_group_redelivery_rejects_the_previous_ack_token() {
+        let previous = PendingIggyDelivery::new("stream", "topic", 1, 42);
+        let current = PendingIggyDelivery::new("stream", "topic", 1, 42);
+        assert!(current.acknowledged_position(&previous.ack_token).is_err());
+        assert_eq!(
+            current.acknowledged_position(&current.ack_token).unwrap(),
+            (1, 42)
+        );
     }
 
     #[tokio::test]
@@ -2633,7 +2748,7 @@ mod tests {
 
         let bundled = BundledConnectorConfig::default();
         assert_eq!(bundled.executable, "iggy-server");
-        assert_eq!(bundled.data_dir, "./data/iggy");
+        assert_eq!(bundled.data_dir, "./data/iggy-v010");
         assert_eq!(bundled.tcp_port, 8090);
 
         let external = ExternalConnectorConfig::default();

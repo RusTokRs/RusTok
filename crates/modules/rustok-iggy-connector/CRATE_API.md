@@ -26,6 +26,7 @@ method.
 - `pub trait IggyConnectorControl`
 - `pub struct IggyConnectorConfigurationSnapshot`, `IggyConnectorSettingsInput`
 - `pub trait MessageSubscriber`, `pub trait ConsumerCursor`
+- `IggyConnector::committed_group_offsets` observes stored group offsets on the admitted broker connection and rejects topic-incarnation changes during the read.
 - `pub struct SubscriberMessage`, `SubscriberMessageMetadata`
 - `pub enum ConnectorError`
 - `migrations::ConsumerPoisonIdentity`
@@ -75,6 +76,7 @@ method.
 - `Bundled` accepts exactly one loopback TCP address matching its configured TCP port and launches the configured executable directly, without a shell.
 - `Bundled` is unavailable on Windows because upstream `iggy-server` does not support that operating system; Windows deployments use `External`.
 - Persistent consumer groups require TCP. `External` supports SDK TLS options; `Bundled` keeps broker/client loopback-only and rejects TLS bootstrap.
+- A persistent cursor commits only the exact token issued for its outstanding delivery. Redelivery at the same partition and offset issues a fresh token. Durable owner receipts continue to use the stable broker position and event identity.
 - Persisted external credentials are resolver/key references; plaintext passwords are resolved only inside server runtime.
 - Poison receipt source coordinates are unique. Reuse with another deterministic delivery UUID or exact payload fails closed as an identity conflict. The UUID itself is also globally bound to one set of source coordinates and bytes.
 - Stable error code and delivery-attempt count are first-observed diagnostics retained on initial reservation. Later decoder classification or retry-count changes do not redefine the connector delivery identity.

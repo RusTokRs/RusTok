@@ -87,6 +87,7 @@ mod config_tests {
                 stream_name: "production".to_string(),
                 domain_partitions: 32,
                 replication_factor: 3,
+                ..TopologyConfig::default()
             },
             retention: RetentionConfig {
                 domain_max_age_days: 90,
@@ -135,7 +136,7 @@ topology:
         let config = BundledConfig::default();
 
         assert_eq!(config.executable, "iggy-server");
-        assert_eq!(config.data_dir, "./data/iggy");
+        assert_eq!(config.data_dir, "./data/iggy-v010");
         assert_eq!(config.tcp_port, 8090);
         assert_eq!(config.http_port, 3000);
     }

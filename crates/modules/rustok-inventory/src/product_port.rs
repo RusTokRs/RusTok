@@ -18,12 +18,15 @@ use std::collections::{BTreeSet, HashMap};
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr,
 };
 use uuid::Uuid;
 
-use rustok_commerce_foundation::entities::{product, product_variant};
+use rustok_product::services::catalog_references::{
+    VariantLockLookup, VariantReference, find_variant_reference_in_conn,
+    find_variant_references_in_conn, list_tenant_variant_ids_in_conn,
+    lock_variant_reference_with_parent_proof_in_tx,
+};
 
 /// Validated product variant metadata required by Inventory business operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +45,18 @@ impl InventoryProductVariantInfo {
 
     pub fn allows_backorder(&self) -> bool {
         crate::inventory_policy_allows_backorder(&self.inventory_policy)
+    }
+}
+
+impl From<VariantReference> for InventoryProductVariantInfo {
+    fn from(reference: VariantReference) -> Self {
+        Self {
+            variant_id: reference.variant_id,
+            product_id: reference.product_id,
+            tenant_id: reference.tenant_id,
+            sku: reference.sku,
+            inventory_policy: reference.inventory_policy,
+        }
     }
 }
 
@@ -167,7 +182,9 @@ pub(crate) async fn find_variant_info_from_conn<C: ConnectionTrait>(
     tenant_id: Uuid,
     variant_id: Uuid,
 ) -> Result<Option<InventoryProductVariantInfo>, DbErr> {
-    read_variant_info(conn, tenant_owned_variant_info_query(tenant_id, variant_id)).await
+    find_variant_reference_in_conn(conn, tenant_id, variant_id)
+        .await
+        .map(|row| row.map(Into::into))
 }
 
 /// New allocations must serialize their policy/identity read with Product edits and
@@ -178,85 +195,10 @@ pub(crate) async fn find_variant_info_for_reservation(
     tenant_id: Uuid,
     variant_id: Uuid,
 ) -> Result<Option<InventoryProductVariantInfo>, DbErr> {
-    let query = reservation_variant_query(txn.get_database_backend(), tenant_id, variant_id)?;
-    let Some(variant) = read_variant_info(txn, query).await? else {
-        return Ok(None);
-    };
-
-    // INVARIANT: Product edits lock parent before Variant. Keep this parent proof
-    // nonlocking after the Variant lock to avoid reversing that global lock order.
-    let parent_id = product::Entity::find_by_id(variant.product_id)
-        .select_only()
-        .column(product::Column::Id)
-        .filter(product::Column::TenantId.eq(tenant_id))
-        .into_tuple::<Uuid>()
-        .one(txn)
-        .await?;
-    if parent_id != Some(variant.product_id) {
-        return Ok(None);
+    match lock_variant_reference_with_parent_proof_in_tx(txn, tenant_id, variant_id).await? {
+        VariantLockLookup::Found(variant) => Ok(Some(variant.into())),
+        VariantLockLookup::NotFound | VariantLockLookup::ParentUnverified => Ok(None),
     }
-    Ok(Some(variant))
-}
-
-fn variant_info_query(tenant_id: Uuid, variant_id: Uuid) -> Select<product_variant::Entity> {
-    product_variant::Entity::find_by_id(variant_id)
-        .filter(product_variant::Column::TenantId.eq(tenant_id))
-        .select_only()
-        .column(product_variant::Column::Id)
-        .column(product_variant::Column::ProductId)
-        .column(product_variant::Column::TenantId)
-        .column(product_variant::Column::Sku)
-        .column(product_variant::Column::InventoryPolicy)
-}
-
-fn tenant_owned_variant_info_query(
-    tenant_id: Uuid,
-    variant_id: Uuid,
-) -> Select<product_variant::Entity> {
-    variant_info_query(tenant_id, variant_id)
-        .inner_join(product::Entity)
-        .filter(product::Column::TenantId.eq(tenant_id))
-}
-
-fn reservation_variant_query(
-    backend: DbBackend,
-    tenant_id: Uuid,
-    variant_id: Uuid,
-) -> Result<Select<product_variant::Entity>, DbErr> {
-    let query = variant_info_query(tenant_id, variant_id);
-    match backend {
-        DbBackend::Postgres | DbBackend::MySql => Ok(query.lock_exclusive()),
-        // SQLite's write transaction/snapshot exclusion rejects conflicting writers.
-        DbBackend::Sqlite => Ok(query),
-        _ => Err(DbErr::Custom(
-            "Inventory reservation isolation is unsupported".into(),
-        )),
-    }
-}
-
-async fn read_variant_info<C: ConnectionTrait>(
-    conn: &C,
-    query: Select<product_variant::Entity>,
-) -> Result<Option<InventoryProductVariantInfo>, DbErr> {
-    let row = query
-        .into_tuple::<(Uuid, Uuid, Uuid, Option<String>, String)>()
-        .one(conn)
-        .await?;
-    if row
-        .as_ref()
-        .is_some_and(|row| row.0.is_nil() || row.1.is_nil() || row.2.is_nil())
-    {
-        return Err(DbErr::Custom(
-            "Stored Product variant identity is invalid".into(),
-        ));
-    }
-    Ok(row.map(|row| InventoryProductVariantInfo {
-        variant_id: row.0,
-        product_id: row.1,
-        tenant_id: row.2,
-        sku: row.3,
-        inventory_policy: row.4,
-    }))
 }
 
 /// Helper function to load batch variant metadata from an active database connection or transaction.
@@ -304,41 +246,17 @@ pub(crate) async fn find_variants_info_from_conn<C: ConnectionTrait>(
         return Ok(Vec::new());
     }
     validate_variant_identity_batch(tenant_id, variant_ids)?;
-    let rows = product_variant::Entity::find()
-        .inner_join(product::Entity)
-        .filter(product_variant::Column::TenantId.eq(tenant_id))
-        .filter(product::Column::TenantId.eq(tenant_id))
-        .filter(product_variant::Column::Id.is_in(variant_ids.iter().copied()))
-        .select_only()
-        .column(product_variant::Column::Id)
-        .column(product_variant::Column::ProductId)
-        .column(product_variant::Column::TenantId)
-        .column(product_variant::Column::Sku)
-        .column(product_variant::Column::InventoryPolicy)
-        .into_tuple::<(Uuid, Uuid, Uuid, Option<String>, String)>()
-        .all(conn)
+    let rows = find_variant_references_in_conn(conn, tenant_id, variant_ids)
         .await
-        .map_err(|_| crate::ports_impl::storage_unavailable())?;
-    if rows
-        .iter()
-        .any(|row| row.0.is_nil() || row.1.is_nil() || row.2 != tenant_id)
-    {
-        return Err(PortError::invariant_violation(
-            "inventory.variant_identity_invalid",
-            "stored Product variant identity is invalid",
-        ));
-    }
+        .map_err(|error| match error {
+            DbErr::Custom(_) => PortError::invariant_violation(
+                "inventory.variant_identity_invalid",
+                "stored Product variant identity is invalid",
+            ),
+            _ => crate::ports_impl::storage_unavailable(),
+        })?;
 
-    Ok(rows
-        .into_iter()
-        .map(|row| InventoryProductVariantInfo {
-            variant_id: row.0,
-            product_id: row.1,
-            tenant_id: row.2,
-            sku: row.3,
-            inventory_policy: row.4,
-        })
-        .collect())
+    Ok(rows.into_iter().map(Into::into).collect())
 }
 
 fn validate_variant_identity_batch(tenant_id: Uuid, variant_ids: &[Uuid]) -> Result<(), PortError> {
@@ -381,22 +299,7 @@ pub async fn list_tenant_variant_ids_from_conn<C: ConnectionTrait>(
             "request a non-nil tenant, optional non-nil cursor, and a page size from 1 to 256",
         ));
     }
-    let mut query = product_variant::Entity::find()
-        .inner_join(product::Entity)
-        .select_only()
-        .column(product_variant::Column::Id)
-        .filter(product_variant::Column::TenantId.eq(tenant_id))
-        .filter(product::Column::TenantId.eq(tenant_id))
-        .order_by_asc(product_variant::Column::Id)
-        .limit((limit + 1) as u64);
-
-    if let Some(after) = after_variant_id {
-        query = query.filter(product_variant::Column::Id.gt(after));
-    }
-
-    let ids = query
-        .into_tuple::<Uuid>()
-        .all(conn)
+    let ids = list_tenant_variant_ids_in_conn(conn, tenant_id, after_variant_id, limit)
         .await
         .map_err(|_| crate::ports_impl::storage_unavailable())?;
 
@@ -412,21 +315,6 @@ pub async fn list_tenant_variant_ids_from_conn<C: ConnectionTrait>(
 #[cfg(test)]
 mod reservation_variant_tests {
     use super::*;
-    use sea_orm::QueryTrait;
-
-    #[test]
-    fn ordinary_variant_identity_reads_prove_the_parent_tenant_without_locking() {
-        let sql = tenant_owned_variant_info_query(Uuid::from_u128(1), Uuid::from_u128(2))
-            .build(DbBackend::Postgres)
-            .to_string();
-        assert!(sql.contains("JOIN"), "{sql}");
-        assert!(
-            sql.contains("product_variants") && sql.contains("products"),
-            "{sql}"
-        );
-        assert!(sql.matches("tenant_id").count() >= 2, "{sql}");
-        assert!(!sql.contains("FOR UPDATE"), "{sql}");
-    }
 
     #[tokio::test]
     async fn tenant_variant_reads_reject_cross_tenant_parent_bindings() {
@@ -495,36 +383,5 @@ mod reservation_variant_tests {
             .is_err()
         );
         assert!(validate_variant_identity_batch(Uuid::nil(), &[variant_id]).is_err());
-    }
-
-    #[test]
-    fn reservation_policy_query_locks_only_the_tenant_scoped_variant() {
-        let tenant = Uuid::from_u128(1);
-        let variant = Uuid::from_u128(2);
-        for backend in [DbBackend::Postgres, DbBackend::MySql] {
-            let sql = reservation_variant_query(backend, tenant, variant)
-                .unwrap()
-                .build(backend)
-                .to_string();
-            assert!(sql.contains("FOR UPDATE"), "{sql}");
-            assert!(
-                sql.contains("tenant_id") && sql.contains("inventory_policy"),
-                "{sql}"
-            );
-            assert!(!sql.contains("JOIN"), "{sql}");
-            assert!(
-                !variant_info_query(tenant, variant)
-                    .build(backend)
-                    .to_string()
-                    .contains("FOR UPDATE")
-            );
-        }
-        assert!(
-            !reservation_variant_query(DbBackend::Sqlite, tenant, variant)
-                .unwrap()
-                .build(DbBackend::Sqlite)
-                .to_string()
-                .contains("FOR UPDATE")
-        );
     }
 }

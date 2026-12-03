@@ -16,9 +16,8 @@ import { buildSeoMetadata } from "@/shared/seo/metadata";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import {
   buildCatalogFacetCodes,
-  fetchCatalogSearchOptions,
   fetchStorefrontCatalogFacets,
-  fetchStorefrontProducts,
+  loadStorefrontCatalog,
   parseAttributeFilters,
   ProductGrid,
 } from "@rustok/product-frontend";
@@ -82,65 +81,31 @@ export default async function ProductsCatalogPage({
       : undefined
   );
 
-  let productsResult;
-  let searchOptions;
-
-  try {
-    [productsResult, searchOptions] = await Promise.all([
-      fetchStorefrontProducts(
-        storefrontGraphql,
-        locale,
-        {
-          search,
-          categoryId,
-          sortBy,
-          sortDirection,
-          currencyCode,
-          attributeFilters:
-            attributeFilters.length > 0 ? attributeFilters : undefined,
-          page,
-          perPage,
-        },
-        tenantSlug
-      ),
-      fetchCatalogSearchOptions(storefrontGraphql, locale, tenantSlug),
-    ]);
-  } catch {
-    productsResult = {
-      total: 0,
-      page: 1,
-      perPage,
-      hasNext: false,
-      items: [],
-    };
-    searchOptions = {
-      categoryOptions: [],
-      attributeOptions: [],
-    };
-  }
+  const filter = {
+    search,
+    categoryId,
+    sortBy,
+    sortDirection,
+    currencyCode,
+    attributeFilters: attributeFilters.length > 0 ? attributeFilters : undefined,
+  };
+  const { products, searchOptions } = await loadStorefrontCatalog(
+    storefrontGraphql,
+    locale,
+    { ...filter, page, perPage },
+    tenantSlug,
+  );
+  const catalogText = await getTranslations("Catalog");
+  const options = searchOptions.status === "fulfilled" ? searchOptions.value : null;
 
   // Facets describe the whole filtered catalog, so they are requested once per page render with
   // the same controls the grid uses — minus pagination. Counting is optional: an owner without the
   // facet capability must not take the catalog page down with it.
   let facets: ProductCatalogFacet[] = [];
-  try {
+  if (products.status === "fulfilled" && options) {
     facets = await fetchStorefrontCatalogFacets(
-      storefrontGraphql,
-      locale,
-      {
-        search,
-        categoryId,
-        sortBy,
-        sortDirection,
-        currencyCode,
-        attributeFilters:
-          attributeFilters.length > 0 ? attributeFilters : undefined,
-      },
-      buildCatalogFacetCodes(searchOptions),
-      tenantSlug
-    );
-  } catch {
-    facets = [];
+      storefrontGraphql, locale, filter, buildCatalogFacetCodes(options), tenantSlug,
+    ).catch(() => []);
   }
 
   return (
@@ -158,23 +123,26 @@ export default async function ProductsCatalogPage({
           </p>
         </div>
 
-        {/* Product Grid & Filters */}
-        <ProductGrid
-          products={productsResult.items}
-          total={productsResult.total}
-          currentPage={productsResult.page}
-          perPage={productsResult.perPage}
-          hasNext={productsResult.hasNext}
-          locale={locale}
-          categoryOptions={searchOptions.categoryOptions}
-          currentSearch={search}
-          currentCategory={categoryId}
-          currentSortBy={sortBy}
-          currentSortDirection={sortDirection}
-          currentAttributeFilters={attributeFilters}
-          facets={facets}
-          currencyCode={currencyCode}
-        />
+        {products.status === "fulfilled" ? (
+          <ProductGrid
+            products={products.value.items}
+            total={products.value.total}
+            currentPage={products.value.page}
+            perPage={products.value.perPage}
+            hasNext={products.value.hasNext}
+            locale={locale}
+            categoryOptions={options?.categoryOptions}
+            currentSearch={search}
+            currentCategory={categoryId}
+            currentSortBy={sortBy}
+            currentSortDirection={sortDirection}
+            currentAttributeFilters={attributeFilters}
+            facets={facets}
+            currencyCode={currencyCode}
+          />
+        ) : (
+          <p role="alert">{catalogText("unavailable")}</p>
+        )}
       </div>
     </main>
   );

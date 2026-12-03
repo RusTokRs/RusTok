@@ -29,8 +29,8 @@ use rustok_forum::{
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
-    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set, Statement,
+    ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseBackend,
+    DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set, Statement,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -1317,6 +1317,12 @@ async fn assert_publication_counter_repair(
     pending.status = Set(ReplyStatus::Pending);
     let before = pending.update(&db).await.unwrap();
     assert_eq!(before.status, ReplyStatus::Pending);
+    if db.get_database_backend() == DatabaseBackend::Sqlite {
+        // The earlier Taxonomy migration rebuilt forum_categories without this trigger.
+        db.execute_unprepared("DROP TRIGGER IF EXISTS forum_categories_public_reply_count_update")
+            .await
+            .unwrap();
+    }
     let migration = ForumModule
         .migrations()
         .into_iter()

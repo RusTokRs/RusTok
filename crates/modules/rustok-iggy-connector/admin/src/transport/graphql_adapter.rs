@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::native_server_adapter::ApiError;
 use crate::model::{IggyConnectorConfiguration, IggyConnectorForm, IggyConnectorUpdate};
 
-const CONFIGURATION_QUERY: &str = "query IggyConnectorConfiguration { iggyConnectorConfiguration { activeMode desiredMode bundledAvailable externalAddresses externalUsername passwordResolver passwordKey passwordConfigured tlsEnabled tlsDomain configured configurationError restartRequired } }";
+const CONFIGURATION_QUERY: &str = "query IggyConnectorConfiguration { iggyConnectorConfiguration { activeMode desiredMode bundledSupported bundledAvailable externalAddresses externalUsername passwordResolver passwordKey passwordConfigured tlsEnabled tlsDomain configured configurationError restartRequired } }";
 const UPDATE_MUTATION: &str = "mutation UpdateIggyConnectorConfiguration($input: UpdateIggyConnectorConfigurationInput!) { updateIggyConnectorConfiguration(input: $input) { desiredMode configured restartRequired } }";
 
 #[derive(Serialize)]

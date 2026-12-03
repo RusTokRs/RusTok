@@ -379,12 +379,20 @@ fn ProductTransportErrorMessage(
 
 #[component]
 fn ProductShowcase(data: StorefrontProductsData) -> impl IntoView {
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     view! {
         <div class="grid gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-            <SelectedProductCard
-                product=data.selected_product
-                selected_handle=data.selected_handle
-            />
+            {match data.selected_product {
+                Ok(product) => view! {
+                    <SelectedProductCard product=product selected_handle=data.selected_handle />
+                }.into_any(),
+                Err(error) => view! {
+                    <ProductTransportErrorMessage
+                        context=build_shell_view_model(route_context.locale.as_deref()).load_error
+                        error
+                    />
+                }.into_any(),
+            }}
             <CatalogRail items=data.products.items total=data.products.total />
         </div>
     }

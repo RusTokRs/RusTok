@@ -487,7 +487,8 @@ if !self.is_filterable || !matches!(self.scope.as_str(), "product" | "both") { r
 async fn storefront_catalog_search_options(ctx: Context, locale: String) {
   require_module_enabled(ctx, PRODUCT_MODULE_SLUG);
   require_storefront_channel_enabled(ctx);
-  if locale.is_empty() { return Err("locale is required"); }
+  if locale.trim().is_empty() { return Err("locale is required"); }
+  let locale = rustok_api::normalize_locale_tag(&locale);
   let tenant = ctx.data::<TenantContext>();
   let schema_read_port = ctx.data::<ProductCatalogSchemaReadPort>();
   let _ = schema_read_port.list_categories(port_context, locale.trim());

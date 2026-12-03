@@ -4,10 +4,29 @@
 stack. It owns bundled/external mode switching, connection lifecycle and
 low-level message I/O, without taking away transport-level semantics from `rustok-iggy`.
 
-Host-side configuration checks use
-`ExternalConnectorConfig::validate_connection_settings` before reporting
-external connection settings as configured. This is a structural check, not
-a broker authentication or reachability probe.
+Host-side configuration reads and Events profile admission use structural
+validation. Saving external settings in either admin client also runs a bounded
+SDK connection and authentication check before persistence. The check does not
+create topics. The settings screen reports readiness for the active configuration
+after startup has connected and admitted the broker topology.
+
+## Optional local broker
+
+The default `docker compose up -d` starts the stack without Iggy. To run a
+separately managed broker for external mode, use `docker compose --profile iggy up -d`.
+
+For local mode, install a compatible Apache Iggy 0.10 `iggy-server` executable on
+the RusToK host in `PATH` or at the configured `settings.rustok.events.iggy.bundled.executable`
+path. In a container, mount the executable read-only and mount the configured
+broker data directory writable by the RusToK process user. The default executable
+name is `iggy-server` and the default data directory is `./data/iggy-v010`.
+
+Open **Iggy Connector → Local Iggy → Enable module** after installation. Select
+`outbox_iggy` in **Events** if required and restart the server to activate the
+saved configuration. The connector starts and authenticates to the local process
+during boot in this mode. To stop the local broker, select `outbox` in Events or
+save external mode in the connector, then restart. This retains the local data
+directory and the external settings for a later switch.
 
 ## Purpose
 
@@ -27,7 +46,13 @@ a broker authentication or reachability probe.
   setup requests them, using the supplied partition and replication settings;
 - real external consumer-group cursors via the Iggy SDK; a cursor keeps receive
   and offset acknowledgement on the same backend consumer and permits only one
-  outstanding delivery;
+  outstanding delivery. Each receive issues a fresh opaque token, so another
+  cursor or an earlier delivery at the same broker position cannot acknowledge
+  the current delivery. A failed commit retains the pending token for a retry.
+  The SDK uses manual commits. Await `ConsumerCursor::shutdown`
+  before closing its transport when a worker stops. This releases broker membership
+  and leaves any delivery that the owner did not acknowledge available for redelivery.
+  When a process dies abruptly, the broker reclaims membership when the session ends;
 - no ownership over transport-level serialization, DLQ, replay and topology policy;
 - connector metadata includes only low-level facts (`stream`, `topic`, `partition`, optional `offset`, `message_id`, `delivery_attempt`, opaque `ack_token`) and does not define retry/DLQ/replay rules;
 - `ConnectorAckToken` centralizes the Iggy SDK cursor token seam, and subscribers check scope tokens before acknowledgement without adding transport policy.
@@ -60,6 +85,10 @@ See [the runtime decision](../../../../DECISIONS/2026-11-12-durable-side-effect-
   persistent consumer group.
 - the module-owned migration persists only connection metadata and secret
   references; the host adapter resolves values through `rustok-secrets`.
+- the bundled process uses the Apache Iggy 0.10 runtime and sets `IGGY_PATH`
+  to its configured data directory. The default `./data/iggy-v010` starts
+  separately from the legacy 0.9 directory. An explicitly configured path
+  must contain data written by the installed server version.
 
 ## Verification
 

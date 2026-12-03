@@ -120,6 +120,15 @@ The successful run covered localized tags and retryable errors after Taxonomy
 shutdown through Commerce REST and GraphQL. [Provider fixture setup](../../crates/modules/rustok-taxonomy/docs/README.md#verification),
 [Product verification record](../../crates/modules/rustok-product/docs/implementation-plan.md#mounted-commerce-storefront-lists-2026-11-25).
 
+For browser parity, compile the same test with `mod-commerce,embed-storefront`.
+Set `RUSTOK_PRODUCT_TEST_STOREFRONT_PROBE` to the absolute path of
+`apps/next-frontend/tests/run-product-storefront-probe.sh`. Install the Next
+storefront dependencies and Playwright Chromium first. The fixture seeds the
+active composition from the manifest entries supported by its compiled registry.
+While Taxonomy is running, it starts both storefronts against the same API and
+checks the Product identity, search form submission, and the zero-match catalog
+state in both. See the [browser verification record](../../crates/modules/rustok-product/docs/implementation-plan.md#mounted-storefront-browser-parity-2026-12-02).
+
 ## Production container configuration
 
 The production Docker image is fail-closed by default: it sets `RUSTOK_ENV=production`, `RUSTOK_CONFIG_DIR=/app/config`, and `RUSTOK_HTTPS=true`. Mount the operator-managed `production.yaml` at `/app/config/production.yaml` (or provide an equivalent config through the configured directory). Development and test configuration files are deliberately not copied into the production image. The configured `server.port` and `PORT`/`RUSTOK_PORT` overrides must be in `1..=65535`; port zero is rejected rather than binding an ephemeral port.

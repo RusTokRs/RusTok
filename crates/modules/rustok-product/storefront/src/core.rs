@@ -6,9 +6,9 @@ use rustok_pricing_storefront::{
     parse_pricing_route_quantity, parse_resolution_quantity, pricing_context_matches_request,
 };
 use rustok_ui_core::apply_ui_query_pairs;
-// `resolve_requested_locale` is the only user, and it is an SSR-only entry point.
 #[cfg(feature = "ssr")]
 use rustok_ui_core::normalize_optional_ui_text;
+use rustok_ui_core::normalize_ui_text;
 
 use rustok_grid::facet_panel::{FacetPanel, count_label as grid_count_label};
 use rustok_grid::{FacetDomain, FacetValue, GridFacet};
@@ -47,6 +47,15 @@ pub struct FetchRequest {
     pub channel_id: Option<String>,
     pub channel_slug: Option<String>,
     pub quantity: Option<i32>,
+}
+
+pub(crate) fn resolve_catalog_preview_handle(
+    requested_handle: Option<&str>,
+    first_handle: Option<&str>,
+) -> Option<String> {
+    requested_handle
+        .and_then(normalize_ui_text)
+        .or_else(|| first_handle.and_then(normalize_ui_text))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

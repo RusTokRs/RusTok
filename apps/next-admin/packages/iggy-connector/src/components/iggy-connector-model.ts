@@ -1,18 +1,9 @@
-export const CONNECTOR_MODES = [
-  {
-    mode: 'bundled',
-    title: 'Bundled',
-    description: 'Use the Iggy artifact installed with this module.'
-  },
-  {
-    mode: 'external',
-    title: 'External',
-    description: 'Connect to an operator-managed Iggy deployment.'
-  }
-] as const;
+import type { IggyConnectorConfiguration, IggyConnectorInput } from '../api/iggy-connector';
+
+export const CONNECTOR_MODES = ['bundled', 'external'] as const;
 
 export function isKnownMode(value: string): boolean {
-  return CONNECTOR_MODES.some((m) => m.mode === value);
+  return CONNECTOR_MODES.some((mode) => mode === value);
 }
 
 export function parseAddresses(value: string): string[] {
@@ -22,8 +13,32 @@ export function parseAddresses(value: string): string[] {
     .filter(Boolean);
 }
 
-export function formatSaveOutcome(restartRequired: boolean): string {
-  return restartRequired
-    ? 'Saved. Restart the server to activate this connector mode.'
-    : 'Saved. This connector mode is already active.';
+export function bundledState(configuration: IggyConnectorConfiguration) {
+  if (!configuration.bundledSupported) return 'unsupported';
+  if (!configuration.bundledAvailable) return 'missing';
+  if (configuration.desiredMode === 'bundled' && configuration.restartRequired) return 'pending';
+  return configuration.activeMode === 'bundled' ? 'enabled' : 'disabled';
+}
+
+export function readinessKey(configuration: IggyConnectorConfiguration) {
+  if (!configuration.configured) return 'configuration.required';
+  if (configuration.restartRequired) return 'restart.required';
+  return configuration.activeMode === 'inactive' ? 'inactive' : 'ready';
+}
+
+export function saveOutcomeKey(activeMode: string, restartRequired: boolean) {
+  if (restartRequired) return 'saved.restart';
+  return activeMode === 'inactive' ? 'saved.inactive' : 'saved';
+}
+
+export function bundledInput(): IggyConnectorInput {
+  return {
+    mode: 'bundled',
+    externalAddresses: [],
+    externalUsername: '',
+    passwordResolver: '',
+    passwordKey: '',
+    tlsEnabled: false,
+    tlsDomain: null
+  };
 }

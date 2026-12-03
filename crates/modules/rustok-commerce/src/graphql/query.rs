@@ -2319,10 +2319,11 @@ impl CommerceQuery {
     ) -> Result<GqlProductCatalogSearchOptions> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
         super::require_storefront_channel_enabled(ctx).await?;
-        let locale = locale.trim();
-        if locale.is_empty() {
+        if locale.trim().is_empty() {
             return Err(BoundaryError::new("locale is required"));
         }
+        let locale = rustok_api::normalize_locale_tag(&locale)
+            .ok_or_else(|| BoundaryError::new("Invalid storefront locale"))?;
 
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
@@ -2331,7 +2332,7 @@ impl CommerceQuery {
             ctx,
             tenant.id,
             rustok_api::PortActor::service("commerce-storefront-graphql"),
-            locale,
+            &locale,
             "storefront_catalog_search_options",
         );
         let schema_read_port = product_schema_read_port(

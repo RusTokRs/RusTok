@@ -1,10 +1,9 @@
 use leptos::prelude::*;
 
 use crate::catalog_controls::CatalogListInput;
-use crate::core::FetchRequest;
+use crate::model::ProductList;
 #[cfg(feature = "ssr")]
 use crate::model::{ProductImage, ProductListItem, ProductListPrice};
-use crate::model::{ProductList, StorefrontProductsData};
 #[cfg(feature = "ssr")]
 use rustok_product::StorefrontProductListQueryExt;
 
@@ -14,11 +13,11 @@ use super::native_server_adapter::{self, ApiError};
 const PRODUCT_STOREFRONT_CATALOG_OPERATION: &str = "storefront_catalog_list";
 
 pub async fn fetch_products(
-    request: FetchRequest,
+    locale: Option<String>,
     controls: CatalogListInput,
-) -> Result<StorefrontProductsData, ApiError> {
-    let products = storefront_catalog_list_native(
-        request.locale.clone(),
+) -> Result<ProductList, ApiError> {
+    storefront_catalog_list_native(
+        locale,
         controls.search,
         controls.category_id,
         controls.sort_by,
@@ -27,30 +26,7 @@ pub async fn fetch_products(
         controls.currency_code,
     )
     .await
-    .map_err(ApiError::from)?;
-    let resolved_handle = request
-        .selected_handle
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
-        .or_else(|| {
-            products
-                .items
-                .first()
-                .map(|item| item.handle.clone())
-                .filter(|value| !value.is_empty())
-        });
-    let selected_product = if let Some(handle) = resolved_handle.as_ref() {
-        native_server_adapter::fetch_product_detail(handle.clone(), request.locale).await?
-    } else {
-        None
-    };
-    Ok(StorefrontProductsData {
-        products,
-        selected_product,
-        selected_handle: resolved_handle,
-    })
+    .map_err(ApiError::from)
 }
 
 #[cfg(feature = "ssr")]

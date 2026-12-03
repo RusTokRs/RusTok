@@ -21,6 +21,7 @@ import { listCatalogCategories, getCategoryEffectiveForm } from '../api/categori
 import { listBrands } from '../api/brands';
 import { isProductEditorIntent } from '../write-journal';
 import { productEditorCommands, type ProductSession } from '../transport/editor-commands';
+import type { ProductMediaLibraryItem } from '../components/products/product-media-card';
 import { ProductEditorPage } from './product-editor-page';
 
 interface WorkspaceProps {
@@ -28,6 +29,7 @@ interface WorkspaceProps {
   editorIntent?: string | string[];
   variantIntent?: string | string[];
   locale: string;
+  loadMediaLibrary?: (session: ProductSession) => Promise<ProductMediaLibraryItem[]>;
 }
 
 async function loadEditor(session: ProductSession, productId: string) {
@@ -64,7 +66,13 @@ async function loadEditor(session: ProductSession, productId: string) {
   };
 }
 
-export function ProductEditorWorkspace({ productId, editorIntent, variantIntent, locale }: WorkspaceProps) {
+export function ProductEditorWorkspace({
+  productId,
+  editorIntent,
+  variantIntent,
+  locale,
+  loadMediaLibrary
+}: WorkspaceProps) {
   const { scope, graphqlScope, loading } = useDashboardSessionScope();
   const session = useMemo(() => scope && graphqlScope
     ? { ...graphqlScope, actorId: scope.actorId, locale }
@@ -75,6 +83,10 @@ export function ProductEditorWorkspace({ productId, editorIntent, variantIntent,
   }, [session, productId]);
   const { result, reload } = useAdminQuery(load);
   const commands = useMemo(() => session ? productEditorCommands(session, reload) : null, [session, reload]);
+  const handleListMedia = useCallback(
+    () => (loadMediaLibrary && session ? loadMediaLibrary(session) : Promise.resolve([])),
+    [loadMediaLibrary, session]
+  );
   if (loading || result.status === 'loading') return <p role='status'>Loading product…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!session || !commands) return null;
@@ -103,7 +115,6 @@ export function ProductEditorWorkspace({ productId, editorIntent, variantIntent,
     removeProductRelationAction,
     reorderProductRelationsAction,
     searchProductsAction,
-    listProductMediaAction,
     fetchActivePriceListsAction,
     upsertVariantPriceAction,
     previewVariantDiscountAction,
@@ -219,7 +230,7 @@ export function ProductEditorWorkspace({ productId, editorIntent, variantIntent,
         onApplyVariantDiscount={async (_pid, variantId, input) => {
           await applyVariantDiscountAction(variantId, input);
         }}
-        onListMedia={listProductMediaAction}
+        onListMedia={loadMediaLibrary ? handleListMedia : undefined}
         onAddRelation={async (input, idempotencyKey) => {
           await addProductRelationAction(input, idempotencyKey);
         }}

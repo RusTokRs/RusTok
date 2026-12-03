@@ -4,7 +4,7 @@ use rustok_payment::providers::{
 use rustok_payment::{
     BeginProviderOperation, PROVIDER_OPERATION_COMMITTED, PROVIDER_OPERATION_EXECUTING,
     PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PROVIDER_OPERATION_SUCCEEDED, PaymentError,
-    PaymentProviderOperationJournal,
+    PaymentProviderOperationJournal, PaymentProviderOperationSnapshot,
 };
 use serde_json::Value;
 use tracing::instrument;
@@ -48,7 +48,7 @@ pub(crate) async fn execute_journaled_provider_operation(
         ))
     })?;
     let journal_operation = journal
-        .begin(BeginProviderOperation {
+        .begin_snapshot(BeginProviderOperation {
             tenant_id: request.tenant_id,
             payment_collection_id: request.collection_id,
             refund_id,
@@ -67,11 +67,11 @@ pub(crate) async fn execute_journaled_provider_operation(
     }
 
     let claimed = journal
-        .claim_execution(journal_operation.tenant_id, journal_operation.id)
+        .claim_execution_snapshot(journal_operation.tenant_id, journal_operation.id)
         .await?;
     if claimed.is_none() {
         let current = journal
-            .get(journal_operation.tenant_id, journal_operation.id)
+            .get_snapshot(journal_operation.tenant_id, journal_operation.id)
             .await?;
         if let Some(result) = persisted_provider_result(&current)? {
             return Ok(JournaledProviderResult {
@@ -220,7 +220,7 @@ async fn enrich_provider_request(
 
     let authorize_key = format!("payment_collection:{}:authorize", request.collection_id);
     let authorize = journal
-        .find_by_key(request.tenant_id, provider_id, authorize_key.as_str())
+        .find_by_key_snapshot(request.tenant_id, provider_id, authorize_key.as_str())
         .await?
         .ok_or_else(|| {
             PaymentError::Validation(format!(
@@ -304,7 +304,7 @@ fn metadata_string<'a>(metadata: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn persisted_provider_result(
-    journal_operation: &rustok_payment::entities::provider_operation::Model,
+    journal_operation: &PaymentProviderOperationSnapshot,
 ) -> Result<Option<PaymentProviderOperationResult>, PaymentError> {
     if journal_operation.status == PROVIDER_OPERATION_EXECUTING {
         return Ok(None);
@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn unresolved_reconciliation_does_not_reexecute_provider() {
         let now = chrono::Utc::now();
-        let operation = rustok_payment::entities::provider_operation::Model {
+        let operation = PaymentProviderOperationSnapshot {
             id: Uuid::new_v4(),
             tenant_id: Uuid::new_v4(),
             payment_collection_id: Uuid::new_v4(),
@@ -431,7 +431,6 @@ mod tests {
             provider_id: "stripe".to_string(),
             idempotency_key: "capture-1".to_string(),
             status: PROVIDER_OPERATION_RECONCILIATION_REQUIRED.to_string(),
-            request_payload: serde_json::json!({}),
             provider_reference: None,
             provider_result: None,
             error_message: Some("unknown outcome".to_string()),
@@ -439,9 +438,6 @@ mod tests {
             updated_at: now.into(),
             provider_completed_at: None,
             committed_at: None,
-            admission_epoch: 0,
-            admission_refusal_code: None,
-            admission_refused_at: None,
         };
         assert!(matches!(
             persisted_provider_result(&operation),

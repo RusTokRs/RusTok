@@ -18,6 +18,8 @@
 - `pub enum TopicDurability { Replicated, Persisted }` and `pub struct TopicTopologyOptions` describe per-topic message/offset durability and retention.
 - `IggyConfig::validate()` rejects invalid topology and retention values before connecting; `IggyConfig::topic_options()` materializes the broker policy for `domain`, `system`, `module_build`, and `dlq`.
 - `IggyConfig::outbox_route_fingerprint()` includes replication, retention, and durability policy as well as endpoint/topology identity.
+- `IggyTransport::committed_group_offsets()` reads stored offsets on the transport's admitted broker connection. Keys are one-based partition numbers. An unstored offset is omitted.
+- `producer::event_topic` resolves the same topic for publication and consumer registration.
 - `pub trait EventSerializer` + `JsonSerializer`, `MessagePackSerializer`
 - `EventSerializer::{serialize, deserialize}` for established root envelopes
 - `EventSerializer::{serialize_contract, deserialize_contract}` for sealed typed-family envelopes

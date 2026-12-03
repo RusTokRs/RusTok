@@ -21,6 +21,7 @@ Next.js storefront client package for the `rustok-product` module (`crates/modul
   Cart is explained rather than leaving an enabled, ineffective button. A capability change
   creates a new quote scope.
 - SEO-ready metadata generation and responsive media gallery with aspect-ratio containment.
+- Catalog rows and optional search options load independently. A missing schema or facet provider leaves the published rows visible. The catalog page reports a failed product read as an unavailable catalog.
 
 ## Verification
 

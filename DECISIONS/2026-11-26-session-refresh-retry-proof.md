@@ -4,10 +4,11 @@
 - Decision status: Accepted
 - Implementation status: In progress
 - Owners: platform / auth
+- Extends: None
 - Supersedes: [Direct session refresh history](./2026-11-25-session-refresh-history.md)
 - Superseded by: None
 
-## Context and decision
+## Context
 
 Hash-only rotation history detects theft but cannot recover a committed
 successor when the response is lost. Returning that successor to anyone
@@ -28,7 +29,12 @@ and rotations without a retry key remain OS-CSPRNG-generated. The latter
 are deliberately non-recoverable, not a fallback for an incorrect proof.
 JWT signing and verification remain exclusively RS256.
 
-## Authority and permitted transitions
+## Decision
+
+Authorize retry of a committed direct refresh only with proof of the exact original attempt.
+Ordinary bearer possession cannot recover a successor.
+
+## Sources of truth and ownership
 
 The session row is the tenant, subject, current digest, revocation and expiry
 authority. The immutable session-owned history contains the outgoing digest
@@ -151,6 +157,45 @@ Next Storefront and mobile/other native paths, mounted browser/BFF/cross-replica
 verification, generated API header
 documentation, and failure-injection verification remain pending. Without a proof-bearing
 client, a lost response is not recoverable.
+
+## Invariants
+
+A matching retry returns the committed result without another rotation, extending expiry, or
+altering immutable history.
+
+## Non-goals
+
+The direct-browser proof does not authorize OAuth grants or general recovery of arbitrary
+session credentials.
+
+## Data, transaction, and concurrency boundary
+
+Resolve and lock the exact session and witness rows before mutation. Record the successor and
+its evidence in the same owner transaction.
+
+## Context dimensions
+
+Bind tenant, subject, session, credential lineage, request attempt and proof lifetime.
+
+## Events and projections
+
+The immutable history identifies a prior rotation. It cannot create a new credential or
+authorize an unrelated session.
+
+## Failure semantics
+
+Missing or mismatched proof denies recovery. Ambiguous or revoked session authority fails
+closed.
+
+## Migration and cutover
+
+Deploy proof-aware readers and writers together after the applicable session evidence
+migrations.
+
+## Alternatives considered
+
+Returning the successor to anyone who presents the previous bearer turns the concurrency grace
+into credential recovery.
 
 ## Verification
 
@@ -353,3 +398,7 @@ existing witness is unscoped and does not attest historical ownership.
 Finish both migrations before reopening refresh traffic. Downgrade is
 refused. This is not a trusted wall-clock or SQL authorization boundary.
 Source regressions authored, unrun.
+
+## Consequences
+
+Clients can retry a lost response without making another security-sensitive rotation.

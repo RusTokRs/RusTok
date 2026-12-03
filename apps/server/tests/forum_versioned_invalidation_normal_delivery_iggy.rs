@@ -456,7 +456,7 @@ async fn run_normal_delivery_proof(
                 ingest_sequence: inbox.ingest_sequence,
             });
         }
-        drop(group);
+        group.shutdown().await?;
         Ok::<Vec<BrokerDeliveryFact>, Box<dyn Error + Send + Sync>>(deliveries)
     }
     .await;
@@ -1236,6 +1236,7 @@ fn external_test_config() -> TestResult<Option<IggyConfig>> {
             stream_name: unique_name("normal"),
             domain_partitions: 1,
             replication_factor: 1,
+            ..TopologyConfig::default()
         },
         ..IggyConfig::default()
     }))

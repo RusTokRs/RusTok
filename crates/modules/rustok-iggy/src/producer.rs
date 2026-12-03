@@ -20,7 +20,7 @@ pub fn build_publish_request(
             "event envelope ID must not be nil".to_string(),
         ));
     }
-    let topic = determine_topic(&envelope.event_type);
+    let topic = event_topic(&envelope.event_type).to_owned();
     let partition_key = partition_key(envelope.tenant_id);
     let payload = serializer.serialize(&envelope)?;
 
@@ -46,7 +46,7 @@ pub fn build_contract_publish_request(
             "contract envelope ID must not be nil".to_string(),
         ));
     }
-    let topic = determine_topic(envelope.event_type());
+    let topic = event_topic(envelope.event_type()).to_owned();
     let partition_key = partition_key(envelope.tenant_id());
     let payload = serializer.serialize_contract(&envelope)?;
 
@@ -59,13 +59,14 @@ pub fn build_contract_publish_request(
     })
 }
 
-fn determine_topic(event_type: &str) -> String {
+/// Topic for a registered event type, shared by publishing and consumer registration.
+pub fn event_topic(event_type: &str) -> &'static str {
     if event_type == "module.build.queued" {
-        MODULE_BUILD_TOPIC.to_string()
+        MODULE_BUILD_TOPIC
     } else if is_system_event(event_type) {
-        "system".to_string()
+        "system"
     } else {
-        "domain".to_string()
+        "domain"
     }
 }
 
@@ -118,13 +119,13 @@ mod tests {
     #[test]
     fn determine_topic_routes_domain_events() {
         let envelope = create_test_envelope("node.created");
-        assert_eq!(determine_topic(&envelope.event_type), "domain");
+        assert_eq!(event_topic(&envelope.event_type), "domain");
     }
 
     #[test]
     fn determine_topic_routes_system_events() {
         let envelope = create_test_envelope("index.reindex_requested");
-        assert_eq!(determine_topic(&envelope.event_type), "system");
+        assert_eq!(event_topic(&envelope.event_type), "system");
     }
 
     #[test]
@@ -135,7 +136,7 @@ mod tests {
         };
         let envelope = EventEnvelope::new(Uuid::new_v4(), Some(Uuid::new_v4()), event);
 
-        assert_eq!(determine_topic(&envelope.event_type), "system");
+        assert_eq!(event_topic(&envelope.event_type), "system");
     }
 
     #[test]
@@ -148,7 +149,7 @@ mod tests {
         };
         let envelope = EventEnvelope::new(Uuid::new_v4(), None, event);
 
-        assert_eq!(determine_topic(&envelope.event_type), MODULE_BUILD_TOPIC);
+        assert_eq!(event_topic(&envelope.event_type), MODULE_BUILD_TOPIC);
     }
 
     #[test]

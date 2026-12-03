@@ -73,3 +73,40 @@ test('storefront search keeps one request per submit and discards stale results'
     releaseSlow();
   }
 });
+
+test('both storefronts render the live remote Product catalog', async ({ page, browser }) => {
+  const api = process.env.RUSTOK_STOREFRONT_PROBE_API;
+  const tenant = process.env.RUSTOK_STOREFRONT_PROBE_TENANT;
+  const productId = process.env.RUSTOK_STOREFRONT_PROBE_PRODUCT;
+  test.skip(!api || !tenant || !productId, 'Run against the mounted standalone Product fixture.');
+  const nativeOrigin = new URL(api!);
+  expect(nativeOrigin.hostname).toBe('127.0.0.1');
+
+  const nativePage = await browser.newPage({ extraHTTPHeaders: { 'x-tenant-slug': tenant! } });
+  try {
+    for (const [storefront, path, searchPlaceholder, emptyMessage] of [
+      [
+        nativePage,
+        new URL('/en/modules/products', nativeOrigin).href,
+        'Search published products',
+        'No published products are available yet.',
+      ],
+      [page, '/en/products', 'Search products in catalog...', 'No products found'],
+    ] as const) {
+      const matches = await storefront.goto(`${path}?search=Published`);
+      expect(matches?.status()).toBe(200);
+      await expect(storefront.getByText('Published fixture', { exact: true }).first()).toBeVisible();
+      await expect(storefront.locator(`a[href*='${productId}']`).first()).toBeVisible();
+
+      const searchBox = storefront.getByPlaceholder(searchPlaceholder, { exact: true });
+      await expect(searchBox).toHaveValue('Published');
+      await searchBox.fill('no-fixture-match-451e');
+      await searchBox.press('Enter');
+      await expect(storefront).toHaveURL(/[?&]search=no-fixture-match-451e(?:&|$)/);
+      await expect(storefront.getByText(emptyMessage, { exact: true })).toBeVisible();
+      await expect(storefront.getByText('Published fixture', { exact: true })).toHaveCount(0);
+    }
+  } finally {
+    await nativePage.close();
+  }
+});

@@ -8,7 +8,6 @@
 - Supersedes: None
 - Superseded by: None
 
-
 The missing-ID and raw-root compatibility provisions (where present) are superseded by [Mandatory JWT key identity](2026-11-25-jwt-mandatory-key-identity.md). The remaining security invariants are retained.
 
 ## Context
@@ -17,7 +16,7 @@ A monotonic generation in process memory is lost on restart. An adjacent-key
 comparison also cannot detect a key removed in an earlier generation. Both
 gaps allow an older configuration or a previously removed credential to return.
 
-## Decision and ownership
+## Decision
 
 Auth owns a database-wide singleton generation fence. The deployment file
 remains the source of secret material; the database contains the current
@@ -40,7 +39,17 @@ same-generation conflicts are rejected. Static mode cannot start after the
 database has admitted a versioned keyring. Migration is required even for
 static hosts, so an absent fence is not interpreted as an empty authority.
 
-## Invariants and transaction boundary
+## Sources of truth and ownership
+
+Auth owns the database-wide generation, metadata and historical identity witnesses. The
+deployment file owns candidate key material.
+
+## Invariants
+
+Same-generation replay must match exactly. Increasing generations never remap or resurrect
+reserved identities.
+
+## Data, transaction, and concurrency boundary
 
 A single conditional database UPDATE compares the previous generation and
 commits the new generation, metadata and authenticated envelope together.
@@ -65,7 +74,22 @@ A local publication failure after durable admission terminates the host.
 An unknown database outcome during reload terminates the host rather than
 continuing with an unproven generation.
 
-## Failure semantics and cutover
+## Context dimensions
+
+Scope the singleton to its authority database and trusted root. Canonical ring metadata includes
+the credential purpose.
+
+## Events and projections
+
+The authenticated ledger and admitted in-process snapshot retain distinct roles. Raw
+cryptographic material never enters the durable metadata.
+
+## Failure semantics
+
+Reject corrupt, missing, stale or conflicting authority. An unadmitted candidate cannot replace
+the current snapshot.
+
+## Migration and cutover
 
 Apply the Auth migration before enabling versioned files. Existing static
 deployments remain static until the first successful enrollment. All processes
@@ -101,3 +125,8 @@ store recreation, permanent tombstones, promotion and retirement, cutoff
 and legacy restrictions, root mismatch, corruption/missing-state rejection, exact verifier continuity, and concurrent admission.
 Run scoped Auth/host compilation, SQLite regressions, PostgreSQL migration
 and independent-pool contention and restart tests before deployment.
+
+## Consequences
+
+Durable administration survives process restart and coordinates independent publishers.
+Operations still need the separate lease and restore fences.

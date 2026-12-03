@@ -15,9 +15,13 @@ use rustok_events::{ContractEventEnvelope, ContractEventPayload};
 use rustok_iggy::IggyTransport;
 use rustok_modules::{
     ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ModuleControlPlane,
+    SeaOrmArtifactEventSubscriptionProjector,
 };
 use rustok_outbox::{
-    MAX_OUTBOX_RETENTION_BATCH_SIZE,OutboxRelay, OutboxRelayPort, OutboxRelayRunOnceRequest, RelayConfig};
+    IggyRelayPublisher, MAX_OUTBOX_RETENTION_BATCH_SIZE, OutboxRelay, OutboxRelayPort,
+    OutboxRelayRunOnceRequest, RelayConfig,
+};
+use rustok_telemetry::metrics::{OutboxIggyStage, measure_outbox_iggy_stage};
 use tokio::task::JoinHandle;
 
 use crate::common::settings::EventDeliveryProfile;
@@ -222,25 +226,13 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                         "server-iggy-fanout:{}",
                         iggy_transport.admitted_route_fingerprint()
                     );
-                    let transport: Arc<dyn EventTransport> = iggy_transport.clone();
-                    let checkpoint_enabled =
-                        iggy_config.mode == rustok_iggy::config::IggyMode::External;
-                    let (transport, listener_bus) = transport_with_local_delivery_policy(
-                        transport,
-                        channel_capacity,
-                        checkpoint_enabled,
-                        Some(iggy_transport),
-                    );
+                    let primary = FanoutPrimary::Iggy(IggyRelayPublisher::new(iggy_transport));
+                    let (transport, listener_bus) =
+                        transport_with_primary_delivery(primary, channel_capacity);
                     (transport, listener_bus, Some(iggy_config.mode), route)
                 }
             };
-            let relay_target: Arc<dyn EventTransport> = Arc::new(
-                ArtifactEventProjectionTransport::new(artifact_projector, relay_target),
-            );
-            // The relay target performs generation rotation synchronously. OutboxRelay therefore
-            // cannot mark a tenant mutation dispatched until cache invalidation has been published
-            // and the canonical tenant generation listener is ready for the configured transport.
-            let relay_target = tenant_generation_transport(ctx, &cache, relay_target);
+            let relay_target = with_delivery_effects(ctx, &cache, artifact_projector, relay_target);
             let relay_config = RelayRuntimeConfig {
                 interval: Duration::from_millis(settings.events.relay_interval_ms),
                 relay: OutboxRelay::new(ctx.db_clone(), relay_target)
@@ -260,6 +252,22 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             }
         }
     };
+
+    if settings.runtime.runs_background_workers() {
+        if let Some(config) = &runtime.relay_config {
+            match await_worker_startup_or_stop(&stop, config.relay.verify_startup_route()).await {
+                Some(Ok(())) => {}
+                Some(Err(error)) => {
+                    shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
+                    return Err(Error::BadRequest(error.to_string()));
+                }
+                None => {
+                    shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
+                    return Err(event_runtime_shutdown_error());
+                }
+            }
+        }
+    }
 
     // All fallible transport/projector/configuration work has completed. Start the
     // generation listeners before returning the runtime, so no relay can publish into
@@ -379,13 +387,17 @@ fn resolve_outbox_retention(
     }))
 }
 
-fn tenant_generation_transport(
+fn with_delivery_effects(
     ctx: &ServerRuntimeContext,
     cache: &CacheService,
+    projector: SeaOrmArtifactEventSubscriptionProjector,
     downstream: Arc<dyn EventTransport>,
 ) -> Arc<dyn EventTransport> {
+    // Keep cache fencing and artifact projection on the side whose acknowledgement
+    // represents completed local delivery. Root and sealed events use the same chain.
+    let projected = Arc::new(ArtifactEventProjectionTransport::new(projector, downstream));
     let gated: Arc<dyn EventTransport> = Arc::new(TenantGenerationDeliveryGate::new(
-        downstream,
+        projected,
         ctx.clone(),
         cache.clone(),
     ));
@@ -662,23 +674,31 @@ fn transport_with_local_delivery(
     primary: Arc<dyn EventTransport>,
     channel_capacity: usize,
 ) -> (Arc<dyn EventTransport>, EventBus) {
-    transport_with_local_delivery_policy(primary, channel_capacity, false, None)
+    transport_with_local_delivery_policy(primary, channel_capacity, false)
 }
 
+#[cfg(test)]
 fn transport_with_local_delivery_policy(
     primary: Arc<dyn EventTransport>,
     channel_capacity: usize,
     checkpoint_enabled: bool,
-    broker_identity: Option<Arc<IggyTransport>>,
+) -> (Arc<dyn EventTransport>, EventBus) {
+    transport_with_primary_delivery(
+        FanoutPrimary::Test {
+            transport: primary,
+            checkpoint_enabled,
+        },
+        channel_capacity,
+    )
+}
+
+fn transport_with_primary_delivery(
+    primary: FanoutPrimary,
+    channel_capacity: usize,
 ) -> (Arc<dyn EventTransport>, EventBus) {
     let local = MemoryTransport::with_capacity(channel_capacity);
     let listener_bus = local.event_bus();
-    let transport = LocalDeliveryFanoutTransport {
-        primary,
-        local,
-        checkpoint_enabled,
-        broker_identity,
-    };
+    let transport = LocalDeliveryFanoutTransport { primary, local };
     (Arc::new(transport), listener_bus)
 }
 
@@ -738,11 +758,71 @@ impl EventTransport for LocalEventDeliveryTransport {
 }
 
 #[derive(Clone)]
+enum FanoutPrimary {
+    Iggy(IggyRelayPublisher),
+    #[cfg(test)]
+    Test {
+        transport: Arc<dyn EventTransport>,
+        checkpoint_enabled: bool,
+    },
+}
+
+impl FanoutPrimary {
+    fn transport(&self) -> &dyn EventTransport {
+        match self {
+            Self::Iggy(publisher) => publisher.broker(),
+            #[cfg(test)]
+            Self::Test { transport, .. } => transport.as_ref(),
+        }
+    }
+
+    async fn publish_root(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
+        match self {
+            Self::Iggy(publisher) => publisher.publish_root(envelope, true).await,
+            #[cfg(test)]
+            Self::Test {
+                transport,
+                checkpoint_enabled,
+            } => {
+                rustok_outbox::publish_primary_with_checkpoint(
+                    envelope.id,
+                    true,
+                    *checkpoint_enabled,
+                    transport.publish(envelope),
+                )
+                .await
+            }
+        }
+    }
+
+    async fn publish_contract(
+        &self,
+        envelope: ContractEventEnvelope,
+        local_required: bool,
+    ) -> rustok_core::Result<()> {
+        match self {
+            Self::Iggy(publisher) => publisher.publish_contract(envelope, local_required).await,
+            #[cfg(test)]
+            Self::Test {
+                transport,
+                checkpoint_enabled,
+            } => {
+                rustok_outbox::publish_primary_with_checkpoint(
+                    envelope.id(),
+                    local_required,
+                    *checkpoint_enabled,
+                    transport.publish_contract(envelope),
+                )
+                .await
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
 struct LocalDeliveryFanoutTransport {
-    primary: Arc<dyn EventTransport>,
+    primary: FanoutPrimary,
     local: MemoryTransport,
-    checkpoint_enabled: bool,
-    broker_identity: Option<Arc<IggyTransport>>,
 }
 
 #[async_trait]
@@ -753,20 +833,16 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         // Without that evidence the original event identity can redeliver.
         let local_bus = self.local.event_bus();
         local_bus.ensure_local_listeners_running()?;
-        if let Some(broker) = &self.broker_identity {
-            broker.verify_admitted_route().await?;
-        }
-        rustok_outbox::publish_primary_with_checkpoint(
-            envelope.id,
-            true,
-            self.checkpoint_enabled,
-            self.primary.publish(envelope.clone()),
-        )
-        .await?;
+        self.primary.publish_root(envelope.clone()).await?;
         let event_id = envelope.id;
         let event_type = envelope.event.event_type();
         rustok_core::events::check_event_dispatch(&event_id.to_string()).await?;
-        if let Err(error) = local_bus.publish_root_envelope_and_wait(envelope).await {
+        if let Err(error) = measure_outbox_iggy_stage(
+            OutboxIggyStage::LocalDelivery,
+            local_bus.publish_root_envelope_and_wait(envelope),
+        )
+        .await
+        {
             EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
             rustok_telemetry::metrics::record_event_error(event_type, "local_delivery");
             tracing::error!(
@@ -796,21 +872,19 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         }
         // Pin the local delivery obligation and retain confirmed primary
         // acceptance before attempting the process-local projection.
-        if let Some(broker) = &self.broker_identity {
-            broker.verify_admitted_route().await?;
-        }
-        rustok_outbox::publish_primary_with_checkpoint(
-            envelope.id(),
-            deliver_locally,
-            self.checkpoint_enabled,
-            self.primary.publish_contract(envelope.clone()),
-        )
-        .await?;
+        self.primary
+            .publish_contract(envelope.clone(), deliver_locally)
+            .await?;
         if deliver_locally {
             let event_id = envelope.id();
             let event_type = envelope.event_type().to_owned();
             rustok_core::events::check_event_dispatch(&event_id.to_string()).await?;
-            if let Err(error) = local_bus.publish_contract_envelope(envelope).await {
+            if let Err(error) = measure_outbox_iggy_stage(
+                OutboxIggyStage::LocalDelivery,
+                local_bus.publish_contract_envelope(envelope),
+            )
+            .await
+            {
                 EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
                 rustok_telemetry::metrics::record_event_error(
                     &event_type,
@@ -827,13 +901,13 @@ impl EventTransport for LocalDeliveryFanoutTransport {
     }
 
     async fn acknowledge(&self, event_id: uuid::Uuid) -> rustok_core::Result<()> {
-        self.primary.acknowledge(event_id).await
+        self.primary.transport().acknowledge(event_id).await
     }
 
     // Transactional appends go to the primary only; local fanout is a
     // publish-time concern.
     fn supports_transactional_writes(&self) -> bool {
-        self.primary.supports_transactional_writes()
+        self.primary.transport().supports_transactional_writes()
     }
 
     async fn write_root_in_transaction(
@@ -842,6 +916,7 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         envelope: EventEnvelope,
     ) -> rustok_core::Result<()> {
         self.primary
+            .transport()
             .write_root_in_transaction(transaction, envelope)
             .await
     }
@@ -852,12 +927,13 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         envelope: ContractEventEnvelope,
     ) -> rustok_core::Result<()> {
         self.primary
+            .transport()
             .write_contract_in_transaction(transaction, envelope)
             .await
     }
 
     fn reliability_level(&self) -> ReliabilityLevel {
-        self.primary.reliability_level()
+        self.primary.transport().reliability_level()
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -1186,7 +1262,7 @@ mod tests {
         let mut primary_receiver = primary.subscribe();
         let primary: Arc<dyn EventTransport> = Arc::new(primary);
         let (transport, listener_bus) =
-            transport_with_local_delivery_policy(primary.clone(), 8, true, None);
+            transport_with_local_delivery_policy(primary.clone(), 8, true);
         let handled = Arc::new(Mutex::new(vec![]));
         let fail = Arc::new(AtomicBool::new(true));
         let running = listen_root(listener_bus, handled.clone(), fail);
@@ -1220,8 +1296,7 @@ mod tests {
         // guarded event-state graph by rewriting next_attempt_at.
         tokio::time::sleep(Duration::from_millis(10)).await;
 
-        let (transport, listener_bus) =
-            transport_with_local_delivery_policy(primary, 8, true, None);
+        let (transport, listener_bus) = transport_with_local_delivery_policy(primary, 8, true);
         let running = listen_root(
             listener_bus,
             handled.clone(),

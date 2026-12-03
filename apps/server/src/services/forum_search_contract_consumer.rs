@@ -219,42 +219,50 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
     // registration gate excludes shutdown taking the handle between the final
     // stop check and publication. No async setup is performed under the gate.
     let registration = DirectWorkerRegistrationLock::ensure(ctx);
-    let _registration_guard = registration
-        .0
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if stop.is_stopping() {
-        return Err(Error::Message(
-            "Forum Search contract consumer startup interrupted by server shutdown".to_string(),
-        ));
-    }
-    let stop_rx = stop.subscribe();
-    let poison_receipts = ConsumerPoisonReceiptStore::new(ctx.db_clone());
-    let poison_publisher_id = Uuid::new_v4();
+    {
+        let _registration_guard = registration
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !stop.is_stopping() {
+            let stop_rx = stop.subscribe();
+            let poison_receipts = ConsumerPoisonReceiptStore::new(ctx.db_clone());
+            let poison_publisher_id = Uuid::new_v4();
 
-    let instance_id = FORUM_SEARCH_CONTRACT_WORKER_INSTANCE_IDS.fetch_add(1, Ordering::Relaxed);
-    tracing::info!(
-        instance_id,
-        consumer_group = FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
-        topic = FORUM_SEARCH_CONTRACT_TOPIC,
-        dlq_enabled = config.dlq_enabled,
-        max_attempts = config.max_attempts,
-        "Starting Forum Search typed invalidation consumer"
-    );
-    ctx.shared_insert(ForumSearchContractConsumerWorkerHandle {
-        instance_id,
-        _handle: tokio::spawn(forum_search_contract_consumer_loop(
-            group,
-            ingress,
-            transport,
-            poison_receipts,
-            poison_publisher_id,
-            config,
-            stop_rx,
-        )),
-    });
-    reservation.commit();
-    Ok(())
+            let instance_id =
+                FORUM_SEARCH_CONTRACT_WORKER_INSTANCE_IDS.fetch_add(1, Ordering::Relaxed);
+            tracing::info!(
+                instance_id,
+                consumer_group = FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
+                topic = FORUM_SEARCH_CONTRACT_TOPIC,
+                dlq_enabled = config.dlq_enabled,
+                max_attempts = config.max_attempts,
+                "Starting Forum Search typed invalidation consumer"
+            );
+            ctx.shared_insert(ForumSearchContractConsumerWorkerHandle {
+                instance_id,
+                _handle: tokio::spawn(forum_search_contract_consumer_loop(
+                    group,
+                    ingress,
+                    transport,
+                    poison_receipts,
+                    poison_publisher_id,
+                    config,
+                    stop_rx,
+                )),
+            });
+            reservation.commit();
+            return Ok(());
+        }
+    }
+    if group.shutdown().await.is_err() {
+        tracing::warn!(
+            "Forum Search contract consumer group shutdown failed after interrupted startup"
+        );
+    }
+    Err(Error::Message(
+        "Forum Search contract consumer startup interrupted by server shutdown".to_string(),
+    ))
 }
 
 async fn forum_search_contract_consumer_loop(
@@ -269,7 +277,7 @@ async fn forum_search_contract_consumer_loop(
     loop {
         if !may_admit_next_worker_operation(&stop_rx) {
             tracing::info!("Forum Search typed invalidation consumer stopped");
-            return;
+            break;
         }
 
         let received = tokio::select! {
@@ -284,7 +292,7 @@ async fn forum_search_contract_consumer_loop(
         };
         let Some(received) = received else {
             tracing::info!("Forum Search typed invalidation consumer stopped before receive");
-            return;
+            break;
         };
         // The broker receive and shutdown notification may become ready
         // simultaneously. Never admit a new projection/DLQ side effect after
@@ -293,7 +301,7 @@ async fn forum_search_contract_consumer_loop(
             tracing::info!(
                 "Forum Search typed consumer received a broker delivery during shutdown; source offset remains uncommitted"
             );
-            return;
+            break;
         }
 
         let keep_running = match received {
@@ -333,8 +341,11 @@ async fn forum_search_contract_consumer_loop(
             }
         };
         if !keep_running {
-            return;
+            break;
         }
+    }
+    if group.shutdown().await.is_err() {
+        tracing::warn!("Forum Search contract consumer group shutdown failed");
     }
 }
 

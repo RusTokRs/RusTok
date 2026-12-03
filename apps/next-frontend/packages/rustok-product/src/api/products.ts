@@ -326,6 +326,19 @@ export async function fetchStorefrontProducts(
   return response.data.storefrontProductCatalog;
 }
 
+export async function loadStorefrontCatalog(
+  graphql: ProductGraphqlExecutor,
+  locale: string,
+  filter: StorefrontCatalogFilter,
+  tenantSlug?: string | null,
+) {
+  const [products, searchOptions] = await Promise.allSettled([
+    fetchStorefrontProducts(graphql, locale, filter, tenantSlug),
+    fetchCatalogSearchOptions(graphql, locale, tenantSlug),
+  ]);
+  return { products, searchOptions };
+}
+
 /**
  * Loads the owner-counted facets for the requested attribute codes.
  *

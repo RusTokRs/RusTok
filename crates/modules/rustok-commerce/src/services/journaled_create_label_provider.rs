@@ -7,8 +7,9 @@ use rustok_fulfillment::providers::{
 };
 use rustok_fulfillment::{
     BeginProviderOperation, FulfillmentError, FulfillmentProviderOperationJournal,
-    FulfillmentResult, PROVIDER_OPERATION_COMMITTED, PROVIDER_OPERATION_EXECUTING,
-    PROVIDER_OPERATION_RECONCILIATION_REQUIRED, PROVIDER_OPERATION_SUCCEEDED,
+    FulfillmentResult, ProviderOperationSnapshot, PROVIDER_OPERATION_COMMITTED,
+    PROVIDER_OPERATION_EXECUTING, PROVIDER_OPERATION_RECONCILIATION_REQUIRED,
+    PROVIDER_OPERATION_SUCCEEDED,
 };
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
@@ -77,7 +78,7 @@ impl FulfillmentProvider for JournaledCreateLabelProvider {
         })?;
         let journal = FulfillmentProviderOperationJournal::new(self.db.clone());
         let operation = journal
-            .begin(BeginProviderOperation {
+            .begin_snapshot(BeginProviderOperation {
                 tenant_id: request.tenant_id,
                 fulfillment_id: request.fulfillment_id,
                 operation: "create_label".to_string(),
@@ -110,11 +111,11 @@ impl FulfillmentProvider for JournaledCreateLabelProvider {
             return Err(operation_in_progress(operation.id));
         }
         if journal
-            .claim_execution(operation.tenant_id, operation.id)
+            .claim_execution_snapshot(operation.tenant_id, operation.id)
             .await?
             .is_none()
         {
-            let current = journal.get(operation.tenant_id, operation.id).await?;
+            let current = journal.get_snapshot(operation.tenant_id, operation.id).await?;
             if current.status == PROVIDER_OPERATION_RECONCILIATION_REQUIRED {
                 return Err(FulfillmentError::OwnerPort(
                     rustok_api::PortError::conflict(
@@ -162,7 +163,7 @@ impl FulfillmentProvider for JournaledCreateLabelProvider {
             ))
         })?;
         let checkpoint = journal
-            .mark_provider_succeeded(
+            .mark_provider_succeeded_snapshot(
                 operation.tenant_id,
                 operation.id,
                 result.external_reference.clone(),
@@ -240,7 +241,7 @@ async fn commit_create_label(
 }
 
 fn deserialize_result(
-    operation: &rustok_fulfillment::entities::provider_operation::Model,
+    operation: &ProviderOperationSnapshot,
 ) -> FulfillmentResult<FulfillmentProviderOperationResult> {
     let value = operation.provider_result.clone().ok_or_else(|| {
         FulfillmentError::Validation(format!(

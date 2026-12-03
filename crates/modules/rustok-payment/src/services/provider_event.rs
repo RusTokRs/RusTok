@@ -78,6 +78,39 @@ pub struct FailProviderEvent {
     pub max_attempts: i32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaymentProviderEventSnapshot {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub provider_id: String,
+    pub delivery_id: String,
+    pub idempotency_key: String,
+    pub signature_verified: bool,
+    pub status: String,
+    pub event_type: Option<String>,
+    pub external_reference: Option<String>,
+    pub event_metadata: Option<Value>,
+    pub processed_at: Option<DateTime<FixedOffset>>,
+}
+
+impl From<provider_event::Model> for PaymentProviderEventSnapshot {
+    fn from(model: provider_event::Model) -> Self {
+        Self {
+            id: model.id,
+            tenant_id: model.tenant_id,
+            provider_id: model.provider_id,
+            delivery_id: model.delivery_id,
+            idempotency_key: model.idempotency_key,
+            signature_verified: model.signature_verified,
+            status: model.status,
+            event_type: model.event_type,
+            external_reference: model.external_reference,
+            event_metadata: model.event_metadata,
+            processed_at: model.processed_at,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct PaymentProviderEventJournal {
     db: DatabaseConnection,
@@ -249,6 +282,61 @@ impl PaymentProviderEventJournal {
             .ok_or_else(|| {
                 PaymentError::Validation(format!("payment provider event {event_id} was not found"))
             })
+    }
+
+    pub async fn find_snapshot(
+        &self,
+        tenant_id: Uuid,
+        event_id: Uuid,
+    ) -> PaymentResult<Option<PaymentProviderEventSnapshot>> {
+        validate_event_identity(tenant_id, event_id)?;
+        provider_event::Entity::find_by_id(event_id)
+            .filter(provider_event::Column::TenantId.eq(tenant_id))
+            .one(&self.db)
+            .await
+            .map(|row| row.map(Into::into))
+            .map_err(Into::into)
+    }
+
+    pub async fn get_snapshot(
+        &self,
+        tenant_id: Uuid,
+        event_id: Uuid,
+    ) -> PaymentResult<PaymentProviderEventSnapshot> {
+        self.get(tenant_id, event_id).await.map(Into::into)
+    }
+
+    pub async fn list_processed_events_by_types(
+        &self,
+        event_types: &[&str],
+        after: Option<(DateTime<FixedOffset>, Uuid)>,
+        limit: u64,
+    ) -> PaymentResult<Vec<PaymentProviderEventSnapshot>> {
+        if event_types.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = provider_event::Entity::find()
+            .filter(provider_event::Column::Status.eq(PROVIDER_EVENT_PROCESSED))
+            .filter(provider_event::Column::EventType.is_in(event_types.iter().copied()))
+            .filter(provider_event::Column::ProcessedAt.is_not_null());
+        if let Some((after_processed_at, after_id)) = after {
+            query = query.filter(
+                Condition::any()
+                    .add(provider_event::Column::ProcessedAt.gt(after_processed_at))
+                    .add(
+                        Condition::all()
+                            .add(provider_event::Column::ProcessedAt.eq(after_processed_at))
+                            .add(provider_event::Column::Id.gt(after_id)),
+                    ),
+            );
+        }
+        let rows = query
+            .order_by_asc(provider_event::Column::ProcessedAt)
+            .order_by_asc(provider_event::Column::Id)
+            .limit(limit.clamp(1, 500))
+            .all(&self.db)
+            .await?;
+        Ok(rows.into_iter().map(Into::into).collect())
     }
 
     pub async fn find_by_delivery(

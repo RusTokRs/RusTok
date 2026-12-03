@@ -193,6 +193,23 @@ impl PaymentService {
         self.build_response(collection).await
     }
 
+    pub async fn collection_exists_for_tenant(
+        &self,
+        tenant_id: Uuid,
+        collection_id: Uuid,
+    ) -> PaymentResult<bool> {
+        validate_non_nil(tenant_id, "tenant_id")?;
+        validate_non_nil(collection_id, "collection_id")?;
+        let found = entities::payment_collection::Entity::find_by_id(collection_id)
+            .select_only()
+            .column(entities::payment_collection::Column::Id)
+            .filter(entities::payment_collection::Column::TenantId.eq(tenant_id))
+            .into_tuple::<Uuid>()
+            .one(&self.db)
+            .await?;
+        Ok(found.is_some())
+    }
+
     pub async fn find_latest_collection_by_cart(
         &self,
         tenant_id: Uuid,

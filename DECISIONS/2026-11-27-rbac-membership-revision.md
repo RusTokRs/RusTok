@@ -78,3 +78,58 @@ Quiesce relation writers for cutover. PostgreSQL source regression unrun.
 ### Exact static relation revision successors
 
 Migration `m20261201_000241_verify_static_relation_revision_successors` replaces existing membership and grant relation revision writers in place. Each surviving affected user or role must persist exactly predecessor + 1; a transfer advances both distinct owners once, an exact no-op advances neither. Suppressed or rewritten updates abort the relation statement and its generation effects. A deleted cascade parent needs no revision. PostgreSQL retains the parent fences, checks complete visibility, and reserves the revision write mode and exact owner rows with NOWAIT. SQLite uses empty command views to verify the exact successor without persistent staging state. Global invalidation generation and role-identity-only revision logic remain separate and unchanged. Quiesce relation writers for cutover. This is not a DDL/restore boundary or proof of global lock ordering. SQLite and opt-in PostgreSQL regression sources are unrun.
+
+## Sources of truth and ownership
+
+RBAC owns user-role membership and its user-row epoch. Auth reads the epoch through the owner
+boundary when binding an invitation.
+
+## Invariants
+
+A changed membership advances the affected user. A move advances both principals while no-op
+writes preserve both epochs.
+
+## Non-goals
+
+Role permission contents remain subject to the separate role-grant revision. This is not an
+invitation policy or cache schema redesign.
+
+## Data, transaction, and concurrency boundary
+
+Use the existing membership transaction and database fences. The role relation and its exact
+successor either commit together or roll back.
+
+## Context dimensions
+
+The subject and role belong to the same tenant. Bind the subject's membership history
+independently of policy and credential state.
+
+## Events and projections
+
+The RBAC invalidation watermark and the per-user membership witness serve separate scopes.
+Cached permissions do not substitute for the durable witness.
+
+## Failure semantics
+
+A stale witness refuses credential admission. Revision exhaustion and a missing exact successor
+abort the write.
+
+## Migration and cutover
+
+Apply the membership migration and enable readers that bind the epoch with issuer authority.
+Issue fresh invitations when the old binding cannot be established.
+
+## Alternatives considered
+
+A digest of current membership repeats after restore. Tracking the global invalidation watermark
+alone would shift unrelated users' credential authority.
+
+## Verification
+
+Verify insert, delete, move and cascade, including concurrent updates and SQLite replacement
+behavior. Preserve the evidence distinctions recorded below.
+
+## Consequences
+
+Membership churn revokes earlier issuer evidence even if the final memberships match the
+original set.

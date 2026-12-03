@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rustok_commerce_foundation::{
-    entities::{product, product_variant, stock_location},
+    entities::stock_location,
     error::{CommerceError, CommerceResult},
 };
 use sea_orm::entity::prelude::DateTimeWithTimeZone;
@@ -89,17 +89,10 @@ pub(super) async fn require_tenant_variant_identities<C: ConnectionTrait>(
 ) -> Result<(), sea_orm::DbErr> {
     let requested = variant_ids.iter().copied().collect::<BTreeSet<_>>();
     let expected = requested.iter().copied().collect::<Vec<_>>();
-    let actual = product_variant::Entity::find()
-        .inner_join(product::Entity)
-        .select_only()
-        .column(product_variant::Column::Id)
-        .filter(product_variant::Column::TenantId.eq(tenant_id))
-        .filter(product::Column::TenantId.eq(tenant_id))
-        .filter(product_variant::Column::Id.is_in(requested.iter().copied()))
-        .order_by_asc(product_variant::Column::Id)
-        .into_tuple::<Uuid>()
-        .all(conn)
-        .await?;
+    let actual = rustok_product::services::catalog_references::list_owned_variant_ids_in_conn(
+        conn, tenant_id, &expected,
+    )
+    .await?;
     if actual != expected {
         return Err(sea_orm::DbErr::Custom(
             "Inventory variant identities are not all owned by the requested tenant".into(),

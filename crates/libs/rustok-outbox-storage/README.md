@@ -1,5 +1,11 @@
 # rustok-outbox-storage
 
+`outbox_consumer_positions` records unfinished cursor settlements. A position
+references the durable handler receipt and binds its event to one admitted route,
+topic, partition, and offset. Storage commits the cursor receipt and deletes its
+position together. The delivery worker supplies broker evidence and owns retries.
+The additive migration refuses rollback while positions remain unsettled.
+
 Shared SQL storage for Outbox events and owner-operation receipts. Apply
 `SysEventsMigration` before accepting writes in an independently provisioned
 database. The platform migrator uses the same schema helpers.

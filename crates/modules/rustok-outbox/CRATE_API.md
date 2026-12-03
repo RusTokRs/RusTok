@@ -22,6 +22,10 @@
 - `pub struct OutboxTransport`
 - `pub async fn OutboxTransport::write_to_outbox(&DatabaseTransaction, ...)` / `write_contract_to_outbox(&DatabaseTransaction, ...)`
 - `pub struct OutboxRelay`, `pub struct RelayConfig`, `pub struct RelayMetricsSnapshot`
+- With feature `iggy`, `IggyRelayPublisher::publish_root` and `publish_contract` publish to the admitted broker from the current relay scope and checkpoint external acceptance. The caller retains responsibility for any local fanout obligation.
+- `IggyBrokerDelivery` is the broker-only relay target. Use its `delivery_route()` with `OutboxRelay::new_broker_only`. It checks the active route and records primary acceptance in both Iggy modes.
+- With feature `iggy`, `IggyModuleDelivery::open` registers both the module-result and cursor obligations and reconciles a bounded batch of saved positions for its persistent broker group. `process_next` validates the source, dispatches through the acknowledged module registry, and records the result with the exact broker position before committing the cursor. `reconcile` releases holds covered by stored group offsets. A failed poll must leave the group through `shutdown` before restart.
+- `IggyModuleDelivery::open_with_delivery` lets the host wrap the acknowledged module target with effects that must complete before committing the consumer result. Consumer registrations use the same event-to-topic rules as the producer.
 - `pub struct OutboxRelayPort` and `pub async fn OutboxRelayPort::process_pending_once(...)`
 - `pub struct OutboxConsumer`
 - `OutboxConsumer::register_required_event_types(...)` / `retire_if_drained(...)`

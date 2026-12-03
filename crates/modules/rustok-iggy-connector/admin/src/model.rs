@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub struct IggyConnectorConfiguration {
     pub active_mode: String,
     pub desired_mode: String,
+    pub bundled_supported: bool,
     pub bundled_available: bool,
     pub external_addresses: Vec<String>,
     pub external_username: String,

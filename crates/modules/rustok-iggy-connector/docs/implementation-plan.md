@@ -15,6 +15,13 @@ validates configured addresses in order, providing initial connection failover w
 claiming runtime high availability. Topology setup uses the same SDK connection before
 the transport becomes ready.
 
+The local executable is an opt-in deployment asset. The Leptos and Next admin
+pages distinguish unsupported, missing, disabled, pending restart and active
+local brokers. Enabling an installed broker stages bundled mode and preserves
+previously saved external settings. Saving external mode also checks the SDK
+connection before persistence. The default Compose stack omits its separately
+managed broker. See [optional local broker deployment](README.md#optional-local-broker).
+
 Feature `migrations` registers `m20260728_000001_create_consumer_poison_receipts` and
 exposes `ConsumerPoisonReceiptStore`. The receipt is neutral because malformed bytes
 have no trusted tenant or domain event identity. Its immutable identity binds one

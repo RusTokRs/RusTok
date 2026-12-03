@@ -65,7 +65,8 @@ services:
     restart: "no"
 
   iggy:
-    image: apache/iggy:0.9.0
+    profiles: [iggy]
+    image: apache/iggy:0.10.0
     container_name: rustok_iggy
     security_opt:
       - seccomp:unconfined
@@ -74,6 +75,7 @@ services:
       - IGGY_ROOT_PASSWORD=iggy
       - IGGY_TCP_ENABLED=true
       - IGGY_TCP_ADDRESS=0.0.0.0:8090
+      - IGGY_PATH=/app/local_data
       - IGGY_NODE_ADVERTISED_ADDRESS=${IGGY_NODE_ADVERTISED_ADDRESS:-127.0.0.1}
       - IGGY_SHARDING_CPU_ALLOCATION=all
       - IGGY_HTTP_ENABLED=false
@@ -81,7 +83,7 @@ services:
     ports:
       - "8090:8090"
     volumes:
-      - iggy_v09_data:/app/local_data
+      - iggy_v010_data:/app/local_data
     healthcheck:
       test: ["CMD-SHELL", "iggy --tcp-server-address localhost:8090 --username iggy --password iggy ping || exit 1"]
       interval: 10s
@@ -90,4 +92,4 @@ services:
 
 volumes:
   postgres_data:
-  iggy_v09_data:
+  iggy_v010_data:

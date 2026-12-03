@@ -1,18 +1,101 @@
-pub const CONNECTOR_MODES: [(&str, &str, &str); 2] = [
-    (
-        "bundled",
-        "Bundled",
-        "Use the Iggy server artifact installed with this module.",
-    ),
-    (
-        "external",
-        "External",
-        "Connect to an operator-managed Iggy deployment.",
-    ),
-];
+use crate::model::{IggyConnectorConfiguration, IggyConnectorForm, IggyConnectorUpdate};
+
+pub const CONNECTOR_MODES: [&str; 2] = ["bundled", "external"];
 
 pub fn is_known_mode(value: &str) -> bool {
-    CONNECTOR_MODES.iter().any(|(mode, _, _)| *mode == value)
+    CONNECTOR_MODES.contains(&value)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BundledState {
+    Unsupported,
+    Missing,
+    Disabled,
+    Pending,
+    Enabled,
+}
+
+impl BundledState {
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Unsupported => "iggy-bundled-unsupported",
+            Self::Missing => "iggy-bundled-missing",
+            Self::Disabled => "iggy-bundled-disabled",
+            Self::Pending => "iggy-bundled-pending",
+            Self::Enabled => "iggy-bundled-enabled",
+        }
+    }
+}
+
+pub fn bundled_state(current: &IggyConnectorConfiguration) -> BundledState {
+    if !current.bundled_supported {
+        BundledState::Unsupported
+    } else if !current.bundled_available {
+        BundledState::Missing
+    } else if current.desired_mode == "bundled" && current.restart_required {
+        BundledState::Pending
+    } else if current.active_mode == "bundled" {
+        BundledState::Enabled
+    } else {
+        BundledState::Disabled
+    }
+}
+
+pub fn readiness_key(current: &IggyConnectorConfiguration) -> &'static str {
+    if !current.configured {
+        "iggy-configuration-required"
+    } else if current.restart_required {
+        "iggy-restart-required"
+    } else if current.active_mode == "inactive" {
+        "iggy-inactive"
+    } else {
+        "iggy-ready"
+    }
+}
+
+pub fn save_outcome_key(active_mode: &str, outcome: &IggyConnectorUpdate) -> &'static str {
+    if outcome.restart_required {
+        "iggy-saved-restart"
+    } else if active_mode == "inactive" {
+        "iggy-saved-inactive"
+    } else {
+        "iggy-saved"
+    }
+}
+
+pub fn bundled_form() -> IggyConnectorForm {
+    IggyConnectorForm {
+        mode: "bundled".into(),
+        external_addresses: Vec::new(),
+        external_username: String::new(),
+        password_resolver: String::new(),
+        password_key: String::new(),
+        tls_enabled: false,
+        tls_domain: None,
+    }
+}
+
+pub struct ExternalFields {
+    pub addresses: String,
+    pub username: String,
+    pub password_resolver: String,
+    pub password_key: String,
+    pub tls_enabled: bool,
+    pub tls_domain: String,
+}
+
+impl ExternalFields {
+    pub fn into_form(self) -> IggyConnectorForm {
+        IggyConnectorForm {
+            mode: "external".into(),
+            external_addresses: parse_addresses(&self.addresses),
+            external_username: self.username,
+            password_resolver: self.password_resolver,
+            password_key: self.password_key,
+            tls_enabled: self.tls_enabled,
+            tls_domain: (!self.tls_domain.trim().is_empty()).then_some(self.tls_domain),
+        }
+    }
 }
 
 pub fn parse_addresses(value: &str) -> Vec<String> {
@@ -28,6 +111,36 @@ pub fn parse_addresses(value: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_bundled_broker_stays_inactive_until_runtime_admission() {
+        let mut current = IggyConnectorConfiguration {
+            active_mode: "inactive".into(),
+            desired_mode: "bundled".into(),
+            bundled_supported: true,
+            bundled_available: true,
+            external_addresses: Vec::new(),
+            external_username: String::new(),
+            password_resolver: String::new(),
+            password_key: String::new(),
+            password_configured: false,
+            tls_enabled: false,
+            tls_domain: None,
+            configured: true,
+            configuration_error: None,
+            restart_required: false,
+        };
+        assert_eq!(bundled_state(&current), BundledState::Disabled);
+        assert_eq!(readiness_key(&current), "iggy-inactive");
+        current.active_mode = "external".into();
+        current.restart_required = true;
+        assert_eq!(bundled_state(&current), BundledState::Pending);
+        assert_eq!(readiness_key(&current), "iggy-restart-required");
+        current.active_mode = "bundled".into();
+        current.restart_required = false;
+        assert_eq!(bundled_state(&current), BundledState::Enabled);
+        assert_eq!(readiness_key(&current), "iggy-ready");
+    }
 
     #[test]
     fn test_is_known_mode() {

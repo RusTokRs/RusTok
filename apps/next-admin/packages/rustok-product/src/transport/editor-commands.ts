@@ -64,7 +64,6 @@ import {
   type VariantAxesPreview,
   type SetVariantAxesInput
 } from '..';
-import { listMedia } from '@rustok/media-admin';
 
 export interface ProductSession extends ProductWriteScope {
   tenantSlug: string;
@@ -492,22 +491,6 @@ export function productEditorCommands(session: ProductSession, reload: () => voi
     return res.items || [];
   }
 
-  /**
-   * First page of the tenant media library for the product media picker.
-   * The picker filters locally; the media list query itself has no search yet.
-   */
-  async function listProductMediaAction() {
-    const opts = await getAuthOpts();
-    const res = await listMedia(opts, { page: 1, perPage: 100 });
-    return (
-      res.items?.map((item) => ({
-        id: item.id,
-        name: item.originalName || item.filename,
-        url: item.publicUrl ?? null
-      })) ?? []
-    );
-  }
-
   async function fetchActivePriceListsAction(
     channelId?: string,
     channelSlug?: string
@@ -605,7 +588,6 @@ export function productEditorCommands(session: ProductSession, reload: () => voi
     removeProductRelationAction,
     reorderProductRelationsAction,
     searchProductsAction,
-    listProductMediaAction,
     fetchActivePriceListsAction,
     upsertVariantPriceAction,
     previewVariantDiscountAction,

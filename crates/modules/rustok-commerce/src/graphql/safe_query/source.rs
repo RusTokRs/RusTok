@@ -9,7 +9,7 @@ mod async_graphql_shim {
 mod rustok_api_shim {
     pub use ::rustok_api::{
         AuthContext, Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext,
-        TenantContext, locale_tags_match,
+        TenantContext, locale_tags_match, normalize_locale_tag,
     };
 
     /// The scoped alias surface `query.rs` consumes when it is compiled inside this

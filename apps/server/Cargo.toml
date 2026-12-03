@@ -243,7 +243,7 @@ rustok-runtime.workspace = true
 rustok-telemetry.workspace = true
 rustok-iggy.workspace = true
 rustok-iggy-connector = { workspace = true, features = ["migrations"] }
-rustok-outbox.workspace = true
+rustok-outbox = { workspace = true, features = ["iggy"] }
 rustok-installer = { path = "../../crates/utils/rustok-installer" }
 rustok-installer-persistence.workspace = true
 rustok-starter.workspace = true

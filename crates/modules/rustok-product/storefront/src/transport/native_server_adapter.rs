@@ -315,6 +315,34 @@ fn map_resolution_context(
 }
 
 #[cfg(feature = "ssr")]
+async fn admit_product_buyer_request(
+    host: &rustok_api::HostRuntimeContext,
+    tenant_id: uuid::Uuid,
+    request: &rustok_api::RequestContext,
+) -> Result<(), ()> {
+    if tenant_id.is_nil() || request.tenant_id != tenant_id {
+        return Err(());
+    }
+    let enabled = rustok_api::is_tenant_module_enabled(host.db(), tenant_id, "commerce")
+        .await
+        .map_err(|_| ())?;
+    if !enabled {
+        return Err(());
+    }
+    let Some(channel_id) = request.channel_id else {
+        return Ok(());
+    };
+    let channel_enabled = rustok_channel::ChannelService::new(host.db_clone())
+        .is_module_enabled_for_tenant(request.tenant_id, channel_id, "commerce")
+        .await
+        .map_err(|_| ())?;
+    if !channel_enabled {
+        return Err(());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "ssr")]
 pub(super) struct ProductBuyerScope {
     pub(super) host: rustok_api::HostRuntimeContext,
     pub(super) tenant: rustok_api::TenantContext,
@@ -336,7 +364,7 @@ pub(super) async fn product_buyer_scope(
         let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
             .map_err(|_| map_product_internal_error())?;
-        rustok_commerce::admit_storefront_buyer_request(host.db(), tenant.id, &request)
+        admit_product_buyer_request(&host, tenant.id, &request)
             .await
             .map_err(|_| map_product_internal_error())?;
         let events = host

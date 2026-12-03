@@ -1,10 +1,11 @@
-use chrono::Utc;
+use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set, TransactionTrait,
+    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::Expr,
 };
 use serde_json::Value;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use rustok_core::generate_id;
@@ -32,6 +33,74 @@ pub struct BeginProviderOperation {
     pub provider_id: String,
     pub idempotency_key: String,
     pub request_payload: Value,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProviderOperationSnapshot {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub fulfillment_id: Uuid,
+    pub operation: String,
+    pub provider_id: String,
+    pub idempotency_key: String,
+    pub status: String,
+    pub request_payload: Value,
+    pub provider_reference: Option<String>,
+    pub provider_result: Option<Value>,
+    pub error_message: Option<String>,
+    pub created_at: DateTime<FixedOffset>,
+    pub updated_at: DateTime<FixedOffset>,
+    pub provider_completed_at: Option<DateTime<FixedOffset>>,
+    pub committed_at: Option<DateTime<FixedOffset>>,
+}
+
+impl From<provider_operation::Model> for ProviderOperationSnapshot {
+    fn from(model: provider_operation::Model) -> Self {
+        Self {
+            id: model.id,
+            tenant_id: model.tenant_id,
+            fulfillment_id: model.fulfillment_id,
+            operation: model.operation,
+            provider_id: model.provider_id,
+            idempotency_key: model.idempotency_key,
+            status: model.status,
+            request_payload: model.request_payload,
+            provider_reference: model.provider_reference,
+            provider_result: model.provider_result,
+            error_message: model.error_message,
+            created_at: model.created_at,
+            updated_at: model.updated_at,
+            provider_completed_at: model.provider_completed_at,
+            committed_at: model.committed_at,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingCreateLabelOperation {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub fulfillment_id: Uuid,
+    pub order_id: Uuid,
+    pub provider_id: String,
+    pub status: String,
+    pub created_at: DateTime<FixedOffset>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PendingCreateLabelSweepEntry {
+    Ready(PendingCreateLabelOperation),
+    Orphan {
+        id: Uuid,
+        tenant_id: Uuid,
+        fulfillment_id: Uuid,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingCreateLabelOperationsPage {
+    pub entries: Vec<PendingCreateLabelSweepEntry>,
+    pub next_cursor: Option<(DateTime<FixedOffset>, Uuid)>,
 }
 
 #[derive(Clone)]
@@ -796,6 +865,184 @@ impl FulfillmentProviderOperationJournal {
 
         self.get(tenant_id, operation_id).await
     }
+
+    pub async fn begin_snapshot(
+        &self,
+        input: BeginProviderOperation,
+    ) -> FulfillmentResult<ProviderOperationSnapshot> {
+        self.begin(input).await.map(Into::into)
+    }
+
+    pub async fn get_snapshot(
+        &self,
+        tenant_id: Uuid,
+        operation_id: Uuid,
+    ) -> FulfillmentResult<ProviderOperationSnapshot> {
+        self.get(tenant_id, operation_id).await.map(Into::into)
+    }
+
+    pub async fn claim_execution_snapshot(
+        &self,
+        tenant_id: Uuid,
+        operation_id: Uuid,
+    ) -> FulfillmentResult<Option<ProviderOperationSnapshot>> {
+        self.claim_execution(tenant_id, operation_id)
+            .await
+            .map(|row| row.map(Into::into))
+    }
+
+    pub async fn mark_provider_succeeded_snapshot(
+        &self,
+        tenant_id: Uuid,
+        operation_id: Uuid,
+        provider_reference: Option<String>,
+        provider_result: Value,
+    ) -> FulfillmentResult<ProviderOperationSnapshot> {
+        self.mark_provider_succeeded(tenant_id, operation_id, provider_reference, provider_result)
+            .await
+            .map(Into::into)
+    }
+
+    pub async fn mark_execution_reconciliation_required_snapshot(
+        &self,
+        tenant_id: Uuid,
+        operation_id: Uuid,
+        provider_reference: Option<String>,
+        provider_result: Option<Value>,
+        error_message: impl Into<String>,
+    ) -> FulfillmentResult<ProviderOperationSnapshot> {
+        self.mark_execution_reconciliation_required(
+            tenant_id,
+            operation_id,
+            provider_reference,
+            provider_result,
+            error_message,
+        )
+        .await
+        .map(Into::into)
+    }
+
+    pub async fn list_pending_create_label_for_order(
+        &self,
+        tenant_id: Uuid,
+        order_id: Uuid,
+    ) -> FulfillmentResult<Vec<PendingCreateLabelOperation>> {
+        validate_operation_identity(tenant_id, order_id)?;
+        let fulfillments = crate::entities::fulfillment::Entity::find()
+            .filter(crate::entities::fulfillment::Column::TenantId.eq(tenant_id))
+            .filter(crate::entities::fulfillment::Column::OrderId.eq(order_id))
+            .all(&self.db)
+            .await?;
+        if fulfillments.is_empty() {
+            return Ok(Vec::new());
+        }
+        let fulfillment_ids = fulfillments.iter().map(|row| row.id).collect::<Vec<_>>();
+        let operations = provider_operation::Entity::find()
+            .filter(provider_operation::Column::TenantId.eq(tenant_id))
+            .filter(provider_operation::Column::FulfillmentId.is_in(fulfillment_ids))
+            .filter(provider_operation::Column::Operation.eq("create_label"))
+            .filter(provider_operation::Column::Status.is_in([
+                PROVIDER_OPERATION_PENDING.to_string(),
+                PROVIDER_OPERATION_ERROR.to_string(),
+            ]))
+            .order_by_asc(provider_operation::Column::CreatedAt)
+            .order_by_asc(provider_operation::Column::Id)
+            .all(&self.db)
+            .await?;
+        Ok(operations
+            .into_iter()
+            .map(|operation| PendingCreateLabelOperation {
+                id: operation.id,
+                tenant_id: operation.tenant_id,
+                fulfillment_id: operation.fulfillment_id,
+                order_id,
+                provider_id: operation.provider_id,
+                status: operation.status,
+                created_at: operation.created_at,
+            })
+            .collect())
+    }
+
+    pub async fn list_pending_create_label_operations(
+        &self,
+        after: Option<(DateTime<FixedOffset>, Uuid)>,
+        limit: u64,
+    ) -> FulfillmentResult<PendingCreateLabelOperationsPage> {
+        let scan_limit = limit.clamp(1, 500);
+        let mut query = provider_operation::Entity::find()
+            .filter(provider_operation::Column::Operation.eq("create_label"))
+            .filter(provider_operation::Column::Status.is_in([
+                PROVIDER_OPERATION_PENDING.to_string(),
+                PROVIDER_OPERATION_ERROR.to_string(),
+            ]));
+        if let Some((after_created_at, after_id)) = after {
+            query = query.filter(
+                Condition::any()
+                    .add(provider_operation::Column::CreatedAt.gt(after_created_at))
+                    .add(
+                        Condition::all()
+                            .add(provider_operation::Column::CreatedAt.eq(after_created_at))
+                            .add(provider_operation::Column::Id.gt(after_id)),
+                    ),
+            );
+        }
+        let operations = query
+            .order_by_asc(provider_operation::Column::CreatedAt)
+            .order_by_asc(provider_operation::Column::Id)
+            .limit(scan_limit)
+            .all(&self.db)
+            .await?;
+        if operations.is_empty() {
+            return Ok(PendingCreateLabelOperationsPage {
+                entries: Vec::new(),
+                next_cursor: None,
+            });
+        }
+        let next_cursor = if (operations.len() as u64) == scan_limit {
+            operations.last().map(|last| (last.created_at, last.id))
+        } else {
+            None
+        };
+        let fulfillment_ids = operations
+            .iter()
+            .map(|operation| operation.fulfillment_id)
+            .collect::<Vec<_>>();
+        let parents = crate::entities::fulfillment::Entity::find()
+            .filter(crate::entities::fulfillment::Column::Id.is_in(fulfillment_ids))
+            .all(&self.db)
+            .await?;
+        let parent_map: HashMap<(Uuid, Uuid), Uuid> = parents
+            .into_iter()
+            .map(|parent| ((parent.tenant_id, parent.id), parent.order_id))
+            .collect();
+        let mut entries = Vec::with_capacity(operations.len());
+        for operation in operations {
+            let Some(&order_id) = parent_map.get(&(operation.tenant_id, operation.fulfillment_id))
+            else {
+                entries.push(PendingCreateLabelSweepEntry::Orphan {
+                    id: operation.id,
+                    tenant_id: operation.tenant_id,
+                    fulfillment_id: operation.fulfillment_id,
+                });
+                continue;
+            };
+            entries.push(PendingCreateLabelSweepEntry::Ready(
+                PendingCreateLabelOperation {
+                    id: operation.id,
+                    tenant_id: operation.tenant_id,
+                    fulfillment_id: operation.fulfillment_id,
+                    order_id,
+                    provider_id: operation.provider_id,
+                    status: operation.status,
+                    created_at: operation.created_at,
+                },
+            ));
+        }
+        Ok(PendingCreateLabelOperationsPage {
+            entries,
+            next_cursor,
+        })
+    }
 }
 
 fn provider_outcome_conflict() -> FulfillmentError {
@@ -1172,5 +1419,119 @@ mod tests {
             normalize_error("   ".to_string()),
             "provider operation failed"
         );
+    }
+
+    #[tokio::test]
+    async fn pending_create_label_page_preserves_order_of_ready_and_orphan_entries() {
+        use chrono::Duration;
+        use sea_orm::{ActiveModelTrait, Database, DbBackend, Schema, Set};
+
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("sqlite memory db");
+        let schema = Schema::new(DbBackend::Sqlite);
+        db.execute(&schema.create_table_from_entity(crate::entities::fulfillment::Entity))
+            .await
+            .expect("create fulfillments table");
+        db.execute(&schema.create_table_from_entity(provider_operation::Entity))
+            .await
+            .expect("create provider_operations table");
+
+        let tenant_id = Uuid::new_v4();
+        let order_id_1 = Uuid::new_v4();
+        let order_id_2 = Uuid::new_v4();
+        let fulfillment_1 = Uuid::new_v4();
+        let fulfillment_2 = Uuid::new_v4();
+        let orphan_fulfillment = Uuid::new_v4();
+        let t0: DateTime<FixedOffset> = chrono::Utc::now().fixed_offset();
+        let t1 = t0 + Duration::seconds(10);
+        let t2 = t0 + Duration::seconds(20);
+
+        for (fulfillment_id, order_id) in [(fulfillment_1, order_id_1), (fulfillment_2, order_id_2)]
+        {
+            crate::entities::fulfillment::ActiveModel {
+                id: Set(fulfillment_id),
+                tenant_id: Set(tenant_id),
+                order_id: Set(order_id),
+                shipping_option_id: Set(None),
+                customer_id: Set(None),
+                checkout_operation_id: Set(None),
+                checkout_fulfillment_index: Set(None),
+                checkout_plan_hash: Set(None),
+                status: Set("pending".to_string()),
+                carrier: Set(None),
+                tracking_number: Set(None),
+                delivered_note: Set(None),
+                cancellation_reason: Set(None),
+                metadata: Set(serde_json::json!({})),
+                created_at: Set(t0),
+                updated_at: Set(t0),
+                shipped_at: Set(None),
+                delivered_at: Set(None),
+                cancelled_at: Set(None),
+            }
+            .insert(&db)
+            .await
+            .expect("insert fulfillment");
+        }
+
+        let op_1 = Uuid::new_v4();
+        let op_orphan = Uuid::new_v4();
+        let op_2 = Uuid::new_v4();
+
+        for (id, fulfillment_id, key, created_at) in [
+            (op_1, fulfillment_1, "k1", t0),
+            (op_orphan, orphan_fulfillment, "k2", t1),
+            (op_2, fulfillment_2, "k3", t2),
+        ] {
+            provider_operation::ActiveModel {
+                id: Set(id),
+                tenant_id: Set(tenant_id),
+                fulfillment_id: Set(fulfillment_id),
+                operation: Set("create_label".to_string()),
+                provider_id: Set("manual".to_string()),
+                idempotency_key: Set(key.to_string()),
+                status: Set(PROVIDER_OPERATION_PENDING.to_string()),
+                request_payload: Set(serde_json::json!({})),
+                provider_reference: Set(None),
+                provider_result: Set(None),
+                error_message: Set(None),
+                created_at: Set(created_at),
+                updated_at: Set(created_at),
+                provider_completed_at: Set(None),
+                committed_at: Set(None),
+            }
+            .insert(&db)
+            .await
+            .expect("insert provider operation");
+        }
+
+        let journal = FulfillmentProviderOperationJournal::new(db);
+        let page1 = journal
+            .list_pending_create_label_operations(None, 2)
+            .await
+            .expect("page1");
+        assert_eq!(page1.entries.len(), 2);
+        assert!(matches!(
+            &page1.entries[0],
+            PendingCreateLabelSweepEntry::Ready(op) if op.id == op_1 && op.order_id == order_id_1
+        ));
+        assert!(matches!(
+            &page1.entries[1],
+            PendingCreateLabelSweepEntry::Orphan { id, fulfillment_id, .. }
+                if *id == op_orphan && *fulfillment_id == orphan_fulfillment
+        ));
+        assert_eq!(page1.next_cursor, Some((t1, op_orphan)));
+
+        let page2 = journal
+            .list_pending_create_label_operations(page1.next_cursor, 2)
+            .await
+            .expect("page2");
+        assert_eq!(page2.entries.len(), 1);
+        assert!(matches!(
+            &page2.entries[0],
+            PendingCreateLabelSweepEntry::Ready(op) if op.id == op_2 && op.order_id == order_id_2
+        ));
+        assert_eq!(page2.next_cursor, None);
     }
 }

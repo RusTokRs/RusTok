@@ -188,7 +188,8 @@ async fn raw_poison_persists_published_before_source_acknowledgement() -> TestRe
     assert_eq!(next_failure.raw_payload(), second_payload.as_slice());
     assert!(next_failure.offset() > first_offset);
 
-    drop(consumer);
+    consumer.shutdown().await?;
+    dlq_cursor.shutdown().await?;
     transport.shutdown().await?;
     evidence.cleanup().await
 }
@@ -242,7 +243,7 @@ async fn published_redelivery_is_acknowledgement_only_without_republication() ->
     store.mark_published(&identity, publisher_id).await?;
     assert_receipt_state(&store, &identity, ConsumerPoisonReceiptState::Published).await?;
 
-    drop(first_consumer);
+    first_consumer.shutdown().await?;
     first_transport.shutdown().await?;
 
     let reopened_transport = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
@@ -277,7 +278,8 @@ async fn published_redelivery_is_acknowledgement_only_without_republication() ->
     assert_eq!(next_failure.raw_payload(), second_payload.as_slice());
     assert!(next_failure.offset() > first_offset);
 
-    drop(reopened_consumer);
+    reopened_consumer.shutdown().await?;
+    dlq_cursor.shutdown().await?;
     reopened_transport.shutdown().await?;
     evidence.cleanup().await
 }
@@ -423,6 +425,7 @@ fn external_iggy_config(scope: &str) -> TestResult<Option<IggyConfig>> {
             stream_name: unique_name(scope),
             domain_partitions: 1,
             replication_factor: 1,
+            ..TopologyConfig::default()
         },
         ..IggyConfig::default()
     }))

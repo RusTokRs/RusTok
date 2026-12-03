@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use tracing::{error, info};
@@ -170,6 +170,18 @@ impl IggyTransport {
             Arc::clone(&self.serializer),
             cursor,
         ))
+    }
+
+    /// Reads durable offsets for an admitted topic via the same broker connection.
+    pub async fn committed_group_offsets(
+        &self,
+        group_name: &str,
+        topic: &str,
+    ) -> Result<BTreeMap<u32, u64>> {
+        self.connector
+            .committed_group_offsets(&self.config.topology.stream_name, topic, group_name)
+            .await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))
     }
 
     pub async fn move_to_dlq(&self, entry: crate::dlq::DlqEntry) -> Result<()> {

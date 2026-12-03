@@ -4,8 +4,8 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use rustok_api::{PortContext, PortError, PortErrorKind, locale_tags_match};
-use rustok_commerce_foundation::entities::product::ProductStatus;
 use rustok_commerce_foundation::error::CommerceError;
+use rustok_product::ProductStatus;
 use rustok_product::dto::{ProductResponse, ProductTranslationResponse};
 
 use super::PricingService;
@@ -39,7 +39,7 @@ impl PricingService {
                         locale: Some(context.locale.clone()),
                         fallback_locale: fallback_locale.map(str::to_owned),
                         search: search.map(str::to_owned),
-                        status: status.map(map_foundation_product_status),
+                        status,
                         vendor: None,
                         page,
                         per_page,
@@ -467,7 +467,7 @@ pub(crate) fn validate_pricing_product_projection(
 pub(crate) fn map_product_detail(product: ProductResponse) -> StorefrontPricingProductDetail {
     StorefrontPricingProductDetail {
         id: product.id,
-        status: map_product_status(product.status),
+        status: product.status,
         seller_id: product.seller_id,
         vendor: product.vendor,
         product_type: product.product_type,
@@ -518,7 +518,7 @@ pub(crate) fn map_admin_list_item(
 
     AdminPricingProductListItem {
         id: product.id,
-        status: map_product_status(product.status),
+        status: product.status,
         seller_id: product.seller_id,
         title: translation
             .map(|translation| translation.title.clone())
@@ -541,7 +541,7 @@ pub(crate) fn map_admin_detail(
 ) -> AdminPricingProductDetail {
     AdminPricingProductDetail {
         id: product.id,
-        status: map_product_status(product.status),
+        status: product.status,
         seller_id: product.seller_id,
         vendor: product.vendor,
         product_type: product.product_type,
@@ -648,22 +648,4 @@ pub(crate) fn pick_product_translation<'a>(
             })?
         })
         .or_else(|| translations.first())
-}
-
-pub(crate) fn map_product_status(status: rustok_product::ProductStatus) -> ProductStatus {
-    match status {
-        rustok_product::ProductStatus::Draft => ProductStatus::Draft,
-        rustok_product::ProductStatus::Active => ProductStatus::Active,
-        rustok_product::ProductStatus::Archived => ProductStatus::Archived,
-    }
-}
-
-pub(crate) fn map_foundation_product_status(
-    status: ProductStatus,
-) -> rustok_product::ProductStatus {
-    match status {
-        ProductStatus::Draft => rustok_product::ProductStatus::Draft,
-        ProductStatus::Active => rustok_product::ProductStatus::Active,
-        ProductStatus::Archived => rustok_product::ProductStatus::Archived,
-    }
 }

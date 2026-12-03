@@ -84,6 +84,29 @@ are capped at 10000 candidates, and direct receipt pruning observes the same
 3650-day retention limit.
 Unfenced transport ACK cannot complete a relay claim.
 
+`IggyModuleDelivery` uses separate registered handler and cursor receipts.
+After handler success it saves the first receipt with the exact Iggy position
+in one transaction. Restart before the offset commit can acknowledge a redelivery
+without calling the listeners again. Startup reconciles pending positions using
+stored offsets from the same admitted topic and group. The host should also call
+`reconcile` periodically to recover failures on other replicas. Reconciliation
+only releases holds covered by a stored offset for that partition. A route change
+with pending positions requires paused recovery. The worker owns this broker
+group exclusively, including offset writes. Production activation still requires
+initial cursor positions and proof of cache and artifact effects in the host.
+
+The ignored `startup_recovers_a_real_iggy_commit` test uses a dedicated broker
+at `RUSTOK_IGGY_EXTERNAL_TEST_ADDRESS`. It injects a SQL failure after a real
+offset commit, reopens the worker, and checks retention and handler counts. The
+test also runs two relay passes through a single dispatch slot while the first
+consumer effect is blocked.
+The test uses in-memory SQLite by default. Set
+`RUSTOK_OUTBOX_RECOVERY_TEST_DATABASE_URL` to a dedicated empty PostgreSQL
+database for the PostgreSQL run. For bundled mode, set
+`RUSTOK_IGGY_RECOVERY_TEST_BUNDLED_EXECUTABLE` and
+`RUSTOK_IGGY_RECOVERY_TEST_BUNDLED_DATA_DIR` to the executable and an empty
+dedicated directory. The address supplies a free loopback TCP port.
+
 ## Tenant and authorization boundary
 
 - Tenant-facing DLQ list and native dashboard reads always derive tenant scope from the trusted request context. They do not accept a client-selected tenant identifier.
@@ -106,6 +129,12 @@ When backlog, retry or DLQ grows:
 
 ## Integration
 
+- the `iggy` feature exposes `IggyRelayPublisher` to the server and the
+  standalone relay. It checks the same broker identity for new sends and
+  checkpoint resumes, records external broker acceptance, and returns
+  independently of local module delivery. The server's current fanout still
+  awaits its local handlers before it returns to the relay. The standalone
+  target settles broker-only work after durable primary acceptance;
 - used by `apps/server` for migrations, runtime relay bootstrap and event transport wiring;
 - depends on `rustok-core` for module contracts and event transport abstractions, and on `rustok-api` for shared `PortContext`/`PortError` and write-policy primitives;
 - exposes host-neutral relay and transactional event contracts; `OutboxTransport`

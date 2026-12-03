@@ -12,10 +12,12 @@ export function IggyConnectorPage() {
     if (!opts) throw new Error('Sign in to continue.');
     return getIggyConnectorConfiguration(opts);
   }, [opts]);
-  const { result } = useAdminQuery(load);
+  const { result, reload } = useAdminQuery(load);
   if (result.status === 'loading') return <p role='status'>Loading Iggy connector…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!opts) return null;
 
-  return <IggyConnectorForm configuration={result.data} opts={opts} />;
+  return (
+    <IggyConnectorForm configuration={result.data} opts={opts} onSaved={reload} />
+  );
 }

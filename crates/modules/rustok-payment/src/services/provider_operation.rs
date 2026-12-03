@@ -41,6 +41,47 @@ pub struct BeginProviderOperation {
     pub request_payload: Value,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaymentProviderOperationSnapshot {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub payment_collection_id: Uuid,
+    pub refund_id: Option<Uuid>,
+    pub operation: String,
+    pub provider_id: String,
+    pub idempotency_key: String,
+    pub status: String,
+    pub provider_reference: Option<String>,
+    pub provider_result: Option<Value>,
+    pub error_message: Option<String>,
+    pub created_at: DateTime<FixedOffset>,
+    pub updated_at: DateTime<FixedOffset>,
+    pub provider_completed_at: Option<DateTime<FixedOffset>>,
+    pub committed_at: Option<DateTime<FixedOffset>>,
+}
+
+impl From<provider_operation::Model> for PaymentProviderOperationSnapshot {
+    fn from(model: provider_operation::Model) -> Self {
+        Self {
+            id: model.id,
+            tenant_id: model.tenant_id,
+            payment_collection_id: model.payment_collection_id,
+            refund_id: model.refund_id,
+            operation: model.operation,
+            provider_id: model.provider_id,
+            idempotency_key: model.idempotency_key,
+            status: model.status,
+            provider_reference: model.provider_reference,
+            provider_result: model.provider_result,
+            error_message: model.error_message,
+            created_at: model.created_at,
+            updated_at: model.updated_at,
+            provider_completed_at: model.provider_completed_at,
+            committed_at: model.committed_at,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct PaymentProviderOperationJournal {
     db: DatabaseConnection,
@@ -161,6 +202,42 @@ impl PaymentProviderOperationJournal {
                     "payment provider operation {id} not found for tenant {tenant_id}"
                 ))
             })
+    }
+
+    pub async fn begin_snapshot(
+        &self,
+        input: BeginProviderOperation,
+    ) -> PaymentResult<PaymentProviderOperationSnapshot> {
+        self.begin(input).await.map(Into::into)
+    }
+
+    pub async fn get_snapshot(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> PaymentResult<PaymentProviderOperationSnapshot> {
+        self.get(tenant_id, id).await.map(Into::into)
+    }
+
+    pub async fn find_by_key_snapshot(
+        &self,
+        tenant_id: Uuid,
+        provider_id: &str,
+        idempotency_key: &str,
+    ) -> PaymentResult<Option<PaymentProviderOperationSnapshot>> {
+        self.find_by_key(tenant_id, provider_id, idempotency_key)
+            .await
+            .map(|row| row.map(Into::into))
+    }
+
+    pub async fn claim_execution_snapshot(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> PaymentResult<Option<PaymentProviderOperationSnapshot>> {
+        self.claim_execution(tenant_id, id)
+            .await
+            .map(|row| row.map(Into::into))
     }
 
     pub async fn find_by_key(

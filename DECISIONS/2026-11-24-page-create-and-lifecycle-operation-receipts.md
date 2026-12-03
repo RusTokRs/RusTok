@@ -2,9 +2,11 @@
 
 - Date: 2026-11-24
 - Decision status: Accepted
-- Implementation status: Source-ready; runtime verification pending
+- Implementation status: In progress
 - Owners: rustok-pages
-- Related: [Pages document save receipts](./2026-11-23-page-document-save-receipts.md)
+- Extends: [Pages document save receipts](./2026-11-23-page-document-save-receipts.md)
+- Supersedes: None
+- Superseded by: None
 
 ## Context
 
@@ -73,6 +75,11 @@ unless the receipt outlives the deleted row.
    retention monitoring and a future tombstone-preserving compaction design
    remain operational follow-up.
 
+## Sources of truth and ownership
+
+Pages owns the page revision, create/lifecycle receipts and transactional domain event. Next
+admin only persists pending request keys.
+
 ## Invariants
 
 - One tenant/create key identifies at most one create request.
@@ -86,6 +93,41 @@ unless the receipt outlives the deleted row.
   response cannot be converted into a false CAS conflict.
 - Delete receipt identity survives deletion of the page row.
 
+## Non-goals
+
+Document-save receipts retain their own owner contract. Published revision workflows and receipt
+compaction are separate.
+
+## Data, transaction, and concurrency boundary
+
+Reserve or replay creation under its unique key and keep the lifecycle replay check inside the
+write fence. Receipts and owner writes commit together.
+
+## Context dimensions
+
+Bind tenant, actor and request fingerprint. Lifecycle commands also bind page, operation and
+expected version.
+
+## Events and projections
+
+Route snapshots, revision evidence and outbox events commit with the owner receipt, once per
+operation.
+
+## Failure semantics
+
+A mismatched key produces a conflict. A proven delete replay returns the committed
+acknowledgement after the page is gone.
+
+## Migration and cutover
+
+Apply the receipt migrations before deploying the updated owner and callers. New operator flows
+submit explicit keys and versions.
+
+## Alternatives considered
+
+Relying on slug uniqueness cannot replay a lost acknowledgement. Tying receipts to the deleted
+page row destroys the necessary evidence.
+
 ## Verification
 
 Source-only regression scenarios cover create replay after a later document
@@ -97,3 +139,8 @@ concurrent PostgreSQL unpublish/delete across independent connections.
 No build, Cargo check/test, lint, migration run, GraphQL integration test or
 browser/Playwright test has been executed. The tests are authored for the
 maintainer's verification pass.
+
+## Consequences
+
+Replays return the original response. Callers fetch live state separately when they need the
+current document.

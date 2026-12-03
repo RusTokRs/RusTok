@@ -34,7 +34,7 @@ one minute. The external broker TLS setting is mandatory and cannot be disabled;
 the dispatcher carries broker credentials and has no plaintext transport mode.
 The binary validates worker readiness before it begins consuming.
 Processing, worker, owner-persistence, or acknowledgement errors leave the
-current broker offset uncommitted for redelivery. The dispatcher then exits
-instead of retaining a pending delivery in memory; its deployment supervisor
-must restart it with bounded backoff so the persistent consumer cursor can
-redeliver that exact offset.
+current broker offset uncommitted for redelivery. The dispatcher leaves its
+consumer group before closing the broker transport on a controlled exit,
+including an exit after a delivery failure. Its deployment supervisor must
+restart it with bounded backoff so the replacement can receive that exact offset.

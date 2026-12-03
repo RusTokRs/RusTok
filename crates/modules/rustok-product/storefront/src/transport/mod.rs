@@ -5,7 +5,7 @@ mod graphql_error_safety;
 mod native_server_adapter;
 
 use crate::catalog_controls::CatalogListInput;
-use crate::core::FetchRequest;
+use crate::core::{FetchRequest, resolve_catalog_preview_handle};
 use crate::model::{ProductCatalogFacet, ProductCatalogSearchOptions, StorefrontProductsData};
 use rustok_ui_transport::{
     UiTransportError, UiTransportPath, UiTransportResult, execute_selected_transport,
@@ -37,21 +37,51 @@ pub async fn fetch_products(
             ProductTransportError::graphql("product", "Invalid storefront price context")
         }
     })?;
-    let native_request = request.clone();
+    let native_locale = request.locale.clone();
+    let graphql_locale = request.locale.clone();
     let native_controls = controls.clone();
-    execute_selected_transport(
+    let list_context =
+        graphql_error_safety::GraphqlCallContext::fetch_products(&request, &controls);
+    let preview_context =
+        graphql_error_safety::GraphqlCallContext::fetch_products(&request, &controls);
+    let products = execute_selected_transport(
         "product",
         selected_transport_path(),
-        move || catalog_list_native::fetch_products(native_request, native_controls),
+        move || catalog_list_native::fetch_products(native_locale, native_controls),
         move || async move {
-            let context =
-                graphql_error_safety::GraphqlCallContext::fetch_products(&request, &controls);
-            graphql_adapter::fetch_products(request, controls)
+            graphql_adapter::fetch_products(graphql_locale, controls)
                 .await
-                .map_err(|error| context.map_error(error))
+                .map_err(|error| list_context.map_error(error))
         },
     )
-    .await
+    .await?;
+    let selected_handle = resolve_catalog_preview_handle(
+        request.selected_handle.as_deref(),
+        products.items.first().map(|item| item.handle.as_str()),
+    );
+    let selected_product = match selected_handle.clone() {
+        Some(handle) => {
+            let native_handle = handle.clone();
+            let native_locale = request.locale.clone();
+            execute_selected_transport(
+                "product",
+                selected_transport_path(),
+                move || native_server_adapter::fetch_product_detail(native_handle, native_locale),
+                move || async move {
+                    graphql_adapter::fetch_product_detail(handle, request.locale)
+                        .await
+                        .map_err(|error| preview_context.map_error(error))
+                },
+            )
+            .await
+        }
+        None => Ok(None),
+    };
+    Ok(StorefrontProductsData {
+        products,
+        selected_product,
+        selected_handle,
+    })
 }
 
 /// Facet bucket counts for the requested attribute codes on the selected transport path.

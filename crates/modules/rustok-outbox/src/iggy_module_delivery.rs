@@ -1,0 +1,824 @@
+use std::future::Future;
+use std::sync::Arc;
+
+use rustok_core::events::{EventBus, EventTransport, ReliabilityLevel};
+use rustok_core::{Error, Result};
+use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventEnvelope};
+use rustok_iggy::producer::event_topic;
+use rustok_iggy::{
+    EventSerializer, IggyTransport, JsonSerializer, MessagePackSerializer,
+    PersistentContractConsumerGroup, PersistentContractDelivery, SerializationFormat,
+};
+use rustok_outbox_storage::consumers::ConsumerPositionScope;
+use sea_orm::{DatabaseConnection, EntityTrait};
+
+use crate::relay::RelayEnvelope;
+use crate::{OutboxConsumer, OutboxRelay, SysEvent, SysEvents};
+
+const POSITION_BATCH_SIZE: u64 = 128;
+
+/// Independently consumes a registered event set from one persistent Iggy
+/// group and invokes the host's acknowledged module listeners.
+pub struct IggyModuleDelivery {
+    group: PersistentContractConsumerGroup,
+    broker: Arc<IggyTransport>,
+    group_name: String,
+    topic: String,
+    delivery: Arc<dyn EventTransport>,
+    receipts: DeliveryReceipts,
+    format: SerializationFormat,
+}
+
+impl IggyModuleDelivery {
+    /// Register both obligations before admitting publication to this route.
+    /// `group_name` is stable for one deployment and is shared across its topics.
+    pub async fn open(
+        db: DatabaseConnection,
+        broker: Arc<IggyTransport>,
+        topic: &str,
+        group_name: &str,
+        event_types: &[String],
+        listeners: EventBus,
+    ) -> Result<Self> {
+        Self::open_with_delivery(
+            db,
+            broker,
+            topic,
+            group_name,
+            event_types,
+            listeners,
+            |delivery| delivery,
+        )
+        .await
+    }
+
+    /// Makes host effects part of the acknowledged delivery result. Decorate the
+    /// supplied local target to complete those effects before returning success.
+    pub async fn open_with_delivery(
+        db: DatabaseConnection,
+        broker: Arc<IggyTransport>,
+        topic: &str,
+        group_name: &str,
+        event_types: &[String],
+        listeners: EventBus,
+        decorate: impl FnOnce(Arc<dyn EventTransport>) -> Arc<dyn EventTransport>,
+    ) -> Result<Self> {
+        listeners.ensure_local_listeners_running()?;
+        for event_type in event_types {
+            if rustok_events::event_schema(event_type).is_none() || event_topic(event_type) != topic
+            {
+                return Err(Error::Validation(format!(
+                    "event type {event_type} is not registered for Iggy topic {topic}"
+                )));
+            }
+        }
+        broker.verify_admitted_route().await?;
+        let receipts = DeliveryReceipts::register(
+            db,
+            group_name,
+            broker.admitted_route_fingerprint(),
+            topic,
+            event_types,
+        )
+        .await?;
+        let group = broker
+            .open_persistent_contract_consumer_group(group_name, topic)
+            .await?;
+        let delivery = Self {
+            group,
+            format: broker.config().serialization.clone(),
+            broker,
+            group_name: group_name.to_owned(),
+            topic: topic.to_owned(),
+            delivery: decorate(Arc::new(AcknowledgedModuleDelivery { listeners })),
+            receipts,
+        };
+        if let Err(error) = delivery.reconcile().await {
+            if let Err(shutdown_error) = delivery.shutdown().await {
+                tracing::error!(%shutdown_error, "failed to leave Iggy group after reconciliation error");
+            }
+            return Err(error);
+        }
+        Ok(delivery)
+    }
+
+    /// Processes at most one message. Any failure leaves the caller responsible
+    /// for stopping and reopening the cursor. `false` denotes an empty poll.
+    pub async fn process_next(&mut self) -> Result<bool> {
+        let Some(delivery) = self.group.receive_delivery().await? else {
+            return Ok(false);
+        };
+        let consumed = match delivery {
+            PersistentContractDelivery::Event(event) => event,
+            PersistentContractDelivery::DecodeFailure(error) => {
+                return Err(Error::Validation(format!(
+                    "module delivery requires recovery for undecodable Iggy event [{}]",
+                    error.stable_error_code()
+                )));
+            }
+        };
+        let offset = consumed
+            .offset()
+            .filter(|offset| i64::try_from(*offset).is_ok())
+            .ok_or_else(|| {
+                Error::Validation("Iggy delivery has no durable broker offset".into())
+            })?;
+        if consumed.partition == 0 {
+            return Err(Error::Validation(
+                "Iggy delivery has no durable partition number".into(),
+            ));
+        }
+        let source = SysEvents::find_by_id(consumed.envelope.id())
+            .one(&self.receipts.db)
+            .await?
+            .ok_or_else(|| {
+                Error::External("Iggy module delivery source is missing from Outbox".into())
+            })?;
+        verify_source(&self.format, &source, &consumed.envelope)?;
+
+        self.receipts
+            .settle(
+                &source,
+                (consumed.partition, offset),
+                self.delivery.publish_contract(consumed.envelope.clone()),
+                self.group.acknowledge(&consumed),
+            )
+            .await?;
+        Ok(true)
+    }
+
+    /// Resolves a bounded batch of durable completion receipts against broker
+    /// checkpoints. Call periodically while serving to recover failed peers.
+    pub async fn reconcile(&self) -> Result<u64> {
+        if !self
+            .receipts
+            .consumer
+            .has_pending_positions(&self.receipts.scope)
+            .await?
+        {
+            return Ok(0);
+        }
+        let offsets = self
+            .broker
+            .committed_group_offsets(&self.group_name, &self.topic)
+            .await?;
+        self.receipts
+            .consumer
+            .reconcile_positions(&self.receipts.scope, &offsets, POSITION_BATCH_SIZE)
+            .await
+    }
+
+    pub async fn shutdown(&self) -> Result<()> {
+        self.group.shutdown().await
+    }
+}
+
+struct AcknowledgedModuleDelivery {
+    listeners: EventBus,
+}
+
+#[async_trait::async_trait]
+impl EventTransport for AcknowledgedModuleDelivery {
+    async fn publish(&self, envelope: EventEnvelope) -> Result<()> {
+        self.listeners
+            .publish_root_envelope_and_wait(envelope)
+            .await
+    }
+
+    async fn publish_contract(&self, envelope: ContractEventEnvelope) -> Result<()> {
+        let payload = envelope
+            .payload()
+            .map_err(|error| Error::Validation(error.to_string()))?;
+        if matches!(payload, ContractEventPayload::Root(_))
+            || self.listeners.has_contract_handler(&envelope)?
+        {
+            return self.listeners.publish_contract_envelope(envelope).await;
+        }
+        if payload.requires_module_delivery() {
+            return Err(Error::External(
+                "required Iggy module handler is unavailable".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn reliability_level(&self) -> ReliabilityLevel {
+        ReliabilityLevel::InMemory
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+struct DeliveryReceipts {
+    db: DatabaseConnection,
+    consumer: OutboxConsumer,
+    handler_key: String,
+    cursor_key: String,
+    scope: ConsumerPositionScope,
+}
+
+impl DeliveryReceipts {
+    async fn register(
+        db: DatabaseConnection,
+        name: &str,
+        route: &str,
+        topic: &str,
+        event_types: &[String],
+    ) -> Result<Self> {
+        if name.is_empty() || name.trim() != name || name.chars().any(char::is_control) {
+            return Err(Error::Validation(
+                "invalid Iggy module consumer group name".into(),
+            ));
+        }
+        let consumer = OutboxConsumer::new(db.clone());
+        let handler_key = format!("{name}.handlers");
+        let cursor_key = format!("{name}.cursor");
+        let scope = ConsumerPositionScope::new(&handler_key, &cursor_key, route, topic)?;
+        consumer
+            .register_delivery_obligations(&[&handler_key, &cursor_key], event_types)
+            .await?;
+        Ok(Self {
+            db,
+            consumer,
+            handler_key,
+            cursor_key,
+            scope,
+        })
+    }
+
+    async fn settle(
+        &self,
+        source: &SysEvent,
+        (partition, offset): (u32, u64),
+        process: impl Future<Output = Result<()>>,
+        commit_offset: impl Future<Output = Result<()>>,
+    ) -> Result<()> {
+        let cursor_pending = self
+            .consumer
+            .delivery_needs_ack(&self.cursor_key, source)
+            .await?;
+        if self
+            .consumer
+            .delivery_needs_ack(&self.handler_key, source)
+            .await?
+        {
+            if !cursor_pending {
+                return Err(Error::Validation(
+                    "Iggy cursor was acknowledged before module completion".into(),
+                ));
+            }
+            process.await?;
+        }
+
+        let prepared = self
+            .consumer
+            .prepare_position(&self.scope, source, partition, offset)
+            .await?;
+        commit_offset.await?;
+        if prepared {
+            self.consumer
+                .settle_position(&self.scope, source, partition, offset)
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+fn verify_source(
+    format: &SerializationFormat,
+    source: &SysEvent,
+    received: &ContractEventEnvelope,
+) -> Result<()> {
+    let json = JsonSerializer;
+    let message_pack = MessagePackSerializer;
+    let serializer: &dyn EventSerializer = match format {
+        SerializationFormat::Json => &json,
+        SerializationFormat::MessagePack => &message_pack,
+    };
+    // Normalize the stored envelope through the admitted wire codec. In
+    // MessagePack the envelope timestamp encodes only UTC microseconds.
+    let expected = match OutboxRelay::decode_envelope(source)? {
+        RelayEnvelope::Root(root) => {
+            let normalized = serializer.deserialize(&serializer.serialize(&root)?)?;
+            ContractEventEnvelope::from_root_envelope(normalized)
+                .map_err(|error| Error::Validation(error.to_string()))?
+        }
+        RelayEnvelope::Contract(contract) => {
+            serializer.deserialize_contract(&serializer.serialize_contract(&contract)?)?
+        }
+    };
+    if serde_json::to_value(expected)? != serde_json::to_value(received)? {
+        return Err(Error::Validation(
+            "Iggy delivery does not match the canonical Outbox event".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    use rustok_core::events::EventTransport;
+    use rustok_events::{DomainEvent, EventEnvelope};
+    use sea_orm::{ConnectionTrait, Database, DatabaseBackend};
+    use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::{OutboxRetention, OutboxRetentionConfig, OutboxTransport, SysEventsMigration};
+
+    const GROUP: &str = "module-delivery-test";
+    const ROUTE: &str = "test-route";
+    const TOPIC: &str = "domain";
+    const POSITION: (u32, u64) = (1, 42);
+
+    struct BlockingEffect {
+        inner: Arc<dyn EventTransport>,
+        entered: Arc<tokio::sync::Notify>,
+        resume: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl EventTransport for BlockingEffect {
+        async fn publish(&self, envelope: EventEnvelope) -> Result<()> {
+            self.entered.notify_one();
+            self.resume.notified().await;
+            self.inner.publish(envelope).await
+        }
+
+        fn reliability_level(&self) -> ReliabilityLevel {
+            self.inner.reliability_level()
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    async fn test_receipts(db: DatabaseConnection, source: &SysEvent) -> DeliveryReceipts {
+        DeliveryReceipts::register(
+            db,
+            GROUP,
+            ROUTE,
+            TOPIC,
+            std::slice::from_ref(&source.event_type),
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn source() -> (DatabaseConnection, EventEnvelope, SysEvent) {
+        source_on("sqlite::memory:").await
+    }
+
+    async fn source_on(database_url: &str) -> (DatabaseConnection, EventEnvelope, SysEvent) {
+        let db = Database::connect(database_url).await.unwrap();
+        SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        let mut event = EventEnvelope::new(
+            Uuid::new_v4(),
+            None,
+            DomainEvent::UserLoggedIn {
+                user_id: Uuid::new_v4(),
+            },
+        );
+        event.timestamp = chrono::DateTime::from_timestamp(1_700_000_000, 987_654_321).unwrap();
+        OutboxTransport::new(db.clone())
+            .publish(event.clone())
+            .await
+            .unwrap();
+        let source = SysEvents::find_by_id(event.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        (db, event, source)
+    }
+
+    #[tokio::test]
+    async fn verifies_message_pack_root_at_wire_timestamp_precision() {
+        let (_, event, source) = source().await;
+        let serializer = MessagePackSerializer;
+        let wire_event = serializer
+            .deserialize(&serializer.serialize(&event).unwrap())
+            .unwrap();
+        let mut mismatched = wire_event.clone();
+        mismatched.event = DomainEvent::UserLoggedIn {
+            user_id: Uuid::new_v4(),
+        };
+        let valid = ContractEventEnvelope::from_root_envelope(wire_event).unwrap();
+        let invalid = ContractEventEnvelope::from_root_envelope(mismatched).unwrap();
+        verify_source(&SerializationFormat::MessagePack, &source, &valid).unwrap();
+        assert!(verify_source(&SerializationFormat::MessagePack, &source, &invalid).is_err());
+    }
+
+    #[tokio::test]
+    async fn failed_offset_commit_preserves_completion_and_retention_across_restart() {
+        let (db, _, source) = source().await;
+        let receipts = test_receipts(db.clone(), &source).await;
+        OutboxTransport::new(db.clone())
+            .acknowledge(source.id)
+            .await
+            .unwrap();
+        let retention = OutboxRetention::new(db.clone()).with_config(OutboxRetentionConfig {
+            retention: chrono::Duration::milliseconds(1),
+            ..Default::default()
+        });
+        let handled = Cell::new(0);
+        let outcome = receipts
+            .settle(
+                &source,
+                POSITION,
+                async {
+                    handled.set(handled.get() + 1);
+                    Ok(())
+                },
+                async { Err(Error::External("broker commit unavailable".into())) },
+            )
+            .await;
+        assert!(outcome.is_err());
+        assert!(
+            !receipts
+                .consumer
+                .delivery_needs_ack(&receipts.handler_key, &source)
+                .await
+                .unwrap()
+        );
+        assert!(
+            receipts
+                .consumer
+                .delivery_needs_ack(&receipts.cursor_key, &source)
+                .await
+                .unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        assert_eq!(retention.prune_once().await.unwrap().pruned, 0);
+        drop(receipts);
+
+        let restarted = test_receipts(db, &source).await;
+        restarted
+            .settle(
+                &source,
+                POSITION,
+                async {
+                    handled.set(handled.get() + 1);
+                    Ok(())
+                },
+                async { Ok(()) },
+            )
+            .await
+            .unwrap();
+        assert_eq!(handled.get(), 1);
+        assert!(
+            !restarted
+                .consumer
+                .delivery_needs_ack(&restarted.cursor_key, &source)
+                .await
+                .unwrap()
+        );
+        assert_eq!(retention.prune_once().await.unwrap().pruned, 1);
+    }
+
+    #[tokio::test]
+    async fn handler_failure_leaves_both_obligations_pending() {
+        let (db, _, source) = source().await;
+        let receipts = test_receipts(db, &source).await;
+        assert!(
+            receipts
+                .settle(
+                    &source,
+                    POSITION,
+                    async { Err(Error::External("module unavailable".into())) },
+                    async { panic!("the cursor must not commit on handler failure") },
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            receipts
+                .consumer
+                .delivery_needs_ack(&receipts.handler_key, &source)
+                .await
+                .unwrap()
+        );
+        assert!(
+            receipts
+                .consumer
+                .delivery_needs_ack(&receipts.cursor_key, &source)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn restart_releases_a_committed_position_without_redispatch() {
+        let (db, _, source) = source().await;
+        let receipts = test_receipts(db.clone(), &source).await;
+        OutboxTransport::new(db.clone())
+            .acknowledge(source.id)
+            .await
+            .unwrap();
+        db.execute_unprepared("CREATE TRIGGER reject_position_release BEFORE DELETE ON outbox_consumer_positions BEGIN SELECT RAISE(ABORT, 'injected after broker commit'); END")
+            .await.unwrap();
+        let committed = Cell::new(false);
+        assert!(
+            receipts
+                .settle(&source, POSITION, async { Ok(()) }, async {
+                    committed.set(true);
+                    Ok(())
+                })
+                .await
+                .is_err()
+        );
+        assert!(committed.get());
+        drop(receipts);
+        db.execute_unprepared("DROP TRIGGER reject_position_release")
+            .await
+            .unwrap();
+
+        let restarted = test_receipts(db.clone(), &source).await;
+        let consumer = &restarted.consumer;
+        let manager = SchemaManager::new(&db);
+        let migration = crate::migration::OutboxConsumerPositionsMigration;
+        assert!(migration.down(&manager).await.is_err());
+        assert!(
+            consumer
+                .has_pending_positions(&restarted.scope)
+                .await
+                .unwrap()
+        );
+        let wrong_route = ConsumerPositionScope::new(
+            &restarted.handler_key,
+            &restarted.cursor_key,
+            "recreated-topic-route",
+            TOPIC,
+        )
+        .unwrap();
+        assert!(consumer.has_pending_positions(&wrong_route).await.is_err());
+        let retention = OutboxRetention::new(db.clone()).with_config(OutboxRetentionConfig {
+            retention: chrono::Duration::milliseconds(1),
+            ..Default::default()
+        });
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        for offsets in [Default::default(), [(2, 90)].into(), [(1, 41)].into()] {
+            assert_eq!(
+                consumer
+                    .reconcile_positions(&restarted.scope, &offsets, 1)
+                    .await
+                    .unwrap(),
+                0
+            );
+            assert_eq!(retention.prune_once().await.unwrap().pruned, 0);
+        }
+        let offsets = [POSITION].into();
+        assert_eq!(
+            consumer
+                .reconcile_positions(&restarted.scope, &offsets, 1)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            consumer
+                .reconcile_positions(&restarted.scope, &offsets, 1)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(retention.prune_once().await.unwrap().pruned, 1);
+        migration.down(&manager).await.unwrap();
+        migration.up(&manager).await.unwrap();
+        assert!(
+            !consumer
+                .has_pending_positions(&restarted.scope)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a dedicated Iggy broker or bundled executable"]
+    async fn startup_recovers_a_real_iggy_commit() {
+        use rustok_core::events::{EventDispatcher, HandlerBuilder};
+        use rustok_iggy::config::{ExternalConfig, IggyConfig, IggyMode, TopologyConfig};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let address = std::env::var("RUSTOK_IGGY_EXTERNAL_TEST_ADDRESS").unwrap();
+        let mut config = IggyConfig {
+            mode: IggyMode::External,
+            external: ExternalConfig {
+                addresses: vec![address.clone()],
+                username: std::env::var("RUSTOK_IGGY_EXTERNAL_TEST_USERNAME")
+                    .unwrap_or_else(|_| "iggy".into()),
+                password: std::env::var("RUSTOK_IGGY_EXTERNAL_TEST_PASSWORD")
+                    .unwrap_or_else(|_| "iggy".into()),
+                ..ExternalConfig::default()
+            },
+            topology: TopologyConfig {
+                stream_name: format!("outbox-recovery-{}", Uuid::new_v4().simple()),
+                domain_partitions: 1,
+                ..TopologyConfig::default()
+            },
+            ..IggyConfig::default()
+        };
+        if let Ok(executable) = std::env::var("RUSTOK_IGGY_RECOVERY_TEST_BUNDLED_EXECUTABLE") {
+            config.mode = IggyMode::Bundled;
+            config.bundled.executable = executable;
+            config.bundled.data_dir =
+                std::env::var("RUSTOK_IGGY_RECOVERY_TEST_BUNDLED_DATA_DIR").unwrap();
+            config.bundled.tcp_port = address.parse::<std::net::SocketAddr>().unwrap().port();
+            config.bundled.http_port = 0;
+            config.bundled.environment.extend([
+                ("IGGY_QUIC_ENABLED".into(), "false".into()),
+                ("IGGY_WEBSOCKET_ENABLED".into(), "false".into()),
+            ]);
+        }
+        let broker = Arc::new(
+            tokio::time::timeout(Duration::from_secs(20), IggyTransport::new(config))
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        let database_url = std::env::var("RUSTOK_OUTBOX_RECOVERY_TEST_DATABASE_URL")
+            .unwrap_or_else(|_| "sqlite::memory:".into());
+        let (db, event, source) = source_on(&database_url).await;
+        let postgres = db.get_database_backend() == DatabaseBackend::Postgres;
+        db.execute_unprepared("UPDATE outbox_execution_policy SET max_in_flight = 1")
+            .await
+            .unwrap();
+        let target = Arc::new(crate::IggyBrokerDelivery::new(
+            broker.clone(),
+            "independent-iggy-test",
+        ));
+        assert!(target.publish(event.clone()).await.is_err());
+        let mut second = event;
+        second.id = Uuid::new_v4();
+        let route = target.delivery_route().to_owned();
+        let relay = OutboxRelay::new_broker_only(db.clone(), target)
+            .with_config(crate::RelayConfig {
+                max_concurrency: 1,
+                ..Default::default()
+            })
+            .with_delivery_route(route);
+        let retention = OutboxRetention::new(db.clone()).with_config(OutboxRetentionConfig {
+            retention: chrono::Duration::milliseconds(1),
+            ..Default::default()
+        });
+        let bus = EventBus::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut dispatcher = EventDispatcher::new(bus.clone());
+        let count = calls.clone();
+        dispatcher.register(HandlerBuilder::new(
+            "login test",
+            |event: &DomainEvent| matches!(event, DomainEvent::UserLoggedIn { .. }),
+            move |_| {
+                count.fetch_add(1, Ordering::Relaxed);
+                async { Ok(()) }
+            },
+        ));
+        let dispatcher = dispatcher.start_with_contract_delivery().unwrap();
+        let wrong_topic = IggyModuleDelivery::open(
+            db.clone(),
+            broker.clone(),
+            "system",
+            GROUP,
+            std::slice::from_ref(&source.event_type),
+            bus.clone(),
+        )
+        .await;
+        assert!(
+            matches!(wrong_topic, Err(Error::Validation(message)) if message.contains("Iggy topic system"))
+        );
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let resume = Arc::new(tokio::sync::Notify::new());
+        let open = || {
+            IggyModuleDelivery::open_with_delivery(
+                db.clone(),
+                broker.clone(),
+                TOPIC,
+                GROUP,
+                std::slice::from_ref(&source.event_type),
+                bus.clone(),
+                |inner| {
+                    Arc::new(BlockingEffect {
+                        inner,
+                        entered: entered.clone(),
+                        resume: resume.clone(),
+                    })
+                },
+            )
+        };
+        let mut delivery = open().await.unwrap();
+        assert!(
+            broker
+                .committed_group_offsets(GROUP, TOPIC)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        db.execute_unprepared(if postgres {
+            "CREATE FUNCTION reject_position_release() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN RAISE EXCEPTION 'injected after broker commit'; END $$;
+             CREATE TRIGGER reject_position_release BEFORE DELETE ON outbox_consumer_positions
+             FOR EACH ROW EXECUTE FUNCTION reject_position_release()"
+        } else {
+            "CREATE TRIGGER reject_position_release BEFORE DELETE ON outbox_consumer_positions
+             BEGIN SELECT RAISE(ABORT, 'injected after broker commit'); END"
+        })
+        .await
+        .unwrap();
+        let broker_and_retention = async {
+            assert_eq!(relay.process_pending_once(None).await.unwrap(), 1);
+            entered.notified().await;
+            let dispatched = SysEvents::find_by_id(source.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(dispatched.status, crate::entity::SysEventStatus::Dispatched);
+            OutboxTransport::new(db.clone())
+                .publish(second.clone())
+                .await
+                .unwrap();
+            assert_eq!(relay.process_pending_once(None).await.unwrap(), 1);
+            let dispatched = SysEvents::find_by_id(second.id)
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(dispatched.status, crate::entity::SysEventStatus::Dispatched);
+            assert_eq!(calls.load(Ordering::Relaxed), 0);
+            assert!(
+                broker
+                    .committed_group_offsets(GROUP, TOPIC)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(retention.prune_once().await.unwrap().pruned, 0);
+            resume.notify_one();
+        };
+        let ((), result) = tokio::time::timeout(Duration::from_secs(15), async {
+            tokio::join!(broker_and_retention, delivery.process_next())
+        })
+        .await
+        .unwrap();
+        let error = result.unwrap_err();
+        assert!(
+            error.to_string().contains("injected after broker commit"),
+            "{error}"
+        );
+        let committed = broker.committed_group_offsets(GROUP, TOPIC).await.unwrap();
+        assert_eq!(committed.get(&1), Some(&0));
+        assert_eq!(retention.prune_once().await.unwrap().pruned, 0);
+        delivery.shutdown().await.unwrap();
+        drop(delivery);
+        db.execute_unprepared(if postgres {
+            "DROP TRIGGER reject_position_release ON outbox_consumer_positions;
+             DROP FUNCTION reject_position_release()"
+        } else {
+            "DROP TRIGGER reject_position_release"
+        })
+        .await
+        .unwrap();
+
+        let mut restarted = open().await.unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(
+            !restarted
+                .receipts
+                .consumer
+                .delivery_needs_ack(&restarted.receipts.cursor_key, &source)
+                .await
+                .unwrap()
+        );
+        assert_eq!(restarted.reconcile().await.unwrap(), 0);
+        assert_eq!(retention.prune_once().await.unwrap().pruned, 1);
+        resume.notify_one();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(15), restarted.process_next())
+                .await
+                .unwrap()
+                .unwrap()
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            broker
+                .committed_group_offsets(GROUP, TOPIC)
+                .await
+                .unwrap()
+                .get(&1),
+            Some(&1)
+        );
+        assert_eq!(retention.prune_once().await.unwrap().pruned, 1);
+        restarted.shutdown().await.unwrap();
+        dispatcher.stop().await.unwrap();
+        broker.shutdown().await.unwrap();
+    }
+}

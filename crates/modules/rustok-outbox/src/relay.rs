@@ -361,7 +361,7 @@ enum DispatchOutcome {
     DeadLettered,
 }
 
-enum RelayEnvelope {
+pub(crate) enum RelayEnvelope {
     Root(EventEnvelope),
     Contract(ContractEventEnvelope),
 }
@@ -515,6 +515,19 @@ where
     Ok(())
 }
 
+#[cfg(feature = "iggy")]
+pub(crate) fn require_broker_only_route(route: &str) -> Result<()> {
+    let valid = DELIVERY_SCOPE.try_with(|scope| {
+        scope.relay.broker_only_recovery.is_some() && scope.relay.delivery_route == route
+    });
+    if matches!(valid, Ok(true)) {
+        return Ok(());
+    }
+    Err(Error::Validation(
+        "Iggy broker delivery does not match the active relay route".into(),
+    ))
+}
+
 fn validate_checkpoint_delivery_route(route: &str) -> Result<()> {
     if route.trim().is_empty() || route.trim() != route || route == "unclassified" {
         return Err(Error::Validation(
@@ -558,6 +571,39 @@ impl OutboxRelay {
     pub fn with_delivery_route(mut self, route: impl Into<String>) -> Self {
         self.delivery_route = route.into();
         self
+    }
+
+    /// Refuses managed relay startup while the queue contains unfinished work
+    /// bound to a different route. This read-only preflight assumes conflicting
+    /// producers are quiescent. Dispatch still verifies each pinned route.
+    pub async fn verify_startup_route(&self) -> Result<()> {
+        validate_checkpoint_delivery_route(&self.delivery_route)?;
+        let backend = self.db.get_database_backend();
+        let route_parameter = match backend {
+            DatabaseBackend::Postgres => "$1",
+            DatabaseBackend::Sqlite => "?",
+            _ => return Err(Error::Validation("unsupported outbox route preflight database".into())),
+        };
+        let conflict = self.db.query_one_raw(Statement::from_sql_and_values(
+            backend,
+            format!(
+                "SELECT pending.id AS event_id, checkpoint.route_key
+                 FROM sys_events AS pending
+                 JOIN outbox_delivery_checkpoints AS checkpoint ON checkpoint.event_id = pending.id
+                 WHERE pending.status = 'pending' AND checkpoint.route_key <> {route_parameter}
+                 LIMIT 1"
+            ),
+            [self.delivery_route.clone().into()],
+        )).await?;
+        if let Some(conflict) = conflict {
+            let id = conflict.try_get::<Uuid>("", "event_id")?;
+            let route = conflict.try_get::<String>("", "route_key")?;
+            return Err(Error::Validation(format!(
+                "outbox event {id} is still pending on route {route}; finish that route before starting {}",
+                self.delivery_route,
+            )));
+        }
+        Ok(())
     }
 
     pub fn metrics(&self) -> RelayMetricsSnapshot {
@@ -1204,7 +1250,7 @@ impl OutboxRelay {
     /// undecodable payload) cannot succeed on a later attempt and go to the
     /// DLQ immediately. Everything else (transport, database, timeouts) is
     /// treated as transient and follows the retry/backoff policy.
-    fn decode_envelope(model: &entity::Model) -> Result<RelayEnvelope> {
+    pub(crate) fn decode_envelope(model: &entity::Model) -> Result<RelayEnvelope> {
         let envelope = match from_value::<ContractEventEnvelope>(model.payload.clone()) {
             Ok(envelope) => {
                 envelope

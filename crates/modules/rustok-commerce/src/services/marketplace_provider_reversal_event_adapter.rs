@@ -1,22 +1,19 @@
+use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use rust_decimal::Decimal;
 use rustok_marketplace_balance::{
     MarketplaceLedgerReversalKind, MarketplaceLedgerReversalLineInput,
 };
-use rustok_payment::entities::provider_event;
 use rustok_payment::{
     PROVIDER_EVENT_PROCESSED, PaymentProviderEventApplyError, PaymentProviderEventContext,
+    PaymentProviderEventJournal, PaymentProviderEventSnapshot,
     PaymentProviderProcessedEventObserver, PaymentProviderWebhookResult, PaymentService,
 };
-use sea_orm::{
-    ColumnTrait, DatabaseBackend, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
-    sea_query::{Expr, SimpleExpr},
-};
+use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use thiserror::Error;
@@ -113,7 +110,7 @@ impl MarketplaceProviderReversalEventAdapter {
 
     pub async fn ingest_provider_event(
         &self,
-        event: &provider_event::Model,
+        event: &PaymentProviderEventSnapshot,
     ) -> MarketplaceProviderReversalEventAdapterResult<
         Option<crate::entities::marketplace_reversal_event_inbox::Model>,
     > {
@@ -176,21 +173,7 @@ impl MarketplaceProviderReversalEventAdapter {
             limit = limit,
             "MarketplaceProviderReversalEventAdapter::adapt_pending entry"
         );
-        let candidates = provider_event::Entity::find()
-            .filter(provider_event::Column::Status.eq(PROVIDER_EVENT_PROCESSED))
-            .filter(
-                provider_event::Column::EventType
-                    .is_in([REFUND_COMPLETED_EVENT, CHARGEBACK_COMPLETED_EVENT]),
-            )
-            .filter(marketplace_extension_filter(self.db.get_database_backend()))
-            .filter(Expr::cust(
-                "NOT EXISTS (SELECT 1 FROM marketplace_reversal_event_inbox mre WHERE mre.tenant_id = payment_provider_events.tenant_id AND mre.provider_event_id = payment_provider_events.id)",
-            ))
-            .order_by_asc(provider_event::Column::ProcessedAt)
-            .order_by_asc(provider_event::Column::Id)
-            .limit(limit.clamp(1, MAX_ADAPT_ITEMS))
-            .all(&self.db)
-            .await?;
+        let candidates = select_pending_reversal_candidates(&self.db, limit, false).await?;
         let mut report = MarketplaceProviderReversalAdaptReport {
             selected: candidates.len(),
             ..Default::default()
@@ -464,26 +447,122 @@ fn parse_reversal_facts(
     })
 }
 
+pub(super) async fn select_pending_reversal_candidates(
+    db: &DatabaseConnection,
+    limit: u64,
+    exclude_blocked_failures: bool,
+) -> MarketplaceProviderReversalEventAdapterResult<Vec<PaymentProviderEventSnapshot>> {
+    let target = limit.clamp(1, MAX_ADAPT_ITEMS) as usize;
+    let journal = PaymentProviderEventJournal::new(db.clone());
+    let mut cursor = None;
+    let mut selected = Vec::with_capacity(target);
+    let now = Utc::now().fixed_offset();
+
+    while selected.len() < target {
+        let batch = journal
+            .list_processed_events_by_types(
+                &[REFUND_COMPLETED_EVENT, CHARGEBACK_COMPLETED_EVENT],
+                cursor,
+                MAX_ADAPT_ITEMS,
+            )
+            .await?;
+        if batch.is_empty() {
+            break;
+        }
+        let batch_len = batch.len() as u64;
+        cursor = batch
+            .last()
+            .and_then(|event| event.processed_at.map(|ts| (ts, event.id)));
+
+        let matching: Vec<PaymentProviderEventSnapshot> = batch
+            .into_iter()
+            .filter(|event| {
+                event
+                    .event_metadata
+                    .as_ref()
+                    .is_some_and(has_marketplace_reversal)
+            })
+            .collect();
+        if !matching.is_empty() {
+            let candidate_ids: Vec<Uuid> = matching.iter().map(|event| event.id).collect();
+            let existing_inbox: HashSet<(Uuid, Uuid)> =
+                crate::entities::marketplace_reversal_event_inbox::Entity::find()
+                    .select_only()
+                    .column(crate::entities::marketplace_reversal_event_inbox::Column::TenantId)
+                    .column(
+                        crate::entities::marketplace_reversal_event_inbox::Column::ProviderEventId,
+                    )
+                    .filter(
+                        crate::entities::marketplace_reversal_event_inbox::Column::ProviderEventId
+                            .is_in(candidate_ids.iter().copied()),
+                    )
+                    .into_tuple::<(Uuid, Uuid)>()
+                    .all(db)
+                    .await?
+                    .into_iter()
+                    .collect();
+
+            let blocked_failures: HashSet<(Uuid, Uuid)> = if exclude_blocked_failures {
+                let blocked_condition = Condition::any()
+                    .add(
+                        crate::entities::marketplace_reversal_adaptation_failure::Column::Status
+                            .ne("retryable_error"),
+                    )
+                    .add(
+                        crate::entities::marketplace_reversal_adaptation_failure::Column::NextRetryAt
+                            .is_null(),
+                    )
+                    .add(
+                        crate::entities::marketplace_reversal_adaptation_failure::Column::NextRetryAt
+                            .gt(now),
+                    );
+                crate::entities::marketplace_reversal_adaptation_failure::Entity::find()
+                    .select_only()
+                    .column(
+                        crate::entities::marketplace_reversal_adaptation_failure::Column::TenantId,
+                    )
+                    .column(
+                        crate::entities::marketplace_reversal_adaptation_failure::Column::ProviderEventId,
+                    )
+                    .filter(
+                        crate::entities::marketplace_reversal_adaptation_failure::Column::ProviderEventId
+                            .is_in(candidate_ids),
+                    )
+                    .filter(blocked_condition)
+                    .into_tuple::<(Uuid, Uuid)>()
+                    .all(db)
+                    .await?
+                    .into_iter()
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+
+            for event in matching {
+                let key = (event.tenant_id, event.id);
+                if existing_inbox.contains(&key) || blocked_failures.contains(&key) {
+                    continue;
+                }
+                selected.push(event);
+                if selected.len() >= target {
+                    break;
+                }
+            }
+        }
+
+        if batch_len < MAX_ADAPT_ITEMS || cursor.is_none() {
+            break;
+        }
+    }
+
+    Ok(selected)
+}
+
 fn is_supported_event(event_type: &str) -> bool {
     matches!(
         event_type,
         REFUND_COMPLETED_EVENT | CHARGEBACK_COMPLETED_EVENT
     )
-}
-
-fn marketplace_extension_filter(backend: DatabaseBackend) -> SimpleExpr {
-    match backend {
-        DatabaseBackend::Postgres => {
-            Expr::cust("event_metadata::text LIKE '%marketplace_reversal%'")
-        }
-        DatabaseBackend::Sqlite => {
-            Expr::cust("CAST(event_metadata AS TEXT) LIKE '%marketplace_reversal%'")
-        }
-        DatabaseBackend::MySql => {
-            Expr::cust("CAST(event_metadata AS CHAR) LIKE '%marketplace_reversal%'")
-        }
-        _ => Expr::cust("CAST(event_metadata AS TEXT) LIKE '%marketplace_reversal%'"),
-    }
 }
 
 fn reversal_line_total(

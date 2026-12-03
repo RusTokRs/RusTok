@@ -643,6 +643,9 @@ Product-only schema, and keep the existing installation upgrade path verifiable.
   binary, verifies Flex schema refresh over gRPC, and writes attached values through
   the embedded and remote Product ports. Replaying the remote command after restart
   returns the saved result with one Product revision and one root event per command.
+  Reusing the receipt key with a different value returns a conflict. The filtered
+  catalog gRPC read returns the two published products for the requested tenant and
+  channel, and returns an empty page for a query with no matches.
   Starting the Product binary with Index refresh publishing enabled drains the
   existing ledger backlog without a manual publish call. A concurrent PostgreSQL
   test verifies that one tenant cannot allocate a later sequence before its earlier
@@ -730,7 +733,11 @@ multi-page localized replay under the gRPC message size limit. The read credenti
 was refused for the replay operation. This verifies that deployment slice. The
 mounted storefront and cross-owner write paths have separate verification gates.
 
+Set `RUSTOK_MIGRATION_SMOKE_ADMIN_URL` to a disposable PostgreSQL admin connection.
+Set `RUSTOK_PRODUCT_CHANNEL_TEST_CHANNEL_BINARY` to the built Channel executable.
+
 ```bash
+cargo build --locked --offline -p rustok-channel --features service --bin rustok-channel-service
 cargo test --locked --offline -p rustok-product --features service \
   --test channel_convergence_service_postgres -- --ignored --nocapture
 ```
@@ -811,6 +818,26 @@ Product passed schema preflight and the six authenticated read probes. The
 consumer rejected a bootstrap manifest missing the baseline Social Graph entry
 and left `platform_state` empty. Distribution explicitly selects the Social
 Graph Index integration required by the owner manifest for the retry.
+
+### Mounted storefront browser parity (2026-12-02)
+
+The scoped test on `0e264123f4` with the storefront fixes ran the standalone
+Product and Taxonomy binaries on separate PostgreSQL 18 databases. The mounted
+Commerce gateway used a clean SQLite platform store and the compiled registry's
+manifest selection. Chromium checked the Leptos SSR and Next.js catalogs against
+the same gateway. Both displayed the remote Product, submitted search through
+their own controls and displayed the empty state for a query with no matches.
+The same run confirmed localized Commerce REST and GraphQL results and retryable
+errors after Taxonomy stopped. The fixture also confirmed the Flex write, restart
+replay and Product Outbox delivery to the recording transport.
+
+The read profile leaves schema-backed features and Product detail subject to their
+own provider availability. Failure in those reads leaves the published rows visible.
+The [standalone Index chain](../../rustok-index/docs/m5-product-refresh-postgres-iggy-redelivery-evidence.md#standalone-product-through-the-http-host)
+also passed on PostgreSQL 18.6 and Iggy 0.10.0. A localized Product gRPC update
+reached the separately stored host Index through the standalone Outbox relay.
+The run confirmed the exact inbox identity, owner revision, persisted title and
+broker acknowledgement. The combined production deployment remains a separate gate.
 
 ### Mounted AI product attributes (2026-11-10)
 

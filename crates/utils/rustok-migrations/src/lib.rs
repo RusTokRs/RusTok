@@ -111,6 +111,7 @@ mod composition {
     mod m20261201_000236_fence_outbox_receipt_admission_clock;
     mod m20261201_000237_fence_outbox_event_clock;
     mod m20261201_000238_require_outbox_replay_audit;
+    mod m20261203_000001_create_outbox_consumer_positions;
 
     #[cfg(test)]
     mod contract_tests;
@@ -173,6 +174,12 @@ mod composition {
         "m20261109_000040_fix_index_graph_update_trigger",
         "m20261116_000043_order_product_index_refresh_ledger_commits",
         "m20261117_000044_order_product_channel_convergence_commits",
+        "m20261125_000045_fix_variant_attribute_translation_delete_revision",
+        "m20261125_000046_fix_product_attribute_value_translation_delete_revision",
+        "m20261126_000047_add_product_variant_revision",
+        "m20261126_000048_bump_product_revision_for_variant_membership",
+        "m20261126_000049_fix_variant_combination_identity_revision_updates",
+        "m20261202_000050_enforce_product_channel_visibility",
     ];
 
     /// Returns whether a named migration is part of the portable SQLite unit-test schema.
@@ -669,6 +676,9 @@ mod composition {
         all.push(Box::new(
             m20261201_000238_require_outbox_replay_audit::Migration,
         ));
+        all.push(Box::new(
+            m20261203_000001_create_outbox_consumer_positions::Migration,
+        ));
         all
     }
 
@@ -721,6 +731,12 @@ mod composition {
                 "m20261017_000005_remove_redundant_product_tenant_key",
                 "m20261116_000043_order_product_index_refresh_ledger_commits",
                 "m20261117_000044_order_product_channel_convergence_commits",
+                "m20261125_000045_fix_variant_attribute_translation_delete_revision",
+                "m20261125_000046_fix_product_attribute_value_translation_delete_revision",
+                "m20261126_000047_add_product_variant_revision",
+                "m20261126_000048_bump_product_revision_for_variant_membership",
+                "m20261126_000049_fix_variant_combination_identity_revision_updates",
+                "m20261202_000050_enforce_product_channel_visibility",
             ] {
                 assert!(
                     !sqlite_names.contains(migration_name),

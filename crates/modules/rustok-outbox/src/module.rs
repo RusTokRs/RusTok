@@ -13,10 +13,11 @@ use rustok_core::module::{HealthStatus, MigrationSource, ModuleKind, RusToKModul
 use sea_orm_migration::MigrationTrait;
 
 use crate::migration::{
-    OutboxDeleteLockFenceMigration, OutboxDeliveryCheckpointsMigration,
-    OutboxDispatchAttemptsMigration, OutboxExecutionPolicyIntegrityMigration,
-    OutboxExecutionPolicyMigration, OutboxRelationLockFencesMigration,
-    OutboxTemporalClockIntegrityMigration, OutboxTemporalClockMigration, SysEventsMigration,
+    OutboxConsumerPositionsMigration, OutboxDeleteLockFenceMigration,
+    OutboxDeliveryCheckpointsMigration, OutboxDispatchAttemptsMigration,
+    OutboxExecutionPolicyIntegrityMigration, OutboxExecutionPolicyMigration,
+    OutboxRelationLockFencesMigration, OutboxTemporalClockIntegrityMigration,
+    OutboxTemporalClockMigration, SysEventsMigration,
 };
 
 /// Core outbox module — transactional event persistence and relay infrastructure.
@@ -34,6 +35,7 @@ impl MigrationSource for OutboxModule {
             Box::new(OutboxDeliveryCheckpointsMigration),
             Box::new(OutboxDeleteLockFenceMigration),
             Box::new(OutboxRelationLockFencesMigration),
+            Box::new(OutboxConsumerPositionsMigration),
         ]
     }
 }

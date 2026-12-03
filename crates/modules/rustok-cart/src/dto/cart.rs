@@ -214,6 +214,14 @@ pub struct CartDeliveryGroupResponse {
     pub available_shipping_options: Vec<CartShippingOptionSummary>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CartLineItemBindingSnapshot {
+    pub id: Uuid,
+    pub cart_id: Uuid,
+    pub variant_id: Option<Uuid>,
+    pub quantity: i32,
+}
+
 fn validate_currency_code(value: &str) -> Result<(), ValidationError> {
     let value = value.trim();
     if value.len() == 3 && value.chars().all(|ch| ch.is_ascii_alphabetic()) {
