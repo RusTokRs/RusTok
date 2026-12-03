@@ -41,8 +41,14 @@ impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
                                     FluentValue::try_number(value)
                                 }
                             };
-                            if key.matches(&selector, scope) {
-                                return variant.value.write(w, scope);
+                            match key.try_matches(&selector, scope) {
+                                Ok(true) => return variant.value.write(w, scope),
+                                Ok(false) => {}
+                                Err(error) => {
+                                    scope.add_error(error);
+                                    scope.dirty = true;
+                                    return Ok(());
+                                }
                             }
                         }
                     }
@@ -70,6 +76,49 @@ impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
         match self {
             Self::Inline(exp) => exp.write_error(w),
             Self::Select { selector, .. } => selector.write_error(w),
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use crate::resolver::ResolverError;
+    use crate::types::{FluentNumber, FluentNumberOptions};
+    use crate::{FluentArgs, FluentBundle, FluentError, FluentResource, FluentValue};
+
+    #[test]
+    fn invalid_plural_operands_are_reported_instead_of_panicking_or_defaulting() {
+        const SOURCE: &str = "items = { $count ->\n    [one] one\n   *[other] other\n}\n";
+        let resource = FluentResource::try_new(SOURCE.to_string()).expect("valid resource");
+        let mut bundle: FluentBundle<FluentResource> =
+            FluentBundle::new(vec!["en".parse().unwrap()]);
+        bundle.add_resource(&resource).expect("resource registration");
+        let message = bundle.get_message("items").expect("message");
+        let pattern = message.value().expect("message value");
+
+        let invalid_numbers = [
+            FluentNumber::new(1e-30, FluentNumberOptions::default()),
+            FluentNumber::new(
+                1.0,
+                FluentNumberOptions {
+                    minimum_fraction_digits: Some(usize::MAX),
+                    ..Default::default()
+                },
+            ),
+        ];
+        for number in invalid_numbers {
+            let mut args = FluentArgs::new();
+            args.set("count", FluentValue::Number(number));
+            let mut errors = Vec::new();
+            let _ = bundle.format_pattern(pattern, Some(&args), &mut errors);
+            assert!(
+                errors.iter().any(|error| matches!(
+                    error,
+                    FluentError::ResolverError(ResolverError::InvalidNumber)
+                )),
+                "invalid plural operands must produce a typed resolver error"
+            );
         }
     }
 }

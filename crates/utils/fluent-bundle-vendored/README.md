@@ -11,6 +11,15 @@ The local functional corrections are:
   values, not formatting options. Public `PartialEq`, selector order and plural
   category selection are unchanged. For example, `minimumFractionDigits: 2`
   no longer prevents matching `[1]`.
+- `src/types/number.rs`: plural operand conversion is fallible, validates the
+  finite numeric range and visible fraction scale, and uses checked arithmetic
+  when restoring minimum fraction digits. Invalid operands become typed resolver
+  errors instead of panics or silently selecting a default variant.
+- `src/types/number.rs`: plain number stringification bounds minimum-fraction
+  padding to the resolver's 1 MiB output limit, avoids allocation amplification,
+  and treats zero minimum fraction digits as no additional decimal point.
+- `src/types/plural.rs`: locale negotiation handles empty results and invalid
+  built-in fallback parsing without indexing or unwrapping.
 - `src/resolver/inline_expression.rs`: interpolating a missing term-local
   variable records a resolver error instead of returning an unreported
   placeholder. Missing term-local selector variables still choose the default

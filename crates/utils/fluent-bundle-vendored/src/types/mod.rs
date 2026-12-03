@@ -25,7 +25,7 @@ use std::str::FromStr;
 use intl_pluralrules::{PluralCategory, PluralRuleType};
 
 use crate::memoizer::MemoizerKind;
-use crate::resolver::Scope;
+use crate::resolver::{ResolverError, Scope};
 use crate::resource::FluentResource;
 
 /// Custom types can implement the [`FluentType`] trait in order to generate a string
@@ -182,11 +182,22 @@ impl<'source> FluentValue<'source> {
     where
         M: MemoizerKind,
     {
+        self.try_matches(other, scope).unwrap_or(false)
+    }
+
+    pub(crate) fn try_matches<R: Borrow<FluentResource>, M>(
+        &self,
+        other: &FluentValue,
+        scope: &Scope<R, M>,
+    ) -> Result<bool, ResolverError>
+    where
+        M: MemoizerKind,
+    {
         match (self, other) {
-            (FluentValue::String(a), FluentValue::String(b)) => a == b,
+            (FluentValue::String(a), FluentValue::String(b)) => Ok(a == b),
             // Exact variant keys describe a number, not its presentation.
             // Keep FluentValue/FluentNumber PartialEq unchanged for callers.
-            (FluentValue::Number(a), FluentValue::Number(b)) => a.value == b.value,
+            (FluentValue::Number(a), FluentValue::Number(b)) => Ok(a.value == b.value),
             (FluentValue::String(a), FluentValue::Number(b)) => {
                 let cat = match a.as_ref() {
                     "zero" => PluralCategory::ZERO,
@@ -195,23 +206,23 @@ impl<'source> FluentValue<'source> {
                     "few" => PluralCategory::FEW,
                     "many" => PluralCategory::MANY,
                     "other" => PluralCategory::OTHER,
-                    _ => return false,
+                    _ => return Ok(false),
                 };
-                // This string matches a plural rule keyword. Check if the number
-                // matches the plural rule category.
                 let r#type = match b.options.r#type {
                     FluentNumberType::Cardinal => PluralRuleType::CARDINAL,
                     FluentNumberType::Ordinal => PluralRuleType::ORDINAL,
                 };
-                scope
+                let result = scope
                     .bundle
                     .intls
-                    .with_try_get_threadsafe::<PluralRules, _, _>((r#type,), |pr| {
-                        pr.0.select(b) == Ok(cat)
-                    })
-                    .unwrap()
+                    .with_try_get_threadsafe::<PluralRules, _, _>((r#type,), |pr| pr.0.select(b));
+                match result {
+                    Ok(Ok(category)) => Ok(category == cat),
+                    Ok(Err(_)) => Err(ResolverError::InvalidNumber),
+                    Err(_) => Err(ResolverError::PluralRulesUnavailable),
+                }
             }
-            _ => false,
+            _ => Ok(false),
         }
     }
 
