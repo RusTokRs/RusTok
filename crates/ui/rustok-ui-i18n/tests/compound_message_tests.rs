@@ -1069,3 +1069,24 @@ fn resolver_work_budget_bounds_variant_search_and_attribute_search() {
     }
     assert_eq!(eager.t(Some("en"), "safe", "fallback"), "Safe");
 }
+
+#[test]
+fn negative_named_term_parameters_resolve_across_catalog_modes() {
+    use rustok_ui_i18n::{LazyUiMessages, UiMessages, extract_locale_entry_schemas};
+
+    const SOURCE: &str = "-amount = { $n }\nvalue = { -amount(n: -2.5) }\n";
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let schema = extract_locale_entry_schemas("en", SOURCE).expect("valid named literal");
+    assert!(schema["value"].value.as_ref().unwrap().variables.is_empty());
+
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().expect("valid signed term parameter");
+    for result in [
+        eager.try_format(Some("en"), "value", None),
+        lazy.try_format(Some("en"), "value", None),
+        prepared.try_format(Some("en"), "value", None),
+    ] {
+        assert_eq!(strip_bidi_isolates(&result.unwrap()), "-2.5");
+    }
+}

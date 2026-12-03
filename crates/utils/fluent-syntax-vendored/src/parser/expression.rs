@@ -106,9 +106,15 @@ where
                 let num = self.get_number_literal()?;
                 Ok(ast::InlineExpression::NumberLiteral { value: num })
             }
-            Some(b'-') if !only_literal => {
+            // A signed number is a literal in both positional and named
+            // arguments. Only term references are forbidden in literal-only
+            // contexts.
+            Some(b'-') => {
                 self.ptr += 1; // -
                 if self.is_identifier_start() {
+                    if only_literal {
+                        return error!(ErrorKind::ExpectedLiteral, self.ptr - 1);
+                    }
                     self.ptr += 1;
                     let id = self.get_identifier_unchecked();
                     let attribute = self.get_attribute_accessor()?;
@@ -232,5 +238,32 @@ where
         self.expect_byte(b')')?;
 
         Ok(ast::CallArguments { positional, named })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parser::{parse, parse_runtime};
+
+    #[test]
+    fn named_arguments_accept_signed_numbers_but_not_term_references() {
+        for source in [
+            "value = { NUMBER($n, maximumFractionDigits: -0) }\n",
+            "value = { -term(n: -2.5) }\n",
+            "value = { -term(n: 0) }\n",
+        ] {
+            assert!(parse(source).is_ok(), "{source}");
+            assert!(parse_runtime(source).is_ok(), "{source}");
+        }
+
+        for source in [
+            "value = { -term(n: -other) }\n",
+            "value = { -term(n: $n) }\n",
+            "value = { -term(n: -) }\n",
+            "value = { -term(n: -2.) }\n",
+        ] {
+            assert!(parse(source).is_err(), "{source}");
+            assert!(parse_runtime(source).is_err(), "{source}");
+        }
     }
 }

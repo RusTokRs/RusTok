@@ -63,3 +63,9 @@ hexadecimal escapes in attributes. Both public Unicode decoding helpers handle
 truncated/unknown escapes without panicking, decode the parser-supported `\{`
 escape, and preserve non-hexadecimal text following incomplete hex escapes.
 Invalid Unicode scalar values continue to decode to U+FFFD.
+
+Both parser modes accept signed numeric literals in named arguments, including
+`-0` and negative decimal term parameters. Named values remain literal-only:
+term references and variable references in that position are rejected. Numeric
+function-specific bounds are checked by the owning catalog validator rather
+than by the syntax parser.
