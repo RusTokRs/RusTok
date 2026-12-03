@@ -978,3 +978,94 @@ valid = { OUTER("ok") }
     assert!(errors.is_empty());
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn resolver_work_budget_bounds_numeric_callback_trees_without_placeable_expansion() {
+    use fluent_bundle::{FluentBundle, FluentError, FluentResource, FluentValue, resolver::ResolverError};
+    use rustok_ui_i18n::MAX_RESOLUTION_STEPS;
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    // All values are numeric. Each call has at most 64 arguments, and the
+    // authored pattern has one placeable. Neither byte nor placeable limits
+    // would bound the callback tree.
+    let group = format!("SUM({})", vec!["LEAF()"; 64].join(", "));
+    let source = format!(
+        "large = {{ SUM({}) }}\nsmall = {{ SUM(LEAF(), LEAF()) }}\n",
+        vec![group; 64].join(", "),
+    );
+    let leaves = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&leaves);
+    let mut bundle = FluentBundle::new(vec!["en".parse().unwrap()]);
+    bundle.add_function("LEAF", move |_, _| {
+        observed.fetch_add(1, Ordering::Relaxed);
+        FluentValue::from(1)
+    }).unwrap();
+    bundle.add_function("SUM", |_, _| FluentValue::from(1)).unwrap();
+    bundle.add_resource(FluentResource::try_new(source).unwrap()).unwrap();
+    let message = bundle.get_message("large").unwrap();
+    let pattern = message.value().unwrap();
+    let expected = FluentError::ResolverError(ResolverError::ResolutionLimitExceeded {
+        max_steps: MAX_RESOLUTION_STEPS,
+    });
+    let mut errors = Vec::new();
+    assert_eq!(bundle.format_pattern(pattern, None, &mut errors), "");
+    assert_eq!(errors, vec![expected.clone()]);
+    let evaluated = leaves.load(Ordering::Relaxed);
+    assert!(evaluated > 0 && evaluated < 4096);
+
+    errors.clear();
+    let mut streamed = String::new();
+    assert!(bundle.write_pattern(&mut streamed, pattern, None, &mut errors).is_err());
+    assert_eq!(errors, vec![expected]);
+    assert_eq!(leaves.load(Ordering::Relaxed), evaluated * 2);
+
+    errors.clear();
+    let message = bundle.get_message("small").unwrap();
+    assert_eq!(bundle.format_pattern(message.value().unwrap(), None, &mut errors), "1");
+    assert!(errors.is_empty());
+    assert_eq!(leaves.load(Ordering::Relaxed), evaluated * 2 + 2);
+}
+
+#[test]
+fn resolver_work_budget_bounds_variant_search_and_attribute_search() {
+    use std::fmt::Write as _;
+    use fluent_bundle::{FluentError, resolver::ResolverError};
+    use rustok_ui_i18n::{MAX_RESOLUTION_STEPS, LazyUiMessages, build_fluent_bundle};
+
+    let mut source = String::from("choice = { $kind ->\n");
+    for i in 0..MAX_RESOLUTION_STEPS {
+        writeln!(source, "    [key-{i}] Value").unwrap();
+    }
+    source.push_str("   *[other] Default\n}\nfield = Label\n");
+    for i in 0..MAX_RESOLUTION_STEPS {
+        writeln!(source, "    .attr-{i} = Value").unwrap();
+    }
+    source.push_str("    .last = Last\nattribute = { field.last }\nsafe = Safe\n");
+    let source: &'static str = Box::leak(source.into_boxed_str());
+    let bundles: &'static [(&str, &str)] = Box::leak(Box::new([("en", source)]));
+    let eager = UiMessages::new("en", bundles);
+    let lazy = LazyUiMessages::new("en", bundles);
+    let prepared = eager.prepare().unwrap();
+    let raw = build_fluent_bundle("en", source).unwrap();
+    let args = fluent_args!(kind = "missing");
+    let expected = FluentError::ResolverError(ResolverError::ResolutionLimitExceeded {
+        max_steps: MAX_RESOLUTION_STEPS,
+    });
+    for key in ["choice", "attribute"] {
+        let mut errors = Vec::new();
+        let message = raw.get_message(key).unwrap();
+        assert_eq!(raw.format_pattern(message.value().unwrap(), Some(&args), &mut errors), "");
+        assert_eq!(errors, vec![expected.clone()]);
+        for result in [
+            eager.try_format(Some("en"), key, Some(&args)),
+            lazy.try_format(Some("en"), key, Some(&args)),
+            prepared.try_format(Some("en"), key, Some(&args)),
+        ] {
+            assert!(matches!(result,
+                Err(I18nError::FormattingFailed { errors, .. }) if errors == vec![expected.clone()]
+            ), "{key}");
+        }
+        assert_eq!(eager.format(Some("en"), key, Some(&args), "fallback"), "fallback");
+    }
+    assert_eq!(eager.t(Some("en"), "safe", "fallback"), "Safe");
+}

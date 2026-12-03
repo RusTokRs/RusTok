@@ -338,3 +338,10 @@ parser-accepted escaped opening brace (`\{`), preserve valid text after
 incomplete hexadecimal escapes, and replace malformed escapes or invalid
 scalar values with U+FFFD. Strict FTL parsing continues to reject malformed
 hexadecimal syntax before rendering.
+
+`MAX_RESOLUTION_STEPS` (4096) bounds counted resolver work per formatting
+operation, independently of string bytes and placeables. Pattern elements,
+function/term calls, argument evaluation, variant scans and attribute scans
+consume steps. Exhaustion returns `ResolutionLimitExceeded` via the existing
+`FormattingFailed` facade diagnostic. Arbitrary callback execution time and
+individual operation cost are not bounded by this counter.

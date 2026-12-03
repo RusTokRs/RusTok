@@ -58,6 +58,8 @@ pub enum ResolverError {
     FunctionFailed { id: String },
     Cyclic,
     TooManyPlaceables,
+    /// The per-resolution work budget was exhausted.
+    ResolutionLimitExceeded { max_steps: usize },
     /// A formatted buffer or cumulative string argument budget was exceeded.
     OutputLimitExceeded { max_bytes: usize },
 }
@@ -90,6 +92,7 @@ impl std::fmt::Display for ResolverError {
             Self::FunctionFailed { id } => write!(f, "Function failed: {}()", id),
             Self::Cyclic => f.write_str("Cyclical dependency detected"),
             Self::TooManyPlaceables => f.write_str("Too many placeables"),
+            Self::ResolutionLimitExceeded { max_steps } => write!(f, "Fluent resolution exceeds the {max_steps}-step budget"),
             Self::OutputLimitExceeded { max_bytes } => write!(f, "Fluent output exceeds the {max_bytes}-byte limit"),
         }
     }

@@ -529,3 +529,13 @@ plain strings retain the borrowed fast path. Regression sources cover owned
 and borrowed parser input, both parser modes, error recovery, direct decoder
 parity, writer failures and eager/lazy/prepared formatting. Runtime verification
 remains open.
+
+### Shared resolver work budget
+
+Numeric callback trees and large variant/attribute lists can perform substantial
+work without exceeding byte or placeable budgets. Count pattern elements,
+function/term calls, arguments, variant scans and attribute scans in a shared
+4096-step budget, terminate on exhaustion and preserve one typed diagnostic.
+Regression sources cover numeric-only callback trees, streaming, variant and
+attribute searches, facade errors and subsequent successful resolutions.
+This policy is not a wall-clock limit; runtime verification remains open.

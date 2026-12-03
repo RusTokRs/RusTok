@@ -33,7 +33,7 @@ pub mod prelude;
 // spell those types without taking their own `fluent-bundle`/`unic-langid`
 // dependency and keeping the versions aligned by hand.
 pub use fluent_bundle::{FluentArgs, FluentError, FluentValue};
-pub use fluent_bundle::resolver::MAX_FORMATTED_BYTES;
+pub use fluent_bundle::resolver::{MAX_FORMATTED_BYTES, MAX_RESOLUTION_STEPS};
 #[deprecated(
     since = "0.1.0",
     note = "Pass standard BCP-47 locale strings or use `unic_langid` directly if low-level parsing is needed."

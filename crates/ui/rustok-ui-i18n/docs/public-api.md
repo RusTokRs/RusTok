@@ -283,3 +283,8 @@ Unicode escape diagnostics use complete UTF-8 scalar ranges (empty at EOF).
 The patched Fluent decoder handles malformed direct helper inputs without
 panicking and preserves the existing replacement-character policy for invalid
 scalar values. The accepted escaped opening brace decodes to a literal brace.
+
+`MAX_RESOLUTION_STEPS` is a separate 4096-step resolver budget. Exhaustion
+produces `ResolverError::ResolutionLimitExceeded`; raw formatting discards the
+result, streaming returns an error, and strict UI rendering reports
+`FormattingFailed`. The count is a work proxy, not a timing guarantee.

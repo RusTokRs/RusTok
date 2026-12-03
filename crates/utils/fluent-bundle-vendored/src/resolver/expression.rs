@@ -26,9 +26,15 @@ impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
             Self::Inline(exp) => exp.write(w, scope),
             Self::Select { selector, variants } => {
                 let selector = selector.resolve(scope);
+                if scope.dirty {
+                    return Ok(());
+                }
                 match selector {
                     FluentValue::String(_) | FluentValue::Number(_) => {
                         for variant in variants {
+                            if !scope.consume_step() {
+                                return Ok(());
+                            }
                             let key = match variant.key {
                                 ast::VariantKey::Identifier { name } => name.into(),
                                 ast::VariantKey::NumberLiteral { value } => {
@@ -44,6 +50,9 @@ impl<'bundle> WriteValue<'bundle> for ast::Expression<&'bundle str> {
                 }
 
                 for variant in variants {
+                    if !scope.consume_step() {
+                        return Ok(());
+                    }
                     if variant.default {
                         return variant.value.write(w, scope);
                     }

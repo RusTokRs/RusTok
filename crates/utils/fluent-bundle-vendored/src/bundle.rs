@@ -455,7 +455,7 @@ impl<R, M> FluentBundle<R, M> {
         if writer.exceeded {
             scope.fail_output_limit();
         }
-        if scope.output_limit_hit {
+        if scope.output_limit_hit || scope.work_limit_hit {
             Err(fmt::Error)
         } else {
             result
@@ -503,7 +503,7 @@ impl<R, M> FluentBundle<R, M> {
     {
         let mut scope = Scope::new(self, args, Some(errors));
         let value = pattern.resolve(&mut scope);
-        if scope.output_limit_hit {
+        if scope.output_limit_hit || scope.work_limit_hit {
             return Cow::Borrowed("");
         }
         let formatted = value.into_string(&scope);

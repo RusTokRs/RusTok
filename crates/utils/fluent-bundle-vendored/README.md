@@ -107,3 +107,9 @@ IRC channel.
 
  - Discourse: https://discourse.mozilla.org/c/fluent
  - Matrix channel: <a href="https://chat.mozilla.org/#/room/#fluent:mozilla.org">#fluent:mozilla.org</a>
+
+The resolver also counts pattern elements, calls, call arguments, variant
+comparisons/default scans and attribute comparisons against a shared 4096-step
+budget. Exhaustion reports `ResolutionLimitExceeded` once and stops further
+resolution; raw formatting discards the result and streaming returns an error.
+This is a counted-work proxy, not a bound on arbitrary callback runtime.

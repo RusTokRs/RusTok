@@ -10,6 +10,10 @@ use std::fmt;
 
 const MAX_PLACEABLES: u8 = 100;
 
+/// Maximum counted resolver steps per formatting operation.
+/// This is a work proxy, not a wall-clock or callback execution limit.
+pub const MAX_RESOLUTION_STEPS: usize = 4096;
+
 /// Maximum UTF-8 bytes in a formatted pattern or temporary pattern buffer.
 /// The same limit bounds the cumulative string argument materialization budget.
 pub const MAX_FORMATTED_BYTES: usize = 1024 * 1024;
@@ -59,6 +63,8 @@ pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     pub(super) error_count: usize,
     pub(super) remaining_argument_bytes: usize,
     pub(crate) output_limit_hit: bool,
+    remaining_steps: usize,
+    pub(crate) work_limit_hit: bool,
     /// Makes the resolver bail.
     pub dirty: bool,
 }
@@ -79,6 +85,8 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             error_count: 0,
             remaining_argument_bytes: MAX_FORMATTED_BYTES,
             output_limit_hit: false,
+            remaining_steps: MAX_RESOLUTION_STEPS,
+            work_limit_hit: false,
             dirty: false,
         }
     }
@@ -104,6 +112,23 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             return false;
         }
         self.remaining_argument_bytes -= bytes;
+        true
+    }
+
+    /// Count operations that may produce no output and consume no placeable.
+    pub(super) fn consume_step(&mut self) -> bool {
+        if self.dirty {
+            return false;
+        }
+        if self.remaining_steps == 0 {
+            self.dirty = true;
+            self.work_limit_hit = true;
+            self.add_error(ResolverError::ResolutionLimitExceeded {
+                max_steps: MAX_RESOLUTION_STEPS,
+            });
+            return false;
+        }
+        self.remaining_steps -= 1;
         true
     }
 
@@ -142,6 +167,9 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             self.traveled.push(pattern);
         }
         exp.write(w, self)?;
+        if self.work_limit_hit || self.output_limit_hit {
+            return Ok(());
+        }
         if self.dirty {
             w.write_char('{')?;
             exp.write_error(w)?;
@@ -203,7 +231,7 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         R: Borrow<FluentResource>,
         M: MemoizerKind,
     {
-        if self.dirty {
+        if !self.consume_step() {
             return Some(FluentValue::Error);
         }
         let before = self.error_count;
@@ -249,13 +277,13 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             let mut resolved_positional = Vec::new();
             let mut resolved_named = FluentArgs::new();
             for expr in positional {
-                if self.dirty {
+                if !self.consume_step() {
                     break;
                 }
                 resolved_positional.push(expr.resolve(self));
             }
             for arg in named {
-                if self.dirty {
+                if !self.consume_step() {
                     break;
                 }
                 resolved_named.set(arg.name.name, arg.value.resolve(self));

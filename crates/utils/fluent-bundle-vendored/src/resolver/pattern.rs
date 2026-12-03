@@ -25,7 +25,7 @@ impl<'bundle> WriteValue<'bundle> for ast::Pattern<&'bundle str> {
         let len = self.elements.len();
 
         for elem in &self.elements {
-            if scope.dirty {
+            if !scope.consume_step() {
                 return Ok(());
             }
 
@@ -58,7 +58,7 @@ impl<'bundle> WriteValue<'bundle> for ast::Pattern<&'bundle str> {
                         w.write_char('\u{2068}')?;
                     }
                     scope.maybe_track(w, self, expression)?;
-                    if needs_isolation {
+                    if needs_isolation && !scope.work_limit_hit && !scope.output_limit_hit {
                         w.write_char('\u{2069}')?;
                     }
                 }
@@ -88,6 +88,9 @@ impl<'bundle> ResolveValue<'bundle> for ast::Pattern<&'bundle str> {
 
         if len == 1 {
             if let ast::PatternElement::TextElement { value } = self.elements[0] {
+                if !scope.consume_step() {
+                    return FluentValue::Error;
+                }
                 let value = scope.bundle.transform.map_or_else(
                     || std::borrow::Cow::Borrowed(value),
                     |transform| transform(value),
@@ -109,7 +112,7 @@ impl<'bundle> ResolveValue<'bundle> for ast::Pattern<&'bundle str> {
         }
         // A String cannot fail to write except through the bounded wrapper.
         status.expect("Failed to write to a string.");
-        if scope.output_limit_hit {
+        if scope.output_limit_hit || scope.work_limit_hit {
             FluentValue::Error
         } else {
             result.into()

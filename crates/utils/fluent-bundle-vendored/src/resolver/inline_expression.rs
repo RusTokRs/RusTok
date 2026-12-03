@@ -31,7 +31,9 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                         msg.attributes
                             .iter()
                             .find_map(|a| {
-                                if a.id.name == attr.name {
+                                if !scope.consume_step() {
+                                    Some(Ok(()))
+                                } else if a.id.name == attr.name {
                                     Some(scope.track(w, &a.value, self))
                                 } else {
                                     None
@@ -59,6 +61,9 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 attribute,
                 arguments,
             } => {
+                if !scope.consume_step() {
+                    return Ok(());
+                }
                 let (_, resolved_named_args) = scope.get_arguments(arguments.as_ref());
                 if scope.dirty {
                     return Ok(());
@@ -73,7 +78,9 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                     .and_then(|term| {
                         if let Some(attr) = attribute {
                             term.attributes.iter().find_map(|a| {
-                                if a.id.name == attr.name {
+                                if !scope.consume_step() {
+                                    Some(Ok(()))
+                                } else if a.id.name == attr.name {
                                     Some(scope.track(w, &a.value, self))
                                 } else {
                                     None
@@ -89,6 +96,7 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
             }
             Self::FunctionReference { id, arguments } => {
                 match scope.resolve_function(id.name, arguments) {
+                    Some(FluentValue::Error) if scope.work_limit_hit || scope.output_limit_hit => Ok(()),
                     Some(FluentValue::Error) => self.write_error(w),
                     Some(value) => w.write_str(&value.into_string(scope)),
                     None => {
