@@ -43,6 +43,7 @@ pub mod services;
 mod shipping_profile;
 mod storefront_http_read_port;
 mod storefront_tag_read_port;
+mod translation_change_cursor;
 mod translation_target;
 mod variant_identity_read_port;
 mod variant_replay_port;

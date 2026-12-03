@@ -248,14 +248,11 @@ GraphQL and native admin/storefront boundaries share
 boundary, stable code, and correlation id; clients receive only the safe public
 descriptor.
 
-## Fulfillment capability gap
+## Fulfillment capability boundary
 
-The accepted capability cutover must add digital/physical/mixed evidence proving that
-digital products do not receive a synthetic shipping profile and that only products
-with a typed physical-fulfillment requirement enter Cart/Order delivery groups. This
-is governed by
-[`docs/architecture/settings.md`](../../../../docs/architecture/settings.md).
+The Product read contract already exposes the typed `ProductFulfillmentRequirement` (`digital` or `physical`) derived from `product_type`, including the legacy `virtual` alias. The Product write owner rejects new digital products and physical-to-digital transitions while no Digital Fulfillment owner exists; it also rejects new shipping-profile assignments to digital Products and Variants. Existing digital records remain readable and editable as catalog records.
 
+Product validates physical shipping-profile slugs against the active Shipping Profile owner and returns the selected slug, but it does not yet publish an immutable profile-compatibility snapshot or own digital file/download delivery. The remaining cross-owner work is the Digital Fulfillment owner and an authoritative profile compatibility contract consumed by Cart and Order. This boundary is governed by [`docs/architecture/settings.md`](../../../../docs/architecture/settings.md).
 ## Verification
 
 - `npm.cmd run verify:product:runtime-fallback-smoke`

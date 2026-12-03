@@ -24,7 +24,7 @@ impl std::fmt::Display for ProductStatus {
     }
 }
 
-/// Product-owned fulfillment requirement derived from the canonical product kind.
+/// Product-owned fulfillment requirement derived from the product kind. `virtual` remains a digital alias for legacy records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProductFulfillmentRequirement {
@@ -35,7 +35,12 @@ pub enum ProductFulfillmentRequirement {
 impl ProductFulfillmentRequirement {
     pub fn from_product_type(product_type: Option<&str>) -> Self {
         match product_type.map(str::trim) {
-            Some(value) if value.eq_ignore_ascii_case("digital") => Self::Digital,
+            Some(value)
+                if value.eq_ignore_ascii_case("digital")
+                    || value.eq_ignore_ascii_case("virtual") =>
+            {
+                Self::Digital
+            }
             _ => Self::Physical,
         }
     }

@@ -360,6 +360,7 @@ impl CatalogService {
         input
             .validate()
             .map_err(|e| CommerceError::Validation(e.to_string()))?;
+        crate::fulfillment::validate_product_type_for_creation(input.product_type.as_deref())?;
         validate_product_brands(&input.brands)?;
         let shipping_profile_slug =
             resolve_shipping_profile_slug(input.shipping_profile_slug.as_deref(), &input.metadata);
@@ -831,6 +832,30 @@ impl CatalogService {
             existing_product.shipping_profile_slug.as_deref(),
             metadata_shipping_profile_slug.as_deref(),
         )?;
+        let requested_product_type = match &input.product_type {
+            Patch::Keep => existing_product.product_type.as_deref(),
+            Patch::Set(product_type) => Some(product_type.as_str()),
+            Patch::Clear => None,
+        };
+        crate::fulfillment::validate_product_type_transition(
+            existing_product.product_type.as_deref(),
+            requested_product_type,
+        )?;
+        let existing_shipping_profile_slug = existing_product
+            .shipping_profile_slug
+            .as_deref()
+            .and_then(super::helpers::normalize_shipping_profile_slug)
+            .or_else(|| super::helpers::extract_shipping_profile_slug(&existing_product.metadata));
+        let requested_shipping_profile_slug =
+            shipping_slug.and_then(super::helpers::normalize_shipping_profile_slug);
+        if requested_shipping_profile_slug.is_some()
+            && requested_shipping_profile_slug != existing_shipping_profile_slug
+        {
+            crate::fulfillment::validate_shipping_profile_assignment(
+                requested_product_type,
+                requested_shipping_profile_slug.as_deref(),
+            )?;
+        }
         let existing_status: rustok_product_ports::ProductStatus =
             existing_product.status.clone().into();
         // An input that changes neither the document nor the lifecycle state is a
@@ -1647,6 +1672,10 @@ impl CatalogService {
         lock_schema_for_product_write(&txn, tenant_id).await?;
 
         let product = find_product_for_update_in_tx(&txn, tenant_id, product_id).await?;
+        crate::fulfillment::validate_shipping_profile_assignment(
+            product.product_type.as_deref(),
+            input.shipping_profile_slug.as_deref(),
+        )?;
         // Membership triggers advance the parent Product revision with the Index watermark.
         // Refuse exhaustion before any variant or collaborator writes begin.
         next_revision(product.revision)?;
@@ -1912,6 +1941,22 @@ impl CatalogService {
         let product = find_product_for_update_in_tx(&txn, tenant_id, product_id).await?;
         let variant = find_variant_for_update_in_tx(&txn, tenant_id, variant_id).await?;
         ensure_variant_parent_matches(product_id, variant.product_id)?;
+        if let Patch::Set(slug) = &input.shipping_profile_slug {
+            let requested_shipping_profile_slug =
+                super::helpers::normalize_shipping_profile_slug(slug);
+            let existing_shipping_profile_slug = variant
+                .shipping_profile_slug
+                .as_deref()
+                .and_then(super::helpers::normalize_shipping_profile_slug);
+            if requested_shipping_profile_slug.is_some()
+                && requested_shipping_profile_slug != existing_shipping_profile_slug
+            {
+                crate::fulfillment::validate_shipping_profile_assignment(
+                    product.product_type.as_deref(),
+                    requested_shipping_profile_slug.as_deref(),
+                )?;
+            }
+        }
         if has_catalog_changes {
             ensure_expected_variant_revision(&variant, input.expected_revision.as_deref())?;
         }

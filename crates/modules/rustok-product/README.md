@@ -415,17 +415,11 @@ tenant/locale data before retrying a refused migration.
   refuses missing identity or unsupported external SKU authoring. Its native
   transaction collaboration remains separate from the remote read profile.
 
-## Fulfillment capability gap
+## Fulfillment capability boundary
 
-The catalog already admits `Digital` as a product-type value, but the current
-shipping-profile path does not yet carry one canonical typed fact that proves whether
-a product/variant requires physical fulfillment. The target must make that requirement
-explicit: digital products carry no shipping requirement or synthetic default profile;
-physical products carry the typed requirement and compatible profile snapshot consumed
-by Cart and Order. Fulfillment is therefore conditional on domain data, not a Product
-module dependency. See
-[`docs/architecture/settings.md`](../../../docs/architecture/settings.md).
+The Product read contract exposes a typed `fulfillment_requirement` (`digital` or `physical`) derived from `product_type`; the legacy `virtual` kind is treated as digital as well. While no digital-fulfillment owner exists, the Product write boundary rejects new digital products and transitions from physical to digital. It also rejects new shipping-profile assignments to digital Products and Variants. Existing digital records remain readable and editable as catalog records.
 
+For physical products, Product validates selected shipping-profile slugs against the active Shipping Profile owner and returns the typed requirement alongside the selected slug. It does not yet return an immutable profile-compatibility snapshot. The remaining cross-owner work is a Digital Fulfillment owner and an authoritative profile compatibility contract consumed by Cart and Order. Fulfillment remains conditional on domain data, not a Product module dependency. See [the fulfillment architecture note](../../../docs/architecture/settings.md).
 ## Entry points
 
 - `ProductModule`
