@@ -132,8 +132,10 @@ in the repository has been proven deadlock-free.
   so surviving revision owners and deferred generation triggers observe the
   actual relation mutation.
 - Role or tenant deletion cannot leave a live artifact-role grant orphaned.
-- Operation receipts, identity witnesses and other permanent replay evidence
-  are not deleted by tenant metadata cascades.
+- RBAC artifact operation receipts/witnesses, Auth invite terminal digest
+  witnesses and permanent identity witnesses are not deleted by tenant
+  metadata cascades. Tenant-scoped Auth consumption rows remain ordinary
+  cascade metadata; their permanent terminal witnesses are separate.
 - Module security action authorization holds tenant/credential identity before
   the platform slug and holds RBAC role authority after the slug.
 - Security epoch, operation receipt and security state are acquired in that
