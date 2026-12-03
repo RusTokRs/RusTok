@@ -181,11 +181,13 @@ is replayed inside the transaction.
 - RBAC migration: `m20261203_000006_fence_rbac_tenant_parent_cascades`.
 - Modules security authorization is split into identity admission before the
   platform slug and RBAC authority after it.
-- Source regressions cover busy tenant descendants, unrelated-tenant
-  isolation, artifact-grant preservation, SQLite teardown, and the Modules
-  authorization/slug phase order. PostgreSQL/SQLite execution, scoped
-  compilation, migration smoke, and cross-process contention evidence remain
-  pending. No production-readiness promotion is implied.
+- Source regressions cover busy Auth/RBAC tenant descendants and relation
+  modes, unrelated-tenant isolation, artifact-grant and reserved-role rejection,
+  immutable receipt retention, static permission-generation advancement,
+  SQLite teardown, and the Modules authorization/slug phase order.
+  PostgreSQL/SQLite execution, scoped compilation, migration smoke, and
+  cross-process contention evidence remain pending. No production-readiness
+  promotion is implied.
 
 ## Non-goals
 
