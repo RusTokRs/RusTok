@@ -142,8 +142,6 @@ fn map_product_unique_violation(
     CommerceError::Database(error)
 }
 
-#[derive(Clone)]
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +165,7 @@ mod tests {
     }
 }
 
+#[derive(Clone)]
 pub struct CatalogService {
     pub(crate) db: DatabaseConnection,
     event_bus: TransactionalEventBus,
