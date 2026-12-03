@@ -305,6 +305,10 @@ mod tests {
         ))
         .await
         .unwrap();
+        crate::m20261127_000207_couple_static_relation_generation::Migration
+            .up(&SchemaManager::new(&setup))
+            .await
+            .unwrap();
         crate::m20261128_000004_fence_rbac_static_parent_cascades::Migration
             .up(&SchemaManager::new(&setup))
             .await
@@ -381,6 +385,11 @@ mod tests {
                  DELETE FROM tenants WHERE id = '{T}';"
             )),
         ).await.expect("unrelated tenant rows must not block deletion").unwrap();
+        let generation =
+            crate::flush_static_relation_invalidation_generation(&writer)
+                .await
+                .unwrap();
+        assert_eq!(generation, 3, "one cutover plus two cascaded static relation deletes");
         assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM user_roles").await, 1);
         assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM role_permissions").await, 1);
         assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM rbac_artifact_role_permission_operations").await, 1);
@@ -410,6 +419,8 @@ mod tests {
              CREATE TABLE rbac_artifact_role_permissions (tenant_id TEXT NOT NULL, role_id TEXT NOT NULL, installation_id TEXT NOT NULL, permission_key TEXT NOT NULL, granted_by_actor_id TEXT NOT NULL);
              CREATE TABLE rbac_artifact_role_permission_operations (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, role_id TEXT NOT NULL, actor_id TEXT NOT NULL);
              CREATE TABLE rbac_artifact_operation_witnesses (tenant_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, PRIMARY KEY (tenant_id,idempotency_key));
+             CREATE TABLE rbac_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+             INSERT INTO rbac_invalidation_state VALUES ('permissions',0,CURRENT_TIMESTAMP);
              INSERT INTO tenants VALUES ('t'), ('admin-tenant');
              INSERT INTO users VALUES ('u','t');
              INSERT INTO roles VALUES ('r','t','editor',0), ('admin-role','admin-tenant','super_admin',1);
@@ -420,6 +431,10 @@ mod tests {
              INSERT INTO rbac_artifact_role_permission_operations VALUES ('o','t','operation-1','r','u');
              INSERT INTO rbac_artifact_operation_witnesses VALUES ('t','operation-1');"
         ).await.unwrap();
+        crate::m20261127_000207_couple_static_relation_generation::Migration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         Migration.up(&SchemaManager::new(&db)).await.unwrap();
         assert!(db.execute_unprepared("DELETE FROM roles WHERE id = 'r'").await.is_err());
         assert!(db.execute_unprepared("DELETE FROM tenants WHERE id = 't'").await.is_err());
@@ -430,6 +445,7 @@ mod tests {
         assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM roles WHERE id = 'admin-role'").await, 1);
         assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM user_roles").await, 0);
         assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM role_permissions").await, 0);
+        assert_eq!(value_sqlite(&db, "SELECT generation AS count FROM rbac_invalidation_state WHERE scope = 'permissions'").await, 3);
         assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM rbac_artifact_role_permission_operations").await, 1);
         assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM rbac_artifact_operation_witnesses").await, 1);
     }
