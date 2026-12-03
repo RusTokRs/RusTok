@@ -1198,14 +1198,12 @@ impl CatalogService {
             .await?;
         }
 
-        if changed {
-            txn.publish_in_tx(
-                tenant_id,
-                Some(actor_id),
-                DomainEvent::ProductUpdated { product_id },
-            )
-            .await?;
-        }
+        txn.publish_in_tx(
+            tenant_id,
+            Some(actor_id),
+            DomainEvent::ProductUpdated { product_id },
+        )
+        .await?;
         if will_become_active {
             txn.publish_in_tx(
                 tenant_id,
@@ -2495,12 +2493,14 @@ impl CatalogService {
             }
         }
 
-        txn.publish_in_tx(
-            tenant_id,
-            Some(actor_id),
-            DomainEvent::ProductUpdated { product_id },
-        )
-        .await?;
+        if changed {
+            txn.publish_in_tx(
+                tenant_id,
+                Some(actor_id),
+                DomainEvent::ProductUpdated { product_id },
+            )
+            .await?;
+        }
 
         let all_translations = entities::product_image_translation::Entity::find()
             .filter(entities::product_image_translation::Column::ImageId.eq(image_id))
