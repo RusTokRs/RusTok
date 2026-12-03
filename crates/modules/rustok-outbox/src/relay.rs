@@ -582,19 +582,26 @@ impl OutboxRelay {
         let route_parameter = match backend {
             DatabaseBackend::Postgres => "$1",
             DatabaseBackend::Sqlite => "?",
-            _ => return Err(Error::Validation("unsupported outbox route preflight database".into())),
+            _ => {
+                return Err(Error::Validation(
+                    "unsupported outbox route preflight database".into(),
+                ));
+            }
         };
-        let conflict = self.db.query_one_raw(Statement::from_sql_and_values(
-            backend,
-            format!(
-                "SELECT pending.id AS event_id, checkpoint.route_key
+        let conflict = self
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                backend,
+                format!(
+                    "SELECT pending.id AS event_id, checkpoint.route_key
                  FROM sys_events AS pending
                  JOIN outbox_delivery_checkpoints AS checkpoint ON checkpoint.event_id = pending.id
                  WHERE pending.status = 'pending' AND checkpoint.route_key <> {route_parameter}
                  LIMIT 1"
-            ),
-            [self.delivery_route.clone().into()],
-        )).await?;
+                ),
+                [self.delivery_route.clone().into()],
+            ))
+            .await?;
         if let Some(conflict) = conflict {
             let id = conflict.try_get::<Uuid>("", "event_id")?;
             let route = conflict.try_get::<String>("", "route_key")?;
@@ -4440,6 +4447,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn startup_route_admits_new_relay_after_original_route_drains() {
+        use rustok_core::events::MemoryTransport;
+
+        // An explicit test URL must point to a dedicated empty database.
+        let db = match std::env::var("RUSTOK_OUTBOX_ROUTE_TEST_DATABASE_URL") {
+            Ok(url) => {
+                let db = Database::connect(url).await.unwrap();
+                SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+                db
+            }
+            Err(std::env::VarError::NotPresent) => database().await,
+            Err(error) => panic!("invalid test database URL: {error}"),
+        };
+        let event = EventEnvelope::new(
+            Uuid::new_v4(),
+            None,
+            rustok_events::DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() },
+        );
+        let memory = Arc::new(MemoryTransport::default());
+        let mut received = memory.event_bus().subscribe();
+        let original = OutboxRelay::new(db.clone(), memory)
+            .with_delivery_route("server-iggy-fanout:previous");
+        let changed = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
+            .with_delivery_route("server-iggy-broker:replacement");
+        crate::OutboxTransport::new(db.clone()).publish(event.clone()).await.unwrap();
+        let horizon = rustok_outbox_storage::observe_database_clock(&db).await.unwrap();
+        let claimed = original.claim_batch(1, horizon, None).await.unwrap().pop().unwrap();
+        let claimed = original.refresh_claim(&claimed).await.unwrap();
+        let AttemptAdmission::Ready(attempt) = original.begin_dispatch_attempt(&claimed).await.unwrap() else {
+            panic!("expected the prior relay's dispatch attempt");
+        };
+        original.release_unpublished_claim(&claimed, Some(attempt)).await.unwrap();
+        assert!(changed.verify_startup_route().await.is_err());
+        assert_eq!(original.process_pending_once(None).await.unwrap(), 1);
+        assert_eq!(received.try_recv().unwrap().id, event.id);
+        changed.verify_startup_route().await.unwrap();
+        assert_eq!(checkpoints::Entity::find_by_id(event.id).one(&db).await.unwrap().unwrap().route_key, "server-iggy-fanout:previous");
+    }
+
+    #[tokio::test]
     async fn route_conflict_quarantines_without_opening_another_dispatch_intent() {
         let db = database().await;
         let envelope = EventEnvelope::new(
@@ -4456,6 +4503,10 @@ mod tests {
             .unwrap();
         let original = OutboxRelay::new(db.clone(), Arc::new(RejectUnexpectedPublish))
             .with_delivery_route("original");
+        let target = Arc::new(CountUnexpectedPublish::default());
+        let changed =
+            OutboxRelay::new(db.clone(), target.clone()).with_delivery_route("incompatible");
+        changed.verify_startup_route().await.unwrap();
         let horizon = rustok_outbox_storage::observe_database_clock(&db)
             .await
             .unwrap();
@@ -4471,6 +4522,7 @@ mod tests {
         else {
             panic!("expected dispatch intent");
         };
+        assert!(changed.verify_startup_route().await.is_err());
         original
             .release_unpublished_claim(&renewed, Some(attempt_id))
             .await
@@ -4481,9 +4533,23 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        let target = Arc::new(CountUnexpectedPublish::default());
-        let changed =
-            OutboxRelay::new(db.clone(), target.clone()).with_delivery_route("incompatible");
+        original.verify_startup_route().await.unwrap();
+        let before = entity::Entity::find_by_id(event_id).one(&db).await.unwrap();
+        let error = changed
+            .verify_startup_route()
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("original")
+                && error.contains("incompatible")
+                && error.contains(&event_id.to_string())
+        );
+        assert_eq!(
+            entity::Entity::find_by_id(event_id).one(&db).await.unwrap(),
+            before
+        );
+        assert_eq!(target.0.load(Ordering::Relaxed), 0);
         // Default budget is five: this must not attempt an illegal pending
         // retry, wait for lease expiry, or consume the whole retry budget.
         let report = changed.process_pending_once_report(None).await.unwrap();
@@ -4525,6 +4591,7 @@ mod tests {
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].id, attempt_id);
         assert_eq!(history[0].state, attempts::NOT_STARTED);
+        changed.verify_startup_route().await.unwrap();
         assert_eq!(changed.process_pending_once(None).await.unwrap(), 0);
     }
 

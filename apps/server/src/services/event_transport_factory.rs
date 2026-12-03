@@ -253,19 +253,14 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
         }
     };
 
-    if settings.runtime.runs_background_workers() {
-        if let Some(config) = &runtime.relay_config {
-            match await_worker_startup_or_stop(&stop, config.relay.verify_startup_route()).await {
-                Some(Ok(())) => {}
-                Some(Err(error)) => {
-                    shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
-                    return Err(Error::BadRequest(error.to_string()));
-                }
-                None => {
-                    shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
-                    return Err(event_runtime_shutdown_error());
-                }
-            }
+    if let Some(config) = runtime.relay_config.as_ref().filter(|_| settings.runtime.runs_background_workers()) {
+        let verification = await_worker_startup_or_stop(&stop, config.relay.verify_startup_route())
+            .await
+            .ok_or_else(event_runtime_shutdown_error)
+            .and_then(|result| result.map_err(|error| Error::BadRequest(error.to_string())));
+        if let Err(error) = verification {
+            shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
+            return Err(error);
         }
     }
 

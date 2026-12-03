@@ -50,7 +50,8 @@ async fn main() -> Result<()> {
             .context("Outbox route preflight timed out")??;
         tracing::info!("Outbox relay started");
         run_until_shutdown(&relay).await
-    }.await;
+    }
+    .await;
     let shutdown = tokio::time::timeout(CONNECT_TIMEOUT, broker.shutdown())
         .await
         .map_err(|_| anyhow!("Outbox Iggy shutdown timed out"))
