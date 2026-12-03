@@ -1816,6 +1816,25 @@ fails closed rather than assuming the visible subset covers the FK action.
 Contention aborts the transaction with 55P03; retry at the owning transaction
 boundary only. SQLite keeps its serialized writer. The trigger is a locking
 guard, not a new lifecycle writer: it does not emit events or alter deletion
-semantics. Tenant-wide cascades, RBAC and other owners' children, parent row
-acquisition, privileged TRUNCATE and full cross-owner lock order are not
-certified. PostgreSQL concurrency regression source added, unrun.
+semantics. Migration source regressions are authored; PostgreSQL execution
+remains pending.
+
+### Tenant parent cascade admission
+
+Migration `m20261203_000005_fence_auth_tenant_parent_cascade` adds the missing
+outer Auth fence to PostgreSQL `BEFORE DELETE ON tenants`. It reserves all
+Auth child relation write modes with NOWAIT, then locks OAuth applications,
+users, sessions and nested refresh history, invitation/consumption rows,
+email-change requests, OAuth tokens/codes/consents and app translations in
+stable identity order. The app-before-user prefix matches delegated OAuth and
+admin mutation order; session/history and receipt children remain after their
+parents. Complete RLS visibility is mandatory. A busy or partially visible
+child aborts the entire tenant delete with 55P03, before native FK actions can
+wait on that Auth graph. Rows in other tenants are not locked.
+
+Native FK actions remain the only writers of Auth parent/child deletion. The
+trigger does not emit per-user events or invent a tenant lifecycle event.
+SQLite keeps its serialized-writer model. Tenant hard deletion still has no
+tenant-owned command or event-coupled service; this migration is a database
+admission fence, not a new public deletion API. PostgreSQL migration/lock
+regressions are authored and ignored pending the configured test database.
