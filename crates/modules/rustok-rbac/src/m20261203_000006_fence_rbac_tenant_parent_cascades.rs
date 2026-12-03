@@ -134,10 +134,10 @@ BEGIN
       WHERE EXISTS (
         SELECT 1 FROM rbac_artifact_role_permissions WHERE tenant_id = OLD.id
       );
-    DELETE FROM user_roles m
+    DELETE FROM user_roles AS m
       WHERE EXISTS (SELECT 1 FROM users u WHERE u.id = m.user_id AND u.tenant_id = OLD.id)
          OR EXISTS (SELECT 1 FROM roles r WHERE r.id = m.role_id AND r.tenant_id = OLD.id);
-    DELETE FROM role_permissions g
+    DELETE FROM role_permissions AS g
       WHERE EXISTS (SELECT 1 FROM roles r WHERE r.id = g.role_id AND r.tenant_id = OLD.id)
          OR EXISTS (SELECT 1 FROM permissions p WHERE p.id = g.permission_id AND p.tenant_id = OLD.id);
 END;
@@ -343,18 +343,7 @@ mod tests {
 
         // Once the live grant is revoked, the static relations are deleted
         // before their parents. Permanent operation receipts/witnesses survive.
-        let writer = tx(&db, &schema).await;
-        writer.execute_unprepared(&format!(
-            "DELETE FROM rbac_artifact_role_permissions WHERE tenant_id = '{T}' AND role_id = '{R}';
-             DELETE FROM tenants WHERE id = '{T}';"
-        )).await.unwrap();
-        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM user_roles").await, 1);
-        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM role_permissions").await, 1);
-        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM rbac_artifact_role_permission_operations").await, 1);
-        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM rbac_artifact_operation_witnesses").await, 1);
-        writer.commit().await.unwrap();
-
-        // A locked row in another tenant does not widen the fence.
+        // A locked row in another tenant does not widen this tenant's fence.
         let holder = tx(&db, &schema).await;
         holder.execute_unprepared(&format!(
             "SELECT id FROM roles WHERE id = '{OTHER_ROLE}' FOR UPDATE"
@@ -362,9 +351,17 @@ mod tests {
         let writer = tx(&db, &schema).await;
         tokio::time::timeout(
             Duration::from_secs(3),
-            writer.execute_unprepared(&format!("DELETE FROM tenants WHERE id = '{OTHER_TENANT}'")),
-        ).await.expect("other tenant deletion must not wait").unwrap();
-        writer.rollback().await.unwrap();
+            writer.execute_unprepared(&format!(
+                "DELETE FROM rbac_artifact_role_permissions WHERE tenant_id = '{T}' AND role_id = '{R}';
+                 DELETE FROM tenants WHERE id = '{T}';"
+            )),
+        ).await.expect("unrelated tenant rows must not block deletion").unwrap();
+        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM user_roles").await, 1);
+        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM role_permissions").await, 1);
+        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM rbac_artifact_role_permission_operations").await, 1);
+        assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM rbac_artifact_operation_witnesses").await, 1);
+        assert_eq!(value(&writer, &format!("SELECT COUNT(*) AS value FROM roles WHERE id = '{OTHER_ROLE}'")).await, 1);
+        writer.commit().await.unwrap();
         holder.rollback().await.unwrap();
 
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
