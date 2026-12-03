@@ -10,6 +10,7 @@ use crate::auth::{AuthConfig, decode_invite_token, normalize_email};
 use crate::error::Error;
 use crate::models::{auth_invite_consumptions, auth_invites, tenants, users};
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
+use crate::services::email::spawn_email_verification;
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
@@ -239,6 +240,27 @@ impl AuthLifecycleService {
         token: &str,
         password: &str,
         name: Option<String>,
+    ) -> Result<AcceptedInvite, InviteAcceptanceError> {
+        Self::accept_invite_once_runtime_with_locale(
+            ctx,
+            config,
+            tenant_id,
+            token,
+            password,
+            name,
+            rustok_api::PLATFORM_FALLBACK_LOCALE,
+        )
+        .await
+    }
+
+    pub async fn accept_invite_once_runtime_with_locale(
+        ctx: &ServerRuntimeContext,
+        config: &AuthConfig,
+        tenant_id: uuid::Uuid,
+        token: &str,
+        password: &str,
+        name: Option<String>,
+        locale: &str,
     ) -> Result<AcceptedInvite, InviteAcceptanceError> {
         // Canonical feature gate for every transport (REST handler and
         // GraphQL/native provider). Keep the rejection deliberately
@@ -665,6 +687,10 @@ impl AuthLifecycleService {
             crate::services::auth_lifecycle::commit_auth_transaction(tx, "accept_invite")
                 .await
                 .map_err(InviteAcceptanceError::Internal)?;
+
+            if ctx.settings().features.email_verification && !user.is_email_verified() {
+                spawn_email_verification(ctx, config, &user, locale);
+            }
 
             return Ok(AcceptedInvite { user, email, role });
         }
