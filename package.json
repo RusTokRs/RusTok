@@ -332,6 +332,6 @@
     "test:verify:inventory:index-consumer": "node --test scripts/verify/verify-inventory-index-consumer.test.mjs"
   },
   "dependencies": {
-    "sharp": "^0.35.5"
+    "sharp": "^0.35.6"
   }
 }
