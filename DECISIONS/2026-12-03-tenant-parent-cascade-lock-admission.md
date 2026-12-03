@@ -149,7 +149,10 @@ in the repository has been proven deadlock-free.
 - A role/tenant delete leaving a live artifact-role grant without its parent.
 - A module security command acquiring RBAC role rows before the platform slug
   or acquiring tenant/user/session identity after the slug.
-- A row-level trigger acquiring an earlier-ranked lock after the parent tuple.
+- A parent-cascade trigger waiting on an earlier-ranked owner row after
+  the parent tuple is locked. Legacy role/permission parent triggers may probe
+  cross-owner parents only with NOWAIT; they are fail-fast cascade admission,
+  not waiting edges in the ordinary writer order.
 - Treating registry revisions, Modules security epoch, RBAC revisions or RBAC
   invalidation generation as interchangeable.
 
