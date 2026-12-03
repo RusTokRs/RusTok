@@ -101,7 +101,7 @@
     "@rustok/iggy-connector-admin": "file:./packages/iggy-connector",
     "@rustok/mcp-admin": "file:./packages/rustok-mcp",
     "@rustok/media-admin": "file:./packages/media",
-    "@rustok/next-fluent": "github:RusTokRs/next-fluent#9cd44b0a071d00243bee231cda5152408fbff6a4",
+    "@rustok/next-fluent": "github:RusTokRs/next-fluent#7f3d99173f0c96182fedebe4e696a1ceb17cc3ed",
     "@rustok/pages-admin": "file:./packages/pages",
     "@rustok/pricing-admin": "file:./packages/pricing",
     "@rustok/product-admin": "file:./packages/rustok-product",

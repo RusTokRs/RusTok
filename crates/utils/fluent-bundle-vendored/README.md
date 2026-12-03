@@ -11,10 +11,40 @@ The local functional corrections are:
   values, not formatting options. Public `PartialEq`, selector order and plural
   category selection are unchanged. For example, `minimumFractionDigits: 2`
   no longer prevents matching `[1]`.
+- `src/types/number.rs`: plural operand conversion is fallible, validates the
+  finite numeric range and visible fraction scale, and uses checked arithmetic
+  when restoring minimum fraction digits. Invalid operands become typed resolver
+  errors instead of panics or silently selecting a default variant.
+- `src/types/number.rs`: plain number stringification bounds minimum-fraction
+  padding to the resolver's 1 MiB output limit, avoids allocation amplification,
+  and treats zero minimum fraction digits as no additional decimal point.
+- `src/types/plural.rs`: locale negotiation handles empty results and invalid
+  built-in fallback parsing without indexing or unwrapping.
 - `src/resolver/inline_expression.rs`: interpolating a missing term-local
   variable records a resolver error instead of returning an unreported
   placeholder. Missing term-local selector variables still choose the default
   variant; external arguments do not populate term-local parameters.
+- `src/resolver/inline_expression.rs`: term calls save and restore the caller's
+  local argument frame, including on failed nested references. Nested terms
+  never inherit arguments implicitly, and returning from a term cannot expose
+  external message arguments in place of the enclosing term's parameters.
+- `src/resolver/{inline_expression,scope,pattern}.rs`: nested inline placeables
+  consume the same 100-placeable budget as pattern placeables. Budget exhaustion
+  reports `TooManyPlaceables` once; nested and literal error placeholders are
+  non-recursive and cannot panic.
+- `src/resolver/scope.rs`: cycle tracking compares active pattern identities,
+  not structural AST equality. Identically authored distinct terms no longer
+  produce false runtime cycle errors; revisiting the same node still fails.
+- `src/resolver/{inline_expression,scope,errors}.rs`: interpolation and selector
+  functions share one error-aware resolution path. Unknown functions and failed
+  callbacks produce diagnostics; enclosing callbacks are not invoked with
+  unresolved arguments or partially rendered references.
+- `src/resolver/{scope,pattern,inline_expression,errors}.rs` and `src/bundle.rs`:
+  bound each formatted buffer and cumulative materialized string arguments to
+  1 MiB of UTF-8 bytes. Limit failures report `OutputLimitExceeded` once;
+  `format_pattern` discards the result, and `write_pattern` returns a write error
+  (already streamed bytes cannot be retracted). User callbacks/transforms can
+  allocate their own results before the resolver checks their lengths.
 
 The workspace patch selects this source for all consumers of fluent-bundle
 0.16.0; it is excluded from workspace membership like other third-party
@@ -86,3 +116,9 @@ IRC channel.
 
  - Discourse: https://discourse.mozilla.org/c/fluent
  - Matrix channel: <a href="https://chat.mozilla.org/#/room/#fluent:mozilla.org">#fluent:mozilla.org</a>
+
+The resolver also counts pattern elements, calls, call arguments, variant
+comparisons/default scans and attribute comparisons against a shared 4096-step
+budget. Exhaustion reports `ResolutionLimitExceeded` once and stops further
+resolution; raw formatting discards the result and streaming returns an error.
+This is a counted-work proxy, not a bound on arbitrary callback runtime.

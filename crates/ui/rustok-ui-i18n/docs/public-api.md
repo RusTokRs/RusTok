@@ -159,10 +159,11 @@ If the answer reveals an implementation detail rather than a consumer contract, 
 The `t!` macro accepts unbound facades with an explicit locale and locale-bound
 translators without a locale argument. Both forms support identifier and string
 argument names. Message schema variables include transitive message references
-but do not leak term-local parameters into the external argument contract. All resource admission
-and schema extraction paths reject unsafe reads after nested term calls clear the local argument
-scope in Fluent 0.16; the typed error is `BundleBuildError::UnsafeTermScope`. Missing and cyclic
-references also fail admission. During rendering, a missing term-local interpolation
+but do not leak term-local parameters into the external argument contract. The patched Fluent
+0.16 resolver restores the enclosing term's arguments after nested calls, so subsequent local
+reads are supported across all admission and rendering paths. `BundleBuildError::UnsafeTermScope`
+is retained for API compatibility but no longer emitted by admission. Missing and cyclic
+references still fail admission. During rendering, a missing term-local interpolation
 produces `I18nError::FormattingFailed` via the patched Fluent resolver rather than a
 successful placeholder. Lenient lookup returns the literal fallback. Optional missing
 term-local selectors retain their default-variant behavior; external arguments cannot
@@ -235,3 +236,55 @@ matching authored variant still wins; category variants retain Fluent plural
 operand behavior. Repeated identifiers or numerically equivalent keys within
 one select expression are rejected as `BundleBuildError::DuplicateVariantKey`
 by both bundle admission and schema extraction. The patch does not change public FluentValue equality.
+
+Resolver budget exhaustion includes nested inline placeables and retains the
+upstream `TooManyPlaceables` diagnostic in `I18nError::FormattingFailed`.
+The limit remains 100 per resolution; failure does not affect later lookups.
+
+Raw Fluent runtime cycle tracking uses the identity of an active pattern, not its
+contents. UI catalog admission remains deliberately stricter: every static
+message/term reference cycle is rejected, whether or not a branch is selected.
+
+FTL resource admission and standalone schema extraction both use the patched
+`fluent-syntax` parser with a 64-frame combined expression nesting bound.
+Excessive nesting is reported via `BundleBuildError::FluentParse` with a
+`NestingLimitExceeded` diagnostic; ordinary sibling expressions do not count
+against this depth bound. The runtime placeable budget is independent.
+
+`MAX_SCHEMA_EXPANSION_UNITS` bounds per-resource expanded variable schema work
+(64 units plus UTF-8 name length per attempted insertion). All admission and
+schema extraction paths report `BundleBuildError::SchemaExpansionLimit` when
+the budget is exhausted. Lenient loading skips that resource and retains the
+diagnostic; other resources have independent budgets. Units are an explicit
+work/allocation proxy, not measured memory bytes.
+
+Raw Fluent bundle callers receive `ResolverError::FunctionFailed` for failed
+registered callbacks; nested callbacks do not receive unresolved arguments.
+The high-level facade retains `NumericFormattingFailed` and
+`DateTimeFormattingFailed` for specific formatter failures, and preserves
+other resolver diagnostics as `FormattingFailed`.
+
+The exported `MAX_FORMATTED_BYTES` limits final/temporary formatted buffers
+and cumulative string argument materialization independently to 1 MiB of UTF-8
+bytes. Exceeding the limit produces a raw `OutputLimitExceeded` diagnostic and
+high-level `FormattingFailed`; streaming output can retain an already-written
+prefix. This is not a general process-memory or callback allocation limit.
+
+Resource and catalog declaration limits are exported as `MAX_FTL_RESOURCE_BYTES`,
+`MAX_FTL_CATALOG_BYTES` and `MAX_CATALOG_DECLARATIONS`. They report
+`ResourceTooLarge`, `CatalogTooLarge` or `TooManyCatalogDeclarations` without
+retaining source text. Oversized catalog envelopes reject all declarations,
+independent of lazy lookup order. Oversized individual resources within an
+accepted envelope retain normal strict/lenient semantics. Both FTL parser
+modes reject calls with over 64 combined arguments as `TooManyCallArguments`
+(reported by i18n as `FluentParse`).
+
+Unicode escape diagnostics use complete UTF-8 scalar ranges (empty at EOF).
+The patched Fluent decoder handles malformed direct helper inputs without
+panicking and preserves the existing replacement-character policy for invalid
+scalar values. The accepted escaped opening brace decodes to a literal brace.
+
+`MAX_RESOLUTION_STEPS` is a separate 4096-step resolver budget. Exhaustion
+produces `ResolverError::ResolutionLimitExceeded`; raw formatting discards the
+result, streaming returns an error, and strict UI rendering reports
+`FormattingFailed`. The count is a work proxy, not a timing guarantee.

@@ -141,7 +141,8 @@ impl ProductCatalogSchemaService {
         batches: &[crate::dto::ProductAttributeValueBatch],
     ) -> CommerceResult<bool> {
         super::validate_attribute_value_batches(batches)?;
-        if batches.is_empty() || batches.iter().all(|batch| batch.patches.is_empty()) {
+        let non_empty_batches = super::non_empty_attribute_value_batches(batches);
+        if non_empty_batches.is_empty() {
             return Ok(false);
         }
 
@@ -175,11 +176,11 @@ impl ProductCatalogSchemaService {
             .map(|binding| (binding.attribute_id, binding.validation.clone()))
             .collect::<HashMap<_, _>>();
 
-        let mut locales = Vec::with_capacity(batches.len());
+        let mut locales = Vec::with_capacity(non_empty_batches.len());
         let mut seen_locales = HashSet::new();
         let mut seen_nonlocalized = HashSet::new();
         let mut patch_attribute_ids = Vec::new();
-        for batch in batches {
+        for batch in non_empty_batches.iter().copied() {
             let locale = canonical_variant_value_locale(&batch.locale)?;
             if !seen_locales.insert(locale.clone()) {
                 return Err(CommerceError::Validation(
@@ -193,7 +194,7 @@ impl ProductCatalogSchemaService {
 
         let definitions =
             load_variant_patch_definitions(txn, tenant_id, &patch_attribute_ids).await?;
-        let selected_option_ids = batches
+        let selected_option_ids = non_empty_batches
             .iter()
             .flat_map(|batch| batch.patches.iter())
             .flat_map(|patch| match &patch.value {
@@ -205,7 +206,7 @@ impl ProductCatalogSchemaService {
         let options = load_variant_patch_options(txn, tenant_id, &selected_option_ids).await?;
         let no_rules = Value::Object(Default::default());
 
-        for batch in batches {
+        for batch in non_empty_batches.iter().copied() {
             super::validate_attribute_value_patch_batch(&batch.patches)?;
             let mut seen_in_batch = HashSet::new();
             for patch in &batch.patches {
@@ -248,7 +249,7 @@ impl ProductCatalogSchemaService {
         )
         .await?;
 
-        for (batch, locale) in batches.iter().zip(locales.iter()) {
+        for (batch, locale) in non_empty_batches.into_iter().zip(locales.iter()) {
             for patch in &batch.patches {
                 let definition = definitions.get(&patch.attribute_id).ok_or_else(|| {
                     CommerceError::Validation(
@@ -290,6 +291,14 @@ impl ProductCatalogSchemaService {
         let owner = load_variant_owner_for_update(&txn, tenant_id, variant_id).await?;
         let product =
             super::lock_product_for_update_in_tx(&txn, tenant_id, owner.product_id).await?;
+        if patches.is_empty() {
+            let result = self
+                .load_variant_attribute_values_in(&txn, tenant_id, variant_id, &locale)
+                .await?;
+            record_product_operation_result(&result);
+            txn.commit().await?;
+            return Ok(result);
+        }
         let Some(primary_category_id) = product.primary_category_id else {
             return Err(CommerceError::Validation(
                 "variant product must have a primary structural category before attribute values can be saved"

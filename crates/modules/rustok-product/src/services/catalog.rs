@@ -142,6 +142,29 @@ fn map_product_unique_violation(
     CommerceError::Database(error)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ports::{NoopProductTaxonomyPort, ProductTaxonomyPort};
+    use rustok_test_utils::mock_transactional_event_bus;
+    use sea_orm::Database;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn schema_service_uses_the_catalog_selected_taxonomy_provider() {
+        let database = Database::connect("sqlite::memory:")
+            .await
+            .expect("database should connect");
+        let taxonomy: Arc<dyn ProductTaxonomyPort> = Arc::new(NoopProductTaxonomyPort);
+        let catalog = CatalogService::new(database, mock_transactional_event_bus())
+            .with_taxonomy_port(taxonomy.clone());
+
+        let schema = catalog.schema_service();
+
+        assert!(Arc::ptr_eq(&taxonomy, &schema.taxonomy()));
+    }
+}
+
 #[derive(Clone)]
 pub struct CatalogService {
     pub(crate) db: DatabaseConnection,
@@ -234,6 +257,14 @@ impl CatalogService {
         self.taxonomy_port
             .clone()
             .unwrap_or_else(|| std::sync::Arc::new(crate::ports::NoopProductTaxonomyPort))
+    }
+
+    /// Build schema operations with the same Taxonomy owner selected for catalog commands.
+    /// Attribute writes resolve effective forms inside the caller's transaction and must never
+    /// silently fall back to the no-op provider when the host supplied a real owner.
+    pub(crate) fn schema_service(&self) -> ProductCatalogSchemaService {
+        ProductCatalogSchemaService::new(self.db.clone(), self.event_bus.clone())
+            .with_taxonomy_port(self.taxonomy())
     }
 
     pub(crate) fn database(&self) -> &DatabaseConnection {

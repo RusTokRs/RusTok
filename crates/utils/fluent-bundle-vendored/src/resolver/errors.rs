@@ -54,8 +54,18 @@ pub enum ResolverError {
     Reference(ReferenceKind),
     NoValue(String),
     MissingDefault,
+    /// A registered function failed or received an unresolved argument.
+    FunctionFailed { id: String },
+    /// A numeric value could not be converted into plural-rule operands.
+    InvalidNumber,
+    /// Locale-specific plural-rule data could not be loaded.
+    PluralRulesUnavailable,
     Cyclic,
     TooManyPlaceables,
+    /// The per-resolution work budget was exhausted.
+    ResolutionLimitExceeded { max_steps: usize },
+    /// A formatted buffer or cumulative string argument budget was exceeded.
+    OutputLimitExceeded { max_bytes: usize },
 }
 
 impl std::fmt::Display for ResolverError {
@@ -83,8 +93,13 @@ impl std::fmt::Display for ResolverError {
             },
             Self::NoValue(id) => write!(f, "No value: {}", id),
             Self::MissingDefault => f.write_str("No default"),
+            Self::FunctionFailed { id } => write!(f, "Function failed: {}()", id),
+            Self::InvalidNumber => f.write_str("Invalid number for plural rule selection"),
+            Self::PluralRulesUnavailable => f.write_str("Plural rules are unavailable for this locale"),
             Self::Cyclic => f.write_str("Cyclical dependency detected"),
             Self::TooManyPlaceables => f.write_str("Too many placeables"),
+            Self::ResolutionLimitExceeded { max_steps } => write!(f, "Fluent resolution exceeds the {max_steps}-step budget"),
+            Self::OutputLimitExceeded { max_bytes } => write!(f, "Fluent output exceeds the {max_bytes}-byte limit"),
         }
     }
 }

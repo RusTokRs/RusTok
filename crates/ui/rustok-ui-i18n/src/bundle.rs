@@ -21,6 +21,49 @@ use crate::error::BundleBuildError;
 use crate::locale::parse_language_identifier;
 use crate::messages::{CatalogSchemas, LocaleSchema, extract_entry_schemas};
 
+/// Maximum UTF-8 source bytes in one FTL resource.
+pub const MAX_FTL_RESOURCE_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum aggregate source bytes across all declarations in one catalog.
+pub const MAX_FTL_CATALOG_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum number of declarations (including invalid or duplicate locales).
+pub const MAX_CATALOG_DECLARATIONS: usize = 512;
+
+pub(crate) fn check_resource_size(
+    locale: &str,
+    source: &str,
+) -> Result<(), BundleBuildError> {
+    if source.len() > MAX_FTL_RESOURCE_BYTES {
+        return Err(BundleBuildError::ResourceTooLarge {
+            locale: locale.to_string(),
+            length: source.len(),
+            max_bytes: MAX_FTL_RESOURCE_BYTES,
+        });
+    }
+    Ok(())
+}
+
+/// Check the entire declaration envelope before indexing or parsing any entry.
+/// Count duplicate and invalid declarations too, so eager and lazy catalogs
+/// enforce the same policy without depending on loading order.
+pub(crate) fn check_catalog_limits(bundles: &[(&str, &str)]) -> Result<(), BundleBuildError> {
+    if bundles.len() > MAX_CATALOG_DECLARATIONS {
+        return Err(BundleBuildError::TooManyCatalogDeclarations {
+            count: bundles.len(),
+            max_count: MAX_CATALOG_DECLARATIONS,
+        });
+    }
+    let total = bundles.iter().fold(0usize, |sum, (_, source)| {
+        sum.saturating_add(source.len())
+    });
+    if total > MAX_FTL_CATALOG_BYTES {
+        return Err(BundleBuildError::CatalogTooLarge {
+            length: total,
+            max_bytes: MAX_FTL_CATALOG_BYTES,
+        });
+    }
+    Ok(())
+}
+
 /// Registered function identities shared with strict catalog schema validation.
 pub(crate) const NUMBER_FUNCTION: &str = "NUMBER";
 pub(crate) const DATETIME_FUNCTION: &str = "DATETIME";
@@ -85,6 +128,7 @@ fn build_fluent_bundle_with_schema(
     normalized_locale: &str,
     ftl_source: &str,
 ) -> Result<(FluentBundle<FluentResource>, LocaleSchema), BundleBuildError> {
+    check_resource_size(normalized_locale, ftl_source)?;
     let mut bundle = FluentBundle::new_concurrent(vec![langid]);
     bundle.set_use_isolating(true);
     bundle.set_formatter(Some(format_fluent_value));
@@ -174,6 +218,7 @@ pub fn try_build_fluent_catalog(
 pub(crate) fn try_build_fluent_catalog_with_schemas(
     bundles: &[(&str, &str)],
 ) -> Result<(FluentCatalog, CatalogSchemas), BundleBuildError> {
+    check_catalog_limits(bundles)?;
     let mut catalog = FluentCatalog::new();
     let mut schemas = CatalogSchemas::new();
 
@@ -217,6 +262,11 @@ pub fn build_fluent_catalog_report(bundles: &[(&str, &str)]) -> FluentCatalogBui
     let mut catalog = FluentCatalog::new();
     let mut seen_locales = BTreeSet::new();
     let mut diagnostics = Vec::new();
+
+    if let Err(error) = check_catalog_limits(bundles) {
+        diagnostics.push(error);
+        return FluentCatalogBuildReport { catalog, diagnostics };
+    }
 
     for (locale, ftl_source) in bundles {
         let langid = match parse_language_identifier(locale) {

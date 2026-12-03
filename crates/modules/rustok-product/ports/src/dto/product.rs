@@ -223,8 +223,13 @@ impl UpdateProductInput {
     /// Lifecycle-only writes (`status`) are repeatable state transitions; every other field is an
     /// editorial change and therefore needs the predecessor revision of the document that was read.
     pub fn changes_document(&self) -> bool {
-        !self.attribute_values.is_empty()
-            || self.translations.is_some()
+        self.attribute_values
+            .iter()
+            .any(|batch| !batch.patches.is_empty())
+            || self
+                .translations
+                .as_ref()
+                .is_some_and(|translations| !translations.is_empty())
             || self.brands.is_some()
             || self.tags.is_some()
             || self.metadata.is_some()
@@ -353,6 +358,13 @@ pub struct UpdateProductImageInput {
     pub locale: Option<String>,
 }
 
+impl UpdateProductImageInput {
+    /// Locale selects the translation to read/write; it is not a mutation by itself.
+    pub fn has_changes(&self) -> bool {
+        self.position.is_some() || self.alt_text.is_some()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PriceResponse {
     pub currency_code: String,
@@ -364,7 +376,9 @@ pub struct PriceResponse {
 #[cfg(test)]
 mod tests {
     use super::{
-        CreateProductInput, CreateVariantInput, ProductTranslationInput, VariantAxisInput,
+        CreateProductInput, CreateVariantInput, ProductAttributeValueBatch,
+        ProductAttributeValuePatch, ProductAttributeValuePatchValue, ProductTranslationInput,
+        UpdateProductImageInput, UpdateProductInput, VariantAxisInput,
     };
     use crate::dto::{MAX_PRODUCT_VARIANTS, MAX_VARIANT_AXES};
     use serde_json::json;
@@ -465,6 +479,63 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn empty_attribute_locale_batches_do_not_count_as_product_document_changes() {
+        let empty = UpdateProductInput {
+            attribute_values: vec![ProductAttributeValueBatch {
+                locale: "en".to_owned(),
+                patches: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        assert!(!empty.changes_document());
+        assert!(!empty.missing_expected_revision());
+
+        let empty_translations = UpdateProductInput {
+            translations: Some(Vec::new()),
+            ..Default::default()
+        };
+        assert!(!empty_translations.changes_document());
+        assert!(!empty_translations.missing_expected_revision());
+
+        let changed = UpdateProductInput {
+            attribute_values: vec![ProductAttributeValueBatch {
+                locale: "en".to_owned(),
+                patches: vec![ProductAttributeValuePatch {
+                    attribute_id: Uuid::new_v4(),
+                    value: ProductAttributeValuePatchValue::Clear,
+                }],
+            }],
+            ..Default::default()
+        };
+        assert!(changed.changes_document());
+        assert!(changed.missing_expected_revision());
+    }
+
+    #[test]
+    fn image_locale_alone_is_not_a_product_image_mutation() {
+        let locale_only = UpdateProductImageInput {
+            position: None,
+            alt_text: None,
+            locale: Some("en".to_owned()),
+        };
+        assert!(!locale_only.has_changes());
+
+        let position_change = UpdateProductImageInput {
+            position: Some(0),
+            alt_text: None,
+            locale: None,
+        };
+        assert!(position_change.has_changes());
+
+        let alt_text_change = UpdateProductImageInput {
+            position: None,
+            alt_text: Some("Front view".to_owned()),
+            locale: Some("en".to_owned()),
+        };
+        assert!(alt_text_change.has_changes());
     }
 
     #[test]

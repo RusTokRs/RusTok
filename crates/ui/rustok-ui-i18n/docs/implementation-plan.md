@@ -264,10 +264,10 @@ All resource admission and strict schema extraction reject unsupported function 
 options and discarded positional term arguments. String literals/options use the same Unicode
 unescaping as runtime Fluent resolution. `try_fluent_args!` checks original Rust integer values
 before conversion; compatibility macros and raw Fluent arguments remain available, and migration
-of numeric consumers requires workspace inventory evidence. All bundle admission paths reject
-term-local reads following nested term scope loss in Fluent 0.16 (including message indirection
-and possible branch paths), while preserving safe nesting. Schema extraction uses the same graph
-validator and rejects conflicts in Fluent's shared identifier namespace. High-level lookup
+of numeric consumers requires workspace inventory evidence. The patched Fluent 0.16 resolver
+restores the caller's local arguments after nested term calls, including message indirection and
+select branches. The previous scope-loss rejection and its separate static analysis are removed.
+Schema extraction uses the same graph validator and rejects conflicts in Fluent's shared identifier namespace. High-level lookup
 rejects explicit Fluent error sentinels.
 Keep currency precision and
 time-zone selection policy with their respective owners and framework/transport concerns outside
@@ -396,3 +396,146 @@ loaded or presumed missing, and a concurrent iterator is not an atomic snapshot.
 Regression sources cover alias collisions, failure caching, valid/missing/failed
 defaults and macro access. Strict full validation remains separate.
 Runtime verification remains open.
+
+### Regional fallback in the TypeScript adapter
+
+The separate next-fluent repository now includes compact region-disambiguated
+likely-script candidates, 145 same-language regional parent mappings from CLDR
+48.2, and 64-byte raw/canonical locale limits. The admin dependency and its
+product workspace pin reference the updated library commit. The adapter keeps
+exact extension-bearing configured identities for compatibility; Dart also
+supports additional equivalent regional spellings and common-script branches.
+Exact cross-runtime parity still depends on ICU/CLDR versions and these policy
+differences. Runtime and generated distribution verification remain open.
+
+### TypeScript formatting hardening
+
+The separate next-fluent adapter preserves large integer arguments in its
+CURRENCY/PERCENT helpers, including the existing option-error fallback text.
+Its dateTime facade now inherits the configured time zone for undefined per-call
+zones, diagnoses refused options without requiring an explicit time zone, and
+ignores inherited named-format properties. This is a targeted adapter fix, not
+complete parity of NUMBER/DATETIME, decimal scale, or time-zone policies.
+Runtime and generated distribution verification remain open.
+
+### TypeScript formatter cache identity
+
+The next-fluent formatter facade now keys flat own-data option records by
+primitive type and value, including non-enumerable properties. Inherited,
+accessor, object-valued and oversized records bypass the cache rather than
+aliasing a different Intl configuration. CURRENCY/PERCENT cache keys use
+structured option identities instead of delimiter concatenation. The admin and
+product dependency pins and lockfile reference the updated library. The dateTime
+facade retains its existing option merging policy. Exact fractional-decimal
+formatting, complete cross-runtime parity, runtime and generated distribution
+verification remain open.
+
+### Fluent resolver placeable-budget safety
+
+The vendored 0.16 resolver now charges nested inline and pattern placeables
+against one 100-placeable budget, records exhaustion once, and emits a bounded
+non-recursive placeholder for nested/literal expressions on its error path.
+Regression sources cover expansion through acyclic references, literal selectors,
+attributes, eager/lazy/prepared lookup, caller fallback and the exact boundary.
+Runtime verification remains open.
+
+### Nested term argument frames
+
+Term calls now restore their previous local argument frame rather than clear it.
+The redundant scope-effect analysis is removed from schema extraction; transitive
+message variables, isolated term parameters, unresolved references and cycle
+validation remain unchanged. Regression sources cover nested scopes, selectors,
+message indirection, attributes, missing parameters and external argument
+isolation. The former public diagnostic variant remains for compatibility.
+Runtime verification remains open.
+
+### Runtime cycle identity and schema export
+
+Raw Fluent cycle tracking now compares active AST pattern addresses without
+structural traversal. Distinct identical term bodies with different local
+arguments can resolve without a false cycle. Strict UI admission continues to
+reject all static cycles. The schema worklist no longer clones a complete set
+on every root validation or at export; it moves validated message variable sets
+out of the memo after the full graph pass. Regression sources cover raw cycle
+identity, true cycles, shared dependencies and isolated term parameters.
+Runtime verification remains open.
+
+### FTL parser nesting bound
+
+The pinned fluent-syntax 0.12.0 source is patched workspace-wide to limit
+combined active placeable and call-argument recursion to 64 frames before
+recursive descent. Both parser modes share the bound, including attributes;
+error recovery restores the counter. No dependency version changes. Regression
+sources cover exact boundaries, large malformed input, recovered entries,
+nested calls and select variants, flat siblings and literal/comment contents.
+Cargo.lock source metadata is updated to the existing-version path patch.
+Runtime, lockfile and build verification remain open.
+
+### Bounded transitive schema materialization
+
+The per-resource variable expansion budget charges every attempted insertion
+before copying a name and merges repeated references to a target only once
+per pattern. The budget is independent of graph depth, preserving deep chains
+with small variable sets. A typed, payload-free SchemaExpansionLimit diagnostic
+is propagated through admission and schema extraction. Regression sources
+cover quadratic variable expansion, shared references, strict/lenient and lazy
+catalog paths. The limit is a work proxy; raw input size and aggregate catalog
+memory remain separate concerns. Runtime and performance verification remain open.
+
+### Nested Fluent function diagnostics
+
+Interpolation and selector function resolution now share a diagnostic-aware
+callback path. Failed arguments or referenced patterns do not become successful
+inputs to enclosing functions; unknown functions and failed registered callbacks
+report raw resolver errors. Specific high-level NUMBER/DATETIME error variants
+remain stable when the only resolver diagnostics are generic function failures.
+Regression sources cover nested calls, reference arguments, selectors, missing
+arguments and subsequent successful lookups. Runtime verification remains open.
+
+### Bounded Fluent output and argument materialization
+
+Each formatted buffer uses a bounded writer that rejects chunks before copying.
+The single-text fast path and final transformed output are checked as well.
+String arguments share a per-resolution byte budget, including cloned variable
+values, decoded literals, intermediate references and callback string results.
+Limit failures stop outer callbacks, preserve one typed resolver diagnostic and
+discard raw formatted output; streaming writers can retain a bounded prefix.
+The 1 MiB bound is a protective policy, not a measured memory cap. User callbacks
+and transforms can allocate before their result length is checked. Regression
+sources cover multibyte boundaries, repeated interpolation, raw writers,
+function arguments and subsequent lookups. Runtime verification remains open.
+
+### Source admission and argument-count bounds
+
+Shared preflight checks bound individual FTL source bytes, total declared
+source bytes and declaration count before indexing or parsing. Eager and lazy
+admission reject an oversized envelope as a whole; the per-resource size check
+preserves existing first-wins and fail-soft behavior within that envelope.
+Both vendored parser modes reject the 65th positional/named argument before
+recursive argument parsing, including attributes and error recovery. Limits
+are protective policy, not measured heap bounds; aggregate expanded schemas
+and externally constructed raw AST values are outside the source envelope.
+Regression sources cover exact resource/argument boundaries, duplicate
+catalog declarations and strict/lenient/lazy paths. Runtime verification remains open.
+
+### UTF-8-safe Unicode escapes
+
+Malformed hexadecimal escape diagnostics include a complete offending scalar
+rather than a single byte, and attribute parsing retains the diagnostic.
+The shared Unicode decoder consumes ASCII hexadecimal prefixes and complete
+Unicode scalars, safely handles truncated/unknown escapes and supports the
+parser-accepted escaped opening brace. Invalid scalar replacement is preserved;
+plain strings retain the borrowed fast path. Regression sources cover owned
+and borrowed parser input, both parser modes, error recovery, direct decoder
+parity, writer failures and eager/lazy/prepared formatting. Runtime verification
+remains open.
+
+### Shared resolver work budget
+
+Numeric callback trees and large variant/attribute lists can perform substantial
+work without exceeding byte or placeable budgets. Count pattern elements,
+function/term calls, arguments, variant scans and attribute scans in a shared
+4096-step budget, terminate on exhaustion and preserve one typed diagnostic.
+Regression sources cover numeric-only callback trees, streaming, variant and
+attribute searches, facade errors and subsequent successful resolutions.
+This policy is not a wall-clock limit; runtime verification remains open.

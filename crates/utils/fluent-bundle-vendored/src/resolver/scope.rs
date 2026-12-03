@@ -1,4 +1,5 @@
 use crate::bundle::FluentBundle;
+use crate::entry::GetEntry;
 use crate::memoizer::MemoizerKind;
 use crate::resolver::{ResolveValue, ResolverError, WriteValue};
 use crate::types::FluentValue;
@@ -6,6 +7,42 @@ use crate::{FluentArgs, FluentError, FluentResource};
 use fluent_syntax::ast;
 use std::borrow::Borrow;
 use std::fmt;
+
+const MAX_PLACEABLES: u8 = 100;
+
+/// Maximum counted resolver steps per formatting operation.
+/// This is a work proxy, not a wall-clock or callback execution limit.
+pub const MAX_RESOLUTION_STEPS: usize = 4096;
+
+/// Maximum UTF-8 bytes in a formatted pattern or temporary pattern buffer.
+/// The same limit bounds the cumulative string argument materialization budget.
+pub const MAX_FORMATTED_BYTES: usize = 1024 * 1024;
+
+/// A writer that rejects oversized chunks before forwarding or allocating them.
+/// Ordinary errors from the underlying writer are not classified as limit errors.
+pub(crate) struct BoundedWriter<'a, W> {
+    inner: &'a mut W,
+    remaining: usize,
+    pub(crate) exceeded: bool,
+}
+
+impl<'a, W: fmt::Write> BoundedWriter<'a, W> {
+    pub(crate) fn new(inner: &'a mut W) -> Self {
+        Self { inner, remaining: MAX_FORMATTED_BYTES, exceeded: false }
+    }
+}
+
+impl<W: fmt::Write> fmt::Write for BoundedWriter<'_, W> {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        if self.exceeded || value.len() > self.remaining {
+            self.exceeded = true;
+            return Err(fmt::Error);
+        }
+        self.inner.write_str(value)?;
+        self.remaining -= value.len();
+        Ok(())
+    }
+}
 
 /// State for a single `ResolveValue::to_value` call.
 pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
@@ -18,10 +55,16 @@ pub struct Scope<'bundle, 'ast, 'args, 'errors, R, M> {
     /// The running count of resolved placeables. Used to detect the Billion
     /// Laughs and Quadratic Blowup attacks.
     pub(super) placeables: u8,
-    /// Tracks hashes to prevent infinite recursion.
+    /// Tracks patterns to prevent infinite recursion.
     traveled: smallvec::SmallVec<[&'ast ast::Pattern<&'bundle str>; 2]>,
     /// Track errors accumulated during resolving.
     pub errors: Option<&'errors mut Vec<FluentError>>,
+    /// Count failures even when the caller does not collect diagnostics.
+    pub(super) error_count: usize,
+    pub(super) remaining_argument_bytes: usize,
+    pub(crate) output_limit_hit: bool,
+    remaining_steps: usize,
+    pub(crate) work_limit_hit: bool,
     /// Makes the resolver bail.
     pub dirty: bool,
 }
@@ -39,14 +82,69 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             placeables: 0,
             traveled: Default::default(),
             errors,
+            error_count: 0,
+            remaining_argument_bytes: MAX_FORMATTED_BYTES,
+            output_limit_hit: false,
+            remaining_steps: MAX_RESOLUTION_STEPS,
+            work_limit_hit: false,
             dirty: false,
         }
     }
 
     pub fn add_error(&mut self, error: ResolverError) {
+        self.error_count = self.error_count.saturating_add(1);
         if let Some(errors) = self.errors.as_mut() {
             errors.push(error.into());
         }
+    }
+
+    pub(crate) fn fail_output_limit(&mut self) {
+        self.dirty = true;
+        if !self.output_limit_hit {
+            self.output_limit_hit = true;
+            self.add_error(ResolverError::OutputLimitExceeded { max_bytes: MAX_FORMATTED_BYTES });
+        }
+    }
+
+    pub(super) fn charge_argument_bytes(&mut self, bytes: usize) -> bool {
+        if bytes > self.remaining_argument_bytes {
+            self.fail_output_limit();
+            return false;
+        }
+        self.remaining_argument_bytes -= bytes;
+        true
+    }
+
+    /// Count operations that may produce no output and consume no placeable.
+    pub(super) fn consume_step(&mut self) -> bool {
+        if self.dirty {
+            return false;
+        }
+        if self.remaining_steps == 0 {
+            self.dirty = true;
+            self.work_limit_hit = true;
+            self.add_error(ResolverError::ResolutionLimitExceeded {
+                max_steps: MAX_RESOLUTION_STEPS,
+            });
+            return false;
+        }
+        self.remaining_steps -= 1;
+        true
+    }
+
+    /// Charge both pattern and nested inline placeables to the same budget.
+    /// After exhaustion, do not increment again or emit duplicate errors.
+    pub(super) fn consume_placeable(&mut self) -> bool {
+        if self.dirty {
+            return false;
+        }
+        if self.placeables >= MAX_PLACEABLES {
+            self.dirty = true;
+            self.add_error(ResolverError::TooManyPlaceables);
+            return false;
+        }
+        self.placeables += 1;
+        true
     }
 
     /// This method allows us to lazily add Pattern on the stack, only if the
@@ -69,6 +167,9 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
             self.traveled.push(pattern);
         }
         exp.write(w, self)?;
+        if self.work_limit_hit || self.output_limit_hit {
+            return Ok(());
+        }
         if self.dirty {
             w.write_char('{')?;
             exp.write_error(w)?;
@@ -89,7 +190,10 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         W: fmt::Write,
         M: MemoizerKind,
     {
-        if self.traveled.contains(&pattern) {
+        // A cycle revisits the same active AST node, not merely a pattern
+        // with equal contents. Distinct terms can have identical patterns
+        // and different local arguments.
+        if self.traveled.iter().any(|active| std::ptr::eq(*active, pattern)) {
             self.add_error(ResolverError::Cyclic);
             w.write_char('{')?;
             exp.write_error(w)?;
@@ -116,6 +220,51 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         w.write_char('}')
     }
 
+    /// Resolve a registered function consistently for interpolation and selectors.
+    /// None denotes an unknown function; Error denotes a failed known call.
+    pub(super) fn resolve_function(
+        &mut self,
+        id: &'bundle str,
+        arguments: &'ast ast::CallArguments<&'bundle str>,
+    ) -> Option<FluentValue<'bundle>>
+    where
+        R: Borrow<FluentResource>,
+        M: MemoizerKind,
+    {
+        if !self.consume_step() {
+            return Some(FluentValue::Error);
+        }
+        let before = self.error_count;
+        let (positional, named) = self.get_arguments(Some(arguments));
+        if self.dirty || self.error_count != before {
+            // Preserve the original diagnostic instead of cascading failures
+            // or passing a placeholder into another callback.
+            return Some(FluentValue::Error);
+        }
+        let Some(function) = self.bundle.get_entry_function(id) else {
+            self.add_error(ResolverError::Reference(
+                super::errors::ReferenceKind::Function { id: id.to_string() },
+            ));
+            return None;
+        };
+        if positional.iter().any(|value| matches!(value, FluentValue::Error))
+            || named.iter().any(|(_, value)| matches!(value, FluentValue::Error))
+        {
+            self.add_error(ResolverError::FunctionFailed { id: id.to_string() });
+            return Some(FluentValue::Error);
+        }
+        let result = function(&positional, &named);
+        if matches!(result, FluentValue::Error) {
+            self.add_error(ResolverError::FunctionFailed { id: id.to_string() });
+        }
+        if let FluentValue::String(value) = &result {
+            if !self.charge_argument_bytes(value.len()) {
+                return Some(FluentValue::Error);
+            }
+        }
+        Some(result)
+    }
+
     pub fn get_arguments(
         &mut self,
         arguments: Option<&'ast ast::CallArguments<&'bundle str>>,
@@ -125,14 +274,21 @@ impl<'bundle, 'ast, 'args, 'errors, R, M> Scope<'bundle, 'ast, 'args, 'errors, R
         M: MemoizerKind,
     {
         if let Some(ast::CallArguments { positional, named }) = arguments {
-            let positional = positional.iter().map(|expr| expr.resolve(self)).collect();
-
-            let named = named
-                .iter()
-                .map(|arg| (arg.name.name, arg.value.resolve(self)))
-                .collect();
-
-            (positional, named)
+            let mut resolved_positional = Vec::new();
+            let mut resolved_named = FluentArgs::new();
+            for expr in positional {
+                if !self.consume_step() {
+                    break;
+                }
+                resolved_positional.push(expr.resolve(self));
+            }
+            for arg in named {
+                if !self.consume_step() {
+                    break;
+                }
+                resolved_named.set(arg.name.name, arg.value.resolve(self));
+            }
+            (resolved_positional, resolved_named)
         } else {
             (Vec::new(), FluentArgs::new())
         }

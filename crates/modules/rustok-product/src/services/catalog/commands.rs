@@ -697,8 +697,8 @@ impl CatalogService {
             sync_product_brands_in_tx(&txn, tenant_id, product_id, &input.brands).await?;
         }
 
-        let schema = ProductCatalogSchemaService::new(self.db.clone(), self.event_bus.clone());
-        let attributes_changed = schema
+        let attributes_changed = self
+            .schema_service()
             .apply_product_attribute_batches_in_tx(
                 &txn,
                 tenant_id,
@@ -1168,15 +1168,15 @@ impl CatalogService {
             sync_product_brands_in_tx(&txn, tenant_id, product_id, brand_inputs).await?;
         }
 
-        let attributes_changed =
-            ProductCatalogSchemaService::new(self.db.clone(), self.event_bus.clone())
-                .apply_product_attribute_batches_in_tx(
-                    &txn,
-                    tenant_id,
-                    product_id,
-                    &input.attribute_values,
-                )
-                .await?;
+        let attributes_changed = self
+            .schema_service()
+            .apply_product_attribute_batches_in_tx(
+                &txn,
+                tenant_id,
+                product_id,
+                &input.attribute_values,
+            )
+            .await?;
         if attributes_changed {
             txn.publish_in_tx(
                 tenant_id,
@@ -2415,34 +2415,56 @@ impl CatalogService {
             .ok_or(CommerceError::ImageNotFound(image_id))?;
 
         let mut position = image.position;
-        if let Some(new_position) = input.position {
-            let target_index = usize::try_from(new_position).map_err(|_| {
-                CommerceError::Validation("Product image position cannot be negative".to_owned())
-            })?;
-            let mut ordered_image_ids = entities::product_image::Entity::find()
-                .filter(entities::product_image::Column::ProductId.eq(product_id))
-                .order_by_asc(entities::product_image::Column::Position)
-                .order_by_asc(entities::product_image::Column::Id)
-                .all(&txn)
-                .await?
-                .into_iter()
-                .map(|image| image.id)
-                .collect::<Vec<_>>();
-            let current_index = ordered_image_ids
-                .iter()
-                .position(|id| *id == image_id)
-                .ok_or(CommerceError::ImageNotFound(image_id))?;
-            if target_index >= ordered_image_ids.len() {
-                return Err(CommerceError::Validation(
-                    "Product image position must reference an existing image slot".to_owned(),
-                ));
+        let mut changed = false;
+        if input.has_changes() {
+            if let Some(new_position) = input.position {
+                let target_index = usize::try_from(new_position).map_err(|_| {
+                    CommerceError::Validation("Product image position cannot be negative".to_owned())
+                })?;
+                let ordered_images = entities::product_image::Entity::find()
+                    .filter(entities::product_image::Column::ProductId.eq(product_id))
+                    .order_by_asc(entities::product_image::Column::Position)
+                    .order_by_asc(entities::product_image::Column::Id)
+                    .all(&txn)
+                    .await?;
+                let current_ordered_ids = ordered_images
+                    .iter()
+                    .map(|image| image.id)
+                    .collect::<Vec<_>>();
+                let current_positions = ordered_images
+                    .iter()
+                    .map(|image| image.position)
+                    .collect::<Vec<_>>();
+                let mut ordered_image_ids = current_ordered_ids.clone();
+                let current_index = ordered_image_ids
+                    .iter()
+                    .position(|id| *id == image_id)
+                    .ok_or(CommerceError::ImageNotFound(image_id))?;
+                if target_index >= ordered_image_ids.len() {
+                    return Err(CommerceError::Validation(
+                        "Product image position must reference an existing image slot".to_owned(),
+                    ));
+                }
+                if current_index != target_index {
+                    ordered_image_ids.remove(current_index);
+                    ordered_image_ids.insert(target_index, image_id);
+                }
+                if product_image_order_needs_update(
+                    &current_ordered_ids,
+                    &current_positions,
+                    &ordered_image_ids,
+                ) {
+                    persist_product_image_order_in_tx(
+                        &txn,
+                        product_id,
+                        ordered_image_ids.as_slice(),
+                    )
+                    .await?;
+                    changed = true;
+                }
+                position = i32::try_from(target_index)
+                    .map_err(|_| CommerceError::Validation("too many Product images".to_owned()))?;
             }
-            ordered_image_ids.remove(current_index);
-            ordered_image_ids.insert(target_index, image_id);
-            persist_product_image_order_in_tx(&txn, product_id, ordered_image_ids.as_slice())
-                .await?;
-            position = i32::try_from(target_index)
-                .map_err(|_| CommerceError::Validation("too many Product images".to_owned()))?;
         }
         let updated_image = entities::product_image::Entity::find_by_id(image_id)
             .filter(entities::product_image::Column::ProductId.eq(product_id))
@@ -2463,9 +2485,13 @@ impl CatalogService {
                 .await?;
 
             if let Some(existing) = existing_trans {
-                let mut active: entities::product_image_translation::ActiveModel = existing.into();
-                active.alt_text = Set(Some(alt_text.to_string()));
-                active.update(&txn).await?;
+                if existing.alt_text.as_deref() != Some(alt_text) {
+                    let mut active: entities::product_image_translation::ActiveModel =
+                        existing.into();
+                    active.alt_text = Set(Some(alt_text.to_string()));
+                    active.update(&txn).await?;
+                    changed = true;
+                }
             } else {
                 entities::product_image_translation::ActiveModel {
                     id: Set(generate_id()),
@@ -2475,15 +2501,18 @@ impl CatalogService {
                 }
                 .insert(&txn)
                 .await?;
+                changed = true;
             }
         }
 
-        txn.publish_in_tx(
-            tenant_id,
-            Some(actor_id),
-            DomainEvent::ProductUpdated { product_id },
-        )
-        .await?;
+        if changed {
+            txn.publish_in_tx(
+                tenant_id,
+                Some(actor_id),
+                DomainEvent::ProductUpdated { product_id },
+            )
+            .await?;
+        }
 
         let all_translations = entities::product_image_translation::Entity::find()
             .filter(entities::product_image_translation::Column::ImageId.eq(image_id))
@@ -2597,12 +2626,19 @@ impl CatalogService {
         let _product = find_product_for_update_in_tx(&txn, tenant_id, product_id).await?;
         let existing_images = entities::product_image::Entity::find()
             .filter(entities::product_image::Column::ProductId.eq(product_id))
+            .order_by_asc(entities::product_image::Column::Position)
+            .order_by_asc(entities::product_image::Column::Id)
             .all(&txn)
             .await?;
-        let existing_ids = existing_images
+        let existing_ordered_ids = existing_images
             .iter()
             .map(|image| image.id)
-            .collect::<HashSet<_>>();
+            .collect::<Vec<_>>();
+        let existing_positions = existing_images
+            .iter()
+            .map(|image| image.position)
+            .collect::<Vec<_>>();
+        let existing_ids = existing_ordered_ids.iter().copied().collect::<HashSet<_>>();
         let requested_ids = image_ids.iter().copied().collect::<HashSet<_>>();
         if requested_ids.len() != image_ids.len()
             || requested_ids.len() != existing_ids.len()
@@ -2613,14 +2649,19 @@ impl CatalogService {
             ));
         }
 
-        persist_product_image_order_in_tx(&txn, product_id, image_ids.as_slice()).await?;
-
-        txn.publish_in_tx(
-            tenant_id,
-            Some(actor_id),
-            DomainEvent::ProductUpdated { product_id },
-        )
-        .await?;
+        if product_image_order_needs_update(
+            &existing_ordered_ids,
+            &existing_positions,
+            image_ids.as_slice(),
+        ) {
+            persist_product_image_order_in_tx(&txn, product_id, image_ids.as_slice()).await?;
+            txn.publish_in_tx(
+                tenant_id,
+                Some(actor_id),
+                DomainEvent::ProductUpdated { product_id },
+            )
+            .await?;
+        }
 
         record_product_operation_result(&());
         txn.commit().await?;
@@ -2836,6 +2877,19 @@ async fn sync_variant_auto_titles_in_tx(
             .await?;
     }
     Ok(())
+}
+
+fn product_image_order_needs_update(
+    current_ids: &[Uuid],
+    current_positions: &[i32],
+    requested_ids: &[Uuid],
+) -> bool {
+    current_ids != requested_ids
+        || current_ids.len() != current_positions.len()
+        || current_positions
+            .iter()
+            .enumerate()
+            .any(|(index, position)| i32::try_from(index).ok() != Some(*position))
 }
 
 async fn persist_product_image_order_in_tx(
@@ -3484,6 +3538,29 @@ pub(super) fn validate_variant_axis_tuples(
 mod tests {
     use super::*;
     use rust_decimal::Decimal;
+
+    #[test]
+    fn product_image_reorder_skips_only_an_identical_canonical_order() {
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+
+        assert!(!product_image_order_needs_update(
+            &[first, second],
+            &[0, 1],
+            &[first, second],
+        ));
+        assert!(product_image_order_needs_update(
+            &[first, second],
+            &[0, 1],
+            &[second, first],
+        ));
+        assert!(product_image_order_needs_update(
+            &[first, second],
+            &[0, 4],
+            &[first, second],
+        ));
+        assert!(!product_image_order_needs_update(&[], &[], &[]));
+    }
 
     #[tokio::test]
     async fn primary_category_storage_decode_failure_is_not_validation() {

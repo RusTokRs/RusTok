@@ -21,7 +21,7 @@ use crate::entry::GetEntry;
 use crate::errors::{EntryKind, FluentError};
 use crate::memoizer::MemoizerKind;
 use crate::message::FluentMessage;
-use crate::resolver::{ResolveValue, Scope, WriteValue};
+use crate::resolver::{BoundedWriter, ResolveValue, Scope, WriteValue, MAX_FORMATTED_BYTES};
 use crate::resource::FluentResource;
 use crate::types::FluentValue;
 
@@ -450,7 +450,16 @@ impl<R, M> FluentBundle<R, M> {
         M: MemoizerKind,
     {
         let mut scope = Scope::new(self, args, Some(errors));
-        pattern.write(w, &mut scope)
+        let mut writer = BoundedWriter::new(w);
+        let result = pattern.write(&mut writer, &mut scope);
+        if writer.exceeded {
+            scope.fail_output_limit();
+        }
+        if scope.output_limit_hit || scope.work_limit_hit {
+            Err(fmt::Error)
+        } else {
+            result
+        }
     }
 
     /// Formats a pattern which comes from a `FluentMessage`.
@@ -494,7 +503,16 @@ impl<R, M> FluentBundle<R, M> {
     {
         let mut scope = Scope::new(self, args, Some(errors));
         let value = pattern.resolve(&mut scope);
-        value.into_string(&scope)
+        if scope.output_limit_hit || scope.work_limit_hit {
+            return Cow::Borrowed("");
+        }
+        let formatted = value.into_string(&scope);
+        if formatted.len() > MAX_FORMATTED_BYTES {
+            scope.fail_output_limit();
+            Cow::Borrowed("")
+        } else {
+            formatted
+        }
     }
 
     /// Makes the provided rust function available to messages with the name `id`. See

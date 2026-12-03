@@ -168,10 +168,10 @@ Schema extraction validates and normalizes its locale argument through the same
 64-byte-bounded locale parser used by catalog construction. Rich entry schemas keep
 message values and attributes separate, resolve message/term references transitively,
 respect term-local argument scope, and reject missing/cyclic references with an explicit worklist.
-Every resource admission path and standalone schema extraction reject reads after a nested term
-clears the caller's local arguments in Fluent 0.16, including transitive message references and
-branch-dependent paths. Valid nested terms with no later variable reads and mutually exclusive
-branches remain supported. Missing term-local interpolation values produce resolver errors
+The patched Fluent 0.16 resolver saves and restores the enclosing term's local arguments
+across nested calls, including transitive message references and select branches. Each nested
+term still receives only its own call arguments; subsequent reads use the restored outer scope.
+Missing term-local interpolation values produce resolver errors
 through the workspace-patched Fluent dependency; strict lookup fails and lenient lookup
 uses the literal fallback. Omitted term-local selectors may still select their default
 branch, and external arguments never supply term-local values.
@@ -280,3 +280,68 @@ existing NUMBER rounding contract remain unchanged. This is not a replacement
 of Fluent's plural-rule data or resolver. Raw upstream consumers outside this
 workspace must use the patched dependency to obtain these exact numeric matching and
 missing term interpolation diagnostics.
+
+Nested Fluent placeables share the resolver's 100-placeable budget. Exhaustion
+returns a typed `I18nError::FormattingFailed` (with `TooManyPlaceables`) rather
+than panicking while writing diagnostic placeholders. Lenient rendering uses
+its caller fallback, not partial output or another locale.
+
+Schema graph validation resolves each node once and moves its completed variable
+set into the exported message schema. The patched raw Fluent resolver detects
+cycles by active AST node identity rather than structural equality; strict UI
+catalog admission still rejects all static reference cycles, including unselected
+branches.
+
+The workspace-patched `fluent-syntax` parser limits combined recursive
+placeable and function/term argument-list nesting to 64 active frames in both
+full and runtime parsing. Excessive nesting fails admission as `FluentParse`
+with a `NestingLimitExceeded` parser diagnostic before a deeply recursive AST
+can be constructed. Flat sibling expressions, comments and quoted literals
+are unaffected; the separate runtime resolver limit remains 100 placeables.
+
+Expanded variable schemas are bounded per FTL resource by
+`MAX_SCHEMA_EXPANSION_UNITS` (16,777,216). Each attempted insertion during
+transitive schema materialization charges 64 units plus the variable name's
+UTF-8 length, before allocating a copy. Repeated references to one target in
+a pattern merge its variables once. Exceeding the budget produces
+`BundleBuildError::SchemaExpansionLimit`; it is not a measured memory cap or
+a limit on reference depth, catalog count, or raw FTL source size.
+
+The patched Fluent resolver reports failed registered functions as
+`ResolverError::FunctionFailed` even through raw bundle interpolation and
+selectors. Failed argument resolution prevents enclosing callbacks from
+running with error sentinels or partially rendered references. UI lookup
+preserves specific NUMBER/DATETIME errors when no independent resolver error
+is present; ordinary missing term-local selectors still choose their default.
+
+`MAX_FORMATTED_BYTES` (1,048,576 UTF-8 bytes) bounds each final or temporary
+formatted buffer and the cumulative materialization of string arguments per
+resolution. Exceeding either limit reports `ResolverError::OutputLimitExceeded`
+through `I18nError::FormattingFailed`. Lenient rendering uses the caller fallback.
+Raw `format_pattern` discards oversized results; streaming `write_pattern`
+returns `fmt::Error` and may have written a bounded prefix. The limit does not
+bound arbitrary allocation inside user-provided callbacks or transforms.
+
+Source admission checks `MAX_FTL_RESOURCE_BYTES` (4 MiB) before parsing or
+copying an individual FTL resource. The complete catalog declaration envelope
+is limited to `MAX_FTL_CATALOG_BYTES` (32 MiB of raw source) and
+`MAX_CATALOG_DECLARATIONS` (512 pairs), including duplicates and invalid
+entries. An oversized envelope rejects the whole catalog in both eager and
+lazy mode; a single oversized resource within a valid envelope is skipped by
+lenient loading. These limits do not measure aggregate AST or heap allocation.
+The patched syntax parser also caps positional plus named arguments at 64 per
+call, before parsing an additional argument.
+
+Malformed Unicode hexadecimal escapes now return parser diagnostics without
+slicing through UTF-8 code points. Both Unicode decoding helpers support the
+parser-accepted escaped opening brace (`\{`), preserve valid text after
+incomplete hexadecimal escapes, and replace malformed escapes or invalid
+scalar values with U+FFFD. Strict FTL parsing continues to reject malformed
+hexadecimal syntax before rendering.
+
+`MAX_RESOLUTION_STEPS` (4096) bounds counted resolver work per formatting
+operation, independently of string bytes and placeables. Pattern elements,
+function/term calls, argument evaluation, variant scans and attribute scans
+consume steps. Exhaustion returns `ResolutionLimitExceeded` via the existing
+`FormattingFailed` facade diagnostic. Arbitrary callback execution time and
+individual operation cost are not bounded by this counter.

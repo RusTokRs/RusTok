@@ -17,7 +17,7 @@ use fluent_syntax::ast;
 
 use crate::bundle::{
     FluentCatalog, FluentCatalogBuildReport, build_fluent_catalog_report,
-    try_build_fluent_catalog_with_schemas,
+    check_catalog_limits, check_resource_size, try_build_fluent_catalog_with_schemas,
 };
 use crate::decimal::is_safe_fluent_number;
 use crate::formatting::{FormattingFailure, validate_pattern_formatting, with_format_failure};
@@ -499,129 +499,13 @@ struct PatternReference {
     target: SchemaNodeId,
 }
 
-#[derive(Debug)]
-struct PatternContract<'a, 's> {
-    pattern: &'a ast::Pattern<&'s str>,
+#[derive(Debug, Default)]
+struct PatternContract {
     direct_variables: BTreeSet<String>,
     references: Vec<PatternReference>,
 }
 
-// Fluent 0.16 clears local_args after a nested term call instead of restoring
-// the enclosing term's arguments. Track whether any execution path reads a
-// variable after that clear, including through ordinary message references.
-#[derive(Debug, Clone, Copy, Default)]
-struct ScopeEffect {
-    reads: bool,
-    clears: bool,
-    reads_after_clear: bool,
-}
-
-impl ScopeEffect {
-    fn then(self, next: Self) -> Self {
-        Self {
-            reads: self.reads || next.reads,
-            clears: self.clears || next.clears,
-            reads_after_clear: self.reads_after_clear
-                || next.reads_after_clear
-                || (self.clears && next.reads),
-        }
-    }
-
-    fn either(self, alternative: Self) -> Self {
-        Self {
-            reads: self.reads || alternative.reads,
-            clears: self.clears || alternative.clears,
-            reads_after_clear: self.reads_after_clear || alternative.reads_after_clear,
-        }
-    }
-}
-
-struct ResolvedPatternContract {
-    variables: BTreeSet<String>,
-    scope: ScopeEffect,
-}
-
-fn pattern_scope(
-    pattern: &ast::Pattern<&str>,
-    memo: &BTreeMap<SchemaNodeId, ResolvedPatternContract>,
-) -> Option<ScopeEffect> {
-    pattern.elements.iter().try_fold(ScopeEffect::default(), |effect, element| {
-        match element {
-            ast::PatternElement::Placeable { expression } => {
-                Some(effect.then(expression_scope(expression, memo)?))
-            }
-            ast::PatternElement::TextElement { .. } => Some(effect),
-        }
-    })
-}
-
-fn expression_scope(
-    expression: &ast::Expression<&str>,
-    memo: &BTreeMap<SchemaNodeId, ResolvedPatternContract>,
-) -> Option<ScopeEffect> {
-    match expression {
-        ast::Expression::Inline(inline) => inline_scope(inline, memo),
-        ast::Expression::Select { selector, variants } => {
-            let selector = inline_scope(selector, memo)?;
-            // Variants are mutually exclusive; do not compose them as a
-            // sequential execution path.
-            let branches = variants.iter().try_fold(
-                ScopeEffect::default(),
-                |effect, variant| Some(effect.either(pattern_scope(&variant.value, memo)?)),
-            )?;
-            Some(selector.then(branches))
-        }
-    }
-}
-
-fn arguments_scope(
-    arguments: &ast::CallArguments<&str>,
-    memo: &BTreeMap<SchemaNodeId, ResolvedPatternContract>,
-) -> Option<ScopeEffect> {
-    arguments.positional.iter()
-        .chain(arguments.named.iter().map(|argument| &argument.value))
-        .try_fold(ScopeEffect::default(), |effect, argument| {
-            Some(effect.then(inline_scope(argument, memo)?))
-        })
-}
-
-fn inline_scope(
-    inline: &ast::InlineExpression<&str>,
-    memo: &BTreeMap<SchemaNodeId, ResolvedPatternContract>,
-) -> Option<ScopeEffect> {
-    match inline {
-        ast::InlineExpression::VariableReference { .. } => Some(ScopeEffect {
-            reads: true,
-            ..ScopeEffect::default()
-        }),
-        ast::InlineExpression::Placeable { expression } => expression_scope(expression, memo),
-        ast::InlineExpression::FunctionReference { arguments, .. } => arguments_scope(arguments, memo),
-        ast::InlineExpression::MessageReference { id, attribute } => {
-            let target = match attribute {
-                Some(attribute) => SchemaNodeId::MessageAttribute(
-                    id.name.to_string(), attribute.name.to_string(),
-                ),
-                None => SchemaNodeId::MessageValue(id.name.to_string()),
-            };
-            memo.get(&target).map(|contract| contract.scope)
-        }
-        ast::InlineExpression::TermReference { arguments, .. } => {
-            let arguments = match arguments {
-                Some(arguments) => arguments_scope(arguments, memo)?,
-                None => ScopeEffect::default(),
-            };
-            // The called term executes in its own local scope. Its reads are
-            // validated separately; the caller loses its scope on return.
-            Some(arguments.then(ScopeEffect {
-                clears: true,
-                ..ScopeEffect::default()
-            }))
-        }
-        _ => Some(ScopeEffect::default()),
-    }
-}
-
-fn collect_pattern_contract(pattern: &ast::Pattern<&str>, out: &mut PatternContract<'_, '_>) {
+fn collect_pattern_contract(pattern: &ast::Pattern<&str>, out: &mut PatternContract) {
     for element in &pattern.elements {
         if let ast::PatternElement::Placeable { expression } = element {
             collect_expression_contract(expression, out);
@@ -629,7 +513,7 @@ fn collect_pattern_contract(pattern: &ast::Pattern<&str>, out: &mut PatternContr
     }
 }
 
-fn collect_expression_contract(expr: &ast::Expression<&str>, out: &mut PatternContract<'_, '_>) {
+fn collect_expression_contract(expr: &ast::Expression<&str>, out: &mut PatternContract) {
     match expr {
         ast::Expression::Inline(inline) => collect_inline_contract(inline, out),
         ast::Expression::Select { selector, variants } => {
@@ -643,7 +527,7 @@ fn collect_expression_contract(expr: &ast::Expression<&str>, out: &mut PatternCo
 
 fn collect_call_arguments_contract(
     arguments: &ast::CallArguments<&str>,
-    out: &mut PatternContract<'_, '_>,
+    out: &mut PatternContract,
 ) {
     for positional in &arguments.positional {
         collect_inline_contract(positional, out);
@@ -654,7 +538,7 @@ fn collect_call_arguments_contract(
     }
 }
 
-fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut PatternContract<'_, '_>) {
+fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut PatternContract) {
     match inline {
         ast::InlineExpression::VariableReference { id } => {
             out.direct_variables.insert(id.name.to_string());
@@ -694,18 +578,14 @@ fn collect_inline_contract(inline: &ast::InlineExpression<&str>, out: &mut Patte
     }
 }
 
-fn insert_schema_node<'a, 's>(
+fn insert_schema_node(
     locale: &str,
-    nodes: &mut BTreeMap<SchemaNodeId, PatternContract<'a, 's>>,
+    nodes: &mut BTreeMap<SchemaNodeId, PatternContract>,
     id: SchemaNodeId,
-    pattern: &'a ast::Pattern<&'s str>,
+    pattern: &ast::Pattern<&str>,
 ) -> Result<(), BundleBuildError> {
     validate_pattern_formatting(locale, &id.display_name(), pattern)?;
-    let mut contract = PatternContract {
-        pattern,
-        direct_variables: BTreeSet::new(),
-        references: Vec::new(),
-    };
+    let mut contract = PatternContract::default();
     collect_pattern_contract(pattern, &mut contract);
     if nodes.insert(id.clone(), contract).is_some() {
         return Err(BundleBuildError::DuplicateEntry {
@@ -716,12 +596,34 @@ fn insert_schema_node<'a, 's>(
     Ok(())
 }
 
+/// Per-resource budget for materializing transitive variable schemas.
+/// Each attempted variable insertion costs 64 units plus its UTF-8 byte length.
+/// This bounds both retained names and repeated union work; units are not
+/// measured heap bytes. The budget is independent of reference-chain depth.
+pub const MAX_SCHEMA_EXPANSION_UNITS: usize = 16 * 1024 * 1024;
+
+fn charge_schema_variable(
+    locale: &str,
+    remaining: &mut usize,
+    variable: &str,
+) -> Result<(), BundleBuildError> {
+    let cost = 64usize.saturating_add(variable.len());
+    *remaining = remaining.checked_sub(cost).ok_or_else(|| {
+        BundleBuildError::SchemaExpansionLimit {
+            locale: locale.to_string(),
+            max_units: MAX_SCHEMA_EXPANSION_UNITS,
+        }
+    })?;
+    Ok(())
+}
+
 fn resolve_node_variables(
     locale: &str,
     root: &SchemaNodeId,
-    nodes: &BTreeMap<SchemaNodeId, PatternContract<'_, '_>>,
-    memo: &mut BTreeMap<SchemaNodeId, ResolvedPatternContract>,
-) -> Result<BTreeSet<String>, BundleBuildError> {
+    nodes: &BTreeMap<SchemaNodeId, PatternContract>,
+    memo: &mut BTreeMap<SchemaNodeId, BTreeSet<String>>,
+    remaining: &mut usize,
+) -> Result<(), BundleBuildError> {
     // Acyclic reference chains can be arbitrarily deep. Use explicit enter/exit
     // frames so validation does not consume one native stack frame per node.
     let mut work = vec![(root, false)];
@@ -740,7 +642,14 @@ fn resolve_node_variables(
         };
 
         if exiting {
-            let mut variables = contract.direct_variables.clone();
+            let mut variables = BTreeSet::new();
+            for variable in &contract.direct_variables {
+                charge_schema_variable(locale, remaining, variable)?;
+                variables.insert(variable.clone());
+            }
+            // Repeated references in a pattern have the same schema. Preserve
+            // graph validation order but merge each referenced set only once.
+            let mut merged = BTreeSet::new();
             for reference in &contract.references {
                 // Fluent terms resolve variables against their own call arguments,
                 // not the caller's external arguments. Still traverse term edges
@@ -751,6 +660,9 @@ fn resolve_node_variables(
                 ) {
                     continue;
                 }
+                if !merged.insert(&reference.target) {
+                    continue;
+                }
                 let Some(referenced) = memo.get(&reference.target) else {
                     return Err(BundleBuildError::UnresolvedReference {
                         locale: locale.to_string(),
@@ -758,25 +670,15 @@ fn resolve_node_variables(
                         reference: reference.target.display_name(),
                     });
                 };
-                variables.extend(referenced.variables.iter().cloned());
-            }
-            let scope = pattern_scope(contract.pattern, memo).ok_or_else(|| {
-                BundleBuildError::UnresolvedReference {
-                    locale: locale.to_string(),
-                    message: node.display_name(),
-                    reference: node.display_name(),
+                for variable in referenced {
+                    charge_schema_variable(locale, remaining, variable)?;
+                    if !variables.contains(variable) {
+                        variables.insert(variable.clone());
+                    }
                 }
-            })?;
-            if matches!(node, SchemaNodeId::TermValue(_) | SchemaNodeId::TermAttribute(_, _))
-                && scope.reads_after_clear
-            {
-                return Err(BundleBuildError::UnsafeTermScope {
-                    locale: locale.to_string(),
-                    term: node.display_name(),
-                });
             }
             visiting.remove(node);
-            memo.insert(node.clone(), ResolvedPatternContract { variables, scope });
+            memo.insert(node.clone(), variables);
             continue;
         }
 
@@ -800,12 +702,21 @@ fn resolve_node_variables(
         }
     }
 
-    memo.get(root)
-        .map(|contract| contract.variables.clone())
+    Ok(())
+}
+
+// The graph has already been completely resolved. Move the public variable
+// sets out of the memo instead of cloning them during validation and export.
+fn take_schema_variables(
+    locale: &str,
+    node: SchemaNodeId,
+    memo: &mut BTreeMap<SchemaNodeId, BTreeSet<String>>,
+) -> Result<BTreeSet<String>, BundleBuildError> {
+    memo.remove(&node)
         .ok_or_else(|| BundleBuildError::UnresolvedReference {
             locale: locale.to_string(),
-            message: root.display_name(),
-            reference: root.display_name(),
+            message: node.display_name(),
+            reference: node.display_name(),
         })
 }
 
@@ -816,6 +727,7 @@ fn parse_locale_entry_schemas_for_normalized_locale(
     locale: &str,
     ftl_source: &str,
 ) -> Result<LocaleSchema, BundleBuildError> {
+    check_resource_size(locale, ftl_source)?;
     let resource = fluent_syntax::parser::parse(ftl_source).map_err(|(_, errors)| {
         BundleBuildError::FluentParse {
             locale: locale.to_string(),
@@ -915,18 +827,18 @@ pub(crate) fn extract_entry_schemas<'a, 's: 'a>(
     }
 
     let mut memo = BTreeMap::new();
+    let mut remaining = MAX_SCHEMA_EXPANSION_UNITS;
     for node in nodes.keys() {
-        resolve_node_variables(locale, node, &nodes, &mut memo)?;
+        resolve_node_variables(locale, node, &nodes, &mut memo, &mut remaining)?;
     }
 
     let mut result = BTreeMap::new();
     for (message, (has_value, attributes)) in messages {
         let value = if has_value {
             Some(MessageSchema {
-                variables: resolve_node_variables(
+                variables: take_schema_variables(
                     locale,
-                    &SchemaNodeId::MessageValue(message.clone()),
-                    &nodes,
+                    SchemaNodeId::MessageValue(message.clone()),
                     &mut memo,
                 )?,
             })
@@ -935,10 +847,9 @@ pub(crate) fn extract_entry_schemas<'a, 's: 'a>(
         };
         let mut attribute_schemas = BTreeMap::new();
         for attribute in attributes {
-            let variables = resolve_node_variables(
+            let variables = take_schema_variables(
                 locale,
-                &SchemaNodeId::MessageAttribute(message.clone(), attribute.clone()),
-                &nodes,
+                SchemaNodeId::MessageAttribute(message.clone(), attribute.clone()),
                 &mut memo,
             )?;
             attribute_schemas.insert(attribute, MessageSchema { variables });
@@ -1000,6 +911,7 @@ pub fn validate_catalog_schemas(
     default_locale: &str,
 ) -> Result<(), BundleBuildError> {
     let normalized_default = normalize_default_locale(default_locale)?;
+    check_catalog_limits(bundles)?;
     let mut locale_schemas = CatalogSchemas::new();
 
     for (locale_tag, ftl_source) in bundles {
@@ -1576,7 +1488,15 @@ fn lookup_fluent_candidates_with<'bundle, 'args>(
             let mut errors = vec![];
             let (formatted, formatting_failure) =
                 with_format_failure(|| bundle.format_pattern(pattern, args, &mut errors));
-            if !errors.is_empty() {
+            if !errors.is_empty()
+                && (formatting_failure.is_none()
+                    || errors.iter().any(|error| !matches!(
+                        error,
+                        fluent_bundle::FluentError::ResolverError(
+                            fluent_bundle::resolver::ResolverError::FunctionFailed { .. }
+                        )
+                    )))
+            {
                 return LookupResult::Failed(I18nError::FormattingFailed {
                     locale: candidate.clone(),
                     key: part.diagnostic_key(key),

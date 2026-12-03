@@ -1,11 +1,11 @@
-use super::scope::Scope;
+use super::scope::{BoundedWriter, Scope};
 use super::{ResolveValue, ResolverError, WriteValue};
 
 use std::borrow::Borrow;
 use std::fmt;
 
 use fluent_syntax::ast;
-use fluent_syntax::unicode::{unescape_unicode, unescape_unicode_to_string};
+use fluent_syntax::unicode::unescape_unicode;
 
 use crate::entry::GetEntry;
 use crate::memoizer::MemoizerKind;
@@ -31,7 +31,9 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                         msg.attributes
                             .iter()
                             .find_map(|a| {
-                                if a.id.name == attr.name {
+                                if !scope.consume_step() {
+                                    Some(Ok(()))
+                                } else if a.id.name == attr.name {
                                     Some(scope.track(w, &a.value, self))
                                 } else {
                                     None
@@ -59,16 +61,26 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 attribute,
                 arguments,
             } => {
+                if !scope.consume_step() {
+                    return Ok(());
+                }
                 let (_, resolved_named_args) = scope.get_arguments(arguments.as_ref());
+                if scope.dirty {
+                    return Ok(());
+                }
 
-                scope.local_args = Some(resolved_named_args);
+                // Each term has its own arguments; restore the caller's scope
+                // even when the nested reference produces a resolver/write error.
+                let previous_args = scope.local_args.replace(resolved_named_args);
                 let result = scope
                     .bundle
                     .get_entry_term(id.name)
                     .and_then(|term| {
                         if let Some(attr) = attribute {
                             term.attributes.iter().find_map(|a| {
-                                if a.id.name == attr.name {
+                                if !scope.consume_step() {
+                                    Some(Ok(()))
+                                } else if a.id.name == attr.name {
                                     Some(scope.track(w, &a.value, self))
                                 } else {
                                     None
@@ -79,24 +91,19 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                         }
                     })
                     .unwrap_or_else(|| scope.write_ref_error(w, self));
-                scope.local_args = None;
+                scope.local_args = previous_args;
                 result
             }
             Self::FunctionReference { id, arguments } => {
-                let (resolved_positional_args, resolved_named_args) =
-                    scope.get_arguments(Some(arguments));
-
-                let func = scope.bundle.get_entry_function(id.name);
-
-                if let Some(func) = func {
-                    let result = func(resolved_positional_args.as_slice(), &resolved_named_args);
-                    if let FluentValue::Error = result {
-                        self.write_error(w)
-                    } else {
-                        w.write_str(&result.into_string(scope))
+                match scope.resolve_function(id.name, arguments) {
+                    Some(FluentValue::Error) if scope.work_limit_hit || scope.output_limit_hit => Ok(()),
+                    Some(FluentValue::Error) => self.write_error(w),
+                    Some(value) => w.write_str(&value.into_string(scope)),
+                    None => {
+                        w.write_char('{')?;
+                        self.write_error(w)?;
+                        w.write_char('}')
                     }
-                } else {
-                    scope.write_ref_error(w, self)
                 }
             }
             Self::VariableReference { id } => {
@@ -114,7 +121,13 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
                     w.write_char('}')
                 }
             }
-            Self::Placeable { expression } => expression.write(w, scope),
+            Self::Placeable { expression } => {
+                if scope.consume_placeable() {
+                    expression.write(w, scope)
+                } else {
+                    Ok(())
+                }
+            }
         }
     }
 
@@ -143,7 +156,12 @@ impl<'bundle> WriteValue<'bundle> for ast::InlineExpression<&'bundle str> {
             } => write!(w, "-{}", id.name),
             Self::FunctionReference { id, .. } => write!(w, "{}()", id.name),
             Self::VariableReference { id } => write!(w, "${}", id.name),
-            _ => unreachable!(),
+            // A nested expression or literal selector can be on the error
+            // path when a descendant exhausts the placeable budget. Do not
+            // recurse into the failed expression or expose literal values.
+            Self::Placeable { .. } | Self::StringLiteral { .. } | Self::NumberLiteral { .. } => {
+                w.write_str("...")
+            }
         }
     }
 }
@@ -158,14 +176,44 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
         M: MemoizerKind,
     {
         match self {
-            Self::StringLiteral { value } => unescape_unicode_to_string(value).into(),
+            Self::StringLiteral { value } => {
+                // Decode into a bounded buffer instead of allocating from the
+                // authored length (which may include escapes).
+                let mut result = String::new();
+                let mut writer = BoundedWriter::new(&mut result);
+                let status = unescape_unicode(&mut writer, value);
+                if writer.exceeded {
+                    scope.fail_output_limit();
+                    return FluentValue::Error;
+                }
+                status.expect("Failed to write to a string.");
+                if scope.charge_argument_bytes(result.len()) {
+                    result.into()
+                } else {
+                    FluentValue::Error
+                }
+            },
             Self::NumberLiteral { value } => FluentValue::try_number(value),
             Self::VariableReference { id } => {
                 if let Some(local_args) = &scope.local_args {
                     if let Some(arg) = local_args.get(id.name) {
+                        if let FluentValue::String(value) = arg {
+                            if value.len() > scope.remaining_argument_bytes {
+                                scope.fail_output_limit();
+                                return FluentValue::Error;
+                            }
+                            scope.remaining_argument_bytes -= value.len();
+                        }
                         return arg.clone();
                     }
                 } else if let Some(arg) = scope.args.and_then(|args| args.get(id.name)) {
+                    if let FluentValue::String(value) = arg {
+                        if value.len() > scope.remaining_argument_bytes {
+                            scope.fail_output_limit();
+                            return FluentValue::Error;
+                        }
+                        scope.remaining_argument_bytes -= value.len();
+                    }
                     return arg.into_owned();
                 }
 
@@ -175,22 +223,25 @@ impl<'bundle> ResolveValue<'bundle> for ast::InlineExpression<&'bundle str> {
                 FluentValue::Error
             }
             Self::FunctionReference { id, arguments } => {
-                let (resolved_positional_args, resolved_named_args) =
-                    scope.get_arguments(Some(arguments));
-
-                let func = scope.bundle.get_entry_function(id.name);
-
-                if let Some(func) = func {
-                    let result = func(resolved_positional_args.as_slice(), &resolved_named_args);
-                    result
-                } else {
-                    FluentValue::Error
-                }
+                scope.resolve_function(id.name, arguments).unwrap_or(FluentValue::Error)
             }
             _ => {
+                let before = scope.error_count;
                 let mut result = String::new();
-                self.write(&mut result, scope).expect("Failed to write");
-                result.into()
+                let mut writer = BoundedWriter::new(&mut result);
+                let status = self.write(&mut writer, scope);
+                if writer.exceeded {
+                    scope.fail_output_limit();
+                    return FluentValue::Error;
+                }
+                status.expect("Failed to write to a string.");
+                if scope.dirty || scope.error_count != before
+                    || !scope.charge_argument_bytes(result.len())
+                {
+                    FluentValue::Error
+                } else {
+                    result.into()
+                }
             }
         }
     }

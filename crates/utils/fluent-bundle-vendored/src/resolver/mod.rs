@@ -10,7 +10,8 @@ mod pattern;
 mod scope;
 
 pub use errors::ResolverError;
-pub use scope::Scope;
+pub use scope::{Scope, MAX_FORMATTED_BYTES, MAX_RESOLUTION_STEPS};
+pub(crate) use scope::BoundedWriter;
 
 use std::borrow::Borrow;
 use std::fmt;

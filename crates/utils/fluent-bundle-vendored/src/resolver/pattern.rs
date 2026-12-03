@@ -1,5 +1,5 @@
-use super::scope::Scope;
-use super::{ResolverError, WriteValue};
+use super::scope::{BoundedWriter, Scope, MAX_FORMATTED_BYTES};
+use super::WriteValue;
 
 use std::borrow::Borrow;
 use std::fmt;
@@ -10,8 +10,6 @@ use crate::memoizer::MemoizerKind;
 use crate::resolver::ResolveValue;
 use crate::resource::FluentResource;
 use crate::types::FluentValue;
-
-const MAX_PLACEABLES: u8 = 100;
 
 impl<'bundle> WriteValue<'bundle> for ast::Pattern<&'bundle str> {
     fn write<'ast, 'args, 'errors, W, R, M>(
@@ -27,7 +25,7 @@ impl<'bundle> WriteValue<'bundle> for ast::Pattern<&'bundle str> {
         let len = self.elements.len();
 
         for elem in &self.elements {
-            if scope.dirty {
+            if !scope.consume_step() {
                 return Ok(());
             }
 
@@ -40,10 +38,7 @@ impl<'bundle> WriteValue<'bundle> for ast::Pattern<&'bundle str> {
                     }
                 }
                 ast::PatternElement::Placeable { ref expression } => {
-                    scope.placeables += 1;
-                    if scope.placeables > MAX_PLACEABLES {
-                        scope.dirty = true;
-                        scope.add_error(ResolverError::TooManyPlaceables);
+                    if !scope.consume_placeable() {
                         return Ok(());
                     }
 
@@ -63,7 +58,7 @@ impl<'bundle> WriteValue<'bundle> for ast::Pattern<&'bundle str> {
                         w.write_char('\u{2068}')?;
                     }
                     scope.maybe_track(w, self, expression)?;
-                    if needs_isolation {
+                    if needs_isolation && !scope.work_limit_hit && !scope.output_limit_hit {
                         w.write_char('\u{2069}')?;
                     }
                 }
@@ -93,16 +88,34 @@ impl<'bundle> ResolveValue<'bundle> for ast::Pattern<&'bundle str> {
 
         if len == 1 {
             if let ast::PatternElement::TextElement { value } = self.elements[0] {
-                return scope
-                    .bundle
-                    .transform
-                    .map_or_else(|| value.into(), |transform| transform(value).into());
+                if !scope.consume_step() {
+                    return FluentValue::Error;
+                }
+                let value = scope.bundle.transform.map_or_else(
+                    || std::borrow::Cow::Borrowed(value),
+                    |transform| transform(value),
+                );
+                if value.len() > MAX_FORMATTED_BYTES {
+                    scope.fail_output_limit();
+                    return FluentValue::Error;
+                }
+                return value.into();
             }
         }
 
         let mut result = String::new();
-        self.write(&mut result, scope)
-            .expect("Failed to write to a string.");
-        result.into()
+        let mut writer = BoundedWriter::new(&mut result);
+        let status = self.write(&mut writer, scope);
+        if writer.exceeded {
+            scope.fail_output_limit();
+            return FluentValue::Error;
+        }
+        // A String cannot fail to write except through the bounded wrapper.
+        status.expect("Failed to write to a string.");
+        if scope.output_limit_hit || scope.work_limit_hit {
+            FluentValue::Error
+        } else {
+            result.into()
+        }
     }
 }
