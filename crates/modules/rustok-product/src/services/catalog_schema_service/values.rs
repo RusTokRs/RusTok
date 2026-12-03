@@ -850,6 +850,20 @@ impl ProductCatalogSchemaService {
 
         let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone()).await?;
         let product = lock_product_for_update_in_tx(&txn, tenant_id, product_id).await?;
+        let taxonomy_port = self.taxonomy();
+        if patches.is_empty() {
+            let result = Self::load_product_attribute_values_in(
+                &txn,
+                taxonomy_port.as_ref(),
+                tenant_id,
+                product_id,
+                &locale,
+            )
+            .await?;
+            record_product_operation_result(&result);
+            txn.commit().await?;
+            return Ok(result);
+        }
         self.apply_product_attribute_values_in_tx(
             &txn,
             tenant_id,
@@ -859,7 +873,6 @@ impl ProductCatalogSchemaService {
             &mut HashSet::new(),
         )
         .await?;
-        let taxonomy_port = self.taxonomy();
         if product.status == crate::entities::product::ProductStatus::Active {
             Self::validate_product_publish_requirements_in(
                 &txn,

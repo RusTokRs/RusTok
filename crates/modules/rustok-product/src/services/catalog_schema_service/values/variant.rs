@@ -291,6 +291,14 @@ impl ProductCatalogSchemaService {
         let owner = load_variant_owner_for_update(&txn, tenant_id, variant_id).await?;
         let product =
             super::lock_product_for_update_in_tx(&txn, tenant_id, owner.product_id).await?;
+        if patches.is_empty() {
+            let result = self
+                .load_variant_attribute_values_in(&txn, tenant_id, variant_id, &locale)
+                .await?;
+            record_product_operation_result(&result);
+            txn.commit().await?;
+            return Ok(result);
+        }
         let Some(primary_category_id) = product.primary_category_id else {
             return Err(CommerceError::Validation(
                 "variant product must have a primary structural category before attribute values can be saved"
