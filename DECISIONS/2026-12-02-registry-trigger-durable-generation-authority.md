@@ -71,9 +71,13 @@ order above.
 
 RBAC remains independent: membership/grant parent locks and authorization
 continuity fences precede the durable RBAC invalidation watermark, which is a
-commit-tail recovery authority. Registry release revisions, security epochs,
-RBAC membership/grant revisions, and RBAC global invalidation generation are
-distinct witnesses with distinct owners and must not share counters.
+commit-tail recovery authority. The same watermark also advances when a
+referenced permission identity changes (`tenant_id`, `resource`, or `action`);
+description-only edits do not change effective permission authority. Its
+deferred parent trigger is included in the owner's explicit transaction-tail
+flush and contention remains nonwaiting. Registry release revisions, security
+epochs, RBAC membership/grant revisions, and RBAC global invalidation generation
+are distinct witnesses with distinct owners and must not share counters.
 
 ## Sources of truth and ownership
 
@@ -99,6 +103,9 @@ distinct witnesses with distinct owners and must not share counters.
 - Metadata-only updates do not advance the witness but still require owner
   admission.
 - An exact replay does not manufacture a new release witness revision.
+- A change to a referenced RBAC permission's tenant/resource/action identity
+  advances the separate RBAC permission invalidation watermark in the same
+  transaction; display-only description changes do not.
 
 ### Forbidden states
 
