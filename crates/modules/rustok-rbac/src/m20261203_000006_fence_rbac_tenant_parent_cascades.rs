@@ -185,10 +185,12 @@ mod tests {
 
     const T: &str = "10000000-0000-0000-0000-000000000001";
     const OTHER_TENANT: &str = "10000000-0000-0000-0000-000000000002";
+    const SUPERADMIN_TENANT: &str = "10000000-0000-0000-0000-000000000003";
     const U: &str = "20000000-0000-0000-0000-000000000001";
     const OTHER_USER: &str = "20000000-0000-0000-0000-000000000002";
     const R: &str = "30000000-0000-0000-0000-000000000001";
     const OTHER_ROLE: &str = "30000000-0000-0000-0000-000000000002";
+    const SUPERADMIN_ROLE: &str = "30000000-0000-0000-0000-000000000003";
     const P: &str = "40000000-0000-0000-0000-000000000001";
     const OTHER_PERMISSION: &str = "40000000-0000-0000-0000-000000000002";
     const M: &str = "50000000-0000-0000-0000-000000000001";
@@ -289,9 +291,12 @@ mod tests {
                  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
              );
              INSERT INTO rbac_invalidation_state VALUES ('permissions',0,CURRENT_TIMESTAMP);
-             INSERT INTO tenants VALUES ('{T}'), ('{OTHER_TENANT}');
+             INSERT INTO tenants VALUES ('{T}'), ('{OTHER_TENANT}'), ('{SUPERADMIN_TENANT}');
              INSERT INTO users VALUES ('{U}','{T}'), ('{OTHER_USER}','{OTHER_TENANT}');
-             INSERT INTO roles VALUES ('{R}','{T}','editor',FALSE), ('{OTHER_ROLE}','{OTHER_TENANT}','reader',FALSE);
+             INSERT INTO roles VALUES
+                 ('{R}','{T}','editor',FALSE),
+                 ('{OTHER_ROLE}','{OTHER_TENANT}','reader',FALSE),
+                 ('{SUPERADMIN_ROLE}','{SUPERADMIN_TENANT}','super_admin',TRUE);
              INSERT INTO permissions VALUES ('{P}','{T}','posts','write'), ('{OTHER_PERMISSION}','{OTHER_TENANT}','posts','read');
              INSERT INTO user_roles VALUES ('{M}','{U}','{R}'), ('{OTHER_MEMBERSHIP}','{OTHER_USER}','{OTHER_ROLE}');
              INSERT INTO role_permissions VALUES ('{G}','{R}','{P}'), ('{OTHER_GRANT}','{OTHER_ROLE}','{OTHER_PERMISSION}');
@@ -333,12 +338,32 @@ mod tests {
              VALUES ('{T}','{R}','80000000-0000-0000-0000-000000000001','posts:publish','{U}')"
         )).await.unwrap();
         writer.commit().await.unwrap();
+        reject_busy(
+            &db,
+            &schema,
+            &format!(
+                "SELECT role_id FROM rbac_artifact_role_permissions WHERE tenant_id = '{T}' AND role_id = '{R}' FOR UPDATE"
+            ),
+            &delete_tenant,
+        )
+        .await;
+        reject_busy(
+            &db,
+            &schema,
+            "LOCK TABLE rbac_artifact_role_permissions IN SHARE MODE",
+            &delete_tenant,
+        )
+        .await;
         let role_delete = format!("DELETE FROM roles WHERE id = '{R}'");
         let writer = tx(&db, &schema).await;
         assert!(writer.execute_unprepared(&role_delete).await.is_err());
         writer.rollback().await.unwrap();
         let writer = tx(&db, &schema).await;
         assert!(writer.execute_unprepared(&delete_tenant).await.is_err());
+        writer.rollback().await.unwrap();
+        let superadmin_delete = format!("DELETE FROM tenants WHERE id = '{SUPERADMIN_TENANT}'");
+        let writer = tx(&db, &schema).await;
+        assert!(writer.execute_unprepared(&superadmin_delete).await.is_err());
         writer.rollback().await.unwrap();
 
         // Once the live grant is revoked, the static relations are deleted
@@ -361,6 +386,7 @@ mod tests {
         assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM rbac_artifact_role_permission_operations").await, 1);
         assert_eq!(value(&writer, "SELECT COUNT(*) AS value FROM rbac_artifact_operation_witnesses").await, 1);
         assert_eq!(value(&writer, &format!("SELECT COUNT(*) AS value FROM roles WHERE id = '{OTHER_ROLE}'")).await, 1);
+        assert_eq!(value(&writer, &format!("SELECT COUNT(*) AS value FROM roles WHERE id = '{SUPERADMIN_ROLE}'")).await, 1);
         writer.commit().await.unwrap();
         holder.rollback().await.unwrap();
 
@@ -384,9 +410,9 @@ mod tests {
              CREATE TABLE rbac_artifact_role_permissions (tenant_id TEXT NOT NULL, role_id TEXT NOT NULL, installation_id TEXT NOT NULL, permission_key TEXT NOT NULL, granted_by_actor_id TEXT NOT NULL);
              CREATE TABLE rbac_artifact_role_permission_operations (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, role_id TEXT NOT NULL, actor_id TEXT NOT NULL);
              CREATE TABLE rbac_artifact_operation_witnesses (tenant_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, PRIMARY KEY (tenant_id,idempotency_key));
-             INSERT INTO tenants VALUES ('t');
+             INSERT INTO tenants VALUES ('t'), ('admin-tenant');
              INSERT INTO users VALUES ('u','t');
-             INSERT INTO roles VALUES ('r','t','editor',0);
+             INSERT INTO roles VALUES ('r','t','editor',0), ('admin-role','admin-tenant','super_admin',1);
              INSERT INTO permissions VALUES ('p','t');
              INSERT INTO user_roles VALUES ('m','u','r');
              INSERT INTO role_permissions VALUES ('g','r','p');
@@ -397,9 +423,11 @@ mod tests {
         Migration.up(&SchemaManager::new(&db)).await.unwrap();
         assert!(db.execute_unprepared("DELETE FROM roles WHERE id = 'r'").await.is_err());
         assert!(db.execute_unprepared("DELETE FROM tenants WHERE id = 't'").await.is_err());
+        assert!(db.execute_unprepared("DELETE FROM tenants WHERE id = 'admin-tenant'").await.is_err());
         db.execute_unprepared("DELETE FROM rbac_artifact_role_permissions WHERE tenant_id = 't'; DELETE FROM tenants WHERE id = 't';").await.unwrap();
         assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM users").await, 0);
-        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM roles").await, 0);
+        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM roles WHERE id = 'r'").await, 0);
+        assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM roles WHERE id = 'admin-role'").await, 1);
         assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM user_roles").await, 0);
         assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM role_permissions").await, 0);
         assert_eq!(value_sqlite(&db, "SELECT COUNT(*) AS count FROM rbac_artifact_role_permission_operations").await, 1);
