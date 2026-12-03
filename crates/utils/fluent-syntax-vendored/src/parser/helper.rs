@@ -48,13 +48,15 @@ where
             }
         }
         if self.ptr - start != length {
-            let end = if self.ptr >= self.length {
-                self.ptr
-            } else {
-                self.ptr + 1
-            };
+            // The failed digit may be a multibyte Unicode scalar. Include
+            // the entire scalar (or no bytes at EOF) in both the diagnostic
+            // payload and range, never a partial UTF-8 slice.
+            let end = self.ptr + self.source.as_ref()[self.ptr..]
+                .chars()
+                .next()
+                .map_or(0, char::len_utf8);
             let seq = self.source.slice(start..end).as_ref().to_owned();
-            return error!(ErrorKind::InvalidUnicodeEscapeSequence(seq), self.ptr);
+            return error!(ErrorKind::InvalidUnicodeEscapeSequence(seq), self.ptr, end);
         }
         Ok(())
     }

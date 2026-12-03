@@ -55,6 +55,8 @@ fn encode_unicode(s: Option<&str>) -> char {
 }
 
 /// Unescapes to a writer without allocating.
+/// Malformed escapes yield U+FFFD; incomplete hexadecimal escapes leave the
+/// first non-hexadecimal character unconsumed.
 ///
 /// ## Example
 ///
@@ -79,49 +81,49 @@ fn unescape<W>(w: &mut W, input: &str) -> Result<bool, std::fmt::Error>
 where
     W: fmt::Write,
 {
-    let bytes = input.as_bytes();
+    let mut rest = input;
+    let mut escaped = false;
+    while let Some(slash) = rest.find('\\') {
+        escaped = true;
+        w.write_str(&rest[..slash])?;
+        rest = &rest[slash + 1..];
 
-    let mut start = 0;
-    let mut ptr = 0;
+        let Some(kind) = rest.chars().next() else {
+            // A standalone trailing backslash is malformed, but this public
+            // helper can also be called on strings not produced by the parser.
+            w.write_char(UNKNOWN_CHAR)?;
+            break;
+        };
+        rest = &rest[kind.len_utf8()..];
 
-    while let Some(b) = bytes.get(ptr) {
-        if b != &b'\\' {
-            ptr += 1;
-            continue;
-        }
-        if start != ptr {
-            w.write_str(&input[start..ptr])?;
-        }
-
-        ptr += 1;
-
-        let new_char = match bytes.get(ptr) {
-            Some(b'\\') => '\\',
-            Some(b'"') => '"',
-            Some(u @ b'u') | Some(u @ b'U') => {
-                let seq_start = ptr + 1;
-                let len = if u == &b'u' { 4 } else { 6 };
-                ptr += len;
-                encode_unicode(input.get(seq_start..seq_start + len))
+        let decoded = match kind {
+            '\\' | '"' | '{' => kind,
+            'u' | 'U' => {
+                let width = if kind == 'u' { 4 } else { 6 };
+                // Consume only ASCII hex digits. A malformed escape cannot
+                // split a UTF-8 scalar or swallow unrelated following text.
+                let digits = rest.bytes().take(width)
+                    .take_while(|byte| byte.is_ascii_hexdigit()).count();
+                let decoded = if digits == width {
+                    encode_unicode(Some(&rest[..digits]))
+                } else {
+                    UNKNOWN_CHAR
+                };
+                rest = &rest[digits..];
+                decoded
             }
             _ => UNKNOWN_CHAR,
         };
-        ptr += 1;
-        w.write_char(new_char)?;
-        start = ptr;
+        w.write_char(decoded)?;
     }
-
-    if start == 0 {
-        return Ok(false);
+    if escaped {
+        w.write_str(rest)?;
     }
-
-    if start != ptr {
-        w.write_str(&input[start..ptr])?;
-    }
-    Ok(true)
+    Ok(escaped)
 }
 
-/// Unescapes to a `Cow<str>` optionally allocating.
+/// Unescapes to a `Cow<str>` optionally allocating, with the same malformed
+/// escape behavior as [`unescape_unicode`].
 ///
 /// ## Example
 ///

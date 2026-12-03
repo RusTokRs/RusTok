@@ -517,3 +517,15 @@ are protective policy, not measured heap bounds; aggregate expanded schemas
 and externally constructed raw AST values are outside the source envelope.
 Regression sources cover exact resource/argument boundaries, duplicate
 catalog declarations and strict/lenient/lazy paths. Runtime verification remains open.
+
+### UTF-8-safe Unicode escapes
+
+Malformed hexadecimal escape diagnostics include a complete offending scalar
+rather than a single byte, and attribute parsing retains the diagnostic.
+The shared Unicode decoder consumes ASCII hexadecimal prefixes and complete
+Unicode scalars, safely handles truncated/unknown escapes and supports the
+parser-accepted escaped opening brace. Invalid scalar replacement is preserved;
+plain strings retain the borrowed fast path. Regression sources cover owned
+and borrowed parser input, both parser modes, error recovery, direct decoder
+parity, writer failures and eager/lazy/prepared formatting. Runtime verification
+remains open.

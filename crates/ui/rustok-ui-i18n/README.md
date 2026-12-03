@@ -331,3 +331,10 @@ lazy mode; a single oversized resource within a valid envelope is skipped by
 lenient loading. These limits do not measure aggregate AST or heap allocation.
 The patched syntax parser also caps positional plus named arguments at 64 per
 call, before parsing an additional argument.
+
+Malformed Unicode hexadecimal escapes now return parser diagnostics without
+slicing through UTF-8 code points. Both Unicode decoding helpers support the
+parser-accepted escaped opening brace (`\{`), preserve valid text after
+incomplete hexadecimal escapes, and replace malformed escapes or invalid
+scalar values with U+FFFD. Strict FTL parsing continues to reject malformed
+hexadecimal syntax before rendering.

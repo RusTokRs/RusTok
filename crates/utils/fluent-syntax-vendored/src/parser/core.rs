@@ -196,7 +196,9 @@ where
                 Ok(attr) => attributes.push(attr),
                 Err(err) if matches!(
                     &err.kind,
-                    ErrorKind::NestingLimitExceeded { .. } | ErrorKind::TooManyCallArguments { .. }
+                    ErrorKind::NestingLimitExceeded { .. }
+                        | ErrorKind::TooManyCallArguments { .. }
+                        | ErrorKind::InvalidUnicodeEscapeSequence(_)
                 ) => {
                     return Err(err);
                 }

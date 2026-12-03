@@ -472,3 +472,127 @@ fn parser_caps_combined_call_argument_count_in_both_modes() {
         }
     }
 }
+
+#[test]
+fn malformed_unicode_escape_diagnostics_preserve_utf8_boundaries() {
+    use fluent_syntax::parser::{self, ErrorKind};
+    use rustok_ui_i18n::{build_fluent_bundle, extract_locale_entry_schemas};
+
+    for (escape, bad, expected) in [
+        (r"\u12é", "é", "12é"),
+        (r"\uЖ", "Ж", "Ж"),
+        (r"\U01F🚀", "🚀", "01F🚀"),
+        (r"\u12z", "z", "12z"),
+    ] {
+        for source in [
+            format!("value = {{ \"{escape}\" }}\nsafe = Safe\n"),
+            format!("value = Label\n    .detail = {{ \"{escape}\" }}\nsafe = Safe\n"),
+        ] {
+            for (resource, errors) in [
+                parser::parse(source.as_str()).unwrap_err(),
+                parser::parse_runtime(source.as_str()).unwrap_err(),
+            ] {
+                let error = errors.iter().find(|error| matches!(
+                    &error.kind, ErrorKind::InvalidUnicodeEscapeSequence(_)
+                )).expect("specific Unicode diagnostic");
+                assert_eq!(error.kind, ErrorKind::InvalidUnicodeEscapeSequence(expected.to_string()));
+                assert_eq!(source.get(error.pos.clone()), Some(bad));
+                assert!(resource.body.iter().any(|entry| matches!(
+                    entry, fluent_syntax::ast::Entry::Message(message) if message.id.name == "safe"
+                )));
+            }
+            assert!(matches!(
+                build_fluent_bundle("en", &source),
+                Err(BundleBuildError::FluentParse { errors, .. })
+                    if errors.iter().any(|error| error.contains("InvalidUnicodeEscapeSequence"))
+            ));
+            assert!(matches!(
+                extract_locale_entry_schemas("en", &source),
+                Err(BundleBuildError::FluentParse { .. })
+            ));
+        }
+    }
+
+    let truncated = "value = { \"\\u12";
+    for (_, errors) in [
+        parser::parse(truncated).unwrap_err(),
+        parser::parse_runtime(truncated).unwrap_err(),
+    ] {
+        let error = &errors[0];
+        assert_eq!(error.kind, ErrorKind::InvalidUnicodeEscapeSequence("12".into()));
+        assert_eq!(error.pos, truncated.len()..truncated.len());
+    }
+
+    // Owned parser input must obey the same boundary contract.
+    let (_, errors) = parser::parse(String::from("value = { \"\\u12é\" }\n")).unwrap_err();
+    assert_eq!(errors[0].kind, ErrorKind::InvalidUnicodeEscapeSequence("12é".into()));
+}
+
+#[test]
+fn unicode_decoders_agree_on_valid_and_malformed_escapes() {
+    use std::borrow::Cow;
+    use fluent_syntax::unicode::{unescape_unicode, unescape_unicode_to_string};
+
+    for (input, expected) in [
+        ("Привет 🚀", "Привет 🚀"),
+        (r"\u5bd2\U01F68A", "寒🚊"),
+        (r#"a\{b\\c\"d"#, "a{b\\c\"d"),
+        (r"\uD800\U110000", "��"),
+        (r"\u12é", "�é"),
+        (r"\U01F🚀tail", "�🚀tail"),
+        (r"\u12", "�"),
+        (r"\u", "�"),
+        (r"\é!", "�!"),
+        ("tail\\", "tail�"),
+        (r"\u12\{", "�{"),
+    ] {
+        let mut written = String::new();
+        unescape_unicode(&mut written, input).unwrap();
+        assert_eq!(written, expected, "{input:?}");
+        assert_eq!(unescape_unicode_to_string(input), expected, "{input:?}");
+    }
+    assert!(matches!(unescape_unicode_to_string("Привет 🚀"), Cow::Borrowed(_)));
+
+    // A writer refusal must propagate instead of continuing to decode.
+    struct Reject;
+    impl std::fmt::Write for Reject {
+        fn write_str(&mut self, _: &str) -> std::fmt::Result {
+            Err(std::fmt::Error)
+        }
+    }
+    assert!(unescape_unicode(&mut Reject, r"\u5bd2").is_err());
+}
+
+#[test]
+fn escaped_open_brace_is_consistent_in_interpolation_and_selectors() {
+    use rustok_ui_i18n::{LazyUiMessages, UiMessages, build_fluent_bundle};
+
+    const SOURCE: &str = r#"
+value = { "\{" }
+-term = { $text }
+argument = { -term(text: "\{") }
+choice = { "\{" ->
+    [other] Wrong
+   *[default] { "\{" }
+}
+"#;
+    const BUNDLES: &[(&str, &str)] = &[("en", SOURCE)];
+    let eager = UiMessages::new("en", BUNDLES);
+    let lazy = LazyUiMessages::new("en", BUNDLES);
+    let prepared = eager.prepare().unwrap();
+    let raw = build_fluent_bundle("en", SOURCE).unwrap();
+    for key in ["value", "argument", "choice"] {
+        let message = raw.get_message(key).unwrap();
+        let mut errors = Vec::new();
+        let result = raw.format_pattern(message.value().unwrap(), None, &mut errors);
+        assert!(errors.is_empty(), "{key}: {errors:?}");
+        assert_eq!(result, "{", "{key}");
+        for result in [
+            eager.try_format(Some("en"), key, None),
+            lazy.try_format(Some("en"), key, None),
+            prepared.try_format(Some("en"), key, None),
+        ] {
+            assert_eq!(result.unwrap(), "{", "{key}");
+        }
+    }
+}

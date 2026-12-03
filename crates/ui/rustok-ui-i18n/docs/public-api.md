@@ -278,3 +278,8 @@ independent of lazy lookup order. Oversized individual resources within an
 accepted envelope retain normal strict/lenient semantics. Both FTL parser
 modes reject calls with over 64 combined arguments as `TooManyCallArguments`
 (reported by i18n as `FluentParse`).
+
+Unicode escape diagnostics use complete UTF-8 scalar ranges (empty at EOF).
+The patched Fluent decoder handles malformed direct helper inputs without
+panicking and preserves the existing replacement-character policy for invalid
+scalar values. The accepted escaped opening brace decodes to a literal brace.

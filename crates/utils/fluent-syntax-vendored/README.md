@@ -57,3 +57,9 @@ Call argument lists also accept at most 64 combined positional and named
 arguments. The 65th argument produces `ErrorKind::TooManyCallArguments`
 before parsing it. Both parser modes preserve that diagnostic in attributes
 and recover subsequent entries.
+
+Unicode escape diagnostics now preserve UTF-8 boundaries, including malformed
+hexadecimal escapes in attributes. Both public Unicode decoding helpers handle
+truncated/unknown escapes without panicking, decode the parser-supported `\{`
+escape, and preserve non-hexadecimal text following incomplete hex escapes.
+Invalid Unicode scalar values continue to decode to U+FFFD.
