@@ -54,6 +54,54 @@ async fn journal_writer_rejects_sqlite() -> TestResult<()> {
 #[tokio::test]
 #[ignore = "requires an isolated PostgreSQL with logical WAL and an isolated Iggy broker"]
 async fn committed_journal_messages_reach_iggy_without_outbox() -> TestResult<()> {
+    check_journal_delivery(IggyConfig {
+        mode: IggyMode::External,
+        external: ExternalConfig {
+            addresses: vec![std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BROKER")?],
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .await
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL with logical WAL and the bundled Iggy executable"]
+async fn committed_journal_messages_reach_bundled_iggy_without_outbox() -> TestResult<()> {
+    use rustok_iggy::BundledConfig;
+
+    let tcp_port = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_TCP_PORT")?.parse()?;
+    check_journal_delivery(IggyConfig {
+        mode: IggyMode::Bundled,
+        bundled: BundledConfig {
+            executable: std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_EXECUTABLE")?,
+            data_dir: std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_DATA_DIR")?,
+            tcp_port,
+            http_port: 0,
+            environment: [
+                ("IGGY_QUIC_ENABLED".into(), "false".into()),
+                ("IGGY_WEBSOCKET_ENABLED".into(), "false".into()),
+            ]
+            .into(),
+            ..Default::default()
+        },
+        external: ExternalConfig {
+            addresses: vec![format!("127.0.0.1:{tcp_port}")],
+            password: format!("JournalFixture-{}", Uuid::new_v4().simple()),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .await?;
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", tcp_port)).is_err(),
+        "bundled connector must stop its broker"
+    );
+    Ok(())
+}
+
+async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
     let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
     let fixture = Uuid::new_v4().simple();
     let slot = format!("journal_{fixture}");
@@ -80,25 +128,14 @@ async fn committed_journal_messages_reach_iggy_without_outbox() -> TestResult<()
         .parse()?;
     replication.status_interval = Duration::from_millis(100);
     let journal = PostgresEventJournal::new(&slot)?;
-    let broker = Arc::new(
-        tokio::time::timeout(
-            Duration::from_secs(12),
-            IggyTransport::new(IggyConfig {
-                mode: IggyMode::External,
-                external: ExternalConfig {
-                    addresses: vec![std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BROKER")?],
-                    ..Default::default()
-                },
-                topology: TopologyConfig {
-                    stream_name: format!("journal-{fixture}"),
-                    domain_partitions: 1,
-                    ..Default::default()
-                },
-                ..Default::default()
-            }),
-        )
-        .await??,
-    );
+    config.topology = TopologyConfig {
+        stream_name: format!("journal-{fixture}"),
+        domain_partitions: 1,
+        ..Default::default()
+    };
+    let mode = config.mode.clone();
+    let broker = Arc::new(IggyTransport::new(config).await?);
+    assert_eq!(broker.config().mode, mode);
     let result = async {
         EventEvidenceMigration.up(&SchemaManager::new(&db)).await?;
         let missing_slot = db.begin().await?;
