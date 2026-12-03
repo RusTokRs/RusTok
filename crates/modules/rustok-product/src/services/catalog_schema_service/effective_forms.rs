@@ -235,62 +235,68 @@ impl ProductCatalogSchemaService {
         if category_ids.is_empty() {
             return Ok(labels);
         }
+        let category_rank = category_ids
+            .iter()
+            .enumerate()
+            .map(|(rank, category_id)| (*category_id, rank))
+            .collect::<HashMap<_, _>>();
 
         let (category_placeholders, mut category_values) =
             uuid_filter_values(tenant_id, &category_ids);
         let locale_placeholder = format!("${}", category_values.len() + 1);
         category_values.push(locale.trim().to_string().into());
-        for row in EffectiveGroupLabelRow::find_by_statement(Statement::from_sql_and_values(
-            self.db.get_database_backend(),
-            format!(
-                r#"
-                SELECT g.category_id AS owner_id,
-                       g.code,
-                       COALESCE(t.label, g.code) AS label
-                FROM category_attribute_groups g
-                LEFT JOIN category_attribute_group_translations t
-                  ON t.group_id = g.id AND t.locale = {locale_placeholder}
-                WHERE g.tenant_id = $1
-                  AND g.category_id IN ({category_placeholders})
-                ORDER BY g.position ASC, g.code ASC
-                "#
+        let category_group_rows = EffectiveGroupLabelRow::find_by_statement(
+            Statement::from_sql_and_values(
+                self.db.get_database_backend(),
+                format!(
+                    r#"
+                    SELECT g.category_id AS owner_id,
+                           g.code,
+                           COALESCE(t.label, g.code) AS label
+                    FROM category_attribute_groups g
+                    LEFT JOIN category_attribute_group_translations t
+                      ON t.group_id = g.id AND t.locale = {locale_placeholder}
+                    WHERE g.tenant_id = $1
+                      AND g.category_id IN ({category_placeholders})
+                    "#
+                ),
+                category_values,
             ),
-            category_values,
-        ))
+        )
         .all(&self.db)
-        .await?
-        {
-            let _ = row.owner_id;
+        .await?;
+        for row in order_effective_group_label_rows(category_group_rows, &category_rank, false)? {
             labels.insert(row.code, row.label);
         }
 
-        let (schema_placeholders, mut schema_values) = uuid_filter_values(tenant_id, &category_ids);
+        let (schema_placeholders, mut schema_values) =
+            uuid_filter_values(tenant_id, &category_ids);
         let schema_locale_placeholder = format!("${}", schema_values.len() + 1);
         schema_values.push(locale.trim().to_string().into());
-        for row in EffectiveGroupLabelRow::find_by_statement(Statement::from_sql_and_values(
-            self.db.get_database_backend(),
-            format!(
-                r#"
-                SELECT a.category_id AS owner_id,
-                       g.code,
-                       COALESCE(t.label, g.code) AS label
-                FROM category_attribute_schema_assignments a
-                JOIN product_attribute_schema_groups g
-                  ON g.schema_id = a.schema_id AND g.tenant_id = a.tenant_id
-                LEFT JOIN product_attribute_schema_group_translations t
-                  ON t.group_id = g.id AND t.locale = {schema_locale_placeholder}
-                WHERE a.tenant_id = $1
-                  AND a.category_id IN ({schema_placeholders})
-                  AND a.mode = 'use_schema'
-                ORDER BY g.position ASC, g.code ASC
-                "#
+        let schema_group_rows = EffectiveGroupLabelRow::find_by_statement(
+            Statement::from_sql_and_values(
+                self.db.get_database_backend(),
+                format!(
+                    r#"
+                    SELECT a.category_id AS owner_id,
+                           g.code,
+                           COALESCE(t.label, g.code) AS label
+                    FROM category_attribute_schema_assignments a
+                    JOIN product_attribute_schema_groups g
+                      ON g.schema_id = a.schema_id AND g.tenant_id = a.tenant_id
+                    LEFT JOIN product_attribute_schema_group_translations t
+                      ON t.group_id = g.id AND t.locale = {schema_locale_placeholder}
+                    WHERE a.tenant_id = $1
+                      AND a.category_id IN ({schema_placeholders})
+                      AND a.mode = 'use_schema'
+                    "#
+                ),
+                schema_values,
             ),
-            schema_values,
-        ))
+        )
         .all(&self.db)
-        .await?
-        {
-            let _ = row.owner_id;
+        .await?;
+        for row in order_effective_group_label_rows(schema_group_rows, &category_rank, true)? {
             labels.entry(row.code).or_insert(row.label);
         }
 
@@ -504,6 +510,42 @@ impl ProductCatalogSchemaService {
 
 const TAXONOMY_CATEGORY_READ_BATCH_SIZE: usize = 500;
 
+
+/// Orders group labels by the same Taxonomy ancestry used by effective schema inheritance.
+/// Category-local labels are applied root-to-leaf (the nearest category wins); schema labels
+/// are applied leaf-to-root (the nearest applicable schema fills any remaining group code).
+fn order_effective_group_label_rows(
+    rows: Vec<EffectiveGroupLabelRow>,
+    category_rank: &HashMap<Uuid, usize>,
+    nearest_first: bool,
+) -> CommerceResult<Vec<EffectiveGroupLabelRow>> {
+    let mut ranked_rows = rows
+        .into_iter()
+        .map(|row| {
+            let rank = category_rank.get(&row.owner_id).copied().ok_or_else(|| {
+                super::taxonomy_projection_error(
+                    "Product group label references a category outside its Taxonomy ancestry",
+                )
+            })?;
+            Ok((rank, row))
+        })
+        .collect::<CommerceResult<Vec<_>>>()?;
+
+    ranked_rows.sort_by(|(left_rank, left_row), (right_rank, right_row)| {
+        let rank_order = if nearest_first {
+            right_rank.cmp(left_rank)
+        } else {
+            left_rank.cmp(right_rank)
+        };
+        rank_order.then_with(|| left_row.code.cmp(&right_row.code))
+    });
+
+    Ok(ranked_rows
+        .into_iter()
+        .map(|(_, row)| row)
+        .collect())
+}
+
 async fn load_product_category_ids<C>(connection: &C, tenant_id: Uuid) -> CommerceResult<Vec<Uuid>>
 where
     C: ConnectionTrait,
@@ -685,6 +727,68 @@ fn taxonomy_ancestor_chain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn group_label_row(owner_id: Uuid, code: &str, label: &str) -> EffectiveGroupLabelRow {
+        EffectiveGroupLabelRow {
+            owner_id,
+            code: code.to_owned(),
+            label: label.to_owned(),
+        }
+    }
+
+    #[test]
+    fn effective_group_labels_follow_nearest_ancestor_and_keep_category_precedence() {
+        let root = Uuid::new_v4();
+        let branch = Uuid::new_v4();
+        let leaf = Uuid::new_v4();
+        let category_rank = HashMap::from([(root, 0), (branch, 1), (leaf, 2)]);
+
+        let category_rows = vec![
+            group_label_row(leaf, "color", "Leaf color"),
+            group_label_row(root, "color", "Root color"),
+            group_label_row(branch, "color", "Branch color"),
+            group_label_row(leaf, "material", "Local material"),
+        ];
+        let mut labels = HashMap::new();
+        for row in order_effective_group_label_rows(category_rows, &category_rank, false)
+            .expect("category labels must belong to the ancestry")
+        {
+            labels.insert(row.code, row.label);
+        }
+
+        let schema_rows = vec![
+            group_label_row(root, "material", "Root material"),
+            group_label_row(branch, "material", "Branch material"),
+            group_label_row(leaf, "material", "Leaf material"),
+            group_label_row(root, "finish", "Root finish"),
+            group_label_row(branch, "finish", "Branch finish"),
+        ];
+        for row in order_effective_group_label_rows(schema_rows, &category_rank, true)
+            .expect("schema labels must belong to the ancestry")
+        {
+            labels.entry(row.code).or_insert(row.label);
+        }
+
+        assert_eq!(labels.get("color").map(String::as_str), Some("Leaf color"));
+        assert_eq!(
+            labels.get("material").map(String::as_str),
+            Some("Local material")
+        );
+        assert_eq!(
+            labels.get("finish").map(String::as_str),
+            Some("Branch finish")
+        );
+    }
+
+    #[test]
+    fn effective_group_labels_reject_rows_outside_the_taxonomy_ancestry() {
+        let root = Uuid::new_v4();
+        let outside = Uuid::new_v4();
+        let category_rank = HashMap::from([(root, 0)]);
+        let rows = vec![group_label_row(outside, "color", "Unexpected")];
+
+        assert!(order_effective_group_label_rows(rows, &category_rank, false).is_err());
+    }
 
     #[test]
     fn category_taxonomy_hierarchy_builds_root_to_leaf_ancestor_chain() {
