@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::{ReactionCatalog, ReactionKey, ReactionSubjectRef};
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::{MAX_REACTIONS_EVENT_KEYS, ReactionsEvent};
-use rustok_outbox::{ContractEventWriteOnceError, OutboxEventWriter, idempotency};
+use rustok_outbox::idempotency;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
@@ -15,6 +16,7 @@ use uuid::Uuid;
 
 use crate::ReactionsService;
 use crate::entities::{actor_state, aggregate, catalog, subject};
+use crate::service::publish_event_once;
 
 pub const MAX_REACTION_RECONCILIATION_ACTOR_STATES: u32 = 1_000;
 pub const MAX_REACTION_RECONCILIATION_ISSUES: usize = 64;
@@ -210,8 +212,14 @@ impl ReactionsService {
         command: &RepairReactionSubjectCommand,
     ) -> Result<ReactionReconciliationReceipt, PortError> {
         let transaction = self.database().begin().await.map_err(database_error)?;
-        let receipt =
-            repair_inside_transaction(&transaction, lease.operation_id, actor_id, command).await?;
+        let receipt = repair_inside_transaction(
+            &self.events,
+            &transaction,
+            lease.operation_id,
+            actor_id,
+            command,
+        )
+        .await?;
         idempotency::complete(&transaction, lease, &receipt).await?;
         transaction.commit().await.map_err(database_error)?;
         Ok(receipt)
@@ -219,6 +227,7 @@ impl ReactionsService {
 }
 
 async fn repair_inside_transaction(
+    events: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
     event_envelope_id: Uuid,
     actor_id: Option<Uuid>,
@@ -321,6 +330,7 @@ async fn repair_inside_transaction(
             > u64::try_from(analysis.changed_key_sample.len()).unwrap_or(u64::MAX),
     };
     publish_event_once(
+        events,
         transaction,
         event_envelope_id,
         command.request.subject.tenant_id(),
@@ -760,34 +770,6 @@ fn push_issue(
         issues.push(issue);
     } else {
         *truncated = true;
-    }
-}
-
-async fn publish_event_once(
-    transaction: &DatabaseTransaction,
-    envelope_id: Uuid,
-    tenant_id: Uuid,
-    actor_id: Option<Uuid>,
-    event: ReactionsEvent,
-) -> Result<(), PortError> {
-    match OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
-        transaction,
-        envelope_id,
-        tenant_id,
-        actor_id,
-        event,
-    )
-    .await
-    {
-        Ok(_) => Ok(()),
-        Err(ContractEventWriteOnceError::Conflict) => Err(PortError::conflict(
-            "reactions.event_identity_conflict",
-            "reaction semantic event identity is already bound to different facts",
-        )),
-        Err(ContractEventWriteOnceError::Unavailable) => Err(PortError::unavailable(
-            "reactions.event_unavailable",
-            "reaction semantic event could not be persisted",
-        )),
     }
 }
 

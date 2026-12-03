@@ -11,8 +11,9 @@ use crate::{
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
-use rustok_events::ReactionsEvent;
-use rustok_outbox::{ContractEventWriteOnceError, OutboxEventWriter, idempotency};
+use rustok_core::events::{ContractEventWriteOnceError, TransactionalEventBus};
+use rustok_events::{ContractEventEnvelope, ReactionsEvent};
+use rustok_outbox::{OutboxTransport, idempotency};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
@@ -31,11 +32,25 @@ const ACT_AS_ACTOR_CLAIM: &str = "reactions:act_as_actor";
 pub struct ReactionsService {
     database: DatabaseConnection,
     subjects: Arc<ReactionSubjectRegistry>,
+    pub(crate) events: TransactionalEventBus,
 }
 
 impl ReactionsService {
     pub fn new(database: DatabaseConnection, subjects: Arc<ReactionSubjectRegistry>) -> Self {
-        Self { database, subjects }
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.clone())));
+        Self::with_event_bus(database, subjects, events)
+    }
+
+    pub fn with_event_bus(
+        database: DatabaseConnection,
+        subjects: Arc<ReactionSubjectRegistry>,
+        events: TransactionalEventBus,
+    ) -> Self {
+        Self {
+            database,
+            subjects,
+            events,
+        }
     }
 
     pub fn from_runtime_extensions(
@@ -44,7 +59,10 @@ impl ReactionsService {
     ) -> Self {
         let subjects = crate::reaction_subject_registry_from_extensions(extensions)
             .unwrap_or_else(|| Arc::new(ReactionSubjectRegistry::default()));
-        Self::new(database, subjects)
+        match extensions.get::<TransactionalEventBus>() {
+            Some(events) => Self::with_event_bus(database, subjects, events.clone()),
+            None => Self::new(database, subjects),
+        }
     }
 
     pub fn database(&self) -> &DatabaseConnection {
@@ -175,6 +193,7 @@ impl ReactionsService {
     ) -> Result<ReactionWriteReceipt, PortError> {
         let transaction = self.database.begin().await.map_err(database_error)?;
         let result = apply_inside_transaction(
+            &self.events,
             &transaction,
             lease.operation_id,
             command,
@@ -295,6 +314,7 @@ impl ReactionWritePort for ReactionsService {
 }
 
 async fn apply_inside_transaction(
+    events: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
     event_envelope_id: Uuid,
     command: &ApplyReactionCommand,
@@ -386,6 +406,7 @@ async fn apply_inside_transaction(
             .await?;
         }
         publish_actor_state_changed(
+            events,
             transaction,
             event_envelope_id,
             command,
@@ -410,6 +431,7 @@ async fn apply_inside_transaction(
 }
 
 async fn publish_actor_state_changed(
+    events: &TransactionalEventBus,
     transaction: &DatabaseTransaction,
     envelope_id: Uuid,
     command: &ApplyReactionCommand,
@@ -450,7 +472,8 @@ async fn publish_actor_state_changed(
         removed_keys,
     };
 
-    match OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
+    publish_event_once(
+        events,
         transaction,
         envelope_id,
         subject.tenant_id(),
@@ -458,17 +481,44 @@ async fn publish_actor_state_changed(
         event,
     )
     .await
+}
+
+pub(crate) async fn publish_event_once(
+    events: &TransactionalEventBus,
+    transaction: &DatabaseTransaction,
+    envelope_id: Uuid,
+    tenant_id: Uuid,
+    actor_id: Option<Uuid>,
+    event: ReactionsEvent,
+) -> Result<(), PortError> {
+    let envelope = ContractEventEnvelope::new_with_envelope_id(
+        envelope_id,
+        tenant_id,
+        actor_id.filter(|id| !id.is_nil()),
+        event,
+    )
+    .map_err(|error| {
+        tracing::error!(%envelope_id, %error, "Failed to build reaction event envelope");
+        reaction_event_unavailable()
+    })?;
+    match events
+        .publish_contract_once_in_tx(transaction, envelope)
+        .await
     {
         Ok(_) => Ok(()),
         Err(ContractEventWriteOnceError::Conflict) => Err(PortError::conflict(
             "reactions.event_identity_conflict",
             "reaction semantic event identity is already bound to different facts",
         )),
-        Err(ContractEventWriteOnceError::Unavailable) => Err(PortError::unavailable(
-            "reactions.event_unavailable",
-            "reaction semantic event could not be persisted",
-        )),
+        Err(ContractEventWriteOnceError::Unavailable) => Err(reaction_event_unavailable()),
     }
+}
+
+fn reaction_event_unavailable() -> PortError {
+    PortError::unavailable(
+        "reactions.event_unavailable",
+        "reaction semantic event could not be persisted",
+    )
 }
 
 fn plan_selection(

@@ -200,39 +200,6 @@ impl ServerArtifactSecurityAuthorizer {
         })
     }
 
-    async fn authorize_identity(
-        &self,
-        transaction: &DatabaseTransaction,
-        command: &ModuleArtifactSecurityCommand,
-    ) -> Result<(), ModuleArtifactSecurityError> {
-        if !command_is_bound_to_operator(
-            self.actor_id,
-            self.tenant_id,
-            self.principal_kind,
-            &self.permissions,
-            command,
-        ) {
-            return Err(ModuleArtifactSecurityError::AuthorizationDenied(
-                "direct session user with modules:manage required".to_string(),
-            ));
-        }
-
-        // Lock only the tenant/app/user/session prefix here. The platform slug
-        // fence is acquired by the Modules owner before role/policy locks.
-        let deadline = self
-            .provider
-            .lock_artifact_security_identity_on(transaction, self.tenant_id, self.actor_id)
-            .await
-            .map_err(map_admin_authorization_error)?;
-        let mut admitted = self.credential_deadline.lock().map_err(|_| {
-            ModuleArtifactSecurityError::Store(
-                "artifact security credential deadline is unavailable".to_string(),
-            )
-        })?;
-        *admitted = Some(deadline);
-        Ok(())
-    }
-
     async fn authorize_command(
         &self,
         transaction: &DatabaseTransaction,
@@ -337,6 +304,39 @@ impl ServerArtifactSecurityAuthorizer {
 
 #[async_trait]
 impl ModuleArtifactSecurityAuthorizer for ServerArtifactSecurityAuthorizer {
+    async fn authorize_identity(
+        &self,
+        transaction: &DatabaseTransaction,
+        command: &ModuleArtifactSecurityCommand,
+    ) -> Result<(), ModuleArtifactSecurityError> {
+        if !command_is_bound_to_operator(
+            self.actor_id,
+            self.tenant_id,
+            self.principal_kind,
+            &self.permissions,
+            command,
+        ) {
+            return Err(ModuleArtifactSecurityError::AuthorizationDenied(
+                "direct session user with modules:manage required".to_string(),
+            ));
+        }
+
+        // Lock only the tenant/app/user/session prefix here. The platform slug
+        // fence is acquired by the Modules owner before role/policy locks.
+        let deadline = self
+            .provider
+            .lock_artifact_security_identity_on(transaction, self.tenant_id, self.actor_id)
+            .await
+            .map_err(map_admin_authorization_error)?;
+        let mut admitted = self.credential_deadline.lock().map_err(|_| {
+            ModuleArtifactSecurityError::Store(
+                "artifact security credential deadline is unavailable".to_string(),
+            )
+        })?;
+        *admitted = Some(deadline);
+        Ok(())
+    }
+
     async fn authorize_quarantine(
         &self,
         transaction: &DatabaseTransaction,
