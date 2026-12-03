@@ -2,9 +2,9 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rustok_api::{AuthPrincipalKind, Permission};
 use rustok_auth::{
-    AuthAdminMutationContext, AuthAdminMutationError, CreateUserCommand, IssueUserInviteCommand,
-    IssuedUserInviteResult, UpdateUserCommand, UserAdminMutationPort, UserInviteRecord,
-    UserMutationRecord,
+    lock_active_auth_tenant, AuthAdminMutationContext, AuthAdminMutationError,
+    CreateUserCommand, IssueUserInviteCommand, IssuedUserInviteResult, UpdateUserCommand,
+    UserAdminMutationPort, UserInviteRecord, UserMutationRecord,
 };
 use rustok_cache::CacheService;
 use rustok_core::{UserRole, UserStatus};
@@ -24,10 +24,13 @@ use std::str::FromStr;
 use uuid::Uuid;
 
 use crate::auth::{AuthConfig, hash_password_async};
+use crate::services::email::{
+    email_service_from_ctx, spawn_email_change_notification_send, spawn_email_verification,
+};
 use crate::models::{auth_invite_consumptions, auth_invites, oauth_apps, oauth_tokens, users};
 use crate::services::auth_invite::{
-    InviteLookup, invite_token_hash, issuer_may_issue_invite, lock_active_auth_tenant,
-    lock_invite_for_mutation, validate_invite_role_grant_on,
+    InviteLookup, invite_token_hash, issuer_may_issue_invite, lock_invite_for_mutation,
+    validate_invite_role_grant_on,
 };
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService, BulkSessionRevocation};
 use crate::services::flex_attached_values::FlexAttachedValuesService;
@@ -1111,6 +1114,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user")
                 .await
                 .map_err(super::internal_admin_error)?;
+            if self.runtime_ctx.settings().features.email_verification {
+                spawn_email_verification(&self.runtime_ctx, &self.auth_config, &user, locale);
+            }
             return Ok(ServerAuthAdminMutationProvider::user_record(
                 user,
                 final_role,
@@ -1255,6 +1261,8 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 .await?;
             let locked_user =
                 locked_user.ok_or_else(|| AuthAdminMutationError::NotFound("user".to_string()))?;
+            let previous_email = locked_user.email.clone();
+            let previous_email_was_verified = locked_user.email_verified_at.is_some();
             let email_changed =
                 email_identity_changed(&locked_user.email, normalized_email.as_deref());
             let current_role = self
@@ -1671,6 +1679,34 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     durable_generation,
                 )
                 .await;
+            }
+            if email_changed {
+                if self.runtime_ctx.settings().features.email_verification {
+                    spawn_email_verification(
+                        &self.runtime_ctx,
+                        &self.auth_config,
+                        &user,
+                        locale,
+                    );
+                }
+                if previous_email_was_verified {
+                    match email_service_from_ctx(&self.runtime_ctx, locale) {
+                        Ok(email_service) => {
+                            let _task = spawn_email_change_notification_send(
+                                &self.runtime_ctx,
+                                email_service,
+                                previous_email,
+                                user.email.clone(),
+                            );
+                        }
+                        Err(_) => tracing::warn!(
+                            tenant_id = %context.tenant_id,
+                            user_id = %user.id,
+                            error_code = "admin_email_change_notification_sender_unavailable",
+                            "Could not prepare the previous-mailbox notification after an admin email change"
+                        ),
+                    }
+                }
             }
             return Ok(ServerAuthAdminMutationProvider::user_record(
                 user,
@@ -2281,6 +2317,9 @@ mod tests {
             .insert(&db)
             .await
             .unwrap();
+        let mut actor_active: users::ActiveModel = actor.clone().into();
+        actor_active.email_verified_at = Set(Some(chrono::Utc::now().into()));
+        let actor = actor_active.update(&db).await.unwrap();
         let target_role = roles::ActiveModel {
             id: Set(Uuid::new_v4()),
             tenant_id: Set(tenant.id),
@@ -2307,7 +2346,9 @@ mod tests {
         .insert(&db)
         .await
         .unwrap();
-        let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.features.email_verification = true;
+        let runtime = ServerRuntimeContext::new(db.clone(), settings);
         let provider = super::ServerAuthAdminMutationProvider::new(
             &runtime,
             crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
@@ -2376,11 +2417,18 @@ mod tests {
             .filter(sys_events::Column::EventType.eq("user.account_registered"))
             .count(&db).await.unwrap(), 0);
         db.execute_unprepared("DROP TRIGGER creation_membership_fault").await.unwrap();
+        let email_metrics_before_create = crate::services::email::email_delivery_metrics_snapshot();
         let created = with_rbac_request_scope(Some(scope()), async {
             provider.create_user(&context, command()).await
         })
         .await
         .unwrap();
+        crate::services::email::drain_auth_email_tasks(&runtime).await;
+        let email_metrics_after_create = crate::services::email::email_delivery_metrics_snapshot();
+        assert!(
+            email_metrics_after_create.skipped_total >= email_metrics_before_create.skipped_total + 1,
+            "admin-created unverified users must dispatch an email verification message"
+        );
         assert_eq!(created.role, target_role.slug);
         let memberships = user_roles::Entity::find()
             .filter(user_roles::Column::UserId.eq(created.id))
@@ -2453,6 +2501,49 @@ mod tests {
             2,
             "custom role replacement must publish UserUpdated without a built-in-only RBAC event"
         );
+
+        let created_user = users::Entity::find_by_id(created.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(created_user.email_verified_at.is_none());
+        let mut verified_user: users::ActiveModel = created_user.into();
+        verified_user.email_verified_at = Set(Some(chrono::Utc::now().into()));
+        verified_user.update(&db).await.unwrap();
+
+        let email_metrics_before_change = crate::services::email::email_delivery_metrics_snapshot();
+        let email_updated = with_rbac_request_scope(Some(scope()), async {
+            provider
+                .update_user(
+                    &context,
+                    UpdateUserCommand {
+                        id: created.id,
+                        email: Some("editor-updated@example.test".to_string()),
+                        password: None,
+                        name: None,
+                        role: None,
+                        status: None,
+                        custom_fields: None,
+                    },
+                )
+                .await
+        })
+        .await
+        .unwrap();
+        assert_eq!(email_updated.email, "editor-updated@example.test");
+        crate::services::email::drain_auth_email_tasks(&runtime).await;
+        let email_metrics_after_change = crate::services::email::email_delivery_metrics_snapshot();
+        assert!(
+            email_metrics_after_change.skipped_total >= email_metrics_before_change.skipped_total + 2,
+            "admin email changes must send a new verification and notify the previously verified address"
+        );
+        let persisted_email_change = users::Entity::find_by_id(created.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(persisted_email_change.email_verified_at.is_none());
 
         users::ActiveModel {
             id: Set(actor.id),

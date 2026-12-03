@@ -504,7 +504,14 @@ and account lookup. A typed duplicate-email creation result is reconciled
 only by reading the exact tenant/email identity outside the failed creation
 transaction. Existing users retain their role, status, password and profile;
 other creation errors and conflicts without a matching identity remain errors.
-This is idempotent bootstrap, not account recovery or privilege elevation.
+This is idempotent bootstrap, not account recovery or privilege elevation. A
+new operator-provisioned SuperAdmin is marked email-verified in the same
+creation transaction because the configured mailbox is an explicit operator
+attestation; this prevents `email_verification` from stranding the first admin.
+An existing account is never rewritten or silently verified on restart. If an
+existing SuperAdmin is still unverified while email verification is enabled,
+bootstrap emits a warning and leaves recovery to the normal verification or
+explicit account-recovery path.
 
 ## External Iggy configuration validation parity (2026-11-25)
 
@@ -1410,6 +1417,12 @@ also recheck it while holding the subject mutation fence. Service
 client-credentials tokens are unaffected. Registration may return an initial
 token bundle, but those user credentials remain unusable until the address is
 verified; after verification, a still-live registration session can be used.
+Invitation acceptance and administrative account creation also dispatch the
+verification challenge after their account transaction commits. An
+administrative email change resets `email_verified_at`, sends a new challenge
+to the new address, and sends a security notification to the previous address
+only when that mailbox was previously verified. These deliveries are
+best-effort post-commit effects; they never mark the new address verified.
 
 Cookie-session logout treats a missing, expired, or already-revoked refresh
 token idempotently, but returns a failure when revocation persistence or

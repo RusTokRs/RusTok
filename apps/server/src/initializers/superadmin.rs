@@ -105,7 +105,7 @@ async fn ensure_configured_superadmin(
         None => tenants::find_or_create(ctx.db(), tenant_name, tenant_slug, None).await?,
     };
 
-    let result = AuthLifecycleService::create_user_runtime(
+    let result = AuthLifecycleService::create_bootstrap_user_runtime(
         ctx,
         tenant.id,
         &email,
@@ -157,6 +157,14 @@ async fn observe_existing_superadmin(
 ) -> Result<()> {
     let role = RbacService::get_user_role(ctx.db(), &user.tenant_id, &user.id).await?;
     if role == rustok_core::UserRole::SuperAdmin {
+        if ctx.settings().features.email_verification && user.email_verified_at.is_none() {
+            tracing::warn!(
+                tenant_id = %user.tenant_id,
+                user_id = %user.id,
+                error_code = "bootstrap_superadmin_email_unverified",
+                "Existing bootstrap SuperAdmin remains unverified; bootstrap does not rewrite existing identities"
+            );
+        }
         tracing::debug!(
             tenant = %tenant_slug,
             user_id = %user.id,
@@ -261,6 +269,7 @@ mod tests {
         assert_eq!(actual.status, UserStatus::Inactive);
         assert_eq!(actual.password_hash, existing.password_hash);
         assert_eq!(actual.name, existing.name);
+        assert_eq!(actual.email_verified_at, existing.email_verified_at);
         assert_eq!(
             RbacService::get_user_role(ctx.db(), &tenant.id, &actual.id)
                 .await
@@ -342,8 +351,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn default_superadmin_bootstrap_publishes_registration_event() {
-        let ctx = test_context().await;
+    async fn default_superadmin_bootstrap_publishes_registration_event_and_verifies_mailbox() {
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let mut settings = RustokSettings::default();
+        settings.features.email_verification = true;
+        let ctx = ServerRuntimeContext::new(db, settings);
         let tenant =
             tenants::find_or_create(ctx.db(), "Bootstrap tenant", "bootstrap-tenant", None)
                 .await
@@ -358,6 +370,19 @@ mod tests {
         )
         .await
         .expect("bootstrap superadmin");
+
+        let user = users::Entity::find_by_email(
+            ctx.db(),
+            tenant.id,
+            "bootstrap-admin@example.test",
+        )
+        .await
+        .expect("read bootstrap superadmin")
+        .expect("bootstrap superadmin exists");
+        assert!(
+            user.is_email_verified(),
+            "operator-provisioned SuperAdmin must start with a verified mailbox"
+        );
 
         let events = sys_events::Entity::find()
             .filter(sys_events::Column::TenantId.eq(tenant.id))

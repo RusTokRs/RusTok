@@ -1,4 +1,5 @@
 use chrono::{DateTime, Duration, Utc};
+use rustok_auth::lock_active_auth_tenant;
 use rustok_events::DomainEvent;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
@@ -8,44 +9,12 @@ use sha2::{Digest, Sha256};
 
 use crate::auth::{AuthConfig, decode_invite_token, normalize_email};
 use crate::error::Error;
-use crate::models::{auth_invite_consumptions, auth_invites, tenants, users};
+use crate::models::{auth_invite_consumptions, auth_invites, users};
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
+use crate::services::email::spawn_email_verification;
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
-
-/// Shared active-tenant fence for authenticated administration and invite
-/// acceptance. Acquire before app/user/ledger locks; KEY SHARE would not
-/// prevent an is_active update. SQLite must acquire its writer first.
-pub(crate) async fn lock_active_auth_tenant(
-    tx: &sea_orm::DatabaseTransaction,
-    tenant_id: uuid::Uuid,
-) -> Result<bool, sea_orm::DbErr> {
-    match tx.get_database_backend() {
-        DbBackend::Postgres => Ok(tx
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT id FROM tenants WHERE id = $1 AND is_active = TRUE FOR SHARE",
-                [tenant_id.into()],
-            ))
-            .await?
-            .is_some()),
-        DbBackend::Sqlite => Ok(tenants::Entity::update_many()
-            .col_expr(
-                tenants::Column::UpdatedAt,
-                Expr::col(tenants::Column::UpdatedAt),
-            )
-            .filter(tenants::Column::Id.eq(tenant_id))
-            .filter(tenants::Column::IsActive.eq(true))
-            .exec(tx)
-            .await?
-            .rows_affected
-            == 1),
-        _ => Err(sea_orm::DbErr::Custom(
-            "unsupported auth tenant fence backend".into(),
-        )),
-    }
-}
 
 /// Identifies an issuance-ledger row whose lifecycle is being changed.
 #[derive(Clone, Copy)]
@@ -239,6 +208,27 @@ impl AuthLifecycleService {
         token: &str,
         password: &str,
         name: Option<String>,
+    ) -> Result<AcceptedInvite, InviteAcceptanceError> {
+        Self::accept_invite_once_runtime_with_locale(
+            ctx,
+            config,
+            tenant_id,
+            token,
+            password,
+            name,
+            rustok_api::PLATFORM_FALLBACK_LOCALE,
+        )
+        .await
+    }
+
+    pub async fn accept_invite_once_runtime_with_locale(
+        ctx: &ServerRuntimeContext,
+        config: &AuthConfig,
+        tenant_id: uuid::Uuid,
+        token: &str,
+        password: &str,
+        name: Option<String>,
+        locale: &str,
     ) -> Result<AcceptedInvite, InviteAcceptanceError> {
         // Canonical feature gate for every transport (REST handler and
         // GraphQL/native provider). Keep the rejection deliberately
@@ -666,6 +656,10 @@ impl AuthLifecycleService {
                 .await
                 .map_err(InviteAcceptanceError::Internal)?;
 
+            if ctx.settings().features.email_verification && !user.is_email_verified() {
+                spawn_email_verification(ctx, config, &user, locale);
+            }
+
             return Ok(AcceptedInvite { user, email, role });
         }
     }
@@ -781,6 +775,7 @@ fn map_lifecycle_error(error: AuthLifecycleError) -> InviteAcceptanceError {
 mod tests {
     use super::*;
     use crate::common::RustokSettings;
+    use crate::models::tenants;
     use sha2::{Digest, Sha256};
 
     #[test]

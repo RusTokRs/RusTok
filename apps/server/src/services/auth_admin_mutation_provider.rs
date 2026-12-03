@@ -167,6 +167,7 @@ where
 
 #[derive(Clone)]
 pub struct ServerAuthAdminMutationProvider {
+    runtime_ctx: ServerRuntimeContext,
     db: DatabaseConnection,
     auth_config: crate::auth::AuthConfig,
     cache_service: CacheService,
@@ -177,6 +178,7 @@ pub struct ServerAuthAdminMutationProvider {
 impl ServerAuthAdminMutationProvider {
     pub fn new(runtime_ctx: &ServerRuntimeContext, auth_config: crate::auth::AuthConfig) -> Self {
         Self {
+            runtime_ctx: runtime_ctx.clone(),
             db: runtime_ctx.db_clone(),
             auth_config,
             cache_service: ensure_cache_service(runtime_ctx),

@@ -1,5 +1,5 @@
 use crate::error::Error;
-use rustok_auth::{AuthRefreshRetryKey, CredentialAuthority};
+use rustok_auth::{lock_active_auth_tenant, AuthRefreshRetryKey, CredentialAuthority};
 use rustok_events::DomainEvent;
 
 use chrono::{Duration, Utc};
@@ -471,6 +471,7 @@ pub(crate) struct PreparedNewUser {
     email: String,
     name: Option<String>,
     password_hash: String,
+    email_verified_at: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 
 impl PreparedNewUser {
@@ -498,7 +499,7 @@ impl PreparedNewUser {
             || user.password_hash != self.password_hash
             || &user.status != status
             || user.recovery_revision != 0
-            || user.email_verified_at.is_some()
+            || user.email_verified_at != self.email_verified_at
             || user.password_changed_at.is_some()
             || user.failed_login_count != 0
             || user.locked_until.is_some()
@@ -517,6 +518,7 @@ impl std::fmt::Debug for PreparedNewUser {
             .field("email", &self.email)
             .field("name", &self.name)
             .field("password_hash", &"<redacted>")
+            .field("email_verified_at", &self.email_verified_at)
             .finish()
     }
 }
@@ -681,9 +683,97 @@ impl AuthLifecycleService {
         status: Option<rustok_core::UserStatus>,
         min_password_length: usize,
     ) -> std::result::Result<users::Model, AuthLifecycleError> {
-        let prepared = Self::prepare_new_user(email, password, name, min_password_length).await?;
+        Self::create_user_runtime_inner(
+            ctx,
+            tenant_id,
+            email,
+            password,
+            name,
+            role,
+            status,
+            min_password_length,
+            false,
+        )
+        .await
+    }
+
+    /// Create an operator-provisioned bootstrap identity. Unlike public
+    /// registration/invitation, this path is trusted to assert mailbox
+    /// ownership because the credential is supplied by the deployment
+    /// operator, and it uses the live AuthConfig password policy.
+    pub async fn create_bootstrap_user_runtime(
+        ctx: &ServerRuntimeContext,
+        tenant_id: uuid::Uuid,
+        email: &str,
+        password: &str,
+        name: Option<String>,
+        role: rustok_core::UserRole,
+        status: Option<rustok_core::UserStatus>,
+        min_password_length: usize,
+    ) -> std::result::Result<users::Model, AuthLifecycleError> {
+        Self::create_user_runtime_inner(
+            ctx,
+            tenant_id,
+            email,
+            password,
+            name,
+            role,
+            status,
+            min_password_length,
+            true,
+        )
+        .await
+    }
+
+    async fn create_user_runtime_inner(
+        ctx: &ServerRuntimeContext,
+        tenant_id: uuid::Uuid,
+        email: &str,
+        password: &str,
+        name: Option<String>,
+        role: rustok_core::UserRole,
+        status: Option<rustok_core::UserStatus>,
+        min_password_length: usize,
+        mark_email_verified: bool,
+    ) -> std::result::Result<users::Model, AuthLifecycleError> {
+        let mut prepared =
+            Self::prepare_new_user(email, password, name, min_password_length).await?;
+        if mark_email_verified {
+            rustok_auth::application_clock::admit_now(ctx.db())
+                .await
+                .map_err(AuthLifecycleError::from)?;
+        }
+
         let tx = ctx.db().begin().await.map_err(AuthLifecycleError::from)?;
-        let user = Self::create_user_in_tx(&tx, tenant_id, prepared, role, status).await?;
+        if !lock_active_auth_tenant(&tx, tenant_id).await? {
+            return Err(AuthLifecycleError::TenantInactive);
+        }
+        if mark_email_verified {
+            let verified_at = rustok_auth::application_clock::verified_now(&tx)
+                .await
+                .map_err(AuthLifecycleError::from)?;
+            prepared.email_verified_at = Some(verified_at.fixed_offset());
+        }
+
+        let expected_status = status.clone().unwrap_or(rustok_core::UserStatus::Active);
+        let role_slug = role.to_string();
+        let user = Self::create_user_in_tx(
+            &tx,
+            tenant_id,
+            prepared.clone(),
+            role.clone(),
+            status,
+        )
+        .await?;
+        let user = prepared
+            .verify_creation_settlement(
+                &tx,
+                tenant_id,
+                user.id,
+                &expected_status,
+                &role_slug,
+            )
+            .await?;
         Self::publish_user_event_in_tx(
             ctx,
             &tx,
@@ -710,9 +800,30 @@ impl AuthLifecycleService {
         min_password_length: usize,
     ) -> std::result::Result<users::Model, AuthLifecycleError> {
         let prepared = Self::prepare_new_user(email, password, name, min_password_length).await?;
+        let expected_status = status.clone().unwrap_or(rustok_core::UserStatus::Active);
+        let role_slug = role.to_string();
         let tx = db.begin().await.map_err(AuthLifecycleError::from)?;
+        if !lock_active_auth_tenant(&tx, tenant_id).await? {
+            return Err(AuthLifecycleError::TenantInactive);
+        }
 
-        let user = Self::create_user_in_tx(&tx, tenant_id, prepared, role, status).await?;
+        let user = Self::create_user_in_tx(
+            &tx,
+            tenant_id,
+            prepared.clone(),
+            role.clone(),
+            status,
+        )
+        .await?;
+        let user = prepared
+            .verify_creation_settlement(
+                &tx,
+                tenant_id,
+                user.id,
+                &expected_status,
+                &role_slug,
+            )
+            .await?;
 
         crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user_db")
             .await
@@ -721,41 +832,6 @@ impl AuthLifecycleService {
         Ok(user)
     }
 
-    /// Validate and hash new-account credentials *before* any database
-    /// transaction begins.
-    ///
-    /// This is the single canonical validation point for every
-    /// account-creation path (registration, admin provisioning, invite
-    /// acceptance, bootstrap seeds): no caller can persist an
-    /// unnormalized email, an over-long display name, or a password
-    /// below policy, because `create_user_in_tx` only accepts the
-    /// prepared result. Keeping Argon2 (tens of milliseconds on a
-    /// blocking thread) outside the transaction also means account
-    /// creation no longer holds a pooled connection and an open
-    /// transaction — with its locks — for the duration of the hash.
-    pub(crate) async fn prepare_new_user(
-        email: &str,
-        password: &str,
-        name: Option<String>,
-        min_password_length: usize,
-    ) -> std::result::Result<PreparedNewUser, AuthLifecycleError> {
-        let email = normalize_email(email).map_err(AuthLifecycleError::from)?;
-        let name = normalize_display_name(name.as_deref()).map_err(AuthLifecycleError::from)?;
-        validate_password_policy(password, min_password_length)
-            .map_err(AuthLifecycleError::from)?;
-
-        let password_hash = hash_password_async(password.to_string())
-            .await
-            .map_err(AuthLifecycleError::from)?;
-
-        Ok(PreparedNewUser {
-            email,
-            name,
-            password_hash,
-        })
-    }
-
-    #[instrument(skip(db, prepared))]
     pub(crate) async fn create_user_in_tx<C>(
         db: &C,
         tenant_id: uuid::Uuid,
@@ -826,6 +902,7 @@ impl AuthLifecycleService {
 
         let mut user = users::ActiveModel::new(tenant_id, &prepared.email, &prepared.password_hash);
         user.name = Set(prepared.name);
+        user.email_verified_at = Set(prepared.email_verified_at);
         if let Some(status) = status {
             user.status = Set(status);
         }
@@ -926,7 +1003,7 @@ impl AuthLifecycleService {
 
         rustok_auth::application_clock::admit_now(ctx.db()).await?;
         let tx = ctx.db().begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
+        if !lock_active_auth_tenant(&tx, tenant_id).await? {
             return Err(AuthLifecycleError::TenantInactive);
         }
         let user = Self::find_user_for_update_in_tx(&tx, tenant_id, user_id)
@@ -989,7 +1066,7 @@ impl AuthLifecycleService {
             Self::prepare_new_user(email, password, name, config.min_password_length()).await?;
         rustok_auth::application_clock::admit_now(ctx.db()).await?;
         let tx = ctx.db().begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
+        if !lock_active_auth_tenant(&tx, tenant_id).await? {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::TenantInactive);
         }
@@ -1147,7 +1224,7 @@ impl AuthLifecycleService {
         };
 
         let txn = db.begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&txn, tenant_id).await? {
+        if !lock_active_auth_tenant(&txn, tenant_id).await? {
             txn.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::TenantInactive);
         }
@@ -1270,7 +1347,7 @@ impl AuthLifecycleService {
         observed_user: &users::Model,
     ) -> std::result::Result<(), AuthLifecycleError> {
         let tx = db.begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
+        if !lock_active_auth_tenant(&tx, tenant_id).await? {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::TenantInactive);
         }
@@ -1589,7 +1666,7 @@ impl AuthLifecycleService {
             return Err(AuthLifecycleError::SessionLineageMismatch);
         }
         let txn = db.begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&txn, tenant_id).await? {
+        if !lock_active_auth_tenant(&txn, tenant_id).await? {
             txn.rollback().await.map_err(AuthLifecycleError::from)?;
             Self::detect_refresh_reuse_after_tenant_deactivation(
                 db,
@@ -2174,7 +2251,7 @@ impl AuthLifecycleService {
             return Err(AuthLifecycleError::SessionExpired);
         }
         let txn = db.begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&txn, tenant_id).await? {
+        if !lock_active_auth_tenant(&txn, tenant_id).await? {
             return Err(AuthLifecycleError::TenantInactive);
         }
         let user = Self::find_user_for_update_in_tx(&txn, tenant_id, user_id)
@@ -2719,7 +2796,7 @@ impl AuthLifecycleService {
     ) -> std::result::Result<AuthTokens, AuthLifecycleError> {
         rustok_auth::application_clock::admit_now(db).await?;
         let tx = db.begin().await.map_err(AuthLifecycleError::from)?;
-        if !crate::services::auth_invite::lock_active_auth_tenant(&tx, tenant_id).await? {
+        if !lock_active_auth_tenant(&tx, tenant_id).await? {
             tx.rollback().await.map_err(AuthLifecycleError::from)?;
             return Err(AuthLifecycleError::TenantInactive);
         }
