@@ -271,6 +271,9 @@ mod tests {
             format!("SELECT id FROM oauth_authorization_codes WHERE id = '{RECEIPT}' FOR UPDATE"),
             format!("SELECT id FROM oauth_consents WHERE id = '{RECEIPT}' FOR UPDATE"),
             format!("SELECT id FROM oauth_app_translations WHERE id = '{RECEIPT}' FOR UPDATE"),
+            "LOCK TABLE oauth_apps IN SHARE MODE".to_string(),
+            "LOCK TABLE users IN SHARE MODE".to_string(),
+            "LOCK TABLE oauth_tokens IN SHARE MODE".to_string(),
         ] {
             reject_busy(&db, &schema, &lock, &delete_tenant).await;
         }
