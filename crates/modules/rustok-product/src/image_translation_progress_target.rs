@@ -23,7 +23,6 @@ use crate::{
 
 const TRANSLATION_OWNER_SLUG: &str = "product";
 const TRANSLATION_RESOURCE_KIND: &str = "image";
-const CHANGE_CURSOR_VERSION: &str = "v1";
 const PROGRESS_STABILITY_ATTEMPTS: usize = 3;
 
 fn owner_slug_or_invariant() -> Result<OwnerSlug, PortError> {
@@ -289,38 +288,21 @@ fn translation_change_lifecycle(
 }
 
 fn change_cursor(through: u64, after: u64) -> Result<OpaqueCursor, PortError> {
-    OpaqueCursor::new(format!("{CHANGE_CURSOR_VERSION}:{through}:{after}")).map_err(|error| {
-        PortError::invariant_violation(
-            "product.image_translation_change_cursor_invalid",
-            error.to_string(),
-        )
-    })
+    crate::translation_change_cursor::encode(
+        through,
+        after,
+        "product.image_translation_change_cursor_invalid",
+        "Product Image translation change cursor bounds are invalid",
+    )
 }
 
 fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<(u64, u64), PortError> {
-    let mut parts = cursor.as_str().split(':');
-    let version = parts.next();
-    let through = parts.next().and_then(|value| value.parse::<u64>().ok());
-    let after = parts.next().and_then(|value| value.parse::<u64>().ok());
-    if version != Some(CHANGE_CURSOR_VERSION)
-        || parts.next().is_some()
-        || through.is_none()
-        || after.is_none()
-    {
-        return Err(PortError::validation(
-            "product.image_translation_change_cursor_invalid",
-            "Product Image translation change cursor is invalid",
-        ));
-    }
-    let through = through.unwrap_or_default();
-    let after = after.unwrap_or_default();
-    if through == 0 || after == 0 || after > through {
-        return Err(PortError::validation(
-            "product.image_translation_change_cursor_invalid",
-            "Product Image translation change cursor bounds are invalid",
-        ));
-    }
-    Ok((through, after))
+    crate::translation_change_cursor::decode(
+        cursor,
+        "product.image_translation_change_cursor_invalid",
+        "Product Image translation change cursor is invalid",
+        "Product Image translation change cursor bounds are invalid",
+    )
 }
 
 fn opaque_revision(value: String, field: &'static str) -> Result<OpaqueRevision, PortError> {

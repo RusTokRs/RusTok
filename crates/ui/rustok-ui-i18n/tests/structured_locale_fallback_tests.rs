@@ -26,10 +26,64 @@ fn multi_variant_fallback_drops_variant_set_instead_of_sorted_suffixes() {
 }
 
 #[test]
+fn regional_script_equivalents_are_symmetric_without_crossing_scripts() {
+    assert_eq!(
+        rustok_ui_i18n::locale_fallback_chain("en-Latn-GB"),
+        vec!["en-Latn-GB", "en-GB", "en-001", "en-Latn", "en"]
+    );
+    assert_eq!(
+        rustok_ui_i18n::locale_fallback_chain("ru-RU"),
+        vec!["ru-RU", "ru-Cyrl-RU", "ru-Cyrl", "ru"]
+    );
+    assert_eq!(
+        rustok_ui_i18n::locale_fallback_chain("az-Latn-IR"),
+        vec!["az-Latn-IR", "az-Latn", "az"]
+    );
+    assert_eq!(
+        rustok_ui_i18n::locale_fallback_chain("zh-Hant-TW"),
+        vec!["zh-Hant-TW", "zh-TW", "zh-Hant", "zh"]
+    );
+}
+
+#[test]
+fn unknown_script_and_region_markers_keep_exact_keys_but_do_not_block_fallback() {
+    assert_eq!(
+        rustok_ui_i18n::locale_fallback_chain("pa-Zzzz-PK"),
+        vec!["pa-Zzzz-PK", "pa-PK", "pa-Arab-PK", "pa-Arab", "pa"]
+    );
+    assert_eq!(
+        rustok_ui_i18n::locale_fallback_chain("en-ZZ"),
+        vec!["en-ZZ", "en"]
+    );
+    assert_eq!(
+        rustok_ui_i18n::locale_fallback_chain("en-Zzzz-ZZ"),
+        vec!["en-Zzzz-ZZ", "en"]
+    );
+    assert_eq!(
+        rustok_ui_i18n::locale_fallback_chain("pa-Arab-ZZ"),
+        vec!["pa-Arab-ZZ", "pa-Arab", "pa"]
+    );
+    assert_eq!(
+        rustok_ui_i18n::locale_fallback_chain("qaa-Zzzz-AQ"),
+        vec!["qaa-Zzzz-AQ", "qaa-AQ", "qaa"]
+    );
+}
+
+#[test]
 fn structural_fallback_preserves_script_region_order() {
     assert_eq!(
         locale_candidates(Some("zh-Hant-TW"), "en-GB"),
-        vec!["zh-Hant-TW", "zh-Hant", "zh", "en-GB", "en-001", "en"]
+        vec![
+            "zh-Hant-TW",
+            "zh-TW",
+            "zh-Hant",
+            "zh",
+            "en-GB",
+            "en-Latn-GB",
+            "en-001",
+            "en-Latn",
+            "en",
+        ]
     );
     assert_eq!(
         locale_candidates(Some("sr-Latn-RS-revised"), "en"),
@@ -41,7 +95,19 @@ fn structural_fallback_preserves_script_region_order() {
 fn single_variant_fallback_remains_compatible() {
     assert_eq!(
         locale_candidates(Some("de-DE-1901"), "en-GB"),
-        vec!["de-DE-1901", "de-DE", "de", "en-GB", "en-001", "en"]
+        vec![
+            "de-DE-1901",
+            "de-Latn-DE-1901",
+            "de-DE",
+            "de-Latn-DE",
+            "de-Latn",
+            "de",
+            "en-GB",
+            "en-Latn-GB",
+            "en-001",
+            "en-Latn",
+            "en",
+        ]
     );
 }
 

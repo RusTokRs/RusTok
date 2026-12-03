@@ -44,7 +44,6 @@ const TRANSLATION_RESOURCE_KIND: &str = "product";
 const OPERATION_APPLY_PATCH: &str = "translation_target_apply_patch";
 const REQUIRED_TRANSLATION_FIELD_COUNT: u64 = 2;
 const OPTIONAL_TRANSLATION_FIELD_COUNT: u64 = 3;
-const CHANGE_CURSOR_VERSION: &str = "v1";
 const PROGRESS_STABILITY_ATTEMPTS: usize = 3;
 
 fn owner_slug_or_invariant() -> Result<OwnerSlug, PortError> {
@@ -608,38 +607,21 @@ fn translation_change_lifecycle(
 }
 
 fn change_cursor(through: u64, after: u64) -> Result<OpaqueCursor, PortError> {
-    OpaqueCursor::new(format!("{CHANGE_CURSOR_VERSION}:{through}:{after}")).map_err(|error| {
-        PortError::invariant_violation(
-            "product.translation_change_cursor_invalid",
-            error.to_string(),
-        )
-    })
+    crate::translation_change_cursor::encode(
+        through,
+        after,
+        "product.translation_change_cursor_invalid",
+        "Product translation change cursor bounds are invalid",
+    )
 }
 
 fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<(u64, u64), PortError> {
-    let mut parts = cursor.as_str().split(':');
-    let version = parts.next();
-    let through = parts.next().and_then(|value| value.parse::<u64>().ok());
-    let after = parts.next().and_then(|value| value.parse::<u64>().ok());
-    if version != Some(CHANGE_CURSOR_VERSION)
-        || parts.next().is_some()
-        || through.is_none()
-        || after.is_none()
-    {
-        return Err(PortError::validation(
-            "product.translation_change_cursor_invalid",
-            "Product translation change cursor is invalid",
-        ));
-    }
-    let through = through.unwrap_or_default();
-    let after = after.unwrap_or_default();
-    if through == 0 || after == 0 || after > through {
-        return Err(PortError::validation(
-            "product.translation_change_cursor_invalid",
-            "Product translation change cursor bounds are invalid",
-        ));
-    }
-    Ok((through, after))
+    crate::translation_change_cursor::decode(
+        cursor,
+        "product.translation_change_cursor_invalid",
+        "Product translation change cursor is invalid",
+        "Product translation change cursor bounds are invalid",
+    )
 }
 
 fn translation_fields(
@@ -948,11 +930,11 @@ mod tests {
 
     #[test]
     fn change_cursor_rejects_invalid_bounds() {
-        let zero = OpaqueCursor::new("v1:0:0").expect("opaque cursor");
+        let zero = OpaqueCursor::new("0:0").expect("opaque cursor");
         assert!(parse_change_cursor(&zero).is_err());
-        let reversed = OpaqueCursor::new("v1:3:4").expect("opaque cursor");
+        let reversed = OpaqueCursor::new("3:4").expect("opaque cursor");
         assert!(parse_change_cursor(&reversed).is_err());
-        let wrong_version = OpaqueCursor::new("v2:4:4").expect("opaque cursor");
+        let wrong_version = OpaqueCursor::new("v1:4:4").expect("opaque cursor");
         assert!(parse_change_cursor(&wrong_version).is_err());
     }
 

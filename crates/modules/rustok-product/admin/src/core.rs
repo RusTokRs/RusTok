@@ -2220,7 +2220,7 @@ impl ProductKind {
     }
 
     pub fn parse(s: &str) -> Self {
-        match s.to_lowercase().as_str() {
+        match s.trim().to_ascii_lowercase().as_str() {
             "variable" => Self::Variable,
             "bundle" => Self::Bundle,
             "digital" | "virtual" => Self::Digital,
@@ -3953,6 +3953,8 @@ mod tests {
         assert!(!ProductKind::Digital.can_select_for_product(true, Some(ProductKind::Simple)));
         assert!(!ProductKind::Digital.can_select_for_product(false, None));
         assert_eq!(ProductKind::parse("digital"), ProductKind::Digital);
+        assert_eq!(ProductKind::parse(" DIGITAL "), ProductKind::Digital);
+        assert_eq!(ProductKind::parse(" virtual "), ProductKind::Digital);
     }
 
     #[test]

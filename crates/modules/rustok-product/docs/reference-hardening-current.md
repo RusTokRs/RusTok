@@ -119,16 +119,11 @@ dependencies and remaining source placement findings.
 The Product admin package passed `cargo check` in SSR and default CSR
 profiles. These checks cover compilation of the panel bindings.
 
-## Accepted fulfillment-requirement cutover
+## Fulfillment-requirement status
 
-Product currently admits digital products but does not yet provide the complete typed
-contract needed to keep them out of shipping flows. Product must own an explicit
-digital/physical fulfillment requirement and publish the compatible physical profile
-snapshot needed by Cart/Order. A digital product or variant must have no synthetic
-default shipping profile and must remain purchasable in a digital-only Commerce
-composition with Fulfillment absent. The canonical cross-owner matrix is in
-[`docs/architecture/settings.md`](../../../../docs/architecture/settings.md).
+The Product read contract exposes `ProductFulfillmentRequirement` derived from `product_type`, including the legacy `virtual` alias. The Product command owner blocks new digital products and physical-to-digital transitions while digital fulfillment is unsupported, and rejects new shipping-profile assignments to digital Products and Variants. Existing digital records remain readable and editable as catalog records.
 
+Product still does not own digital file/download delivery or publish an immutable physical shipping-profile compatibility snapshot; its current Shipping Profile port validates an active slug and the read contract returns that slug. The canonical cross-owner matrix is in [`docs/architecture/settings.md`](../../../../docs/architecture/settings.md).
 ## FBA status
 
 `ProductCatalogReadPort / product.catalog_read.v1` remains `boundary_ready`.

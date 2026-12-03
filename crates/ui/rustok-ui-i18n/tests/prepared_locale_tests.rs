@@ -41,7 +41,17 @@ fn prepared_locale_keeps_the_expected_fallback_chain() {
         .collect::<Vec<_>>();
     assert_eq!(
         candidates,
-        vec!["zh-Hant-TW", "zh-Hant", "zh", "en-GB", "en"]
+        vec![
+            "zh-Hant-TW",
+            "zh-TW",
+            "zh-Hant",
+            "zh",
+            "en-GB",
+            "en-Latn-GB",
+            "en-001",
+            "en-Latn",
+            "en",
+        ]
     );
     assert_eq!(translator.t("title", "fallback"), "繁體中文");
 }
