@@ -951,5 +951,5 @@ identity is rewritten to make a cascade succeed.
 SQLite keeps its serialized-writer contract and uses the same owner trigger
 for static relation teardown and active artifact-grant rejection. Source
 regressions cover PostgreSQL busy rows/table modes, unrelated-tenant
-isolation, grant rejection, receipt retention and SQLite teardown; execution
-and scoped compilation remain pending.
+isolation, grant rejection, receipt retention, static permission-generation
+advancement and SQLite teardown; execution and scoped compilation remain pending.
