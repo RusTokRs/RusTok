@@ -136,6 +136,15 @@ fn validate_attribute_value_batches(
     Ok(())
 }
 
+fn non_empty_attribute_value_batches(
+    batches: &[crate::dto::ProductAttributeValueBatch],
+) -> Vec<&crate::dto::ProductAttributeValueBatch> {
+    batches
+        .iter()
+        .filter(|batch| !batch.patches.is_empty())
+        .collect()
+}
+
 async fn lock_product_for_update_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -800,10 +809,14 @@ impl ProductCatalogSchemaService {
         batches: &[crate::dto::ProductAttributeValueBatch],
     ) -> CommerceResult<bool> {
         validate_attribute_value_batches(batches)?;
+        let non_empty_batches = non_empty_attribute_value_batches(batches);
+        if non_empty_batches.is_empty() {
+            return Ok(false);
+        }
+
         let mut seen_locales = HashSet::new();
         let mut seen_nonlocalized = HashSet::new();
-        let mut changed = false;
-        for batch in batches {
+        for batch in non_empty_batches {
             let locale = canonical_value_locale(&batch.locale)?;
             if !seen_locales.insert(locale.clone()) {
                 return Err(CommerceError::Validation(
@@ -819,9 +832,8 @@ impl ProductCatalogSchemaService {
                 &mut seen_nonlocalized,
             )
             .await?;
-            changed |= !batch.patches.is_empty();
         }
-        Ok(changed)
+        Ok(true)
     }
 
     pub async fn save_product_attribute_values(
@@ -1491,6 +1503,26 @@ mod localized_clear_tests {
         .unwrap()
         .try_get("", "total")
         .unwrap()
+    }
+
+    #[test]
+    fn empty_attribute_locale_batches_are_ignored_before_owner_resolution() {
+        let empty = crate::dto::ProductAttributeValueBatch {
+            locale: "not-a-locale".to_owned(),
+            patches: Vec::new(),
+        };
+        let non_empty = crate::dto::ProductAttributeValueBatch {
+            locale: "en-US".to_owned(),
+            patches: vec![ProductAttributeValuePatch {
+                attribute_id: Uuid::from_u128(1),
+                value: ProductAttributeValuePatchValue::Clear,
+            }],
+        };
+
+        assert!(non_empty_attribute_value_batches(std::slice::from_ref(&empty)).is_empty());
+        let selected = non_empty_attribute_value_batches(&[empty, non_empty]);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].locale, "en-US");
     }
 
     #[test]
