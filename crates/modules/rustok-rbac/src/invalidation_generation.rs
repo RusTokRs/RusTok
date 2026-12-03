@@ -113,7 +113,7 @@ pub async fn flush_static_relation_invalidation_generation(
     db: &DatabaseTransaction,
 ) -> Result<u64, RbacInvalidationGenerationError> {
     if db.get_database_backend() == DbBackend::Postgres {
-        const TRIGGERS: &str = "rbac_static_membership_generation_change, rbac_static_membership_generation_update, rbac_static_grant_generation_change, rbac_static_grant_generation_update, rbac_static_role_identity_generation, rbac_static_permission_identity_generation";
+        const TRIGGERS: &str = "rbac_static_membership_generation_change, rbac_static_membership_generation_update, rbac_static_grant_generation_change, rbac_static_grant_generation_update, rbac_static_role_identity_generation";
         for timing in ["IMMEDIATE", "DEFERRED"] {
             db.execute_unprepared(&format!("SET CONSTRAINTS {TRIGGERS} {timing}"))
                 .await
@@ -176,7 +176,7 @@ pub(crate) async fn lock_permission_invalidation_generation_for_commit(
             }
             // Flush this transaction's queued owner generation effects before
             // comparing the preview. Do not flush unrelated constraints.
-            const TRIGGERS: &str = "rbac_static_membership_generation_change, rbac_static_membership_generation_update, rbac_static_grant_generation_change, rbac_static_grant_generation_update, rbac_static_role_identity_generation, rbac_static_permission_identity_generation, rbac_artifact_grant_generation_change, rbac_artifact_grant_generation_update";
+            const TRIGGERS: &str = "rbac_static_membership_generation_change, rbac_static_membership_generation_update, rbac_static_grant_generation_change, rbac_static_grant_generation_update, rbac_static_role_identity_generation, rbac_artifact_grant_generation_change, rbac_artifact_grant_generation_update";
             db.execute_unprepared(&format!("SET CONSTRAINTS {TRIGGERS} IMMEDIATE"))
                 .await
                 .map_err(RbacInvalidationGenerationError::Database)?;
