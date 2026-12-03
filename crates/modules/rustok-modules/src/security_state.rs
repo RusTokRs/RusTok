@@ -1695,7 +1695,8 @@ mod tests {
                         &crate::ModuleInstallationScope::Platform,
                         &worker_command.release.slug,
                     )
-                    .await?;
+                    .await
+                    .map_err(store_error)?;
                     admit_security_operation(
                         &tx,
                         &worker_command,
