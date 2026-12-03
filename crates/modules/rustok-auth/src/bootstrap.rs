@@ -747,7 +747,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bootstrap_writer_refuses_inactive_tenant() {
+    async fn bootstrap_writer_refuses_inactive_tenant_even_for_existing_identity() {
         let (db, tenant_id) = bootstrap_test_db(false).await;
         let result = AuthUserBootstrapDbWriter::new(db.clone())
             .ensure_user(AuthUserBootstrapRequest {
@@ -765,5 +765,45 @@ mod tests {
                 .unwrap(),
             None
         );
+
+        let existing_id = Uuid::new_v4();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO users (id, tenant_id, email, password_hash, name) VALUES (?1, ?2, ?3, ?4, ?5)",
+            vec![
+                existing_id.into(),
+                tenant_id.into(),
+                "admin@example.com".to_string().into(),
+                "existing-password-hash".to_string().into(),
+                "Existing Admin".to_string().into(),
+            ],
+        ))
+        .await
+        .unwrap();
+
+        // An existing identity is not an idempotent success when its tenant
+        // has been deactivated, even with malformed replacement credentials.
+        let existing = AuthUserBootstrapDbWriter::new(db.clone())
+            .ensure_user(AuthUserBootstrapRequest {
+                tenant_id,
+                email: " ADMIN@EXAMPLE.COM ".to_string(),
+                name: " ".to_string(),
+                password: "short".to_string(),
+                email_verified: true,
+            })
+            .await;
+        assert!(matches!(
+            existing,
+            Err(AuthLifecycleMutationError::TenantUnavailable)
+        ));
+        let retained = AuthUserBootstrapDbWriter::find_user_on(
+            &db,
+            tenant_id,
+            "admin@example.com",
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(retained.id, existing_id);
     }
 }
