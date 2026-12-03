@@ -220,11 +220,9 @@ pub trait ModuleArtifactSecurityAuthorizer: Send + Sync {
     /// credential boundary may keep the default no-op.
     async fn authorize_identity(
         &self,
-        _transaction: &DatabaseTransaction,
-        _command: &ModuleArtifactSecurityCommand,
-    ) -> Result<(), ModuleArtifactSecurityError> {
-        Ok(())
-    }
+        transaction: &DatabaseTransaction,
+        command: &ModuleArtifactSecurityCommand,
+    ) -> Result<(), ModuleArtifactSecurityError>;
 
     async fn authorize_quarantine(
         &self,
@@ -1031,6 +1029,14 @@ mod tests {
 
     #[async_trait]
     impl ModuleArtifactSecurityAuthorizer for AllowSecurityTransitions {
+        async fn authorize_identity(
+            &self,
+            _transaction: &sea_orm::DatabaseTransaction,
+            _command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            Ok(())
+        }
+
         async fn authorize_quarantine(
             &self,
             _transaction: &sea_orm::DatabaseTransaction,
@@ -1068,6 +1074,14 @@ mod tests {
 
     #[async_trait]
     impl ModuleArtifactSecurityAuthorizer for DenySecurityTransitions {
+        async fn authorize_identity(
+            &self,
+            _transaction: &sea_orm::DatabaseTransaction,
+            _command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            Ok(())
+        }
+
         async fn authorize_quarantine(
             &self,
             _transaction: &sea_orm::DatabaseTransaction,
@@ -1113,6 +1127,14 @@ mod tests {
 
     #[async_trait]
     impl ModuleArtifactSecurityAuthorizer for DenyCommitSecurityTransitions {
+        async fn authorize_identity(
+            &self,
+            _transaction: &sea_orm::DatabaseTransaction,
+            _command: &ModuleArtifactSecurityCommand,
+        ) -> Result<(), ModuleArtifactSecurityError> {
+            Ok(())
+        }
+
         async fn authorize_quarantine(
             &self,
             _transaction: &sea_orm::DatabaseTransaction,
