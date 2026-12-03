@@ -1065,6 +1065,12 @@ impl RustokSettings {
         }
 
         let production_environment = is_production_environment();
+        if is_production_security_mode() && !parsed.rate_limit.enabled {
+            return Err(settings_validation_error(
+                "rustok.rate_limit.enabled=false is forbidden in production security mode; Auth, OAuth and API rate limits must remain enabled",
+            ));
+        }
+
         if production_environment
             && email_delivery_is_disabled(&parsed.email)
             && !parsed.email.allow_disabled_in_production
@@ -2586,6 +2592,30 @@ mod tests {
                 .to_string()
                 .contains("relay_interval_ms must be between")
         );
+    }
+
+    #[test]
+    fn rejects_disabled_rate_limiting_in_production_security_mode() {
+        let _guard = env_lock().lock().expect("env lock poisoned");
+        let _email_env = clear_email_environment();
+        let _rustok_env_guard = EnvVarGuard::set(RUSTOK_ENV_ENV, "production");
+        let _rust_env_guard = EnvVarGuard::set(RUST_ENV_ENV, "production");
+        let _app_env_guard = EnvVarGuard::set(APP_ENV_ENV, "production");
+        let _transport_guard = EnvVarGuard::clear(EVENT_TRANSPORT_ENV);
+        let _runtime_guard = EnvVarGuard::clear(RUNTIME_HOST_MODE_ENV);
+        let _redis_guard = EnvVarGuard::clear(RUSTOK_REDIS_URL_ENV);
+        let _redis_url_guard = EnvVarGuard::clear(REDIS_URL_ENV);
+
+        let raw = serde_json::json!({
+            "rustok": {
+                "email": { "allow_disabled_in_production": true },
+                "rate_limit": { "enabled": false }
+            }
+        });
+        let error = RustokSettings::from_settings(&Some(raw))
+            .expect_err("production security mode must not permit unthrottled credential surfaces");
+
+        assert!(error.to_string().contains("rustok.rate_limit.enabled=false"));
     }
 
     #[test]
