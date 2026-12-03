@@ -140,7 +140,6 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
             "m20261203_000005_fence_auth_tenant_parent_cascade",
             vec![
                 "m20261128_000003_fence_auth_parent_cascades",
-                "m20261201_000004_validate_session_history_witnesses",
                 "m20261127_000015_preserve_tenant_uuid",
             ],
         ),
