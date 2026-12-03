@@ -15,7 +15,7 @@ use fluent_bundle::FluentArgs;
 
 use unic_langid::LanguageIdentifier;
 
-use crate::bundle::build_fluent_bundle_from_parsed;
+use crate::bundle::{build_fluent_bundle_from_parsed, check_catalog_limits};
 use crate::error::{BundleBuildError, I18nError};
 use crate::locale::{locale_candidates, parse_language_identifier};
 use crate::messages::{
@@ -90,6 +90,17 @@ impl LazyCatalogIndex {
     fn new(default_locale: &str, bundles: &'static [(&'static str, &'static str)]) -> Self {
         let mut entries = BTreeMap::new();
         let mut diagnostics = Vec::new();
+
+        if let Err(error) = check_catalog_limits(bundles) {
+            diagnostics.push(error);
+            // Keep default-configuration diagnostics consistent with eager
+            // initialization when the entire declaration envelope is rejected.
+            match normalize_default_locale(default_locale) {
+                Ok(locale) => diagnostics.push(BundleBuildError::MissingDefaultLocale { locale }),
+                Err(error) => diagnostics.push(error),
+            }
+            return Self { entries, diagnostics };
+        }
 
         for &(locale, source) in bundles {
             match parse_language_identifier(locale) {

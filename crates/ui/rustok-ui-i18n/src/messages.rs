@@ -17,7 +17,7 @@ use fluent_syntax::ast;
 
 use crate::bundle::{
     FluentCatalog, FluentCatalogBuildReport, build_fluent_catalog_report,
-    try_build_fluent_catalog_with_schemas,
+    check_catalog_limits, check_resource_size, try_build_fluent_catalog_with_schemas,
 };
 use crate::decimal::is_safe_fluent_number;
 use crate::formatting::{FormattingFailure, validate_pattern_formatting, with_format_failure};
@@ -727,6 +727,7 @@ fn parse_locale_entry_schemas_for_normalized_locale(
     locale: &str,
     ftl_source: &str,
 ) -> Result<LocaleSchema, BundleBuildError> {
+    check_resource_size(locale, ftl_source)?;
     let resource = fluent_syntax::parser::parse(ftl_source).map_err(|(_, errors)| {
         BundleBuildError::FluentParse {
             locale: locale.to_string(),
@@ -910,6 +911,7 @@ pub fn validate_catalog_schemas(
     default_locale: &str,
 ) -> Result<(), BundleBuildError> {
     let normalized_default = normalize_default_locale(default_locale)?;
+    check_catalog_limits(bundles)?;
     let mut locale_schemas = CatalogSchemas::new();
 
     for (locale_tag, ftl_source) in bundles {

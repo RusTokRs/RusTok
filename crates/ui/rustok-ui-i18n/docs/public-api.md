@@ -269,3 +269,12 @@ and cumulative string argument materialization independently to 1 MiB of UTF-8
 bytes. Exceeding the limit produces a raw `OutputLimitExceeded` diagnostic and
 high-level `FormattingFailed`; streaming output can retain an already-written
 prefix. This is not a general process-memory or callback allocation limit.
+
+Resource and catalog declaration limits are exported as `MAX_FTL_RESOURCE_BYTES`,
+`MAX_FTL_CATALOG_BYTES` and `MAX_CATALOG_DECLARATIONS`. They report
+`ResourceTooLarge`, `CatalogTooLarge` or `TooManyCatalogDeclarations` without
+retaining source text. Oversized catalog envelopes reject all declarations,
+independent of lazy lookup order. Oversized individual resources within an
+accepted envelope retain normal strict/lenient semantics. Both FTL parser
+modes reject calls with over 64 combined arguments as `TooManyCallArguments`
+(reported by i18n as `FluentParse`).

@@ -504,3 +504,16 @@ The 1 MiB bound is a protective policy, not a measured memory cap. User callback
 and transforms can allocate before their result length is checked. Regression
 sources cover multibyte boundaries, repeated interpolation, raw writers,
 function arguments and subsequent lookups. Runtime verification remains open.
+
+### Source admission and argument-count bounds
+
+Shared preflight checks bound individual FTL source bytes, total declared
+source bytes and declaration count before indexing or parsing. Eager and lazy
+admission reject an oversized envelope as a whole; the per-resource size check
+preserves existing first-wins and fail-soft behavior within that envelope.
+Both vendored parser modes reject the 65th positional/named argument before
+recursive argument parsing, including attributes and error recovery. Limits
+are protective policy, not measured heap bounds; aggregate expanded schemas
+and externally constructed raw AST values are outside the source envelope.
+Regression sources cover exact resource/argument boundaries, duplicate
+catalog declarations and strict/lenient/lazy paths. Runtime verification remains open.

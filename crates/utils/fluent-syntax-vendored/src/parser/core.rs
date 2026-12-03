@@ -194,7 +194,10 @@ where
 
             match self.get_attribute() {
                 Ok(attr) => attributes.push(attr),
-                Err(err) if matches!(&err.kind, ErrorKind::NestingLimitExceeded { .. }) => {
+                Err(err) if matches!(
+                    &err.kind,
+                    ErrorKind::NestingLimitExceeded { .. } | ErrorKind::TooManyCallArguments { .. }
+                ) => {
                     return Err(err);
                 }
                 Err(_) => {

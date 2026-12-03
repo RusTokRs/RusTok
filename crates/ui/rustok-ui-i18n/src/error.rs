@@ -67,6 +67,12 @@ pub enum BundleBuildError {
     },
     /// The configured default locale has no exact catalog entry.
     MissingDefaultLocale { locale: String },
+    /// One FTL resource exceeds the supported source byte length.
+    ResourceTooLarge { locale: String, length: usize, max_bytes: usize },
+    /// Aggregate declared source bytes exceed the supported catalog envelope.
+    CatalogTooLarge { length: usize, max_bytes: usize },
+    /// Too many locale/source pairs were supplied, including duplicates.
+    TooManyCatalogDeclarations { count: usize, max_count: usize },
     /// The FTL resource syntax is invalid.
     FluentParse { locale: String, errors: Vec<String> },
     /// Failed to add resource to bundle.
@@ -162,6 +168,18 @@ impl fmt::Display for BundleBuildError {
                     "Default locale '{locale}' is not present in the Fluent catalog"
                 )
             }
+            Self::ResourceTooLarge { locale, length, max_bytes } => write!(
+                f,
+                "FTL resource for locale '{locale}' has {length} bytes, exceeding {max_bytes}"
+            ),
+            Self::CatalogTooLarge { length, max_bytes } => write!(
+                f,
+                "FTL catalog has {length} declared source bytes, exceeding {max_bytes}"
+            ),
+            Self::TooManyCatalogDeclarations { count, max_count } => write!(
+                f,
+                "FTL catalog has {count} declarations, exceeding {max_count}"
+            ),
             Self::FluentParse { locale, errors } => {
                 write!(f, "Fluent parse errors for locale '{locale}': {errors:?}")
             }

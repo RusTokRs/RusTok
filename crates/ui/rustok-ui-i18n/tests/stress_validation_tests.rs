@@ -362,3 +362,113 @@ fn repeated_references_do_not_repeat_schema_union_work() {
     assert_eq!(schemas["base"].value, schemas["value"].value);
     assert_eq!(schemas["value"].value.as_ref().unwrap().variables.len(), 64);
 }
+
+#[test]
+fn oversized_ftl_resource_is_rejected_before_parsing() {
+    use rustok_ui_i18n::{
+        LazyUiMessages, MAX_FTL_RESOURCE_BYTES, UiMessages, build_fluent_bundle,
+        extract_locale_entry_schemas, validate_catalog_schemas,
+    };
+    // A long valid comment keeps the parser boundary independent of the
+    // runtime output and expanded schema limits. Count UTF-8, not characters.
+    let prefix = "value = Safe\n# ";
+    let at_limit = format!("{prefix}{}", "a".repeat(MAX_FTL_RESOURCE_BYTES - prefix.len()));
+    assert_eq!(at_limit.len(), MAX_FTL_RESOURCE_BYTES);
+    assert!(build_fluent_bundle("en", &at_limit).is_ok());
+    let oversized = format!("{at_limit}é");
+    let expected = |error: &BundleBuildError| matches!(
+        error,
+        BundleBuildError::ResourceTooLarge { locale, length, max_bytes }
+            if locale == "en" && *length == MAX_FTL_RESOURCE_BYTES + 2
+                && *max_bytes == MAX_FTL_RESOURCE_BYTES
+    );
+    assert!(expected(&build_fluent_bundle("en", &oversized).err().unwrap()));
+    assert!(expected(&extract_locale_entry_schemas("en", &oversized).unwrap_err()));
+    let entries = [("en", oversized.as_str()), ("fr", "value = Safe\n")];
+    assert!(expected(&try_build_fluent_catalog(&entries).err().unwrap()));
+    assert!(expected(&validate_catalog_schemas(&entries, "fr").unwrap_err()));
+    let report = build_fluent_catalog_report(&entries);
+    assert!(report.catalog().contains_key("fr"));
+    assert!(expected(&report.diagnostics()[0]));
+
+    let source: &'static str = Box::leak(oversized.into_boxed_str());
+    let bundles: &'static [(&str, &str)] =
+        Box::leak(Box::new([("en", source), ("fr", "value = Safe\n")]));
+    let eager = UiMessages::new("fr", bundles);
+    let lazy = LazyUiMessages::new("fr", bundles);
+    assert_eq!(eager.t(Some("en"), "value", "fallback"), "Safe");
+    assert_eq!(lazy.t(Some("en"), "value", "fallback"), "Safe");
+    assert!(lazy.loaded_bundle_diagnostics().any(expected));
+}
+
+#[test]
+fn catalog_envelope_is_rejected_before_eager_or_lazy_admission() {
+    use rustok_ui_i18n::{
+        LazyUiMessages, MAX_CATALOG_DECLARATIONS, MAX_FTL_CATALOG_BYTES,
+        MAX_FTL_RESOURCE_BYTES, UiMessages, validate_catalog_schemas,
+    };
+    let source: &'static str = Box::leak("x".repeat(MAX_FTL_RESOURCE_BYTES).into_boxed_str());
+    let count = MAX_FTL_CATALOG_BYTES / MAX_FTL_RESOURCE_BYTES + 1;
+    // Duplicate declarations still count towards the envelope. The same
+    // source slice avoids allocating the aggregate size in this fixture.
+    let bytes: &'static [(&str, &str)] = Box::leak(vec![("en", source); count].into_boxed_slice());
+    let declarations: &'static [(&str, &str)] = Box::leak(
+        vec![("en", "value = Safe\n"); MAX_CATALOG_DECLARATIONS + 1].into_boxed_slice()
+    );
+    for (bundles, byte_limit) in [(bytes, true), (declarations, false)] {
+        let expected = |error: &BundleBuildError| {
+            if byte_limit {
+                matches!(error, BundleBuildError::CatalogTooLarge { length, max_bytes }
+                    if *length == count * MAX_FTL_RESOURCE_BYTES && *max_bytes == MAX_FTL_CATALOG_BYTES)
+            } else {
+                matches!(error, BundleBuildError::TooManyCatalogDeclarations { count, max_count }
+                    if *count == MAX_CATALOG_DECLARATIONS + 1 && *max_count == MAX_CATALOG_DECLARATIONS)
+            }
+        };
+        assert!(expected(&try_build_fluent_catalog(bundles).err().unwrap()));
+        assert!(expected(&validate_catalog_schemas(bundles, "en").unwrap_err()));
+        let report = build_fluent_catalog_report(bundles);
+        assert!(report.catalog().is_empty());
+        assert_eq!(report.diagnostics().len(), 1);
+        assert!(expected(&report.diagnostics()[0]));
+        let eager = UiMessages::new("en", bundles);
+        let lazy = LazyUiMessages::new("en", bundles);
+        assert!(expected(&eager.validate().unwrap_err()));
+        assert!(expected(&lazy.validate().unwrap_err()));
+        assert_eq!(lazy.declared_locales().len(), 0);
+        assert_eq!(eager.t(None, "value", "fallback"), "fallback");
+        assert_eq!(lazy.t(None, "value", "fallback"), "fallback");
+        assert!(expected(&eager.initialization_diagnostics()[0]));
+        assert!(expected(&lazy.declaration_diagnostics()[0]));
+    }
+}
+
+#[test]
+fn parser_caps_combined_call_argument_count_in_both_modes() {
+    use fluent_syntax::parser::{self, ErrorKind};
+
+    let call = |count: usize| {
+        let mut arguments = vec!["1".to_string(); count / 2];
+        arguments.extend((count / 2..count).map(|i| format!("arg-{i}: 1")));
+        format!("FUNC({})", arguments.join(", "))
+    };
+    let exact = format!("value = {{ {} }}\n", call(64));
+    assert!(parser::parse(exact.as_str()).is_ok());
+    assert!(parser::parse_runtime(exact.as_str()).is_ok());
+    for source in [
+        format!("value = {{ {} }}\nsafe = Safe\n", call(65)),
+        format!("value = Label\n    .detail = {{ {} }}\nsafe = Safe\n", call(65)),
+    ] {
+        for (resource, errors) in [
+            parser::parse(source.as_str()).unwrap_err(),
+            parser::parse_runtime(source.as_str()).unwrap_err(),
+        ] {
+            assert!(errors.iter().any(|error| matches!(
+                &error.kind, ErrorKind::TooManyCallArguments { max_count: 64 }
+            )));
+            assert!(resource.body.iter().any(|entry| matches!(
+                entry, fluent_syntax::ast::Entry::Message(message) if message.id.name == "safe"
+            )));
+        }
+    }
+}

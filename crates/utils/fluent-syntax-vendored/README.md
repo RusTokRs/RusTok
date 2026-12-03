@@ -52,3 +52,8 @@ a project to contribute to, please do get in touch on discourse and the IRC chan
 
  - Discourse: https://discourse.mozilla.org/c/fluent
  - Matrix channel: <a href="https://chat.mozilla.org/#/room/#fluent:mozilla.org">#fluent:mozilla.org</a>
+
+Call argument lists also accept at most 64 combined positional and named
+arguments. The 65th argument produces `ErrorKind::TooManyCallArguments`
+before parsing it. Both parser modes preserve that diagnostic in attributes
+and recover subsequent entries.

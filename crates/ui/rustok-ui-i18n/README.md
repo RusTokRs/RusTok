@@ -321,3 +321,13 @@ through `I18nError::FormattingFailed`. Lenient rendering uses the caller fallbac
 Raw `format_pattern` discards oversized results; streaming `write_pattern`
 returns `fmt::Error` and may have written a bounded prefix. The limit does not
 bound arbitrary allocation inside user-provided callbacks or transforms.
+
+Source admission checks `MAX_FTL_RESOURCE_BYTES` (4 MiB) before parsing or
+copying an individual FTL resource. The complete catalog declaration envelope
+is limited to `MAX_FTL_CATALOG_BYTES` (32 MiB of raw source) and
+`MAX_CATALOG_DECLARATIONS` (512 pairs), including duplicates and invalid
+entries. An oversized envelope rejects the whole catalog in both eager and
+lazy mode; a single oversized resource within a valid envelope is skipped by
+lenient loading. These limits do not measure aggregate AST or heap allocation.
+The patched syntax parser also caps positional plus named arguments at 64 per
+call, before parsing an additional argument.

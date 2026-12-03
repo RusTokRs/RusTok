@@ -166,6 +166,7 @@ where
     }
 
     fn get_call_arguments_inner(&mut self) -> Result<ast::CallArguments<S>> {
+        const MAX_CALL_ARGUMENTS: usize = 64;
         let mut positional = vec![];
         let mut named = vec![];
         let mut argument_names = vec![];
@@ -175,6 +176,13 @@ where
         while self.ptr < self.length {
             if self.is_current_byte(b')') {
                 break;
+            }
+
+            if positional.len() + named.len() >= MAX_CALL_ARGUMENTS {
+                return error!(
+                    ErrorKind::TooManyCallArguments { max_count: MAX_CALL_ARGUMENTS },
+                    self.ptr
+                );
             }
 
             let expr = self.get_inline_expression(false)?;

@@ -168,4 +168,6 @@ pub enum ErrorKind {
     ExpectedLiteral,
     #[error("Fluent expression nesting exceeds the supported depth of {max_depth}")]
     NestingLimitExceeded { max_depth: usize },
+    #[error("Fluent call exceeds the supported argument count of {max_count}")]
+    TooManyCallArguments { max_count: usize },
 }

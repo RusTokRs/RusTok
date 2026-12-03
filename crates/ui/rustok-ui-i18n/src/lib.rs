@@ -49,7 +49,8 @@ pub use accept_language::{
 };
 pub use arguments::{FluentArgumentError, TryFluentValue};
 pub use bundle::{
-    FluentCatalog, FluentCatalogBuildReport, build_fluent_bundle, build_fluent_catalog,
+    FluentCatalog, FluentCatalogBuildReport, MAX_CATALOG_DECLARATIONS,
+    MAX_FTL_CATALOG_BYTES, MAX_FTL_RESOURCE_BYTES, build_fluent_bundle, build_fluent_catalog,
     build_fluent_catalog_report, try_build_fluent_catalog,
 };
 pub use datetime::{DateTimeFormatError, UiDateStyle, UiDateTimeFormatter, UiTimeStyle};
