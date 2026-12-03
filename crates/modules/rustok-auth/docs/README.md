@@ -219,10 +219,16 @@ rows together, fencing already-issued access JWTs before their signed TTL.
 Delegated rows also capture the consent epoch so revoke/re-grant cannot resurrect
 older credentials.
 
-The current inline `oauth_apps.name` and `oauth_apps.description` fields do not yet
-satisfy the platform multilingual storage contract. Their translation-table cutover
-is an explicit release-plan priority in this module's implementation plan; transports
-must not introduce a competing JSON or request-local fallback in the meantime.
+OAuth application presentation copy is canonical in
+`oauth_app_translations`, keyed by tenant, application and locale. The legacy
+`oauth_apps.name` and `oauth_apps.description` columns are migration/backfill
+compatibility fields, not runtime authority; the server's OAuth app owner wrapper
+maps create, update and manifest-sync writes into translation rows and returns a
+locale-scoped projection in the same transaction. Translation change-journal
+updates are committed with the copy change. Readers must resolve copy through the
+owner translation API, while credential validation must use security-only app
+lookups and must not depend on presentation hydration. Transports must not add a
+competing JSON or request-local fallback.
 
 ## Purpose-separated host MACs
 
