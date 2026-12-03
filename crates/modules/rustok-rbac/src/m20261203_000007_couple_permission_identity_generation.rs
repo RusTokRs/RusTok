@@ -122,6 +122,15 @@ mod tests {
         tx
     }
 
+    async fn generation(db: &DatabaseConnection, schema: &str) -> u64 {
+        let reader = tx(db, schema).await;
+        let generation = crate::read_permission_invalidation_generation(&reader)
+            .await
+            .unwrap();
+        reader.rollback().await.unwrap();
+        generation
+    }
+
     #[tokio::test]
     async fn sqlite_permission_identity_updates_advance_generation_atomically() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
@@ -241,9 +250,7 @@ mod tests {
         Migration.up(&SchemaManager::new(&setup_tx)).await.unwrap();
         setup_tx.commit().await.unwrap();
 
-        let initial = crate::read_permission_invalidation_generation(&db)
-            .await
-            .unwrap();
+        let initial = generation(&db, &schema).await;
         let metadata = tx(&db, &schema).await;
         metadata
             .execute_unprepared("UPDATE permissions SET description = 'display-only' WHERE id = 'p'")
@@ -251,9 +258,7 @@ mod tests {
             .unwrap();
         metadata.commit().await.unwrap();
         assert_eq!(
-            crate::read_permission_invalidation_generation(&db)
-                .await
-                .unwrap(),
+            generation(&db, &schema).await,
             initial,
             "description-only edits do not change effective permissions"
         );
@@ -278,9 +283,7 @@ mod tests {
         );
         writer.commit().await.unwrap();
         assert_eq!(
-            crate::read_permission_invalidation_generation(&db)
-                .await
-                .unwrap(),
+            generation(&db, &schema).await,
             initial + 1
         );
 
@@ -326,9 +329,7 @@ mod tests {
             .unwrap();
         rollback.rollback().await.unwrap();
         assert_eq!(
-            crate::read_permission_invalidation_generation(&db)
-                .await
-                .unwrap(),
+            generation(&db, &schema).await,
             reserved - 1,
             "rolled-back permission identity does not advance the durable watermark"
         );
